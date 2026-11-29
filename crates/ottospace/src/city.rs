@@ -675,6 +675,17 @@ struct Place {
     behind: bool,
 }
 
+impl Place {
+    /// Its standing picture made: that one is its newest, no older one. Kept as newest, it is
+    /// painted after the camera moved on (a spin's next step asks another before it paints).
+    /// One asking for none (too small) shows none.
+    fn forget_older(&mut self, made: impl Fn(&Key) -> bool) {
+        if self.newest != self.asked && self.asked.as_ref().is_none_or(made) {
+            self.newest = self.asked.clone();
+        }
+    }
+}
+
 /// A read's flash, a search's sweep, and the files a search's result named, lit: this long each.
 const FLASH: Duration = Duration::from_millis(450);
 const SWEEP: Duration = Duration::from_millis(800);
@@ -872,6 +883,9 @@ pub struct Drawn {
     /// While a spin runs: its place, and each new picture's wait there from made to painted and
     /// from asked to painted, in ms.
     waits: Option<(Floor, Vec<(f32, f32)>)>,
+    /// While a spin runs: the pictures made for its place, and its place's paints.
+    spin_made: usize,
+    spin_paints: usize,
     /// Each place's live layer (`city_live_layer`), and the windows made transparent over one.
     live_views: HashMap<Floor, ottospace_mac::live_layer::LiveLayer>,
     transparent: HashSet<WindowId>,
@@ -1424,6 +1438,9 @@ impl Workspace {
                 }
             }
             drawn.renders += 1;
+            if picture.as_ref().is_ok_and(|_| drawn.waits.as_ref().is_some_and(|(of, _)| *of == floor)) {
+                drawn.spin_made += 1;
+            }
             match picture {
                 Ok(made) => {
                     if key.live {
@@ -1477,9 +1494,8 @@ impl Workspace {
         // rise: its frame shows until the next comes.
         let Drawn { places, pictures, .. } = &mut *drawn;
         let made = |k: &Key| k.rise == 1000 && pictures.contains_key(k);
-        // One asking for none (too small) shows none.
-        for place in places.values_mut().filter(|p| p.asked.as_ref().is_none_or(made)) {
-            place.newest = None;
+        for place in places.values_mut() {
+            place.forget_older(made);
         }
         let used: HashSet<Key> = (drawn.places.values())
             .flat_map(|place| [place.asked.clone(), place.newest.clone(), place.shown.clone()])
@@ -2263,6 +2279,11 @@ pub(crate) struct Spun {
     pub(crate) render_p95: f32,
     /// Drawn on a live layer (`city_live_layer`), not painted as an image.
     pub(crate) live: bool,
+    /// Pictures made for its place, its place's paints, and the new pictures seen there (on a
+    /// live layer its presents: two may land between frames).
+    pub(crate) made: usize,
+    pub(crate) paints: usize,
+    pub(crate) new: usize,
     pub(crate) boxes: usize,
 }
 
@@ -2285,7 +2306,9 @@ impl Workspace {
             return cx.notify();
         };
         self.dispatch(Action::CityCamera { at, step: CameraStep::Grab }, origin, window, cx);
-        self.city_drawn.borrow_mut().waits = Some((floor, Vec::new()));
+        let mut drawn = self.city_drawn.borrow_mut();
+        (drawn.waits, drawn.spin_made, drawn.spin_paints) = (Some((floor, Vec::new())), 0, 0);
+        drop(drawn);
         // On its live layer: the picture shown was presented there.
         let live = {
             let drawn = self.city_drawn.borrow();
@@ -2367,7 +2390,11 @@ impl Workspace {
         self.dispatch(Action::CityCamera { at: spin.at, step: CameraStep::Cancel }, Origin::User, window, cx);
         let mut frames = spin.frames;
         frames.sort_by(f32::total_cmp);
-        let painted = self.city_drawn.borrow_mut().waits.take().map(|(_, waits)| waits).unwrap_or_default();
+        let (painted, made, paints) = {
+            let mut drawn = self.city_drawn.borrow_mut();
+            let waits = drawn.waits.take().map(|(_, waits)| waits).unwrap_or_default();
+            (waits, std::mem::take(&mut drawn.spin_made), std::mem::take(&mut drawn.spin_paints))
+        };
         let stats = &self.city_painter.stats;
         if let Ok(mut spinning) = stats.spinning.lock() {
             *spinning = None;
@@ -2378,6 +2405,8 @@ impl Workspace {
         if spin.live {
             shown = taken(&stats.shown);
         }
+        // New pictures seen: painted for the first time, or presented on the live layer.
+        let new = if spin.live { shown.len() } else { waits.len() };
         waits.sort_by(f32::total_cmp);
         shown.sort_by(f32::total_cmp);
         let mut render = taken(&stats.render);
@@ -2412,6 +2441,9 @@ impl Workspace {
             render_p50: rank(&render, 50),
             render_p95: rank(&render, 95),
             live: spin.live,
+            made,
+            paints,
+            new,
             boxes,
         };
         let text = format!(
@@ -2808,6 +2840,7 @@ fn paint(
         window.request_animation_frame();
     }
     drawn.paints += 1;
+    drawn.spin_paints += usize::from(drawn.waits.as_ref().is_some_and(|(of, _)| *of == floor));
     // A live layer's pictures are timed where they are presented (`LiveStats`).
     if let Some((_, waits)) = drawn.waits.as_mut().filter(|(of, _)| new && !live_made && *of == floor) {
         waits.push((wait, asked));
@@ -3592,6 +3625,40 @@ mod tests {
                 (format!("{dir}f{i}.rs"), 200 + (next().powf(3.) * 60_000.) as u64)
             })
             .collect()
+    }
+
+    /// A turn's picture made stays the place's newest once the camera moved on, so it is painted
+    /// (a spin painted the picture before the turn instead: every frame "repeated"). A place
+    /// asking for none shows none; one whose asked picture is on its way keeps the newest.
+    #[test]
+    fn a_made_picture_stays_newest_when_the_camera_moves_on() {
+        let key = |yaw: u32| Key {
+            dir: "made-up".into(),
+            plan: 0,
+            lit: Vec::new(),
+            size: (10, 10),
+            glass: true,
+            rise: 1000,
+            view: [yaw, 0, 0, 0, 0, 0],
+            lower: 0,
+            folders: Vec::new(),
+            moving: false,
+            detail_at: 0,
+            calm: false,
+            live: false,
+            walls: None,
+            kinds: false,
+        };
+        let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
+        place.forget_older(|k| *k == key(1));
+        assert!(place.newest == Some(key(1)));
+        // The next step asks another, not made yet: the one made is still painted.
+        place.asked = Some(key(2));
+        place.forget_older(|k| *k == key(1));
+        assert!(place.newest == Some(key(1)));
+        place.asked = None;
+        place.forget_older(|_| false);
+        assert!(place.newest.is_none());
     }
 
     /// The pictures of a turn of the city, as the picture's thread makes them while the user's drag
