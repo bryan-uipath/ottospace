@@ -9415,10 +9415,8 @@ impl Model {
         // A picker's list: ↵ takes its row; in the agent's, ⌥↵ makes it the default.
         if let Some(menu) = self.picker_menu() {
             let row = menu.selected.and_then(|at| menu.rows.get(at));
-            let name = row.map_or_else(String::new, |row| match row.kind {
-                pickers::NONE => row.name.clone(),
-                _ => format!("{}{}", menu.mark, row.name),
-            });
+            // By name alone, as the picker shows it: the marks are the line's.
+            let name = row.map_or("", |row| row.name.as_str());
             let default = if self.picker_default().is_some() { " · ⌥↵ makes it the default" } else { "" };
             return Some(format!("↵ takes {name}{default} · Esc closes the list"));
         }
@@ -17239,13 +17237,13 @@ mod tests {
         m.update(Action::ComposeComplete);
         assert_eq!(open(&m), Some('>'));
         m.update(Action::ComposeMove { delta: 1 });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
         // To the agent's: ⇧Tab from the line goes to the last.
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('@'));
-        let said = "↵ takes @claude · ⌥↵ makes it the default · Esc closes the list";
+        let said = "↵ takes claude · ⌥↵ makes it the default · Esc closes the list";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         m.update(Action::ComposeMove { delta: 1 });
         m.update(Action::ComposeEnter);

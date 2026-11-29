@@ -4527,7 +4527,7 @@ fn the_users_enter_with_the_dropdown_open_completes_the_tag_and_starts_nothing()
         (field(&reply).0.as_str(), reply["mode"].as_str(), tasks(&reply)),
         ("fix it >flow-app ", Some("compose"), Some(0))
     );
-    // The tags show only when asked for: "? tags". A cap types its mark, and its dropdown opens.
+    // The tags show only when asked for: "?". A cap types its mark, and its dropdown opens.
     assert_eq!((&reply["compose_hint"], &reply["compose_tags"]), (&Value::Null, &json!({})));
     let reply = otto.user_click(at(rect(&reply["compose_rects"]["compose-sheet"]), 0.5, 0.5));
     assert!(reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")));
@@ -4760,7 +4760,7 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         let at = list["compose_picker"]["selected"].as_u64().unwrap_or_default() as usize;
         let agent = list["compose_picker"]["rows"][at]["name"].as_str().unwrap_or_default().to_string();
         assert!(
-            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes @{agent}"))),
+            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes {agent}"))),
             "{}",
             list["compose_status"]
         );

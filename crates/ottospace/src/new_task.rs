@@ -517,14 +517,15 @@ impl Workspace {
                 let untag = Action::ComposePick { mark: '#', name: None };
                 self.pill_off("quick-project-off".into(), Some("quick-project-off".into()), untag, cx)
             });
-            let label = project.map_or("#no project".into(), |name| format!("#{name}"));
+            let label = project.unwrap_or_else(|| "no project".into());
             let pill =
                 div().flex().flex_shrink().min_w_0().items_center().child(self.picker('#', label, cx)).children(off);
             return vec![pill.into_any_element()];
         }
         let Some(choices) = self.model.compose_choices() else { return Vec::new() };
-        let project = choices.project.map_or("#no project".into(), |name| format!("#{name}"));
-        let place = choices.place.map_or(">no repository".into(), |place| format!(">{place}"));
+        // Plain names: the marks are the line's, for who types them.
+        let project = choices.project.unwrap_or_else(|| "no project".into());
+        let place = choices.place.unwrap_or_else(|| "no repository".into());
         let worktree = self.model.compose_worktree().map(|choice| {
             let label = if choice.new { "new worktree" } else { "this checkout" };
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
@@ -544,7 +545,7 @@ impl Workspace {
     /// The agent's picker, at the edge's right: the default shows from the start.
     fn agent_picker(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let choices = self.model.compose_choices()?;
-        Some(self.picker('@', format!("@{}", choices.agent), cx))
+        Some(self.picker('@', choices.agent.to_string(), cx))
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
@@ -650,11 +651,11 @@ impl Workspace {
         let sheet_open = self.model.compose_hint().is_some();
         let tags = ui::button(
             "compose-sheet",
-            ui::Button::Ghost(ui::Face::Label("? tags".into())),
+            ui::Button::Ghost(ui::Face::Label("?".into())),
             if sheet_open { ui::State::Pressed } else { ui::State::Rest },
         )
         .child(self.controls.mark("compose-sheet"))
-        .tooltip(tip("Tags a line may hold · ⌘/"))
+        .tooltip(tip("Tags you can type · ⌘/"))
         // On the press, and no further: the line keeps the keyboard and its cursor.
         .on_mouse_down(
             MouseButton::Left,
