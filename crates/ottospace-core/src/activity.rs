@@ -226,6 +226,11 @@ impl Activity {
         is.turn && self.running.is_empty() && is.asking.is_none()
     }
 
+    /// A call that still runs, by its id: its station and label.
+    pub(crate) fn running_call(&self, id: &str) -> Option<(Station, &str)> {
+        self.running.iter().find(|call| call.id == id).map(|call| (call.station, call.label.as_str()))
+    }
+
     /// The station of the newest call that still runs.
     pub(crate) fn running_station(&self) -> Option<Station> {
         self.running.last().map(|call| call.station)

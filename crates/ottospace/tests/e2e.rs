@@ -19793,6 +19793,50 @@ fn an_agent_shows_a_message_sent_then_thinks_then_talks() {
     }
 }
 
+/// Each sub-agent an agent runs is a small icon of its own, tied to it: one reading a file over
+/// that file's building, one running a shell line in the row under its agent, each with its
+/// station.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agents_sub_agents_each_float_where_their_own_call_is() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let extra = [("OTTOSPACE_FEATURES", "code_city"), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let (root, _, env) = native_setup("city-sub-icons", &[], &extra);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("src/main.rs"), "x".repeat(3000)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let tool = |parent: Option<&str>, id: &str, name: &str, input: Value| {
+        let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
+        let parent = parent.map_or("null".to_string(), |p| format!("\"{p}\""));
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":{parent},"message":{{"content":[{call}]}}}}"#)
+    };
+    let lines = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        tool(None, "a", "Agent", json!({"subagent_type": "Explore", "prompt": "made-up"})),
+        tool(None, "b", "Agent", json!({"subagent_type": "Explore", "prompt": "made-up"})),
+        tool(Some("a"), "a1", "Read", json!({"file_path": app.join("src/main.rs")})),
+        tool(Some("b"), "b1", "Bash", json!({"command": "cargo test"})),
+        r#"{"_sleep":60}"#.into(),
+    ];
+    std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
+    let otto = launch_env("city-sub-icons", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    let subs = otto.wait_for("two sub-agents, each where its call is", |o| {
+        let subs = o.call(json!({"cmd": "state"}))["city"]["agents"][0]["subs"].as_array()?.clone();
+        (subs.len() == 2).then_some(subs)
+    });
+    let of = |station: &str| subs.iter().find(|s| s["station"] == json!(station)).cloned().unwrap_or_default();
+    assert_eq!(of("files")["cone"], json!(true), "the reader over its building: {subs:?}");
+    assert_eq!(of("shell")["cone"], json!(false), "the shell's in the row under its agent: {subs:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A `claude` in the user's own terminal, followed by its file while its checkout's city shows:
 /// a read written to its file now lights its building and flashes it, its agent over it, as a
 /// chat's does; what its file held before plays nothing.
