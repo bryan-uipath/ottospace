@@ -4,7 +4,7 @@
 
 use gpui::{Context, Div, Keymap, Keystroke, Modifiers, SharedString, Stateful, Window, div, prelude::*, px, rgb};
 use ottospace_core::commands::Command;
-use ottospace_core::empty::Hint;
+use ottospace_core::empty::{self, Hint};
 use ottospace_core::{Action, Axis, Kind, PaneId, Picker, theme};
 
 use crate::{Workspace, commands, key_use, ui};
@@ -49,9 +49,12 @@ impl Workspace {
         }
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
-        let strokes =
-            [Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::NewTask].map(|hint| stroke(&keymap, hint.command()));
-        let lit = |held: Modifiers| strokes.each_ref().map(|s| s.as_ref().map(|s| caps(s, held, false)));
+        // ⌘⇧X's caps only where its row is drawn (a place with a checkout): else ⇧ alone would redraw.
+        let explorer = self.model.empty_places().into_iter().any(|at| self.model.empty_folder(at).is_some());
+        let shown = empty::ALL.iter().filter(|hint| explorer || **hint != Hint::Explorer);
+        let strokes: Vec<_> = shown.map(|hint| stroke(&keymap, hint.command())).collect();
+        let lit =
+            |held: Modifiers| -> Vec<_> { strokes.iter().map(|s| s.as_ref().map(|s| caps(s, held, false))).collect() };
         if lit(held(window)) != lit(self.caps_drawn.get()) {
             cx.notify();
         }

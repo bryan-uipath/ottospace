@@ -49,7 +49,8 @@ impl Model {
         why: &str,
         effects: &mut Vec<Effect>,
     ) -> Option<String> {
-        let tab = self.tabs[self.main_at()].id;
+        // The tab with the keyboard: a tab out's in its own window, not the main window's.
+        let tab = self.tabs[self.active].id;
         let root = root.or_else(|| self.empty_folder(super::city::At::Tab(tab)).map(String::from));
         let root = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root));
         if root.is_none() && self.by_user {
@@ -386,6 +387,37 @@ mod tests {
         let mut other = Model::default();
         other.update(Action::ExplorerOpen { root: Some("/etc".into()), axis: Axis::Right });
         assert!(other.panes.is_empty(), "a folder Repos does not list");
+    }
+
+    /// In a tab out's window, ⌘⇧X (or its empty pane's row) opens that tab's checkout, not the
+    /// main window's.
+    #[test]
+    fn a_tab_outs_explorer_is_of_its_own_checkout() {
+        let mut m = Model::default();
+        let display = |uid: &str, x| crate::model::displays::Display {
+            uid: uid.into(),
+            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
+            scale: 2.,
+        };
+        let two = vec![display("left", 0.), display("right", 1728.)];
+        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
+        let repo =
+            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo("app"), repo("web")] });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let (out, empty) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
+        m.update(Action::TabOut { tab: None });
+        // The main window on another checkout.
+        let stand_in = m.tabs[m.main_at()].id;
+        m.update(Action::KeyWindow { tab: stand_in });
+        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
+        assert_eq!(m.empty_folder(super::super::city::At::Tab(m.tabs[m.main_at()].id)), Some("/code/web"));
+        m.update(Action::KeyWindow { tab: out });
+        m.update(Action::Focus { pane: empty });
+        m.update(Action::ExplorerOpen { root: None, axis: Axis::Right });
+        let opened = m.pane(m.focused.unwrap_or_default()).map(|pane| pane.kind.clone());
+        assert_eq!(opened, Some(Kind::Explorer { root: "/code/app".into() }));
     }
 
     /// D on a changed file (`review`): its diff in the viewer beside, which takes the keyboard;
