@@ -5705,7 +5705,7 @@ impl Run {
             ensure!(!rows.contains(&chosen) || now == Some(chosen), "the picker was on {chosen:?} and is on {now:?}");
         }
         // What the new-task box files is what its line reads as: one task, or none and the box stays.
-        if takes && !answers && refused.is_none() {
+        if takes && refused.is_none() {
             ensure!(m.tasks.list.len() == task_ids.len() && m.compose.is_some(), "↵ on a row to take filed a task");
         }
         if let Some((mark, name, _)) = taken.filter(|_| refused.is_none()) {
@@ -10675,10 +10675,10 @@ fn seed_2652_one_window_is_offered_by_one_slot() {
         .unwrap();
 }
 
-/// Seed 4087 of the long run (main 06e36bcc): × on a draft with a capture asks, and ↵ answers it
-/// (discards), the agent picker's list open or not. The rule took that ↵ for a row taken.
+/// Seed 4087 of the long run (main 06e36bcc): × on a draft with a capture asks; ⇧↵ over the agent
+/// picker's list discarded the draft, though ↵ there takes the row and the hint says so.
 #[test]
-fn seed_4087_enter_answers_the_discard_question_over_a_picker() {
+fn seed_4087_shift_enter_over_a_picker_takes_its_row_while_asked() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::CaptureStart {
