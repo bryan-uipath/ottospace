@@ -7184,6 +7184,11 @@ impl Model {
                     self.hidden.retain(|h| (&h.runner, &h.id) != (&runner, &id));
                     self.cards_gone.retain(|(card, _)| (&card.row.runner, &card.row.id) != (&runner, &id));
                     // Until it asks again in a new turn (`Hidden::holds`): not for the wait it has now.
+                    // The user's hide of the conversation on show: done with it, the drawer folds.
+                    let shown = Subject::Session { runner: runner.clone(), id: id.clone() };
+                    if self.by_user && self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == shown) {
+                        self.act(Action::TalkToggle, effects);
+                    }
                     self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false });
                     self.hidden = sessions::hidden_kept(std::mem::take(&mut self.hidden));
                     if cards {
@@ -18165,6 +18170,23 @@ mod tests {
         assert_eq!(m.talk, None);
     }
 
+    /// The drawer's Hide on the session it shows: done with it, the drawer folds. A client's
+    /// hide leaves the user's drawer where it is.
+    #[test]
+    fn hiding_the_shown_session_folds_the_drawer() {
+        let open = |m: &Model| m.talk.as_ref().is_some_and(|talk| talk.open);
+        let hide = || Action::SessionHide { runner: "claude".into(), id: IDLE.into() };
+        let mut m = conversations();
+        m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
+        assert!(open(&m));
+        m.update(hide().sent_by(Origin::Socket));
+        assert!(open(&m), "a client's hide moves nothing");
+        m.update(Action::SessionUnhide { runner: "claude".into(), id: IDLE.into() });
+        m.update(hide());
+        assert!(!open(&m));
+        assert!(!m.sessions_bar().rows.iter().any(|row| row.id == IDLE));
+    }
+
     /// Hiding a session only takes it out of Elsewhere: its tab, already open, still goes on with
     /// it (Resume and Take over). Nothing unhides it: it stays out of the list after.
     #[test]
@@ -18173,6 +18195,8 @@ mod tests {
         let idle = of_session("claude", IDLE);
         m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
         m.update(Action::SessionHide { runner: "claude".into(), id: IDLE.into() });
+        // The hide folded the drawer: unfolded again, the tab is still there.
+        m.update(Action::TalkToggle);
         assert!(!m.sessions_bar().rows.iter().any(|row| row.id == IDLE));
         assert_eq!((m.talk_note(), m.talk_resumes(), m.take_over_ready(&idle)), (None, Some(true), true));
         let resumes = [resumed(idle.clone(), "claude", IDLE, "/code/app/crates/core")];

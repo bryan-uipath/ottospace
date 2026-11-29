@@ -417,6 +417,10 @@ impl Workspace {
                 Some(Subject::Session { runner, id }) => Action::SessionAdopt { runner, id },
                 _ => return true,
             },
+            ("talk", "talk-hide", _) => match shown {
+                Some(Subject::Session { runner, id }) => Action::SessionHide { runner, id },
+                _ => return true,
+            },
             ("talk", "talk-close", _) => Action::TalkToggle,
             ("talk", "talk-wide", _) => Action::TalkWide,
             // The sub-agents' faces, their list and the way back: what a click on each does.
@@ -795,6 +799,19 @@ impl Workspace {
             }
             _ => None,
         };
+        // A session's Hide, as its row's: done with it here, the drawer folds.
+        let hide = match subject {
+            Subject::Session { runner, id } if self.model.session_listed(runner, id) => {
+                let (runner, id) = (runner.clone(), id.clone());
+                Some(self.talk_action("talk-hide", "Hide", "Until it asks again").on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        let hide = Action::SessionHide { runner: runner.clone(), id: id.clone() };
+                        this.dispatch(hide, this.input, window, cx);
+                    },
+                )))
+            }
+            _ => None,
+        };
         // Stop in Done's slot while the agent works: natively the turn (esc esc), in a terminal the agent.
         let terminal = self.model.talk_view(subject) != ottospace_core::transcript::View::Native;
         // The open conversation's turn: not another's under a fading seal (`render_seal`).
@@ -871,6 +888,7 @@ impl Workspace {
             .child(div().flex_1())
             .children(brief)
             .children(adopt)
+            .children(hide)
             .children(finish)
             .children(stop)
             .children(done);
@@ -1047,6 +1065,11 @@ impl Workspace {
             true => self.brief_content(theme::BACKGROUND, cx).unwrap_or_else(|| div().into_any_element()),
             false => self.talk_body(&talk.task, cx),
         };
+        // The watch banner over the transcript says it already: one line, not two.
+        let watched = !brief
+            && !editor
+            && self.is_native(&talk.task)
+            && self.model.chat(&talk.task).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
         let drawer = div()
             .id("talk")
             .relative()
@@ -1074,6 +1097,7 @@ impl Workspace {
             .children(
                 self.model
                     .talk_note()
+                    .filter(|_| !watched)
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
