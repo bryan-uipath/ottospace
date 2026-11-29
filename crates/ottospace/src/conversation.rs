@@ -1197,7 +1197,8 @@ impl Workspace {
                         .items_center()
                         .gap_x_1()
                         .children(parts.iter().map(|part| match part {
-                            compose::Part::Text(text) => div().child(text.trim().to_string()),
+                            // min_w_0: GPUI's min-content text is one unwrapped line; without it a long part overflows.
+                            compose::Part::Text(text) => div().min_w_0().child(text.trim().to_string()),
                             compose::Part::Tag { mark, word } => {
                                 crate::ui::chip(word.clone(), Some(crate::new_task::tag_color(*mark)))
                             }
