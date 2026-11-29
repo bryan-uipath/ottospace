@@ -113,10 +113,10 @@ const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
 const FAN_GAP: f32 = 4.;
 const GLIDE: Duration = Duration::from_millis(280);
-/// The most sub-agents drawn under an agent's icon, each a square this wide, this far apart.
+/// The most sub-agents drawn for an agent, each a small icon this wide, this far apart in a row.
 const SUBS: usize = 8;
-const SUB: f32 = 5.;
-const SUB_GAP: f32 = 2.;
+const SUB_ICON: f32 = 14.;
+const SUB_GAP: f32 = 4.;
 /// A busy agent's pulse: once this long.
 const PULSE: Duration = Duration::from_millis(1600);
 /// Room kept between a name and the empty tab's hints, in points.
@@ -748,7 +748,7 @@ struct Floating {
     at: Option<String>,
     /// A call of it runs: its building, or the icon at no file, pulses (`PULSE`).
     busy: bool,
-    /// The sub-agents it runs: small squares under its icon (`SUBS` at most, then `+n`).
+    /// The sub-agents it runs: their icons under it or over their files (`SUBS` at most, then `+n`).
     subagents: usize,
     /// The call it runs: its station's glyph at the icon's corner, its line (the sidebar's) under it.
     station: Option<ottospace_core::activity::Station>,
@@ -760,6 +760,16 @@ struct Floating {
     /// What it does between calls (`Agent::mood`), and when the message `Sent` shows was sent.
     mood: Option<Mood>,
     sent_at: Option<u64>,
+    /// Its sub-agents at work, each a small icon tied to it (`Agent::subs`).
+    subs: Vec<FloatSub>,
+}
+
+/// A sub-agent to draw: its key (its call's id), the place it is at (a building), its station.
+#[derive(Clone)]
+struct FloatSub {
+    key: String,
+    at: Option<String>,
+    station: Option<Station>,
 }
 
 /// An agent's icon as a paint drew it: its centre, where it glides to and since when (window
@@ -789,6 +799,22 @@ struct Icon {
     /// The message its ring plays for (when it was sent) and when that ring was first drawn
     /// (`MOOD_SENT`): a new message plays it again.
     sent: Option<(u64, Instant)>,
+    /// Its sub-agents' icons as drawn.
+    subs: Vec<SubIcon>,
+}
+
+/// A sub-agent's small icon as a paint drew it: where it is and glides to and since when, its
+/// rect, whether it is over a building, its station.
+#[derive(Clone)]
+struct SubIcon {
+    key: String,
+    shown: Point<Pixels>,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    since: Instant,
+    rect: Bounds<Pixels>,
+    cone: bool,
+    station: Option<Station>,
 }
 
 /// What an agent's running call draws round its icon (`agents`).
@@ -1229,6 +1255,9 @@ impl Drawn {
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
                     "context_level": i.context.map(|(_, level)| level),
                     "mood": i.mood,
+                    "subs": i.subs.iter().map(|sub| serde_json::json!({
+                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()),
+                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -1487,6 +1516,16 @@ impl Workspace {
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
                 let (mood, sent_at) = (agent.mood, agent.sent_at);
+                // Each sub-agent's file, placed as its agent's is; one counted but not known (a
+                // terminal session's at no file) is a blank icon in the row.
+                let known = (agent.subs.iter()).map(|sub| FloatSub {
+                    key: sub.id.to_string(),
+                    at: placed(plan.as_deref(), &folder, sub.at, &[]),
+                    station: sub.station,
+                });
+                let unknown =
+                    (agent.subs.len()..subagents).map(|n| FloatSub { key: format!("#{n}"), at: None, station: None });
+                let subs: Vec<FloatSub> = known.chain(unknown).take(SUBS).collect();
                 Some(match agent.who {
                     Who::Task(task) => {
                         let subject = ottospace_core::talk::Subject::Task(task);
@@ -1508,6 +1547,7 @@ impl Workspace {
                             context,
                             mood,
                             sent_at,
+                            subs,
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -1530,6 +1570,7 @@ impl Workspace {
                             context,
                             mood,
                             sent_at,
+                            subs,
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -1552,6 +1593,7 @@ impl Workspace {
                             context,
                             mood,
                             sent_at,
+                            subs,
                         }
                     }
                 })
@@ -2918,6 +2960,20 @@ fn name_agent(
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(14.), window, cx);
 }
 
+/// An icon's last glide: its target, start, place and start time.
+type Glided = (Point<Pixels>, Point<Pixels>, Point<Pixels>, Instant);
+
+/// Where an icon is drawn now, gliding from where it was (`was`) to `to`: (shown, from, since). At once under Reduce Motion.
+fn glide(was: Option<Glided>, to: Point<Pixels>, now: Instant, calm: bool) -> (Point<Pixels>, Point<Pixels>, Instant) {
+    let (from, since) = match was {
+        Some((target, from, _, since)) if target == to => (from, since),
+        Some((_, _, shown, _)) => (shown, now),
+        None => (to, now),
+    };
+    let t = if calm { 1. } else { (since.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.) };
+    (from + (to - from) * (1. - (1. - t).powi(3)), from, since)
+}
+
 /// Each agent's icon (`Scene::marks`): over the building it is at, at its beam's end, a cone of
 /// its colour from the icon down onto the building's top; fanned beside others there; at no file,
 /// hovering at the picture's top edge over its middle, with no cone. Lowered along the beam until inside the picture,
@@ -2956,14 +3012,16 @@ fn agents(
         static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         (START.get_or_init(Instant::now).elapsed().as_secs_f64() / STATION_CYCLE.as_secs_f64()).fract() as f32
     };
-    for (agent, mark) in floating.iter().zip(made.scene.marks(&boxes)) {
+    let marks = made.scene.marks(&boxes);
+    // Sub-agents already put beside each building: the next goes past them.
+    let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for (agent, mark) in floating.iter().zip(&marks) {
         let Some(end) = to_window(mark.at) else { continue };
         let block = mark.over.and_then(|i| made.scene.blocks.get(i));
         let foot = block.and_then(|block| to_window(block.top()));
         let offset = point(px((mark.fan.0 as f32 - (mark.fan.1 as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
-        // Its sub-agents' row (`SUBS` at most; fanned, as many as its room in the fan) under it.
-        let most = if mark.fan.1 > 1 { ((ICON + FAN_GAP + SUB_GAP) / (SUB + SUB_GAP)) as usize } else { SUBS };
-        let below = if agent.subagents > 0 { px(3. + SUB) } else { px(0.) };
+        // Its sub-agents' row under it, when it has one.
+        let below = if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) };
         let fits = |at: Point<Pixels>| {
             let rect = Bounds::centered_at(at, side);
             let rect = Bounds { size: gpui::size(rect.size.width, rect.size.height + below), ..rect };
@@ -2980,14 +3038,9 @@ fn agents(
         };
         let Some(to) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
-        let (from, since) = match before {
-            Some(icon) if icon.to == to => (icon.from, icon.since),
-            Some(icon) => (icon.shown, now),
-            None => (to, now),
-        };
-        let t = if calm { 1. } else { (since.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.) };
-        gliding |= t < 1. && from != to;
-        let shown = from + (to - from) * (1. - (1. - t).powi(3));
+        let (shown, from, since) =
+            glide(before.map(|icon| (icon.to, icon.from, icon.shown, icon.since)), to, now, calm);
+        gliding |= shown != to;
         let rect = Bounds::centered_at(shown, side);
         let colour = Hsla::from(rgb(agent.colour));
         let pulse = (agent.busy && !calm).then_some(beat);
@@ -3086,18 +3139,70 @@ fn agents(
         let mono = shape(&agent.mono, Hsla::from(rgb(theme::TEXT)), (ICON * 0.4).max(9.), window);
         let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(7.)), px(14.), window, cx);
         let (task, key, cone) = (agent.task, agent.key.clone(), corners.is_some());
-        // Its sub-agents: small squares in its colour in a row under it, then `+n`.
-        let shown_subs = agent.subagents.min(most);
-        let row = shown_subs as f32 * (SUB + SUB_GAP) - SUB_GAP;
-        for k in 0..shown_subs {
-            let x = shown.x - px(row / 2.) + px(k as f32 * (SUB + SUB_GAP));
-            let sub = Bounds { origin: point(x, rect.bottom() + px(3.)), size: gpui::size(px(SUB), px(SUB)) };
-            window.paint_quad(fill(sub, colour.opacity(0.85)).corner_radii(px(2.)));
+        // Its sub-agents, each a small icon of its own tied to it by a line: over its file's
+        // building (a small pool of its colour on it), else in a row under it; its station's glyph
+        // inside. One that moves glides as its agent does. Past `SUBS`, or unknown, `+n`.
+        // Beside its building's beam end, past the icons fanned there and the sub-agents before
+        // it, so none covers another. The row: those at no building, as many as its own width
+        // holds when fanned beside others.
+        let mut subs = Vec::new();
+        let blocks: Vec<Option<usize>> =
+            agent.subs.iter().map(|sub| sub.at.as_deref().and_then(|id| block_of(made, id))).collect();
+        let step = SUB_ICON + SUB_GAP;
+        let width = if mark.fan.1 > 1 { ((ICON + FAN_GAP + SUB_GAP) / step) as usize } else { SUBS };
+        let in_row = blocks.iter().filter(|b| b.is_none()).count().min(width.max(1));
+        let mut k = 0;
+        for (sub, block) in agent.subs.iter().zip(&blocks).take(SUBS) {
+            let to = match block.and_then(|i| Some((i, to_window(made.scene.beam(i)?.1)?))) {
+                Some((i, end)) => {
+                    let fanned = marks.iter().filter(|m| m.over == Some(i)).count() as f32;
+                    let j = beside.entry(i).or_default();
+                    let dx = fanned * (ICON + FAN_GAP) / 2. - FAN_GAP / 2. + SUB_GAP + SUB_ICON / 2. + *j as f32 * step;
+                    *j += 1;
+                    end + point(px(dx), px(0.))
+                }
+                None if k < in_row => {
+                    k += 1;
+                    let offset = (k as f32 - 1. - (in_row as f32 - 1.) / 2.) * step;
+                    point(shown.x + px(offset), rect.bottom() + px(4. + SUB_ICON / 2.))
+                }
+                None => continue,
+            };
+            let size = gpui::size(px(SUB_ICON), px(SUB_ICON));
+            let room = Bounds::centered_at(to, size);
+            if !(bounds.contains(&room.origin) && bounds.contains(&room.bottom_right())) {
+                continue;
+            }
+            let was = before.and_then(|icon| icon.subs.iter().find(|s| s.key == sub.key));
+            let (at, from, since) = glide(was.map(|s| (s.to, s.from, s.shown, s.since)), to, now, calm);
+            gliding |= at != to;
+            let small = Bounds::centered_at(at, size);
+            let mut tie = PathBuilder::stroke(px(1.));
+            tie.move_to(point(shown.x, rect.bottom()));
+            tie.line_to(at);
+            crate::dial::stroke(window, tie, colour.opacity(0.45));
+            let foot = block.and_then(|i| made.scene.blocks.get(i)).and_then(|b| to_window(b.top()));
+            if let Some(foot) = foot {
+                crate::dial::disc(window, foot, 3., colour.opacity(0.6));
+            }
+            window.paint_quad(
+                fill(small, rgb(theme::SELECTED)).corner_radii(px(3.)).border_widths(px(1.5)).border_color(colour),
+            );
+            if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
+                let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
+                let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
+                let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
+            }
+            let (key, cone) = (sub.key.clone(), foot.is_some());
+            subs.push(SubIcon { key, shown: at, from, to, since, rect: small, cone, station: sub.station });
         }
-        if agent.subagents > most {
-            let more =
-                shape(&format!("+{}", agent.subagents - most), Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
-            let at = point(shown.x + px(row / 2. + 3.), rect.bottom() + px(3. + SUB / 2. - 7.));
+        let more = agent.subagents.max(agent.subs.len()).saturating_sub(subs.len());
+        if more > 0 {
+            let more = shape(&format!("+{more}"), Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
+            let at = point(
+                shown.x + px(in_row as f32 * (SUB_ICON + SUB_GAP) / 2. + 3.),
+                rect.bottom() + px(4. + SUB_ICON / 2. - 7.),
+            );
             let _ = more.paint(at, px(14.), window, cx);
         }
         // The call it runs: its station's glyph on the icon's corner, in its colour, as on the dial.
@@ -3147,6 +3252,7 @@ fn agents(
             context: agent.context,
             mood: agent.mood,
             sent,
+            subs,
         });
     }
     (icons, gliding, pulsing, stationing)

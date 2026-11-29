@@ -2151,6 +2151,16 @@ export interface CityAgent {
   context_level: "calm" | "amber" | "red" | null;
   /** What it does between calls: thinks, talks (its reply streams), or a message was just sent to it; null otherwise. */
   mood: "thinking" | "talking" | "sent" | null;
+  /** Each sub-agent's icon drawn, tied to it: over its call's building (`cone`) or in a row under it. */
+  subs: CitySub[];
+}
+
+export interface CitySub {
+  rect: Rect;
+  /** It shines on its call's building. */
+  cone: boolean;
+  /** Its call's station, its glyph drawn in the icon; null with none. */
+  station: Station | null;
 }
 
 export interface CityView {

@@ -582,6 +582,15 @@ pub struct Face {
     pub ended: Option<u64>,
 }
 
+/// A sub-agent at work, for the code city: its call's id, the station of its newest running
+/// call, and the file that call is at (its label), if a file's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubAgent<'a> {
+    pub id: &'a str,
+    pub station: Option<Station>,
+    pub at: Option<&'a str>,
+}
+
 /// The most running shell calls whose lines are kept.
 const MOST_SHELLS: usize = 8;
 
@@ -724,6 +733,20 @@ impl Transcript {
         self.subs.iter().filter(|face| face.parent.is_none() && self.activity.runs(&face.id)).count()
     }
 
+    /// The sub-agents its agent runs now (its own `Agent`/`Task` calls), each with its newest
+    /// running call: its station and, a file's, its label (for the code city's small icons).
+    pub fn sub_agents(&self) -> Vec<SubAgent<'_>> {
+        let running = self.subs.iter().filter(|face| face.parent.is_none() && self.activity.runs(&face.id));
+        running
+            .map(|face| {
+                let newest = self.activity.newest_of(Some(&face.id));
+                let station = newest.map(|(_, station, _)| station);
+                let at = newest.filter(|(_, station, _)| *station == Station::Files).map(|(.., label)| label);
+                SubAgent { id: &face.id, station, at }
+            })
+            .collect()
+    }
+
     /// The sub-agents `of` started (`None`: the agent's own) for the header's faces: the running
     /// first, then the most recently active (started or ended last). Empty while none of them
     /// runs: the faces show only then.
@@ -774,8 +797,18 @@ impl Transcript {
 
     /// The command line of its newest shell call that still runs.
     pub fn shell_line(&self) -> Option<&str> {
-        let id = self.activity.running_on(Station::Shell)?;
+        self.shell_of(self.activity.running_on(Station::Shell)?)
+    }
+
+    fn shell_of(&self, id: &str) -> Option<&str> {
         self.shells.iter().find(|(of, _)| of == id).map(|(_, line)| line.text())
+    }
+
+    /// Its agent's own newest call that runs (not a sub-agent's): its station, label and, a
+    /// shell's, its line. For the code city, where each sub-agent's calls are its own icon's.
+    pub fn own_call(&self) -> Option<(Station, &str, Option<&str>)> {
+        let (id, station, label) = self.activity.newest_of(None)?;
+        Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
@@ -954,7 +987,7 @@ impl Transcript {
             },
             Event::ToolStart { id, parent, tool, station, label, detail, diff, gist } => {
                 self.settle();
-                self.activity.start(&id, station, &label, at);
+                self.activity.start_of(&id, parent.as_deref(), station, &label, at);
                 self.glances.start(&id, &tool, station, detail.text());
                 // A watched file's sub-agent start names no parent (`Some("")`): no face. One id is
                 // one face; a call its own parent has none (no loop to walk).
