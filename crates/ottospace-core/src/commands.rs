@@ -74,6 +74,7 @@ macro_rules! commands {
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
                     (Command::QuickNote | Command::DrawerWide, _) => Some(Feature::OverlayPanels),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
+                    (Command::ReviewChanges, _) => Some(Feature::Review),
                     (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {
                         Some(Feature::AgentMode)
                     }
@@ -112,6 +113,7 @@ commands! {
     CloseTab: "Close Tab", Tabs;
     RenameTab: "Rename Tab", Tabs;
     FileExplorer: "File Explorer", Panes;
+    ReviewChanges: "Review Changes", Panes;
     FoldTab: "Fold Tab Out or In", Tabs;
     ZoomOut: "Zoom Out or In", View;
     NewTask: "New Task", Tasks;

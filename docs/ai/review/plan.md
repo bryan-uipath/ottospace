@@ -94,6 +94,11 @@ Every action has an `Origin`: only the user opens a PR in the browser or sends n
 
 ## Slices (each a PR on its own, shippable, flag `review`)
 
+Status: slice 1 shipped (#536); slice 2 in review. As built, slice 2's list opens as a pane beside
+the focused one (as the explorer does), not a tab of its own; the city beside it comes with slice 3.
+It is not kept across a restart (a layout keeps an empty pane), and a removed file's diff is read
+by path in the checkout, so it has one.
+
 1. **Diff in the viewer.** `review.rs` parses one file's patch. `OpenFile { diff: Some(base) }`
    opens the file's diff: inline, hunks, `]c`/`[c`, syntax colour, folded runs. The entry is the
    explorer: on an `M` file, `d` opens its diff (from `HEAD`, the working tree's change). Tests:

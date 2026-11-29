@@ -239,6 +239,8 @@ Design note: `docs/ai/attention/plan.md`.
     dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
     drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
+  - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
+    Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id

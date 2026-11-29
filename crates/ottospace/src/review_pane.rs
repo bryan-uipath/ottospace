@@ -1,0 +1,375 @@
+//! Shell half of the review list (`ottospace_core::review`, `model::review`): reads a checkout's
+//! change from the first base git has (`git diff --merge-base <base> HEAD --raw --numstat -z`,
+//! hardened, only in a checkout Repos lists) on a thread of its own, and draws the rows. Never a
+//! path in the state outside a test run.
+
+use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list};
+use ottospace_core::review::{Entry, File, Listing, Status, parse_change, ref_name};
+use ottospace_core::{Action, Origin, PaneId, theme};
+
+use crate::Workspace;
+
+/// How long git may take over a change, and how much of what it says is read.
+const DIFF_TIME: Duration = Duration::from_secs(10);
+const DIFF_BYTES: u64 = 8 << 20;
+/// One row, in points.
+const ROW: f32 = 22.;
+
+pub struct Job {
+    pane: PaneId,
+    root: String,
+    bases: Vec<String>,
+    roots: Vec<String>,
+}
+
+pub struct Read {
+    pane: PaneId,
+    asked: Vec<String>,
+    base: Option<String>,
+    files: Option<Vec<File>>,
+    cut: bool,
+}
+
+/// Reads each change asked, the newest of those waiting, on a thread of its own.
+pub struct Reader {
+    jobs: Sender<Job>,
+    reads: Receiver<Read>,
+}
+
+impl Reader {
+    pub fn new() -> Self {
+        let (jobs, reads) = crate::child::newest(|job: Job| {
+            let (base, files, cut) = read(&job.root, &job.bases, &job.roots);
+            Read { pane: job.pane, asked: job.bases, base, files, cut }
+        });
+        Self { jobs, reads }
+    }
+}
+
+/// The change of the checkout at `root`, from the first of `bases` git has: that base, the files
+/// (none: git failed or said too much), and whether they were cut. Only where Repos lists it.
+fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Option<Vec<File>>, bool) {
+    let top = Path::new(root)
+        .canonicalize()
+        .ok()
+        .filter(|top| top.to_str().is_some_and(|top| ottospace_core::status_bar::reads_changes(top, roots)));
+    let Some(top) = top else { return (None, None, false) };
+    let has = |base: &&String| {
+        let mut ask = crate::child::git_read(&top);
+        ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
+        crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
+    };
+    let Some(base) = bases.iter().filter(|base| ref_name(base)).find(has) else { return (None, None, false) };
+    let mut diff = crate::child::git_read(&top);
+    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
+    diff.args(["--merge-base", base, "HEAD"]);
+    let files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
+        Ok(said) if said.ok && (said.out.len() as u64) < DIFF_BYTES => Some(parse_change(&said.out)),
+        _ => None,
+    };
+    let cut = files.as_ref().is_some_and(|(_, cut)| *cut);
+    (Some(base.clone()), files.map(|(files, _)| files), cut)
+}
+
+impl Workspace {
+    /// `ReadReview`: the change of review `pane`'s checkout.
+    pub(crate) fn read_review(&self, pane: PaneId, root: &str, bases: &[String]) {
+        let roots = self.model.checkout_roots();
+        let _ = self.review_reader.jobs.send(Job { pane, root: root.into(), bases: bases.to_vec(), roots });
+    }
+
+    /// What the reader read since, to the core.
+    pub(crate) fn take_review_reads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let came: Vec<Read> = self.review_reader.reads.try_iter().collect();
+        for Read { pane, asked, base, files, cut } in came {
+            self.dispatch(Action::ReviewListed { pane, asked, base, files, cut }, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// A key while the focused review list has the keyboard. True: it was the list's.
+    pub(crate) fn review_key(&mut self, event: &gpui::KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+        let (key, m) = (&event.keystroke, event.keystroke.modifiers);
+        if m.platform || m.control || m.alt || m.function {
+            return false;
+        }
+        let name = match key.key.as_str() {
+            "up" | "down" | "enter" => key.key.clone(),
+            _ => match key.key_char.as_deref() {
+                Some(typed) if typed.chars().count() == 1 => typed.to_string(),
+                _ => return false,
+            },
+        };
+        if !self.model.review_takes(&name) {
+            return false;
+        }
+        self.dispatch(Action::ReviewKey { key: name }, self.input, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// A review list's body: a header with the checkout, its base and its counts; the rows.
+    pub(crate) fn review_body(&self, id: PaneId, root: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(review) = self.model.review(id) else { return div().into_any_element() };
+        let rows = std::rc::Rc::new(review.rows());
+        let files = std::rc::Rc::new(review.files().to_vec());
+        let read = std::rc::Rc::new(review.read.clone());
+        let selected = review.selected_at(&rows);
+        let said = match &review.listing {
+            Listing::Reading => Some("Reading the change…".to_string()),
+            Listing::Unread => Some("git could not read the change".into()),
+            Listing::NoBase => {
+                Some("No base to compare with: no pull request base, origin/HEAD, main or master".into())
+            }
+            Listing::Unlisted => Some("Not a checkout Repos lists: add it to Repos to review it".into()),
+            Listing::Read { files, base, .. } if files.is_empty() => Some(format!("No change from {base}")),
+            Listing::Read { .. } => None,
+        };
+        let handle: UniformListScrollHandle = self.review_scroll.borrow_mut().entry(id).or_default().clone();
+        if let Some(at) = selected
+            && self.review_shown.borrow_mut().insert(id, at) != Some(at)
+        {
+            handle.scroll_to_item(at, gpui::ScrollStrategy::Center);
+        }
+        let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or(root).to_string();
+        let head = match &review.listing {
+            Listing::Read { files, base, cut } => {
+                let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
+                let more = if *cut { "+" } else { "" };
+                format!("{name} · from {base} · {}{more} files · +{added} −{removed}", files.len())
+            }
+            _ => name,
+        };
+        let header = div()
+            .flex_none()
+            .h(px(ROW))
+            .px_2()
+            .flex()
+            .items_center()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .child(div().flex_1().min_w_0().truncate().child(head));
+        let focused = self.model.focused == Some(id);
+        let list = uniform_list(
+            ElementId::Name(format!("review:{id}").into()),
+            rows.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                range
+                    .map(|at| {
+                        let control = format!("review-row:{id}:{at}");
+                        let on = selected == Some(at);
+                        let row = div()
+                            .id(ElementId::Name(control.clone().into()))
+                            .relative()
+                            .w_full()
+                            .h(px(ROW))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_2();
+                        let row = match &rows[at] {
+                            Entry::Folder(dir) => {
+                                return row
+                                    .pt_1()
+                                    .text_xs()
+                                    .text_color(rgb(theme::MUTED))
+                                    .child(crate::cut_text(format!("{dir}/")))
+                                    .into_any_element();
+                            }
+                            Entry::Generated { count, open } => row
+                                .text_color(rgb(theme::MUTED))
+                                .child(div().flex_none().w(px(10.)).child(if *open { "▾" } else { "▸" }))
+                                .child(format!("{count} generated {}", if *count == 1 { "file" } else { "files" })),
+                            Entry::File { at: file, away } => {
+                                let file = &files[*file];
+                                let ticked = read.contains(&file.path);
+                                let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
+                                let (letter, colour) = match file.status {
+                                    Status::Added => ("A", theme::PICK),
+                                    Status::Modified => ("M", theme::MUTED),
+                                    Status::Removed => ("D", theme::ERROR),
+                                    Status::Renamed => ("R", theme::MUTED),
+                                };
+                                let counts = if file.binary {
+                                    div().text_color(rgb(theme::MUTED)).child("binary")
+                                } else {
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .child(div().text_color(rgb(theme::PICK)).child(format!("+{}", file.added)))
+                                        .child(div().text_color(rgb(theme::ERROR)).child(format!("−{}", file.removed)))
+                                };
+                                row.text_color(rgb(if ticked { theme::MUTED } else { theme::TEXT }))
+                                    .child(div().flex_none().w(px(10.)).text_color(rgb(theme::PICK)).child(if ticked {
+                                        "✓"
+                                    } else {
+                                        ""
+                                    }))
+                                    .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(colour)).child(letter))
+                                    .child(crate::cut_text(shown).flex_1())
+                                    .child(counts.flex_none().text_xs())
+                            }
+                        };
+                        row.cursor_pointer()
+                            .when(on && focused, |d| d.bg(rgb(theme::SELECTED)))
+                            .when(on && !focused, |d| d.bg(rgb(theme::RAISED)))
+                            .hover(|s| s.bg(rgb(theme::RAISED)))
+                            .child(this.controls.mark(control))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dispatch(Action::ReviewClick { pane: id, row: at }, this.input, window, cx);
+                            }))
+                            .into_any_element()
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(handle)
+        .flex_1()
+        .text_sm();
+        let body = match said {
+            Some(said) => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_4()
+                .text_sm()
+                .text_color(rgb(theme::MUTED))
+                .child(said)
+                .into_any_element(),
+            None => list.into_any_element(),
+        };
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::BACKGROUND))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// The review lists for the state: their shape, never a path. A test run's adds each file row's path.
+    pub(crate) fn reviews_snapshot(&self) -> serde_json::Value {
+        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+        let shape = |review: &ottospace_core::review::Review| {
+            let rows = review.rows();
+            let files = review.files();
+            let status = match &review.listing {
+                Listing::Reading => "reading",
+                Listing::Read { .. } => "read",
+                Listing::NoBase => "no_base",
+                Listing::Unread => "unread",
+                Listing::Unlisted => "unlisted",
+            };
+            // The base by where it came from, never its name: the pull request's or the default branch's.
+            let base = match &review.listing {
+                Listing::Read { .. } => Some(if review.from_pr() { "pr" } else { "default" }),
+                _ => None,
+            };
+            let row = |row: &Entry| match row {
+                Entry::Folder(_) => serde_json::json!({ "row": "folder" }),
+                Entry::Generated { count, open } => {
+                    serde_json::json!({ "row": "generated", "count": count, "open": open })
+                }
+                Entry::File { at, away } => {
+                    let file = &files[*at];
+                    serde_json::json!({
+                        "row": "file",
+                        "status": file.status,
+                        "added": file.added,
+                        "removed": file.removed,
+                        "binary": file.binary,
+                        "away": away,
+                        "read": review.read.contains(&file.path),
+                        "path": test.then(|| file.path.clone()),
+                    })
+                }
+            };
+            serde_json::json!({
+                "status": status,
+                "base": base,
+                "files": files.len(),
+                "rows": rows.iter().map(row).collect::<Vec<_>>(),
+                "selected": review.selected_at(&rows),
+                "read": review.read.len(),
+            })
+        };
+        let all: serde_json::Map<String, serde_json::Value> = (self.model.panes.iter())
+            .filter_map(|pane| Some((pane.id.to_string(), shape(self.model.review(pane.id)?))))
+            .collect();
+        serde_json::Value::Object(all)
+    }
+}
+
+/// The last part of a path.
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    struct Dir(std::path::PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The change from the first base git has, from the merge base (a commit on the base since
+    /// is not in it); none from a checkout Repos does not list, nor with no base.
+    #[test]
+    fn a_change_is_read_from_the_merge_base_of_the_first_base_git_has() {
+        let dir = Dir(std::env::temp_dir().join(format!("ottospace-review-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).expect("a folder");
+        let top = dir.0.canonicalize().expect("resolved");
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&top)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "develop"]);
+        std::fs::write(top.join("a.rs"), "one\n").expect("a file");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        std::fs::write(top.join("a.rs"), "one\ntwo\n").expect("a change");
+        std::fs::write(top.join("b.rs"), "new\n").expect("a new file");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "two"]);
+        // A commit on the base since: not the branch's change.
+        git(&["checkout", "-q", "develop"]);
+        std::fs::write(top.join("c.rs"), "theirs\n").expect("theirs");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "three"]);
+        git(&["checkout", "-q", "feature"]);
+        let roots = vec![top.to_string_lossy().into_owned()];
+        let root = &roots[0];
+        let bases: Vec<String> = ["origin/develop", "develop", "main"].map(String::from).to_vec();
+        let (base, files, cut) = read(root, &bases, &roots);
+        let said: Vec<(String, Status, u32)> =
+            files.unwrap_or_default().into_iter().map(|f| (f.path, f.status, f.added)).collect();
+        assert_eq!(base.as_deref(), Some("develop"));
+        assert_eq!(said, [("a.rs".into(), Status::Modified, 1), ("b.rs".into(), Status::Added, 1)]);
+        assert!(!cut);
+        assert_eq!(read(root, &bases, &[]), (None, None, false), "not listed");
+        assert_eq!(read(root, &["nope".into()], &roots), (None, None, false), "no base");
+    }
+}

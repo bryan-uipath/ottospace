@@ -254,6 +254,10 @@ pub struct Viewer {
     pub playing: Option<bool>,
     /// Shows the file's change since the last commit, not the file (`review`): `top` is a row.
     pub diff: bool,
+    /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
+    /// state: its branch's name.
+    #[serde(skip)]
+    pub base: Option<crate::review::Base>,
     /// `]` or `[` typed, waiting for `c` (next or previous hunk): `true` for `]`.
     #[serde(skip)]
     pub bracket: Option<bool>,
@@ -297,13 +301,14 @@ impl Viewer {
         Viewer { shows: shows(path), top, opener, ..Viewer::default() }
     }
 
-    /// A diff view of `path`'s change (`review`): its source, never markdown drawn.
-    pub fn diff(path: &str, opener: Option<PaneId>) -> Self {
+    /// A diff view of `path`'s change (`review`), since the last commit or from `base`: its
+    /// source, never markdown drawn.
+    pub fn diff(path: &str, opener: Option<PaneId>, base: Option<crate::review::Base>) -> Self {
         let shows = match shows(path) {
             Shows::Markdown => Shows::Code,
             other => other,
         };
-        Viewer { shows, opener, diff: true, ..Viewer::default() }
+        Viewer { shows, opener, diff: true, base, ..Viewer::default() }
     }
 
     /// The rows it can scroll through: a file's lines, a diff's rows.

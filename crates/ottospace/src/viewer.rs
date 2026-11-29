@@ -71,6 +71,8 @@ pub struct FileView {
     path: String,
     /// Shows the file's change since the last commit (`Viewer::diff`), read from git.
     diff: bool,
+    /// Or from a review list's base (`Viewer::base`).
+    base: Option<review::Base>,
     /// The checkouts git may be asked about (`status_bar::reads_changes`).
     roots: Vec<String>,
     body: Body,
@@ -96,10 +98,11 @@ pub struct FileView {
 }
 
 impl FileView {
-    fn new(path: String, shows: Shows, diff: bool, roots: Vec<String>) -> Self {
+    fn new(path: String, shows: Shows, diff: bool, base: Option<review::Base>, roots: Vec<String>) -> Self {
         let mut view = FileView {
             path,
             diff,
+            base,
             roots,
             body: Body::None,
             reading: None,
@@ -124,10 +127,13 @@ impl FileView {
         let (send, read) = channel();
         let path = self.path.clone();
         if self.diff {
-            let roots = self.roots.clone();
+            let (roots, base) = (self.roots.clone(), self.base.clone());
             std::thread::spawn(move || {
                 let at = diff_stamp(&path);
-                let (read, loaded) = read_diff(&path, &roots);
+                let (read, loaded) = match &base {
+                    Some(base) => read_base_diff(&path, base, &roots),
+                    None => read_diff(&path, &roots),
+                };
                 let _ = send.send((read, loaded, at));
                 ottospace_mac::wake::post();
             });
@@ -248,10 +254,31 @@ fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
+    git_diff(&top, &["HEAD"], &rel, path)
+}
+
+/// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
+/// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
+fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, Option<Loaded>) {
+    let top = Path::new(&base.root).canonicalize().ok().and_then(|top| top.to_str().map(str::to_string));
+    let Some(top) = top.filter(|top| ottospace_core::status_bar::reads_changes(top, roots)) else {
+        return (Read::Unreadable, None);
+    };
+    let rel = path.strip_prefix(base.root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
+    let plain = |rel: &&str| rel.split('/').all(ottospace_core::explorer::listable);
+    match rel.filter(plain).filter(|_| review::ref_name(&base.base)) {
+        Some(rel) => git_diff(&top, &["--merge-base", &base.base, "HEAD"], rel, path),
+        None => (Read::Unreadable, None),
+    }
+}
+
+/// `git diff` of `rel` in checkout `top` between `revs`, hardened (`child::git_read`), parsed, its
+/// lines coloured as `path`'s kind.
+fn git_diff(top: &str, revs: &[&str], rel: &str, path: &str) -> (Read, Option<Loaded>) {
     // A fixed argv; the path a literal pathspec, never a pattern.
-    let mut diff = crate::child::git_read(Path::new(&top));
+    let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1");
-    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "HEAD", "--"]).arg(&rel);
+    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]).args(revs).arg("--").arg(rel);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return (Read::TooLarge { bytes: DIFF_BYTES }, None),
@@ -366,12 +393,14 @@ impl Workspace {
     /// Each tick: a view for each viewer pane, the files read handed to the core, changes on
     /// disk read again once they settle, and the core told where each view on show is.
     pub(crate) fn sync_viewers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let files: HashMap<PaneId, (String, Shows, bool)> = self
+        let files: HashMap<PaneId, (String, Shows, bool, Option<review::Base>)> = self
             .model
             .viewers
             .iter()
             .filter_map(|(id, view)| match &self.model.pane(*id)?.kind {
-                ottospace_core::Kind::File { path } => Some((*id, (path.clone(), view.shows, view.diff))),
+                ottospace_core::Kind::File { path } => {
+                    Some((*id, (path.clone(), view.shows, view.diff, view.base.clone())))
+                }
                 _ => None,
             })
             .collect();
@@ -379,7 +408,9 @@ impl Workspace {
         let mut retired = std::mem::take(&mut self.retired_pictures);
         self.viewers.retain(|id, view| {
             // A file's view and its diff's are two: one going to the other is read again.
-            let kept = files.get(id).is_some_and(|(path, _, diff)| *path == view.path && *diff == view.diff);
+            let kept = files
+                .get(id)
+                .is_some_and(|(path, _, diff, base)| *path == view.path && *diff == view.diff && *base == view.base);
             if !kept {
                 retired.extend(view.frames());
             }
@@ -387,10 +418,10 @@ impl Workspace {
         });
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
-        let roots = if files.values().any(|(.., diff)| *diff) { self.model.checkout_roots() } else { Vec::new() };
-        for (id, (path, shows, diff)) in &files {
-            let view =
-                self.viewers.entry(*id).or_insert_with(|| FileView::new(path.clone(), *shows, *diff, roots.clone()));
+        let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
+        for (id, (path, shows, diff, base)) in &files {
+            let view = (self.viewers.entry(*id))
+                .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone()));
             if *diff {
                 view.roots.clone_from(&roots);
             }

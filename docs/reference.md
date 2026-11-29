@@ -1263,6 +1263,18 @@ says so.
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter, as without the flag. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
+- With the `review` flag, **Review changes** on a Repos row's right click (or **Review Changes**
+  in the palette, for the checkout on show): the checkout's change from its base in a list beside.
+  The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
+  the default branch (`origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`): `git diff
+  --merge-base <base> HEAD`, committed changes only, hardened as above. The list: by folder (the
+  top's files first), the biggest change first in each, a test right after the code it tests,
+  lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
+  name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
+  diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
+  `[f`, in the list or in that viewer, open the next or previous file's. Read when opened, and
+  again once the pull request's base is known. The state has its rows' kinds and counts, never a
+  path or the base's name.
 - The state has its shape (rows, selected, open folders), never a name.
 
 ## App panes
@@ -1624,7 +1636,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `zoom_out` | Experimental | off | Zoom out (⌘⇧\\): Every tab of the workspace on show at once, as tiles on a grid |
 | `decision_sources` | Experimental | off | Decisions from any source: Agents and routines file decisions over the socket (Slack, Jira, a session): they wait to be sorted |
 | `city_live_layer` | Experimental | off | Code city on a live layer: The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city) |
-| `review` | Experimental | off | Review a change: A changed file's diff in the viewer: D on it in the explorer, ]c and [c between its hunks |
+| `review` | Experimental | off | Review a change: A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files) |
 | `city_behind` | Experimental | off | Code city behind panes: A tab's city drawn behind its panes, seen through terminals and explorers at terminal_opacity and explorer_opacity (with code_city) |
 | `city_wall_names` | Experimental | off | Names drawn in the city: The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city) |
 | `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |

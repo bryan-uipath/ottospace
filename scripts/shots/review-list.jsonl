@@ -1,0 +1,30 @@
+# Review (`review` flag): Review Changes (the palette, for the checkout on show) lists a checkout's
+# change from its base: by folder, a test beside its code, the lock folded last, +n −m each; ↵ opens
+# a file's diff from that base beside, ticked.
+{"env": {"OTTOSPACE_FEATURES": "review"}}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\nuse std::collections::BTreeMap;\n\npub struct Store {\n    notes: BTreeMap<u32, String>,\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { notes: BTreeMap::new(), next: 1 }\n    }\n\n    pub fn add(&mut self, text: &str) -> u32 {\n        let id = self.next;\n        self.notes.insert(id, text.to_string());\n        self.next += 1;\n        id\n    }\n\n    pub fn remove(&mut self, id: u32) -> bool {\n        self.notes.remove(&id).is_some()\n    }\n}\n"}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/docs/notes.md", "text": "# Notes\n\nA made-up store.\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
+{"commit": "repos/notes"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\nuse std::collections::BTreeMap;\n\npub struct Store {\n    notes: BTreeMap<u32, String>,\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { notes: BTreeMap::new(), next: 1 }\n    }\n\n    /// Adds a note, trimmed; an empty one is none.\n    pub fn add(&mut self, text: &str) -> Option<u32> {\n        let text = text.trim();\n        if text.is_empty() {\n            return None;\n        }\n        let id = self.next;\n        self.notes.insert(id, text.to_string());\n        self.next += 1;\n        Some(id)\n    }\n\n    pub fn remove(&mut self, id: u32) -> Option<String> {\n        self.notes.remove(&id)\n    }\n}\n"}
+{"write": "repos/notes/src/store_test.rs", "text": "use super::store::Store;\n\n#[test]\nfn an_empty_note_is_none() {\n    assert_eq!(Store::new().add(\"  \"), None);\n}\n"}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n#[cfg(test)]\nmod store_test;\n"}
+{"write": "repos/notes/docs/notes.md", "text": "# Notes\n\nA made-up store. An empty note is none.\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 4\n[[package]]\nname = \"notes\"\n"}
+{"commit": "repos/notes", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"until": "reviews.2.status", "is": "read"}
+{"settle": 300}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "list"}
+{"cmd": "key", "keys": "down down enter", "as": "user"}
+{"until": "viewers.3.body", "is": "diff"}
+{"cmd": "key", "keys": "] f", "as": "user"}
+{"settle": 500}
+{"shot": "read"}

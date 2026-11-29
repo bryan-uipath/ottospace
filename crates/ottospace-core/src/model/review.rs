@@ -1,0 +1,341 @@
+//! The review list pane in the model (`Kind::Review { root }`, `review` flag): a checkout's
+//! change from its base, in reading order (`crate::review`), its keys, clicks and ticks. The
+//! shell reads the change (`Effect::ReadReview`) and opens each file's diff from the same base;
+//! never a path in the state.
+
+use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::features::Feature;
+use crate::layout::Axis;
+use crate::review::{Base, File, Listing, Pick, Review, bases};
+
+/// Why a client's report of a change is refused: only the shell reads it.
+pub(crate) const SHELLS_ALONE: &str = "only ottospace reads a checkout's change";
+/// Said when Review finds no checkout to show.
+pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then Review";
+
+impl Model {
+    /// The review list of pane `pane`, if it is one.
+    pub fn review(&self, pane: PaneId) -> Option<&Review> {
+        self.reviews.get(&pane)
+    }
+
+    /// The focused review list, while ottospace has the keyboard: its keys move it.
+    pub fn keyboard_review(&self) -> Option<PaneId> {
+        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys)?;
+        matches!(self.pane(id)?.kind, Kind::Review { .. }).then_some(id)
+    }
+
+    /// Whether `key` is the focused review list's: else it is a shortcut's.
+    pub fn review_takes(&self, key: &str) -> bool {
+        let review = self.keyboard_review().and_then(|id| self.reviews.get(&id));
+        review.is_some_and(|review| {
+            matches!(key, "up" | "down" | "enter" | "j" | "k" | "]" | "[") || (key == "f" && review.bracket.is_some())
+        })
+    }
+
+    /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
+    /// list beside the focused pane, or in it if empty; the list of it on show, focused. Only a
+    /// checkout the Repos section lists.
+    pub(crate) fn review_open(&mut self, root: Option<String>, effects: &mut Vec<Effect>) {
+        let tab = self.tabs[self.main_at()].id;
+        let root = root.or_else(|| self.empty_folder(super::city::At::Tab(tab)).map(String::from));
+        let Some(root) = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root)) else {
+            if self.by_user {
+                effects.push(Effect::Notice { text: NO_CHECKOUT.into() });
+            }
+            return;
+        };
+        let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let open =
+            shown.into_iter().find(|id| self.pane(*id).is_some_and(|p| p.kind == Kind::Review { root: root.clone() }));
+        match open {
+            Some(id) => self.focus(id, effects),
+            None => {
+                self.open(Kind::Review { root }, Axis::Right, None, effects);
+            }
+        }
+    }
+
+    /// The shell read review `pane`'s change for `asked`: from `base` (none: no base git has),
+    /// its files (none: git could not). An answer for other bases is stale.
+    pub(super) fn review_listed(
+        &mut self,
+        pane: PaneId,
+        asked: Vec<String>,
+        base: Option<String>,
+        files: Option<Vec<File>>,
+        cut: bool,
+    ) {
+        let Some(review) = self.reviews.get_mut(&pane).filter(|review| review.asked == asked) else { return };
+        let base = base.filter(|base| asked.contains(base));
+        review.listing = match (base, files) {
+            (None, _) => Listing::NoBase,
+            (Some(_), None) => Listing::Unread,
+            (Some(base), Some(files)) => {
+                let plain = |path: &str| !path.is_empty() && path.split('/').all(crate::explorer::listable);
+                let mut files: Vec<File> = files.into_iter().filter(|file| plain(&file.path)).collect();
+                let cut = cut || files.len() > crate::review::MAX_FILES;
+                files.truncate(crate::review::MAX_FILES);
+                Listing::Read { files, base, cut }
+            }
+        };
+        // The cursor stays on its file while it is in the change; else the first.
+        let rows = review.rows();
+        if review.selected_at(&rows).is_none() {
+            review.selected = None;
+            review.selected = review.step(1, false);
+        }
+    }
+
+    /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
+    /// the generated files), `]f` `[f` open the next or previous file's.
+    pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
+        let Some(id) = self.keyboard_review() else { return };
+        let Some(review) = self.reviews.get_mut(&id) else { return };
+        match (review.bracket.take(), key) {
+            (None, "]" | "[") => review.bracket = Some(key == "]"),
+            (Some(forward), "f") => self.review_step(id, forward, effects),
+            (_, "down" | "j" | "up" | "k") => {
+                let by = if matches!(key, "down" | "j") { 1 } else { -1 };
+                if let Some(to) = review.step(by, false) {
+                    review.selected = Some(to);
+                }
+            }
+            (_, "enter") => {
+                if let Some(pick) = review.selected.clone() {
+                    self.review_choose(id, pick, effects);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A click on row `row` of review `pane`: selected, and opened as ↵ would.
+    pub(super) fn review_click(&mut self, pane: PaneId, row: usize, effects: &mut Vec<Effect>) {
+        if !self.shown_panes().contains(&pane) {
+            return;
+        }
+        let Some(review) = self.reviews.get_mut(&pane) else { return };
+        let Some(pick) = review.rows().get(row).and_then(|row| review.pick(row)) else { return };
+        review.selected = Some(pick.clone());
+        self.focus(pane, effects);
+        self.review_choose(pane, pick, effects);
+    }
+
+    /// `]f` or `[f`, in the list or in the diff view it opened: the next or previous file's diff.
+    pub(super) fn review_step(&mut self, pane: PaneId, forward: bool, effects: &mut Vec<Effect>) {
+        let Some(review) = self.reviews.get_mut(&pane) else { return };
+        let Some(pick) = review.step(if forward { 1 } else { -1 }, true) else { return };
+        review.selected = Some(pick.clone());
+        self.review_choose(pane, pick, effects);
+    }
+
+    /// A file: ticked, its diff from the list's base in the viewer beside (the same one for the
+    /// next file), which takes the keyboard. The generated files' row: they show, or fold.
+    fn review_choose(&mut self, pane: PaneId, pick: Pick, effects: &mut Vec<Effect>) {
+        let Some(Kind::Review { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
+        let Some(review) = self.reviews.get_mut(&pane) else { return };
+        let path = match pick {
+            Pick::Generated => {
+                review.open = !review.open;
+                return;
+            }
+            Pick::File(path) => path,
+        };
+        let Listing::Read { base, .. } = &review.listing else { return };
+        let base = Base { root: root.clone(), base: base.clone() };
+        review.read.insert(path.clone());
+        let full = format!("{}/{path}", root.trim_end_matches('/'));
+        self.open_diff(full, Some(pane), Some(base), effects);
+    }
+
+    /// After every step: one review for each review pane. Its change is read when it is new, and
+    /// again when the bases to read it from change (its pull request read since); only while
+    /// Repos lists its checkout and the flag is on.
+    pub(super) fn settle_reviews(&mut self, effects: &mut Vec<Effect>) {
+        let panes: Vec<(PaneId, String)> = (self.panes.iter())
+            .filter_map(|pane| match &pane.kind {
+                Kind::Review { root } => Some((pane.id, root.clone())),
+                _ => None,
+            })
+            .collect();
+        self.reviews.retain(|id, _| panes.iter().any(|(pane, _)| pane == id));
+        let on = self.features.on(Feature::Review);
+        for (id, root) in panes {
+            let listed = on && crate::viewer::sound(&root) && self.repo_listed(&root);
+            let pr = self.checkout_pr(&root).and_then(|pr| pr.base_ref_name.as_deref());
+            let (asked, from_pr) = (bases(pr), pr.is_some_and(crate::review::ref_name));
+            let review = self.reviews.entry(id).or_default();
+            if !listed {
+                (review.listing, review.asked) = (Listing::Unlisted, Vec::new());
+            } else if review.asked != asked {
+                if review.listing == Listing::Unlisted {
+                    review.listing = Listing::Reading;
+                }
+                (review.asked, review.pr) = (asked.clone(), from_pr);
+                effects.push(Effect::ReadReview { pane: id, root, bases: asked });
+            }
+            if self.focused != Some(id) {
+                review.bracket = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Action, Origin, Repo};
+    use crate::review::{Entry, Status};
+
+    const ROOT: &str = "/code/app";
+
+    fn file(path: &str, status: Status, added: u32) -> File {
+        File { path: path.into(), from: None, status, added, removed: 1, binary: false }
+    }
+
+    /// A review list of a listed checkout, its change read from `main`.
+    fn opened() -> (Model, PaneId) {
+        let mut m = Model::default();
+        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        let effects = m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        let id = m.focused.unwrap_or_default();
+        let asked = bases(None);
+        assert!(effects.contains(&Effect::ReadReview { pane: id, root: ROOT.into(), bases: asked.clone() }));
+        let files = vec![
+            file("src/store.rs", Status::Modified, 40),
+            file("src/store_test.rs", Status::Added, 5),
+            file("Cargo.lock", Status::Modified, 300),
+            file("README.md", Status::Modified, 2),
+        ];
+        let read = Action::ReviewListed { pane: id, asked, base: Some("main".into()), files: Some(files), cut: false };
+        m.update(read.sent_by(Origin::System));
+        (m, id)
+    }
+
+    fn selected(m: &Model, id: PaneId) -> Option<Pick> {
+        m.review(id).and_then(|review| review.selected.clone())
+    }
+
+    #[test]
+    fn a_review_opens_on_a_listed_checkout_only_and_selects_its_first_file() {
+        let (m, id) = opened();
+        let review = m.review(id).cloned().unwrap_or_default();
+        assert_eq!(review.rows().len(), 5, "README, src heading, store, its test, the folded lock");
+        assert_eq!(selected(&m, id), Some(Pick::File("README.md".into())));
+        let mut home = Model::default();
+        let said = home.update(Action::ReviewOpen { root: None });
+        assert_eq!((said, home.panes.len()), (vec![Effect::Notice { text: NO_CHECKOUT.into() }], 0));
+        // Off: nothing.
+        let mut off = Model::default();
+        off.update(Action::SetFeatures { features: crate::features::Features::default() });
+        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: None, worktrees: vec![] };
+        off.update(Action::SetRepos { repos: vec![repo] });
+        off.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        assert!(off.panes.is_empty());
+    }
+
+    /// ↓ skips the heading, ↵ ticks the file and opens its diff from the list's base beside,
+    /// which takes the keyboard; `]f` there opens the next file's in the same viewer.
+    #[test]
+    fn enter_ticks_a_file_and_opens_its_diff_from_the_base_and_f_steps_files() {
+        let (mut m, id) = opened();
+        m.update(Action::ReviewKey { key: "down".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
+        let effects = m.update(Action::ReviewKey { key: "enter".into() });
+        let viewer = m.focused.unwrap_or_default();
+        assert!(effects.contains(&Effect::ViewFile { pane: viewer }) && viewer != id, "{effects:?}");
+        let view = m.viewer(viewer).cloned().unwrap_or_default();
+        assert_eq!((view.diff, view.opener), (true, Some(id)));
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into() }));
+        assert!(m.review(id).is_some_and(|r| r.read.contains("src/store.rs")));
+        // `]f` in the diff view: the test beside its code, in the same viewer.
+        m.update(Action::ViewerKey { key: "]".into() });
+        m.update(Action::ViewerKey { key: "f".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
+        assert_eq!(
+            m.pane(viewer).map(|p| p.kind.clone()),
+            Some(Kind::File { path: "/code/app/src/store_test.rs".into() })
+        );
+        // The last file: `]f` goes nowhere (the lock is folded); `[f` back.
+        m.update(Action::ViewerKey { key: "]".into() });
+        m.update(Action::ViewerKey { key: "f".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
+        m.update(Action::ViewerKey { key: "[".into() });
+        m.update(Action::ViewerKey { key: "f".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
+        assert_eq!(m.review(id).map(|r| r.read.len()), Some(2));
+    }
+
+    /// The generated files' row turns them, by ↵ or a click.
+    #[test]
+    fn the_generated_files_fold_and_open() {
+        let (mut m, id) = opened();
+        let rows = m.review(id).map(Review::rows).unwrap_or_default();
+        let fold = rows.iter().position(|row| matches!(row, Entry::Generated { .. })).unwrap_or_default();
+        m.update(Action::ReviewClick { pane: id, row: fold });
+        assert_eq!(m.review(id).map(|r| (r.open, r.rows().len())), Some((true, 6)));
+        assert_eq!(m.focused, Some(id), "the fold opens no viewer");
+    }
+
+    /// An answer for other bases is dropped; the pull request read since asks again from its base,
+    /// keeping the rows meanwhile; no base, or a git that failed, says so.
+    #[test]
+    fn a_stale_answer_is_dropped_and_a_pull_requests_base_reads_again() {
+        let (mut m, id) = opened();
+        let stale = Action::ReviewListed {
+            pane: id,
+            asked: bases(Some("develop")),
+            base: Some("develop".into()),
+            files: Some(vec![]),
+            cut: false,
+        };
+        m.update(stale.sent_by(Origin::System));
+        assert_eq!(m.review(id).map(|r| r.files().len()), Some(4));
+        let branch = crate::prs::Branch {
+            path: ROOT.into(),
+            name: "feature".into(),
+            slug: Some("o/app".into()),
+            tracked: false,
+            oid: None,
+        };
+        let pr = crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("feature".into()),
+            base_ref_name: Some("develop".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        let effects = m.update(
+            Action::SetPrs { repo: ROOT.into(), branches: vec![branch], prs: vec![pr] }.sent_by(Origin::System),
+        );
+        let asked = bases(Some("develop"));
+        assert!(
+            effects.contains(&Effect::ReadReview { pane: id, root: ROOT.into(), bases: asked.clone() }),
+            "{effects:?}"
+        );
+        assert_eq!(m.review(id).map(|r| r.files().len()), Some(4), "the rows stay while it reads");
+        let none = Action::ReviewListed { pane: id, asked, base: None, files: None, cut: false };
+        m.update(none.sent_by(Origin::System));
+        assert_eq!(m.review(id).map(|r| r.listing.clone()), Some(Listing::NoBase));
+    }
+
+    #[test]
+    fn only_the_shell_reads_a_change_and_the_state_has_no_path() {
+        let (mut m, id) = opened();
+        let evil = Action::ReviewListed {
+            pane: id,
+            asked: bases(None),
+            base: Some("main".into()),
+            files: Some(vec![]),
+            cut: false,
+        };
+        m.update(evil.sent_by(Origin::Socket));
+        assert_eq!(m.review(id).map(|r| r.files().len()), Some(4));
+        let state = serde_json::to_string(&m).unwrap_or_default();
+        assert!(!state.contains("store") && !state.contains("Cargo.lock"), "{state}");
+    }
+}
