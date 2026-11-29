@@ -353,9 +353,10 @@ impl Workspace {
             )
         });
         let number = context_words(&dial).map(|words| {
-            div().min_w_0().truncate().pl_1().text_xs().text_color(rgb(theme::level(dial.level))).child(words)
+            div().ml_auto().min_w_0().truncate().pl_1().text_xs().text_color(rgb(theme::level(dial.level))).child(words)
         });
-        let row = div().flex().items_center().justify_between().gap(px(2.)).min_w_0().children(lights).children(number);
+        // Packed at the left: spread over a wide drawer they read as stray dots.
+        let row = div().flex().items_center().gap(px(6.)).min_w_0().children(lights).children(number);
         let column = div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(status).child(row);
         let row = div().flex().items_center().gap_2().child(picture).child(column);
         Some(div().py_1().flex().flex_col().gap_1().child(row).children(self.faces_row(subject, None, cx)))
