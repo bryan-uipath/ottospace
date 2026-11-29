@@ -4875,6 +4875,7 @@ impl Workspace {
                     "compose-pen",
                     "compose-sheet",
                     "compose-edge",
+                    "compose-tags",
                     "compose-start",
                     "picker:#",
                     "picker:>",

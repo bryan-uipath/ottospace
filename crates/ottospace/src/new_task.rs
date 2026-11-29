@@ -603,8 +603,9 @@ impl Workspace {
         let quick = self.model.quick_pills().is_some();
         let line = div()
             .relative()
-            .min_h(px(40.))
+            .min_h(px(44.))
             .px_3()
+            .pt_1()
             .flex()
             .items_center()
             .text_base()
@@ -613,26 +614,36 @@ impl Workspace {
         let attached = self.attachments(cx);
         let attached =
             (!attached.is_empty()).then(|| div().px_2().pb_1().flex().flex_wrap().gap_1().children(attached));
-        // One row, never two: +, the pickers (cut short with … when there is no room), the button.
+        // The field's own row: + and ✎ left; who runs it and the button right.
         let edge = div()
             .id("compose-edge")
             .relative()
-            .h(px(36.))
+            .h(px(40.))
             .px_1()
             .flex()
             .items_center()
             .gap_1()
             .overflow_hidden()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
             .child(attach)
             .children(pen)
-            .children(self.pickers(cx))
             .child(div().flex_1())
             .children(self.agent_picker(cx))
             .child(self.compose_button(quick, cx))
             .child(self.controls.mark("compose-edge"));
         let field = ui::well(div().flex().flex_col()).child(line).children(attached).child(edge);
+        // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
+        let pickers = self.pickers(cx);
+        let place = (!pickers.is_empty()).then(|| {
+            div()
+                .id("compose-tags")
+                .relative()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .children(pickers)
+                .child(self.controls.mark("compose-tags"))
+        });
         let sheet_open = self.model.compose_hint().is_some();
         let tags = ui::button(
             "compose-sheet",
@@ -706,6 +717,7 @@ impl Workspace {
                     .size_full(),
             )
             .child(field)
+            .children(place)
             .children(note)
             .child(status)
             .children(sheet)
@@ -758,15 +770,23 @@ impl Workspace {
 
     /// The box centred over the dimmed panes (`Model::compose_centred`), `width` points wide: the
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
-    pub(crate) fn render_new_task_centred(&self, width: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        ui::lifted(div())
+    pub(crate) fn render_new_task_centred(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let lifted = ui::lifted(div())
             .id("new-task-centred")
             .relative()
             .w(px(width))
             .occlude()
             .child(self.new_task_body(cx))
             .child(self.controls.mark("new-task-centred"))
-            .child(crate::mark(&self.marks, crate::Mark::CentredBox))
+            .child(crate::mark(&self.marks, crate::Mark::CentredBox));
+        // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
+        let glow = gpui::BoxShadow {
+            color: gpui::Hsla::from(rgb(theme::COMPOSE)).opacity(0.10),
+            offset: gpui::point(px(0.), px(24.)),
+            blur_radius: px(120.),
+            spread_radius: px(0.),
+        };
+        div().rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
     }
 
     /// The new-task state's box (or, closed, the line to open it), under the line that says where it goes.

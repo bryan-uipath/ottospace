@@ -4591,7 +4591,7 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
     assert_eq!(reply["compose_plan"]["dir"], "~/notes/2026/");
     // The pane is in the workspace made for it (Home holds none): ↵ starts it there.
     // Once the folder's own rows are read: until then ↵ waits for the list.
-    let said = "↵ starts @claude in ~/notes/2026/, in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
     otto.wait_for("↵ to start the agent there", |o| {
         (o.call(json!({"cmd": "state"}))["compose_status"] == said).then_some(())
     });
@@ -4715,7 +4715,7 @@ fn files_dropped_on_the_new_task_box_and_what_is_pointed_at_go_into_the_line() {
 /// repository, and its line says what its ↵ does.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_boxs_pickers_show_the_choice_and_its_bottom_row_is_one_line() {
+fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
     let root = compose_fixture("pickers");
     for size in ["1024x674", "1400x900"] {
         let env =
@@ -4758,10 +4758,9 @@ fn the_boxs_pickers_show_the_choice_and_its_bottom_row_is_one_line() {
         );
         let taken = otto.user_key("enter");
         assert!(field(&taken).0.contains(&format!("@{agent} ")), "{}", field(&taken).0);
-        // The line says what ↵ will do with it, and the plan is that.
-        let said = taken["compose_status"].as_str().unwrap_or_default().to_string();
-        assert!(said.starts_with(&format!("↵ starts @{agent} in flow-app")), "{said}");
+        // ↵ will start that agent, in flow-app.
         assert_eq!(taken["compose_plan"]["agent"], json!(agent));
+        assert_eq!(taken["compose_plan"]["dir"], json!("flow-app"));
         // ⌘⇧↵, as the line says: for later, with that agent.
         let filed = otto.user_key("cmd-shift-enter");
         let tasks = filed["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
@@ -4823,7 +4822,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     let plan = json!({"agent": "codex", "starts": true, "dir": null, "branch": null});
     assert_eq!(reply["compose_plan"], plan);
     // One line says what ↵ does; the tags only on demand.
-    assert_eq!(reply["compose_status"], json!("Type, then ↵ starts @codex in your home folder · ⌘⇧↵ later · Esc"));
+    assert_eq!(reply["compose_status"], json!("↵ start · ⌘⇧↵ later · Esc"));
     assert_eq!(reply["compose_hint"], Value::Null);
     // Typing goes into it; ⌘⇧↵ files the task for later and the box closes. A task is open now:
     // the drawer goes.
@@ -4837,7 +4836,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     // ⌘N opens it again, empty: what ↵ will do once it has words; ⌘/ shows the tags, again every key.
     let reply = key("cmd-n");
     assert_eq!(reply["compose_host"], "drawer");
-    assert_eq!(reply["compose_status"], "Type, then ↵ starts @claude in your home folder · ⌘⇧↵ later · Esc");
+    assert_eq!(reply["compose_status"], "↵ start · ⌘⇧↵ later · Esc");
     let reply = otto.user_key("cmd-/");
     assert!(
         reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")),
@@ -8764,7 +8763,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     // A task started there: its agent in the default worktree.
     otto.user_key("cmd-n");
     let typed = otto.user_key("o n e");
-    assert_eq!(typed["compose_status"], "↵ starts @claude in app-2 on fix/zoom, in this workspace · ⌘⇧↵ later · Esc");
+    assert_eq!(typed["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · Esc");
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -8847,7 +8846,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(reply["compose_worktree"]["new"], false, "a client chose: {}", reply["compose_worktree"]);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ starts @claude in a new worktree of app on fix-the-zoom, in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
     assert_eq!(chosen["compose_status"], said);
 
     // ↵: the worktree is made, the agent starts there, the workspace's default follows it.
@@ -9680,7 +9679,7 @@ fn quick_note_files_for_later_with_its_pills_and_note_gives_them() {
     assert!(!open.to_string().contains("Made-up review"), "a meeting's title in the state");
     // One line says what ↵ does, and it does that: a task for later; nothing starts, the box is gone.
     let typed = otto.user_key("f o l l o w space u p");
-    assert_eq!(typed["compose_status"], "↵ files it for later · ⌘↵ starts it now · Esc");
+    assert_eq!(typed["compose_status"], "↵ file for later · ⌘↵ start now · Esc");
     let filed = otto.user_key("enter");
     assert!(filed["quick_pills"].is_null() && filed["compose_host"].is_null(), "{}", filed["quick_pills"]);
     let tasks = filed["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();

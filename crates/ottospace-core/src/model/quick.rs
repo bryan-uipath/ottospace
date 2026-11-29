@@ -332,7 +332,7 @@ mod tests {
             (m.quick_project().as_deref(), m.compose_pickers(), m.compose_choices()),
             (Some("canvas"), &['#'][..], None)
         );
-        let said = "Type, then ↵ files it for later under #canvas · ⌘↵ starts it now · Esc";
+        let said = "↵ file for later · ⌘↵ start now · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         type_line(&mut m, "ask about it");
         m.update(Action::ComposeEnter);
@@ -344,7 +344,7 @@ mod tests {
         m.update(Action::ComposePick { mark: '#', name: None });
         assert_eq!((m.quick_project(), m.picker_menu()), (None, None));
         type_line(&mut m, "untagged");
-        assert_eq!(m.compose_status().as_deref(), Some("↵ files it for later · ⌘↵ starts it now · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ file for later · ⌘↵ start now · Esc"));
         m.update(Action::ComposeEnter);
         assert_eq!(m.tasks.list.last().and_then(|task| task.project.clone()), None);
         // Its list, from Tab: "no project" first, the project on; a row taken is the note's, off the line.

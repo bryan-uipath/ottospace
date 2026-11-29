@@ -21,6 +21,15 @@ use crate::Workspace;
 
 /// The caret shows for this long, then hides for as long.
 const BLINK: Duration = Duration::from_millis(530);
+/// How far a placeholder sits right of the caret, so the caret never covers its first letter.
+const PLACEHOLDER_GAP: f32 = 4.;
+
+/// The caret at `x` on a row `top`..`top + height`: 2 points wide, rounded, as tall as the
+/// letters rather than the row (a 24-point row: an 18-point caret).
+fn caret_quad(x: Pixels, top: Pixels, height: Pixels, color: u32) -> gpui::PaintQuad {
+    let inset = height * 0.125;
+    fill(Bounds::new(point(x, top + inset), size(px(2.), height - inset * 2.)), rgb(color)).corner_radii(px(1.))
+}
 
 /// What the last paint drew, for the mouse and the input method to measure against.
 #[derive(Default)]
@@ -642,10 +651,10 @@ impl Element for FieldElement {
                 let quad = Bounds::from_corners(point(from, bounds.top()), point(to, bounds.bottom()));
                 window.paint_quad(fill(quad, rgb(theme::SELECTION)));
             }
-            let _ = line.paint(origin, line_height, window, cx);
+            let gap = point(px(if empty { PLACEHOLDER_GAP } else { 0. }), px(0.));
+            let _ = line.paint(origin + gap, line_height, window, cx);
             if selection.is_empty() && caret_on && self.active {
-                let caret = Bounds::new(point(origin.x + cursor_x, bounds.top()), size(px(2.), bounds.size.height));
-                window.paint_quad(fill(caret, rgb(self.accent)));
+                window.paint_quad(caret_quad(origin.x + cursor_x, bounds.top(), bounds.size.height, self.accent));
             }
         });
         drawn.line = Some(line);
@@ -760,8 +769,9 @@ impl FieldElement {
                 // A line is painted whole, from its first row's top: once, at its first row shown.
                 if row.of == 0 || at == first {
                     let line_top = top - line_height * row.of as f32;
+                    let gap = px(if empty { PLACEHOLDER_GAP } else { 0. });
                     let _ = drawn.lines[row.line].1.paint(
-                        point(bounds.left(), line_top),
+                        point(bounds.left() + gap, line_top),
                         line_height,
                         gpui::TextAlign::Left,
                         None,
@@ -773,7 +783,7 @@ impl FieldElement {
             let caret = drawn.rows.get(on).and_then(|row| Some((row, row.top?)));
             if let Some((row, top)) = caret.filter(|_| self.selection.is_empty() && caret_on && self.active) {
                 let x = bounds.left() + if empty { px(0.) } else { drawn.row_x(row, self.cursor) };
-                window.paint_quad(fill(Bounds::new(point(x, top), size(px(2.), line_height)), rgb(self.accent)));
+                window.paint_quad(caret_quad(x, top, line_height, self.accent));
             }
         });
         drawn.first = first;
