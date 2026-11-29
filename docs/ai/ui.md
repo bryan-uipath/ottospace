@@ -93,5 +93,5 @@ this system: its keys line and legend stay.
 `{"cmd":"ui_gallery","on":true}` (a test run only, `control::test_refusal`) draws every component
 in every state over the window; with `"page":"dialogs"` the dialogs' parts, `"examples"` a question
 and a form whole. `scripts/shot ui-gallery`
-and `scripts/shot ui-dialogs` picture them, so `shots.yml` compares a change to any component. A new
+and `scripts/shot ui-dialogs` picture them, so `scripts/shot --compare` compares a change to any component. A new
 component or variant goes in `ui/gallery.rs`.

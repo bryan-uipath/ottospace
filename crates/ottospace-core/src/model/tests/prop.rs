@@ -4426,7 +4426,8 @@ impl Run {
         let named = m.capture_title();
         // The box cuts a long first line for the title (`compose::cut_title`).
         let filing = filing.map(|line| {
-            let mut draft = m.draft(line);
+            // With the pickers' choices where the line names none.
+            let mut draft = m.compose_draft().unwrap_or_else(|| m.draft(line));
             crate::compose::cut_title(&mut draft, MAX_TITLE);
             (line.clone(), draft)
         });
@@ -7126,6 +7127,13 @@ fn code(sent: &Envelope) -> String {
         let (kept, trusted) =
             (serde_json::to_string(kept).unwrap_or_default(), serde_json::to_string(trusted).unwrap_or_default());
         return format!("restore_decisions({kept:?}, {trusted:?}).sent_by(Origin::{:?})", sent.origin);
+    }
+    // Its `from` is a seed, not a speaker.
+    if let Action::FocusEditOpen { from } = &sent.action {
+        return format!(
+            "Action::FocusEditOpen {{ from: crate::model::focus::Seed::{from:?} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
     }
     // Its source is a decision's, not a capture's (`source` names `ax::Source` elsewhere).
     if let Action::DecisionWithdraw { source, key, now } = &sent.action {
@@ -10634,6 +10642,86 @@ fn seed_2900_a_click_on_an_explorer_in_a_hidden_tab_does_nothing() {
         .sent_by(Origin::User),
         Action::NewEmptyTab.sent_by(Origin::System),
         Action::ExplorerClick { pane: 3, row: 1 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Seed 97 of the long run (base 806e6224): two apps' looks each listed window 12 (made-up ids
+/// repeat across apps; macOS's are global), and a slot of each offered it. One id, one slot.
+#[test]
+fn seed_97_one_window_id_is_offered_by_one_slot_across_looks() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        adopt("{\"type\":\"app\",\"window\":10,\"title\":\"HOSTEDTITLE general\",\"name\":\"\"}", None, "{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}").sent_by(Origin::User),
+        slot_make(3, 0, "{\"select\":{},\"pick\":{\"display\":2},\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 3 }.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN @z~/\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+    ])
+        .unwrap();
+}
+
+/// Seed 2652 of the long run (main 22e07af2): a window offered by two slots, [2, 2].
+#[test]
+fn seed_2652_one_window_is_offered_by_one_slot() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        adopt("{\"type\":\"app\",\"window\":12,\"title\":\"HOSTEDTITLE w1\",\"name\":\"Slides\"}", None, "{\"pid\":1,\"window\":12,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}").sent_by(Origin::User),
+        Action::Open { kind: Kind::File { path: "/w/x.png".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::System),
+        adopt("{\"type\":\"app\",\"window\":11,\"title\":\"HOSTEDTITLE w1\",\"name\":\"Slides\"}", Some(2), "{\"pid\":1,\"window\":11,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}").sent_by(Origin::User),
+        Action::WindowGone { pane: 6, app_running: false, at: 200000000, was: None }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"Slides\",\"running\":true,\"windows\":[{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":2}").sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":2}").sent_by(Origin::System),
+    ])
+        .unwrap();
+}
+
+/// Seed 4087 of the long run (main 06e36bcc): × on a draft with a capture asks; ⇧↵ over the agent
+/// picker's list discarded the draft, though ↵ there takes the row and the hint says so.
+#[test]
+fn seed_4087_shift_enter_over_a_picker_takes_its_row_while_asked() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: Some(3),
+            draft: "u3".into(),
+            word: "مرحبا/../..$".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::ComposePickerStep { delta: -2147483648 }.sent_by(Origin::User),
+        Action::CloseCompose.sent_by(Origin::User),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 4950 of the long run (main 33117a79): ↵ in the editor opened from last week's focus wrote
+/// `focus.json` before marking "keep last week's?" answered, so the file lacked it.
+#[test]
+fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
+    replay(&[
+        restore_focus("{\"weeks\":[{\"week\":\"2026-W47\",\"areas\":[],\"set_by\":\"user\",\"at\":0}]}")
+            .sent_by(Origin::User),
+        Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
+        Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
+        Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

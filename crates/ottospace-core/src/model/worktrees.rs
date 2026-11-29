@@ -203,7 +203,7 @@ impl Model {
         if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() {
             return None;
         }
-        let draft = self.draft(self.compose_line()?);
+        let draft = self.compose_draft()?;
         let starts = self.compose_plan().is_some_and(|plan| plan.starts);
         let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         let place = match named {

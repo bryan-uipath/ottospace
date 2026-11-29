@@ -1,4 +1,4 @@
 ## Evidence
 
-On screen: before/after from `scripts/shot --compare` (or the `shots` artifact).
+On screen (required): before/after from `scripts/shot --compare`, taken locally.
 Tool, CLI, parser or CI: the command's output.

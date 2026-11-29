@@ -135,12 +135,10 @@ pictures with the `pr-image-upload` skill, never commit them.
   folder (a clone of this one's), runs the same scenarios with the same fixtures on both, and
   writes one labelled side-by-side per shot. A scenario that fails on the base (its view did not
   exist) gives an "after only" picture. `--bin-before`/`--bin-after` skip the builds.
-- **CI.** `.github/workflows/shots.yml` runs `--compare` against the merge base on a hosted runner
-  for a pull request with the label `pr-shots` that changes the app's sources or the scenarios, and keeps the pictures as
-  the artifact `shots`. It writes nothing to the pull request: fetch them with
-  `gh run download <run id> -n shots`, then upload them with the `pr-image-upload` skill.
+- **Local only.** No CI takes a pull request's before/after pictures: run `--compare` against the base on your machine, screen
+  unlocked, and upload them with the `pr-image-upload` skill.
 - **Its test.** `scripts/test-shot.sh [binary]`: one scenario, a compare of a build with itself,
-  and nothing left in `$TMPDIR`. It needs a screen that draws; `shots.yml` runs it.
+  and nothing left in `$TMPDIR`. It needs a screen that draws: run it locally.
 
 ### Adding a scenario
 
@@ -257,10 +255,8 @@ whether the regression is real and accepted.
   release binary is pinned by version and checksum. Run it locally with
   `duped check --base origin/main`.
 - The Rust build cache: `macos.yml` saves one, on `main` only; its `pr-e2e` runs, `app-windows.yml`,
-  `shots.yml`, `bench.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
+  `bench.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
   (Linux) and `build` keep their own.
-- `.github/workflows/shots.yml`, on pull requests with the label `pr-shots` that change the app's,
-  core's or mac crate's sources or the scenarios: before and after pictures, an artifact (see "Screenshots and recordings").
 - `.github/workflows/bench.yml`, on pull requests with the label `pr-bench` that change a crate, `Cargo.lock`,
   `scripts/bench`, `scripts/shot` or the shots fixtures it copies: `scripts/bench --compare` against the base branch's tip (the pull request merged into it after), the table
   in the job summary, the JSON as an artifact (see "Benchmarks"). Nightly and by hand on `main`:

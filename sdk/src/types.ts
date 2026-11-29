@@ -2085,6 +2085,10 @@ export interface CitySpun {
   render_p95: number;
   /** Drawn on the live layer (`city_live_layer`), not painted as an image. */
   live: boolean;
+  /** Pictures made for its place, its place's paints, and the new pictures seen there. */
+  made: number;
+  paints: number;
+  new: number;
   boxes: number;
 }
 
@@ -2204,9 +2208,9 @@ export interface CitySpots {
 export interface CityName {
   tier: "wall" | "folder" | "file";
   rect: Rect;
-  /** Drawn by the city's renderer on its plinth's wall (`city_wall_names`), not by GPUI. */
+  /** Drawn by the city's renderer (`city_wall_names`), on its plinth or a label over its box, not by GPUI. */
   plinth: boolean;
-  /** A plinth's name a standing box is in front of (its middle): a solid one hides it, a glass one dims it. */
+  /** A box stands in front of what it names: a plinth's name is hidden by a solid one, dimmed by glass; a label is drawn on top, dimmed. */
   hidden: boolean;
 }
 
@@ -2374,11 +2378,11 @@ export interface Snapshot {
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
   compose_plan: { agent: string; starts: boolean; dir: string | null; branch: string | null } | null;
-  /** The one line under the box: what ↵ does with the line as it is, then the other keys (`↵ starts @codex in app on main · ⌘⇧↵ later · Esc`). Null while the box is closed. */
+  /** The one line under the box: what ↵ does, then the other keys (`↵ start · ⌘⇧↵ later · Esc`; who and where are the pickers'). Null while the box is closed. */
   compose_status: string | null;
   /** Images pasted in the new-task box: how many, never their names. */
   compose_images: number;
-  /** The tag hint, while the box's tags' sheet shows ("? tags", ⌘/); null otherwise. */
+  /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
   compose_choices: { project: string | null; place: string | null; agent: string; default: boolean } | null;
@@ -2397,7 +2401,7 @@ export interface Snapshot {
   compose_menu_bounds: Rect | null;
   /** Where each tag's cap in the box's tags' sheet was drawn, by its key (`#`, `>`, `p1`); a click on one types its mark. Empty while the sheet is put away; null with the box closed. */
   compose_tags: Record<string, Rect> | null;
-  /** Test runs only: where the open box's controls were drawn, by id (`compose-attach`, `compose-pen`, `compose-sheet`, `compose-edge`, `compose-start`, `picker:#`, `picker:>`, `picker:@`, `picker-list`). Null otherwise. */
+  /** Test runs only: where the open box's controls were drawn, by id (`compose-attach`, `compose-pen`, `compose-sheet`, `compose-edge`, `compose-tags`, `compose-start`, `picker:#`, `picker:>`, `picker:@`, `picker-list`). Null otherwise. */
   compose_rects: Record<string, Rect> | null;
   /** The folder taken from a path's dropdown that the task's agent will run in, as the line has it (`~/notes/`), or null. */
   compose_folder: string | null;
