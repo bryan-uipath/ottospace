@@ -94,18 +94,23 @@ impl Model {
                 if key == "backspace" {
                     typed.pop();
                 } else {
-                    typed.push_str(&key.to_lowercase());
+                    typed.push_str(key);
                 }
+                // From where the find began; nothing found (or nothing typed): back there.
                 let start = from.as_deref().and_then(|from| rows.iter().position(|row| row.path == from));
-                let to = if typed.is_empty() { from.clone() } else { next(&rows, start, typed, true).and_then(go) };
-                if to.is_some() {
-                    explorer.selected = to;
+                let found = next(&rows, start, &typed.to_lowercase(), true).filter(|_| !typed.is_empty());
+                if let Some(to) = found.and_then(go).or_else(|| start.and(from.clone())) {
+                    explorer.selected = Some(to);
                 }
                 return;
             }
             match key {
-                "enter" => explorer.found = std::mem::take(typed),
-                "escape" => explorer.selected = from.take(),
+                // `/` ↵ with nothing typed keeps the last find for `n`.
+                "enter" if !typed.is_empty() => explorer.found = typed.to_lowercase(),
+                // Back, unless that row is hidden since.
+                "escape" if from.as_ref().is_some_and(|from| rows.iter().any(|row| &row.path == from)) => {
+                    explorer.selected = from.take()
+                }
                 // Any other key ends the find and is taken as itself.
                 _ => {}
             }
@@ -170,7 +175,7 @@ impl Model {
     pub fn explorer_takes(&self, key: &str) -> bool {
         let Some(explorer) = self.keyboard_explorer().and_then(|id| self.explorers.get(&id)) else { return false };
         let waits = explorer.find.is_some() || explorer.keys.pending().is_some();
-        matches!(key, "up" | "down" | "left" | "right" | "enter")
+        matches!(key, "up" | "down" | "left" | "right" | "enter" | "home" | "end")
             || (printable(key) && (key != " " || explorer.find.is_some()))
             || (waits && key == "escape")
             || (explorer.find.is_some() && key == "backspace")
@@ -195,6 +200,7 @@ impl Model {
         let Some(explorer) = self.explorers.get_mut(&pane) else { return };
         let Some(row) = explorer.rows().get(at).cloned() else { return };
         explorer.selected = Some(row.path.clone());
+        (explorer.find, explorer.keys) = (None, vim::Keys::default());
         self.focus(pane, effects);
         self.explorer_choose(pane, &row, Axis::Right, effects);
     }
@@ -285,6 +291,11 @@ impl Model {
             })
             .collect();
         self.explorers.retain(|id, _| panes.iter().any(|(pane, _)| pane == id));
+        // A count or find waits only while its explorer has the keyboard: else the next key there would go on with it.
+        let keyboard = self.keyboard_explorer();
+        for (_, explorer) in self.explorers.iter_mut().filter(|(id, _)| Some(**id) != keyboard) {
+            (explorer.find, explorer.keys) = (None, vim::Keys::default());
+        }
         for (id, root) in panes {
             // Listed only while Repos lists its checkout: restored before Repos is read, or of one
             // taken off since, it waits, and is read once Repos lists it (again).
@@ -480,7 +491,7 @@ mod tests {
         for k in ["/", "R", "s"] {
             key(&mut m, k);
         }
-        assert_eq!((m.explorer_pending().as_deref(), at(&m).as_deref()), (Some("/rs"), Some("/code/app/build.rs")));
+        assert_eq!((m.explorer_pending().as_deref(), at(&m).as_deref()), (Some("/Rs"), Some("/code/app/build.rs")));
         assert!(m.explorer_takes(" ") && m.explorer_takes("backspace"), "a find takes a space too");
         key(&mut m, "enter");
         assert_eq!(m.explorer_pending(), None);
@@ -507,6 +518,29 @@ mod tests {
         // Another key ends the find and is taken as itself.
         key(&mut m, "up");
         assert_eq!((at(&m).as_deref(), m.explorer_pending()), (Some("/code/app/build.rs"), None));
+        // Found nothing: back where it began. `/` ↵ alone keeps the last find for `n`.
+        for k in ["/", "s", "z"] {
+            key(&mut m, k);
+        }
+        assert_eq!(at(&m).as_deref(), Some("/code/app/build.rs"), "`s` found src, `sz` nothing");
+        for k in ["escape", "/", "enter", "n"] {
+            key(&mut m, k);
+        }
+        assert_eq!(at(&m).as_deref(), Some("/code/app/README.md"), "`n` still finds `r`");
+        // A click, or the keyboard elsewhere, ends a find: the next key there is a move.
+        for k in ["/", "b"] {
+            key(&mut m, k);
+        }
+        m.update(Action::ExplorerClick { pane: id, row: 0 }.sent_by(Origin::User));
+        assert_eq!(m.explorer(id).map(|e| e.find.is_some()), Some(false));
+        m.update(Action::Focus { pane: id });
+        for k in ["/", "b"] {
+            key(&mut m, k);
+        }
+        let other = m.panes.iter().map(|p| p.id).find(|p| *p != id && m.viewers.get(p).is_none()).unwrap_or_default();
+        m.update(Action::Focus { pane: other });
+        m.update(Action::Focus { pane: id });
+        assert_eq!(m.explorer_pending(), None);
     }
 
     #[test]

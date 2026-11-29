@@ -259,17 +259,10 @@ impl Workspace {
 
     /// A key while the focused explorer has the keyboard. True: it was the explorer's.
     pub(crate) fn explorer_key(&mut self, event: &gpui::KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
-        let (key, m) = (&event.keystroke, event.keystroke.modifiers);
-        if m.platform || m.control || m.alt || m.function {
+        if event.keystroke.modifiers.control {
             return false;
         }
-        let name = match key.key.as_str() {
-            "up" | "down" | "left" | "right" | "enter" | "escape" | "backspace" | "home" | "end" => key.key.clone(),
-            _ => match key.key_char.as_deref() {
-                Some(typed) if typed.chars().count() == 1 => typed.to_string(),
-                _ => return false,
-            },
-        };
+        let Some(name) = crate::viewer::key_name(event) else { return false };
         // Not the explorer's: it goes on to its binding, and drops a count or find waiting.
         let takes = self.model.explorer_takes(&name);
         if !takes && self.model.explorer_pending().is_none() {

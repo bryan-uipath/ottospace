@@ -331,7 +331,7 @@ pub fn name_and_dir(path: &str) -> (String, String) {
 
 /// The keys a viewer takes, named as `vim::Keys::press` reads them: the character typed, else
 /// the key's name, `ctrl-` before it with ⌃. `None`: a ⌘ or ⌥ shortcut, which is not the viewer's.
-fn key_name(event: &KeyDownEvent) -> Option<String> {
+pub(crate) fn key_name(event: &KeyDownEvent) -> Option<String> {
     let (key, m) = (&event.keystroke, event.keystroke.modifiers);
     if m.platform || m.alt || m.function {
         return None;
