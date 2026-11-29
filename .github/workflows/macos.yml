@@ -47,7 +47,7 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
           rustc --version
-      # The one cache of the dev build's dependencies: app-windows.yml, shots.yml, bench.yml and
+      # The one cache of the dev build's dependencies: app-windows.yml, bench.yml and
       # reliability.yml restore it by the same shared-key and never save. Saved on main only, red
       # or green: the last step fails the job whenever a suite fails.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

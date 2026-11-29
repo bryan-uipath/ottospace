@@ -404,7 +404,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build`, `bench`, `shots`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build`, `bench`, `e2e`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
@@ -421,14 +421,9 @@ Design note: `docs/ai/attention/plan.md`.
   and on changes to `scripts/e2e-for`, its table or its test: `scripts/test-e2e-for.sh`.
   A file the test starts to read is added to its `paths`.
 - One Rust cache for the macOS dev build: `macos.yml` saves it, on `main` only, red or green
-  (`shared-key: e2e`); `e2e.yml`'s run of it, `app-windows.yml`, `shots.yml`, `bench.yml` and
+  (`shared-key: e2e`); `e2e.yml`'s run of it, `app-windows.yml`, `bench.yml` and
   `reliability.yml` restore it and save none (`save-if: false`). A job that builds the same
   dependencies joins it; one that saves from a pull request does not. Linux's `check` keeps its own.
-- `.github/workflows/shots.yml`, on pull requests that carry the label `pr-shots` and change `crates/ottospace/src/**`,
-  `crates/ottospace-core/src/**`, `crates/ottospace-mac/**`, `scripts/shot`, `scripts/shots/**` or `scripts/test-shot.sh`:
-  `scripts/test-shot.sh`, then `scripts/shot --compare` of every scenario against the merge base;
-  the pictures are the artifact `shots`. Read-only token, no comment on the pull request. Not a
-  required check. (`test-shot.sh` needs a screen that draws, so it runs here, not in scripts.yml.)
 - `.github/workflows/bench.yml`, on pull requests that carry the label `pr-bench` and change `crates/**`, `Cargo.lock`, `scripts/bench`,
   `scripts/shot`, the fixtures it copies or `bench.yml`: `scripts/bench --compare` against the base branch's tip, the pull request merged into it after (dev build, both sides on one
   runner), the table in the job summary, the JSON as an artifact. Red past the thresholds in
@@ -470,12 +465,12 @@ Design note: `docs/ai/attention/plan.md`.
   They go in the pull request's body through a secret gist, never into the repository.
 - If a picture cannot be taken (the screen is locked: a locked screen draws nothing), the pull
   request says so and waits; it is not merged unseen.
-- Visual evidence: `scripts/shot --compare <base> <scenario>…` (or the `shots.yml` artifact: label the pull request `pr-shots`); add
-  a scenario under `scripts/shots/` for a view none covers. See `docs/development.md`.
+- Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes pictures. Add
+  a scenario under `scripts/shots/` for a view none covers. A change to `scripts/shot` or its scenarios runs
+  `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
-  shell (see "CI"). So a visual change's before and after pictures are in its body (Shots runs only
-  with `pr-shots`), and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
 
 ## Install scripts
 

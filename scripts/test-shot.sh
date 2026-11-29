@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/shot against a debug build: one tiny scenario, its picture, and the compare path
 # with the same build on both sides. Needs a screen that draws (not locked) and Screen Recording
-# for the terminal; a hosted macOS runner has both (shots.yml runs it).
+# for the terminal: run it locally.
 #   scripts/test-shot.sh [path/to/ottospace]
 set -euo pipefail
 
