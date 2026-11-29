@@ -24,7 +24,7 @@ use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_filter;
 use ottospace_core::city_kinds;
 use ottospace_core::city_labels::{self, Candidate, Tier};
-use ottospace_core::city_walls::{self, Sign, WALL_TIERS};
+use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
@@ -84,7 +84,7 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Cities kept, by folder: a task's tab shown again draws at once.
 const KEPT: usize = 8;
 /// A label whose box is hidden behind another is drawn this opaque, on top.
-const DIMMED: f32 = 0.4;
+pub(crate) const DIMMED: f32 = 0.4;
 /// Names are shaped for this many things at most, the largest: a few placed of each.
 const SHAPED: usize = 4 * city_labels::MOST;
 /// A hovered file's kind's swatch, points a side (`city_kinds`).
@@ -582,16 +582,6 @@ impl Key {
             return (w, h);
         }
         if self.moving || self.rise < 1000 { ((w / 2).max(1), (h / 2).max(1)) } else { (w, h) }
-    }
-}
-
-/// How a box is named: the top folder tiers on their wall, deeper folders, files; the ground not.
-fn tier_of(kind: Kind) -> Option<Tier> {
-    match kind {
-        Kind::Plate(tier) if tier <= WALL_TIERS => Some(Tier::Wall),
-        Kind::Plate(_) => Some(Tier::Folder),
-        Kind::Building | Kind::Lit(_) => Some(Tier::File),
-        Kind::Ground => None,
     }
 }
 
@@ -1116,8 +1106,15 @@ fn make(
         if rising {
             picks.clear();
         } else {
-            let boards =
-                city_walls::billboards(&scene, |place| gpu.measure(&name(place)?), view, scale, picks, key.moving);
+            let boards = city_walls::billboards(
+                &scene,
+                |place| gpu.measure(&name(place)?),
+                view,
+                scale,
+                picks,
+                key.moving,
+                &signs,
+            );
             // Picked again only at rest: a label moved off the picture mid-drag comes back with it.
             if !key.moving {
                 *picks = boards.iter().map(|s| s.place).collect();

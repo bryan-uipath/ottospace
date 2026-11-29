@@ -1195,7 +1195,8 @@ pub(crate) mod tests {
         let (w, h) = (640, 400);
         let scene = seen(vec![low]);
         let sign =
-            ottospace_core::city_walls::billboards(&scene, |_| Some(wide), [w as f32, h as f32], 1., &[], false)[0];
+            ottospace_core::city_walls::billboards(&scene, |_| Some(wide), [w as f32, h as f32], 1., &[], false, &[])
+                [0];
         let camera = scene.camera.unwrap();
         let on: [f32; 3] = std::array::from_fn(|i| sign.anchor[i] + (camera.eye[i] - sign.anchor[i]) * 0.3);
         let tower = Block {
@@ -1241,14 +1242,11 @@ pub(crate) mod tests {
             (lighter, darker)
         };
         let (lit, _) = marks(&scene, 1., "shown");
-        let (dimmed, pill) = marks(&behind, DIM_TEST, "dimmed");
+        let (dimmed, pill) = marks(&behind, crate::city::DIMMED, "dimmed");
         assert!(lit > 30, "drawn: {lit}");
         assert!(dimmed > 10 && dimmed < lit, "drawn behind the tower, dimmed: {dimmed} of {lit}");
         assert!(pill > 30, "its pill darkens the tower behind it: {pill}");
     }
-
-    /// The shell's dimming (`city::DIMMED`).
-    const DIM_TEST: f32 = 0.4;
 
     /// A 32-bit BMP, top row first: enough to look at a picture.
     pub(crate) fn bmp(p: &Picture) -> Vec<u8> {

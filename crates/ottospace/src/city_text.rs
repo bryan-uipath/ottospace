@@ -123,10 +123,11 @@ impl Text {
         let infos = shaped.glyph_infos();
         for (k, (info, at)) in infos.iter().zip(shaped.glyph_positions()).enumerate() {
             let id = u16::try_from(info.glyph_id).ok().filter(|id| *id != 0)?;
-            // A glyph with no outline is a space, or not drawn: then neither is its line.
+            // A glyph with no outline is a space, or not drawn: then neither is its line. Its field
+            // waits for a draw (`quads`): a name measured and not placed fills no atlas.
             let blank =
                 text.get(info.cluster as usize..).and_then(|t| t.chars().next()).is_some_and(char::is_whitespace);
-            if self.cell(id).is_none() && !blank {
+            if !blank && self.face.glyph_bounding_box(GlyphId(id)).is_none() {
                 return None;
             }
             glyphs.push((id, [pen + at.x_offset as f32 * per, at.y_offset as f32 * per]));
@@ -179,9 +180,18 @@ impl Text {
         Some(Cell { uv, plane })
     }
 
-    /// `label`'s glyphs as quads (`QUAD` floats each), its capitals centred in its em box; none if
-    /// its text was not measured (`width`) or cannot be drawn.
-    pub(crate) fn quads(&self, label: &Label, out: &mut Vec<f32>) {
+    /// `label`'s glyphs as quads (`QUAD` floats each), its capitals centred in its em box, their
+    /// fields rasterized the first time; none if its text was not measured (`width`) or a glyph
+    /// finds no room in the atlas.
+    pub(crate) fn quads(&mut self, label: &Label, out: &mut Vec<f32>) {
+        let Some(Some(line)) = self.lines.get(&label.text) else { return };
+        let ids: Vec<u16> = line.glyphs.iter().map(|(id, _)| *id).collect();
+        // A glyph with an outline and no cell: no room left (`full`).
+        let lost =
+            |text: &mut Self, id: u16| text.cell(id).is_none() && text.face.glyph_bounding_box(GlyphId(id)).is_some();
+        if ids.into_iter().any(|id| lost(self, id)) {
+            return;
+        }
         let Some(Some(line)) = self.lines.get(&label.text) else { return };
         let baseline = (1. - self.cap) / 2.;
         let at = |o: [f32; 3], d: [f32; 3], by: f32| -> [f32; 3] { std::array::from_fn(|i| o[i] + d[i] * by) };
@@ -308,22 +318,10 @@ mod tests {
         assert!(inside > 128 && outside < 128 && (i32::from(inside) + i32::from(outside) - 255).abs() <= 1);
     }
 
-    /// The system font shapes a folder's name, its glyphs into the atlas once; a glyph the font
-    /// lacks draws no line. No system font (not a Mac): nothing to check.
-    #[test]
-    fn a_name_is_shaped_and_its_glyphs_kept_once() {
-        let Some(mut text) = Text::new() else { return eprintln!("no system font: skipped") };
-        let width = text.width("SRC").unwrap();
-        assert!((1.5..3.).contains(&width), "{width}");
-        assert!(text.dirty && text.width("SRC") == Some(width));
-        let glyphs = text.cells.len();
-        assert!(text.width("CRS").is_some() && text.cells.len() == glyphs, "no new glyph");
-        assert!(text.width("A B").unwrap() > text.width("AB").unwrap(), "a space advances");
-        assert_eq!(text.width("\u{10FFFD}"), None);
-        // A letter and its combining mark: one cluster, no tracking between them.
-        assert!(text.width("E\u{301}").unwrap() <= text.width("E").unwrap() + 1e-4);
-        let label = Label {
-            text: "SRC".into(),
+    /// A plain label of `text` at the origin.
+    fn plain(text: &str) -> Label {
+        Label {
+            text: text.into(),
             origin: [0.; 3],
             across: [1., 0., 0.],
             up: [0., 1., 0.],
@@ -331,10 +329,29 @@ mod tests {
             colour: [1.; 4],
             on_top: false,
             backing: None,
-        };
+        }
+    }
+
+    /// The system font shapes a folder's name; its glyphs go into the atlas when it is drawn, once;
+    /// a glyph the font lacks draws no line. No system font (not a Mac): nothing to check.
+    #[test]
+    fn a_name_is_shaped_and_its_glyphs_kept_once() {
+        let Some(mut text) = Text::new() else { return eprintln!("no system font: skipped") };
+        let width = text.width("SRC").unwrap();
+        assert!((1.5..3.).contains(&width), "{width}");
+        assert!(!text.dirty && text.cells.is_empty(), "measured, not drawn: no glyph yet");
         let mut quads = Vec::new();
-        text.quads(&label, &mut quads);
+        text.quads(&plain("SRC"), &mut quads);
         assert_eq!(quads.len(), 3 * QUAD);
+        let glyphs = text.cells.len();
+        assert!(text.dirty && glyphs == 3);
+        assert!(text.width("CRS").is_some());
+        text.quads(&plain("CRS"), &mut Vec::new());
+        assert_eq!(text.cells.len(), glyphs, "no new glyph");
+        assert!(text.width("A B").unwrap() > text.width("AB").unwrap(), "a space advances");
+        assert_eq!(text.width("\u{10FFFD}"), None);
+        // A letter and its combining mark: one cluster, no tracking between them.
+        assert!(text.width("E\u{301}").unwrap() <= text.width("E").unwrap() + 1e-4);
         // Each glyph's quad left of the next, all inside the em box but for the field's reach.
         let lefts: Vec<f32> = quads.chunks(QUAD).map(|q| q[0]).collect();
         assert!(lefts.windows(2).all(|w| w[0] < w[1]) && lefts[2] < width * 2., "{lefts:?}");
@@ -345,26 +362,37 @@ mod tests {
     #[test]
     fn every_ascii_glyph_fits_under_half_the_atlas() {
         let Some(mut text) = Text::new() else { return eprintln!("no system font: skipped") };
-        let all: String = (' '..='~').collect();
+        let all: String = ('!'..='~').collect();
         assert!(text.width(&all).is_some());
+        let mut quads = Vec::new();
+        text.quads(&plain(&all), &mut quads);
+        assert_eq!(quads.len(), all.len() * QUAD);
         let (_, y, tall) = text.shelf;
         assert!(y + tall < ATLAS / 2, "{} of {ATLAS} rows", y + tall);
     }
 
-    /// Glyphs past the atlas's room fail their lines that picture; after its draw the atlas starts
+    /// Glyphs past the atlas's room fail their labels that picture; after its draw the atlas starts
     /// again, and a name whose glyph found no room is drawn the next.
     #[test]
     fn a_full_atlas_starts_again_after_a_draw() {
         let Some(mut text) = Text::new() else { return eprintln!("no system font: skipped") };
         let mut failed = None;
         for c in ('À'..='ɏ').chain('Ͱ'..='ӿ') {
-            if text.width(&c.to_string()).is_none() && text.full {
-                failed = Some(c);
+            let name = c.to_string();
+            let mut quads = Vec::new();
+            if text.width(&name).is_some() {
+                text.quads(&plain(&name), &mut quads);
+            }
+            if quads.is_empty() && text.full {
+                failed = Some(name);
                 break;
             }
         }
-        let Some(c) = failed else { return eprintln!("the font has too few glyphs to fill the atlas: skipped") };
+        let Some(name) = failed else { return eprintln!("the font has too few glyphs to fill the atlas: skipped") };
         text.forget();
-        assert!(!text.full && text.width(&c.to_string()).is_some(), "{c}");
+        let mut quads = Vec::new();
+        assert!(!text.full && text.width(&name).is_some(), "{name}");
+        text.quads(&plain(&name), &mut quads);
+        assert!(!quads.is_empty(), "{name}");
     }
 }

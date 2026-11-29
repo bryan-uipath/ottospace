@@ -342,8 +342,13 @@ impl Camera {
 
     /// Where a box is in the picture: the bounds of its corners, as shares (x, y, w, h).
     pub fn bounds(&self, block: &Block) -> Option<[f32; 4]> {
-        let m = self.matrix();
-        let points: Option<Vec<(f32, f32)>> = block.corners().map(|p| self.project_by(&m, p)).collect();
+        self.bounds_of(&self.matrix(), block.corners())
+    }
+
+    /// The bounds of `corners` in the picture, by the camera's matrix made once; none if one is
+    /// behind the camera.
+    pub(crate) fn bounds_of(&self, m: &[[f32; 4]; 4], corners: impl IntoIterator<Item = [f32; 3]>) -> Option<[f32; 4]> {
+        let points: Option<Vec<(f32, f32)>> = corners.into_iter().map(|p| self.project_by(m, p)).collect();
         let points = points?;
         let (x0, y0) = points.iter().fold((f32::MAX, f32::MAX), |(x, y), p| (x.min(p.0), y.min(p.1)));
         let (x1, y1) = points.iter().fold((f32::MIN, f32::MIN), |(x, y), p| (x.max(p.0), y.max(p.1)));

@@ -8,11 +8,21 @@
 //! this puts it: a wall's depth tested, a billboard on top, dimmed where its box is hidden.
 
 use crate::city_labels::{self, Candidate, Tier};
-use crate::scene::{Camera, Kind, Scene, cross, dot, sub, unit};
+use crate::scene::{Block, Camera, Kind, Scene, cross, dot, sub, unit};
 use crate::theme;
 
 /// Folders of this tier and outer are named on their wall (2: a folder of the root and those on it).
 pub const WALL_TIERS: usize = 2;
+/// How a box is named: the top folder tiers on their wall, deeper folders, files; the ground not.
+pub fn tier_of(kind: Kind) -> Option<Tier> {
+    match kind {
+        Kind::Plate(tier) if tier <= WALL_TIERS => Some(Tier::Wall),
+        Kind::Plate(_) => Some(Tier::Folder),
+        Kind::Building | Kind::Lit(_) => Some(Tier::File),
+        Kind::Ground => None,
+    }
+}
+
 /// A wall's name's em is this share of its height, and keeps this many ems clear at each end.
 const FILL: f32 = 0.8;
 const END: f32 = 0.5;
@@ -75,10 +85,8 @@ fn at(o: [f32; 3], d: [f32; 3], by: f32) -> [f32; 3] {
 /// corner is behind the camera or it is wholly off the picture.
 fn rect_of(camera: &Camera, m: &[[f32; 4]; 4], origin: [f32; 3], across: [f32; 3], up: [f32; 3]) -> Option<[f32; 4]> {
     let corners = [(0., 0.), (1., 0.), (0., 1.), (1., 1.)].map(|(a, u)| at(at(origin, across, a), up, u));
-    let points = corners.into_iter().map(|p| camera.project_by(m, p)).collect::<Option<Vec<_>>>()?;
-    let (x0, y0) = points.iter().fold((f32::MAX, f32::MAX), |(x, y), p| (x.min(p.0), y.min(p.1)));
-    let (x1, y1) = points.iter().fold((f32::MIN, f32::MIN), |(x, y), p| (x.max(p.0), y.max(p.1)));
-    (x1 > 0. && y1 > 0. && x0 < 1. && y0 < 1.).then_some([x0, y0, x1 - x0, y1 - y0])
+    let [x, y, w, h] = camera.bounds_of(m, corners)?;
+    (x + w > 0. && y + h > 0. && x < 1. && y < 1.).then_some([x, y, w, h])
 }
 
 /// The names `scene`'s shown plinths of the top tiers carry on their walls. `wide`: a place's
@@ -188,9 +196,9 @@ fn billboard(
 }
 
 /// The deeper folders' and files' names: billboards over their boxes' tops, at `FOLDER_PT` and
-/// `FILE_PT`. Picked by `city_labels::place` (`kept`: the places named last); `moving`: none
-/// picked again, the kept ones only moved (a drag re-picks when it ends). `wide`, `view` and
-/// `scale` as `signs`.
+/// `FILE_PT`. Picked by `city_labels::place` (`kept`: the places named last), clear of `avoid`
+/// (the walls' names); `moving`: none picked again, the kept ones only moved (a drag re-picks
+/// when it ends). `wide`, `view` and `scale` as `signs`.
 pub fn billboards(
     scene: &Scene,
     mut wide: impl FnMut(usize) -> Option<f32>,
@@ -198,15 +206,12 @@ pub fn billboards(
     scale: f32,
     kept: &[usize],
     moving: bool,
+    avoid: &[Sign],
 ) -> Vec<Sign> {
     let Some(camera) = scene.camera else { return Vec::new() };
     let m = camera.matrix();
     let points = [view[0] / scale, view[1] / scale];
-    let tier = |kind: Kind| match kind {
-        Kind::Plate(t) if t > WALL_TIERS => Some(Tier::Folder),
-        Kind::Building | Kind::Lit(_) => Some(Tier::File),
-        _ => None,
-    };
+    let tier = |kind: Kind| tier_of(kind).filter(|t| *t != Tier::Wall);
     let em_pt = |tier: Tier| if tier == Tier::File { FILE_PT } else { FOLDER_PT };
     // Each box that may be named, its tier and its bounds in points.
     let named = |i: usize| -> Option<(usize, Tier, [f32; 4])> {
@@ -245,7 +250,12 @@ pub fn billboards(
                 Some(Candidate { key: place, tier, bounds, top, face, size })
             })
             .collect();
-        for (place, _) in city_labels::place(&candidates, points, &[], kept) {
+        // Clear of the walls' names, which they would cover.
+        let walls: Vec<[f32; 4]> = avoid
+            .iter()
+            .map(|s| [s.rect[0] * points[0], s.rect[1] * points[1], s.rect[2] * points[0], s.rect[3] * points[1]])
+            .collect();
+        for (place, _) in city_labels::place(&candidates, points, &walls, kept) {
             if let Some(&(_, i, ratio)) = ratios.iter().find(|(p, ..)| *p == place) {
                 picked.push((i, place, tier(scene.blocks[i].kind).unwrap_or(Tier::File), ratio));
             }
@@ -263,9 +273,13 @@ pub fn billboards(
 /// anchor. A wall's name is depth tested: a solid box hides it, a glass one dims it. A billboard is
 /// drawn on top: hidden, it is dimmed.
 pub fn hidden(scene: &Scene, sign: &Sign) -> bool {
-    let Some(camera) = scene.camera else { return false };
+    let (Some(camera), Some(own)) = (scene.camera, scene.blocks.get(sign.block)) else { return false };
+    // What stands on its own box (a folder's buildings, its inner plinths) is its own.
+    let on = |b: &Block| {
+        b.min[1] >= own.max[1] - 1e-6 && (0..3).step_by(2).all(|i| own.min[i] <= b.min[i] && b.max[i] <= own.max[i])
+    };
     (scene.blocks.iter().enumerate())
-        .filter(|(i, b)| *i != sign.block && b.kind != Kind::Ground && scene.is_shown(*i))
+        .filter(|(i, b)| *i != sign.block && b.kind != Kind::Ground && scene.is_shown(*i) && !on(b))
         .any(|(_, b)| b.crossed(camera.eye, sign.anchor).is_some_and(|(t0, _)| t0 < 1. - 1e-4))
 }
 
@@ -435,7 +449,7 @@ mod tests {
             for (b, pt) in [(folder, FOLDER_PT), (file, FILE_PT)] {
                 for zoom in [0.9, 1.] {
                     let s = seen(vec![b], View { zoom, ..View::default() });
-                    let board = billboards(&s, |_| Some(3.), VIEW, scale, &[], false)[0];
+                    let board = billboards(&s, |_| Some(3.), VIEW, scale, &[], false, &[])[0];
                     let px = tall(&s, &board);
                     assert!((px - pt * scale).abs() < 0.5, "{scale} {zoom}: {px}");
                     let eye = s.camera.unwrap().eye;
@@ -459,7 +473,7 @@ mod tests {
             blocks.push(building(100 + i, [x, 0.06, z], [x + 0.06, 0.06 + h, z + 0.04]));
         }
         let s = seen(blocks.clone(), View { zoom: 0.5, ..View::default() });
-        let boards = billboards(&s, |p| Some(1. + (p % 7) as f32 * 0.4), VIEW, 2., &[], false);
+        let boards = billboards(&s, |p| Some(1. + (p % 7) as f32 * 0.4), VIEW, 2., &[], false, &[]);
         assert!(boards.len() > 5 && boards.len() <= city_labels::MOST, "{}", boards.len());
         let px = |r: [f32; 4]| [r[0] * VIEW[0], r[1] * VIEW[1], r[2] * VIEW[0], r[3] * VIEW[1]];
         for (i, a) in boards.iter().enumerate() {
@@ -474,7 +488,32 @@ mod tests {
         }
         let kept: Vec<usize> = boards.iter().map(|b| b.place).collect();
         let turned = seen(blocks, View { zoom: 0.5, yaw: 40., ..View::default() });
-        let moved = billboards(&turned, |p| Some(1. + (p % 7) as f32 * 0.4), VIEW, 2., &kept, true);
+        let moved = billboards(&turned, |p| Some(1. + (p % 7) as f32 * 0.4), VIEW, 2., &kept, true, &[]);
         assert!(moved.iter().all(|b| kept.contains(&b.place)) && !moved.is_empty());
+    }
+
+    /// A deeper folder's label is not dimmed by its own buildings, though one stands over the
+    /// middle of its plinth; a tower in front of it, off its plinth, dims it.
+    #[test]
+    fn a_folders_own_buildings_do_not_hide_its_label() {
+        let folder = plinth(3, [0.55, 0.06, 0.35], [1.05, 0.1, 0.65]);
+        let middle = building(10, [0.75, 0.1, 0.45], [0.85, 0.4, 0.55]);
+        let s = seen(vec![folder, middle], View::default());
+        let board = billboards(&s, |_| Some(3.), VIEW, 1., &[], false, &[]).into_iter().find(|b| b.place == 3).unwrap();
+        assert!(!hidden(&s, &board), "{board:?}");
+        let camera = s.camera.unwrap();
+        let on = at(board.anchor, unit(sub(camera.eye, board.anchor)), 0.3);
+        let tower = building(11, [on[0] - 0.05, 0., on[2] - 0.05], [on[0] + 0.05, 2., on[2] + 0.05]);
+        assert!(hidden(&seen(vec![folder, middle, tower], View::default()), &board));
+    }
+
+    /// A label is not placed over a wall's name: the wall's sign is avoided.
+    #[test]
+    fn a_label_keeps_clear_of_a_walls_name() {
+        let file = building(10, [0.7, 0.06, 0.45], [0.9, 0.3, 0.55]);
+        let s = seen(vec![file], View::default());
+        let board = billboards(&s, |_| Some(3.), VIEW, 1., &[], false, &[])[0];
+        let over = Sign { rect: board.rect, ..board };
+        assert_eq!(billboards(&s, |_| Some(3.), VIEW, 1., &[], false, &[over]), []);
     }
 }
