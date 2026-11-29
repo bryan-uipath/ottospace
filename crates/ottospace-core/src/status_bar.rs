@@ -3,6 +3,7 @@
 //! who's working (agents in every workspace). What each says, and which shrink first when the
 //! window is narrow.
 
+use crate::activity::Level;
 use crate::calendar::{Calendar, Stage};
 use crate::model::{Kind, Model, Pane};
 use crate::tasks::Segments;
@@ -203,9 +204,63 @@ impl Agents {
     }
 }
 
+/// The Mac's load as last sampled (`system_usage`): each share in whole percent, the startup
+/// disk's room in bytes. `None`: not read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    pub cpu: Option<u8>,
+    pub gpu: Option<u8>,
+    pub memory: Option<u8>,
+    /// Free for important use, as Finder says it, and the disk's size.
+    pub disk: Option<(u64, u64)>,
+}
+
+/// How full a share `used` is, as a figure is coloured: calm, amber from 85% (a disk: under 15%
+/// free), red from 95% (under 5%).
+fn load(used: u8) -> Level {
+    match used {
+        95.. => Level::Red,
+        85.. => Level::Amber,
+        _ => Level::Calm,
+    }
+}
+
+/// Bytes as the bar says them, in Finder's units (1 GB = 10⁹): `412 GB`, `7.5 GB`, `1.2 TB`.
+pub fn bytes_text(bytes: u64) -> String {
+    let gb = bytes as f64 / 1e9;
+    match gb {
+        _ if gb >= 1_000. => format!("{:.1} TB", gb / 1_000.),
+        _ if gb >= 10. => format!("{gb:.0} GB"),
+        _ => format!("{gb:.1} GB"),
+    }
+}
+
+impl Usage {
+    /// Its parts, each with its load: `CPU 23%`, `GPU 8%`, `Mem 61%`, `412 GB free`. A figure not read is left out.
+    pub fn parts(&self) -> Vec<(String, Level)> {
+        let share = |label: &str, used: Option<u8>| used.map(|n| (format!("{label} {n}%"), load(n)));
+        let disk = self.disk.map(|(free, total)| {
+            let used = 100 - (free.min(total) * 100).checked_div(total).unwrap_or(0);
+            (format!("{} free", bytes_text(free)), load(used as u8))
+        });
+        [share("CPU", self.cpu), share("GPU", self.gpu), share("Mem", self.memory), disk]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The parts as one line: `CPU 23% · GPU 8% · Mem 61% · 412 GB free`. Nothing read: empty.
+    pub fn text(&self) -> String {
+        self.parts().into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" · ")
+    }
+}
+
 /// Each segment's width drawn whole and shortened, in points. One not shown: 0 and 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Widths {
+    /// The Mac's load (`Usage`), with its gap; it has no short form.
+    pub usage: f32,
     pub folder: f32,
     /// The folder's name alone, with its branch.
     pub folder_name: f32,
@@ -218,6 +273,8 @@ pub struct Widths {
 /// How the segments are drawn in the room the bar has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Fit {
+    /// The Mac's load is left out: the first to go.
+    pub usage_hidden: bool,
     /// The folder's name alone; cut further by the bar if still too wide.
     pub folder_name: bool,
     pub meeting_short: bool,
@@ -225,24 +282,26 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// How many steps it took: 0 (all whole) to 3.
+    /// How many steps it took: 0 (all whole) to 4.
     pub fn steps(&self) -> usize {
-        [self.folder_name, self.meeting_short, self.agents_short].iter().filter(|s| **s).count()
+        [self.usage_hidden, self.folder_name, self.meeting_short, self.agents_short].iter().filter(|s| **s).count()
     }
 }
 
-/// The shortening that fits `room` (the bar less its middle and gaps): the folder first (its
-/// name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`), then the agents (`● 2 ● 1`).
+/// The shortening that fits `room` (the bar less its middle and gaps): the Mac's load left out
+/// first, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
+/// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
+    if w.usage > 0. && w.folder + w.meeting + w.agents + w.usage > room {
+        return Fit { usage_hidden: true, ..fit(room, Widths { usage: 0., ..w }) };
+    }
     let fits = |folder: f32, meeting: f32, agents: f32| folder + meeting + agents <= room;
     let cut = w.folder_name.min(FOLDER_MIN);
     match () {
         _ if fits(w.folder, w.meeting, w.agents) => Fit::default(),
         _ if fits(cut, w.meeting, w.agents) => Fit { folder_name: true, ..Fit::default() },
-        _ if fits(cut, w.meeting_short, w.agents) => {
-            Fit { folder_name: true, meeting_short: true, agents_short: false }
-        }
-        _ => Fit { folder_name: true, meeting_short: true, agents_short: true },
+        _ if fits(cut, w.meeting_short, w.agents) => Fit { folder_name: true, meeting_short: true, ..Fit::default() },
+        _ => Fit { folder_name: true, meeting_short: true, agents_short: true, ..Fit::default() },
     }
 }
 
@@ -416,8 +475,15 @@ mod tests {
         assert_eq!(alone.text(true), "● 1");
     }
 
-    const WIDE: Widths =
-        Widths { folder: 200., folder_name: 120., meeting: 150., meeting_short: 50., agents: 180., agents_short: 60. };
+    const WIDE: Widths = Widths {
+        usage: 0.,
+        folder: 200.,
+        folder_name: 120.,
+        meeting: 150.,
+        meeting_short: 50.,
+        agents: 180.,
+        agents_short: 60.,
+    };
 
     #[test]
     fn the_folder_shortens_first_then_the_meeting_then_the_agents() {
@@ -429,7 +495,10 @@ mod tests {
         assert_eq!(at(FOLDER_MIN + 150. + 180. - 1.), 2, "then `12 min`");
         assert_eq!(at(FOLDER_MIN + 50. + 180.), 2);
         assert_eq!(at(FOLDER_MIN + 50. + 180. - 1.), 3, "then `● 2 ● 1`");
-        assert_eq!(fit(0., WIDE), Fit { folder_name: true, meeting_short: true, agents_short: true });
+        assert_eq!(
+            fit(0., WIDE),
+            Fit { folder_name: true, meeting_short: true, agents_short: true, usage_hidden: false }
+        );
     }
 
     #[test]
@@ -440,5 +509,37 @@ mod tests {
         let short = Widths { folder: 60., folder_name: 30., ..WIDE };
         assert_eq!(fit(30. + 150. + 180., short), Fit { folder_name: true, ..Fit::default() });
         assert_eq!(fit(1_000., Widths::default()), Fit::default());
+    }
+
+    #[test]
+    fn the_macs_load_says_each_figure_read_and_colours_it_by_how_full() {
+        let usage =
+            Usage { cpu: Some(23), gpu: Some(8), memory: Some(61), disk: Some((412_300_000_000, 994_000_000_000)) };
+        assert_eq!(usage.text(), "CPU 23% · GPU 8% · Mem 61% · 412 GB free");
+        assert!(usage.parts().iter().all(|(_, load)| *load == Level::Calm));
+        let busy =
+            Usage { cpu: Some(85), gpu: None, memory: Some(95), disk: Some((40_000_000_000, 1_000_000_000_000)) };
+        assert_eq!(busy.text(), "CPU 85% · Mem 95% · 40 GB free", "a GPU not read is left out");
+        let loads: Vec<Level> = busy.parts().into_iter().map(|(_, load)| load).collect();
+        assert_eq!(loads, [Level::Amber, Level::Red, Level::Red], "4% free is full");
+        assert_eq!(Usage { disk: Some((90, 1_000)), ..Usage::default() }.parts()[0].1, Level::Amber, "9% free");
+        assert_eq!(Usage { disk: Some((0, 0)), ..Usage::default() }.parts()[0].1, Level::Red, "no size: full");
+        assert_eq!(Usage::default().text(), "");
+    }
+
+    #[test]
+    fn bytes_are_said_in_finders_units() {
+        assert_eq!(bytes_text(7_450_000_000), "7.5 GB");
+        assert_eq!(bytes_text(412_300_000_000), "412 GB");
+        assert_eq!(bytes_text(1_234_000_000_000), "1.2 TB");
+    }
+
+    #[test]
+    fn the_macs_load_is_left_out_before_anything_shortens() {
+        let with = Widths { usage: 100., ..WIDE };
+        assert_eq!(fit(630., with), Fit::default(), "all whole");
+        assert_eq!(fit(629., with), Fit { usage_hidden: true, ..Fit::default() }, "the load goes first");
+        assert_eq!(fit(529., with), Fit { usage_hidden: true, folder_name: true, ..Fit::default() });
+        assert_eq!(fit(629., with).steps(), 1);
     }
 }

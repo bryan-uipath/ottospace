@@ -807,6 +807,7 @@ enum Mark {
     StatusPlace,
     StatusMeeting,
     StatusAgents,
+    StatusUsage,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
     ToastCard(usize),
@@ -1335,6 +1336,9 @@ struct Workspace {
     /// The status bar: the focused folder's checkout, read off the main thread; how its segments
     /// were last shortened; the meeting it last said (`id`, minutes to go, Join), to draw again on a change.
     status_git: status_bar::Reader,
+    /// The Mac's load as last sampled (`system_usage`), and its sampler while the flag is on.
+    status_usage: ottospace_core::status_bar::Usage,
+    usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
     city: city::Reader,
@@ -1722,6 +1726,7 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.read_status_usage(cx);
                     this.listen_menu_bar(window, cx);
                     if ticks.every(60, 0) {
                         this.listen_read_past(window, cx);
@@ -2100,6 +2105,8 @@ impl Workspace {
             space_pulse_frames: Cell::default(),
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
+            status_usage: Default::default(),
+            usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),
             explorer_reader: explorer_pane::Reader::new(),
@@ -9283,7 +9290,8 @@ impl Workspace {
                     }))
                     .children(clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip))),
             )
-            // What's next, and who's working.
+            // The Mac's load, what's next, and who's working.
+            .children(segments.usage)
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
@@ -10274,6 +10282,7 @@ impl Render for Workspace {
                     | Mark::StatusPlace
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
+                    | Mark::StatusUsage
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)
                     | Mark::OfferTip

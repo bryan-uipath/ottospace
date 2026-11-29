@@ -11993,6 +11993,27 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// With `system_usage`, the status bar says the Mac's load (a made-up one: a test run samples none)
+/// left of the agents, and leaves it out first when the window is narrow. Off, nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window() {
+    let usage = r#"{"cpu":23,"gpu":8,"memory":91,"disk":[412000000000,994000000000]}"#;
+    let bar = |o: &Otto| o.drawn()["status_bar"].clone();
+    let off = Otto::launch_with("usage-off", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    assert_eq!(bar(&off)["usage"], Value::Null, "flag off");
+    drop(off);
+    let otto = Otto::launch_with("usage", &[("OTTOSPACE_FEATURES", "system_usage"), ("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    let shown = otto.wait_for("the load", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
+    assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 91% · 412 GB free", "{shown}");
+    let (load, agents) = (rect(&shown["usage"]["rect"]), rect(&shown["agents"]["rect"]));
+    assert!(load[0] + load[2] <= agents[0], "left of the agents: {shown}");
+    assert_eq!(shown["shrink"], 0, "{shown}");
+    otto.call(json!({"cmd": "window_width", "width": 340}));
+    let narrow = otto.wait_for("the narrow bar", |o| Some(bar(o)).filter(|b| b["shrink"].as_u64() >= Some(1)));
+    assert_eq!(narrow["usage"]["rect"], Value::Null, "left out first: {narrow}");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_status_bar_says_where_you_are_whats_next_and_whos_working_and_shortens_in_a_narrow_window() {
