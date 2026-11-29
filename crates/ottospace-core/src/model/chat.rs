@@ -1984,12 +1984,20 @@ mod tests {
         let state = |m: &Model| m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state);
         let started = Event::Subtask { id: Some("bg".into()), description: Text::new("wait for reviewers") };
         let over = Event::TurnFinished { outcome: Outcome::Completed };
-        events(&mut m, &one, vec![Event::TurnStarted, started, over]);
+        events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
+        // Still at work: no Done offered.
+        assert!(m.finish(&one).is_some_and(|b| !b.done));
+        assert!(!m.done_offered(&one));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
         events(&mut m, &one, vec![ended]);
         assert_eq!(state(&m), Some(State::NeedsYou));
+        // One its process never ended ends with it: a resumed agent does not wait on it.
+        events(&mut m, &one, vec![Event::TurnStarted, started, over]);
+        events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
+        let chat = m.chat(&one);
+        assert!(chat.is_some_and(|chat| !chat.transcript.waits_on_subtasks()));
     }
 
     #[test]

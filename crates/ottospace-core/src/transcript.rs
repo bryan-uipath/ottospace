@@ -772,10 +772,12 @@ impl Transcript {
         faces
     }
 
-    /// How many sub-agents it keeps.
+    /// A subtask it started still runs.
     pub fn waits_on_subtasks(&self) -> bool {
         !self.open.is_empty()
     }
+
+    /// How many sub-agents it keeps.
 
     pub fn faces_kept(&self) -> usize {
         self.subs.len()
@@ -873,6 +875,8 @@ impl Transcript {
     /// is one quiet divider, in place of the end just before it: one conversation, not two.
     pub fn started(&mut self, resumed: bool) {
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
+        // Subtasks a past process started end with it.
+        self.open.clear();
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
         if !resumed {
@@ -1127,6 +1131,7 @@ impl Transcript {
                 self.settle();
                 self.end_calls();
                 (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
+                self.open.clear();
                 let by_user = std::mem::take(&mut self.stopping);
                 // An end the user did not ask for, by a code or a signal, is the dial's error.
                 let fault = match (code, signal) {
