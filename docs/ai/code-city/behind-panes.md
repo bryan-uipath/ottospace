@@ -60,7 +60,7 @@ The owner: "see-through terminal and explorer panes … along with making the sh
 shortcuts transparent". Built as the picks say, with these changes:
 
 - **Panes:** terminals and the File Explorer pane (`explorer_opacity`, in place of
-  `viewer_opacity`). File viewers stay opaque for now: their body, rows and scroll fades paint
+  `viewer_opacity`; since #564 one `opacity` for both, the two keys refused). File viewers stay opaque for now: their body, rows and scroll fades paint
   their own background in several places, so they are a slice of their own.
 - **Flag:** `city_behind` (Experimental, off), with `code_city`. With it on and both settings at
   1, nothing is drawn behind: today's look and cost.
