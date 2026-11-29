@@ -486,8 +486,17 @@ pub fn markdown(brief: &Brief, dir: Option<&str>) -> String {
         events.push("(none)".into());
     }
     out.push_str(&quoted(&fence, &events));
+    out.push_str(FIXED);
     out
 }
+
+/// What the agent does once the bug is fixed: the repository's rules for a pull request, in order.
+const FIXED: &str = "\n## When it is fixed\n\n\
+1. Commit on this task's branch.\n\
+2. Take before and after pictures: `scripts/shot --compare main <scenario>` (a new scenario under \
+`scripts/shots/` if none shows it). Look at each one.\n\
+3. Open a draft pull request (`gh pr create --draft`), the pictures in its body through a secret gist, \
+never in the repository. A picture that cannot be taken (a locked screen): the pull request says so.\n";
 
 #[cfg(test)]
 mod tests {
@@ -610,6 +619,7 @@ mod tests {
         assert!(md.contains("1. box over x 0.05–0.40, y 0.27–0.30: \"this row is cut\""), "{md}");
         assert!(md.contains("2. the whole app: (no comment)"), "{md}");
         assert!(md.contains("App panes are blanked"), "{md}");
+        assert!(md.contains("## When it is fixed") && md.contains("--draft"), "{md}");
         for never in ["secret-app", "Meeting with Bob", "2026-11-18"] {
             assert!(!md.contains(never) && !ottospace_json(&brief).contains(never), "{never} in {md}");
         }
