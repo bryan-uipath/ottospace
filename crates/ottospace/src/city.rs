@@ -98,6 +98,9 @@ const FADE: Duration = Duration::from_millis(120);
 const RISE: Duration = Duration::from_millis(400);
 const RISE_BUDGET_US: u64 = 16_000;
 const FADE_IN: Duration = Duration::from_millis(250);
+/// A live layer whose hole closed hides, or goes, this long after: by then the window's frame
+/// without the hole is on screen. Hidden at once, the old frame's hole showed through (a flicker).
+const UNCOVER: Duration = Duration::from_millis(100);
 /// Pictures no place shows, kept so a tab come back shows its city at once: the newest this many.
 const KEPT_PICTURES: usize = 2;
 /// An agent's icon's side and the gap between icons fanned side by side, in points; an icon
@@ -622,6 +625,8 @@ struct Made {
     asked_at: Instant,
     /// Presented on its place's live layer: there is no image to paint.
     live: bool,
+    /// The layer it was presented on, by address (0: none): one replaced since holds none of it.
+    layer: usize,
     /// Its levels of detail (`lod`): the ladder, and whether a level still changes (or waits to),
     /// so more pictures are asked for until it settles.
     tree: Arc<lod::Tree>,
@@ -886,14 +891,19 @@ pub struct Drawn {
     /// While a spin runs: the pictures made for its place, and its place's paints.
     spin_made: usize,
     spin_paints: usize,
-    /// Each place's live layer (`city_live_layer`), and the windows made transparent over one.
-    live_views: HashMap<Floor, ottospace_mac::live_layer::LiveLayer>,
+    /// Each place's live layer (`city_live_layer`) and the folder it draws, and the windows made
+    /// transparent over one.
+    live_views: HashMap<Floor, (ottospace_mac::live_layer::LiveLayer, String)>,
     transparent: HashSet<WindowId>,
     /// The picture last presented on each place's live layer.
     presented: HashMap<Floor, Key>,
     /// Where this frame placed a live layer showing a picture of its own: the only rectangles the
     /// main window's background leaves open (`background_around`). Emptied each frame.
     live_shown: HashMap<Floor, Bounds<Pixels>>,
+    /// Since when each place's live layer has had its hole closed, while it waits to hide (`UNCOVER`).
+    unshown: HashMap<Floor, Instant>,
+    /// Live layers of places gone, each since when: dropped `UNCOVER` later.
+    leaving: Vec<(ottospace_mac::live_layer::LiveLayer, Instant)>,
 }
 
 pub type Shared = Rc<RefCell<Drawn>>;
@@ -1011,7 +1021,8 @@ impl Painter {
                         if made.is_err() && target.is_some() {
                             surfaces.remove(floor);
                         }
-                        made.map(|(made, detail)| {
+                        made.map(|(mut made, detail)| {
+                            made.layer = target.as_ref().map_or(0, |(layer, _)| layer.as_ptr() as usize);
                             details.retain(|(of, _), _| of != floor);
                             details.insert((*floor, key.plan), detail);
                             made
@@ -1236,6 +1247,7 @@ fn make(
         painted: false,
         asked_at,
         live: live.is_some(),
+        layer: 0,
         tree,
         settling,
     };
@@ -1443,7 +1455,10 @@ impl Workspace {
             }
             match picture {
                 Ok(made) => {
-                    if key.live {
+                    // Presented on the place's layer of now: one replaced since (a workspace switched
+                    // and back) holds none of it, and the picture is asked for again.
+                    let layer = drawn.live_views.get(&floor).map(|(l, _)| l.metal_layer().as_ptr() as usize);
+                    if key.live && layer == Some(made.layer) {
                         drawn.presented.insert(floor, key.clone());
                     }
                     if let Some(old) = drawn.pictures.insert(key, made) {
@@ -1480,10 +1495,13 @@ impl Workspace {
         drawn.places.retain(|floor, _| floors.contains(floor));
         // A live layer of a place gone (its tab switched away, a pane over it) goes with it, and
         // the window is drawn again without its rectangle.
-        let views = drawn.live_views.len();
-        drawn.live_views.retain(|floor, _| floors.contains(floor));
-        redraw |= drawn.live_views.len() != views;
-        let Drawn { live_views, presented, live_shown, .. } = &mut *drawn;
+        let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
+        let gone: Vec<Floor> = live_views.keys().filter(|floor| !floors.contains(floor)).copied().collect();
+        redraw |= !gone.is_empty();
+        leaving
+            .extend(gone.into_iter().filter_map(|floor| live_views.remove(&floor)).map(|(l, _)| (l, Instant::now())));
+        leaving.retain(|(_, since)| since.elapsed() < UNCOVER);
+        unshown.retain(|floor, _| live_views.contains_key(floor));
         presented.retain(|floor, _| live_views.contains_key(floor));
         live_shown.retain(|floor, _| live_views.contains_key(floor));
         if let Ok(mut targets) = self.city_painter.live.lock() {
@@ -1665,9 +1683,20 @@ impl Workspace {
         let walls = self.model.features.on(ottospace_core::features::Feature::CityWallNames);
         let kinds = self.model.features.on(ottospace_core::features::Feature::CityKinds);
         let (home, hints) = (self.home.clone(), self.home.clone());
+        // Its picture made, or (the folder changed: a workspace switched) the one it will ask for
+        // kept: no lattice for a frame before it.
         let shows = {
             let drawn = drawn.borrow();
-            drawn.places.get(&floor).and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
+            let place = drawn.places.get(&floor);
+            let bits = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
+            let kept = |asked: &Key| {
+                let Some(plan) = &plan else { return false };
+                let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(plan) as usize, lit.clone());
+                let want = Key { dir, plan, lit, view: bits, rise: 1000, moving, detail_at: 0, ..asked.clone() };
+                drawn.pictures.contains_key(&want)
+            };
+            place.and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
+                || place.and_then(|place| place.asked.as_ref()).is_some_and(|asked| asked.dir != dir && kept(asked))
         };
         let picture = canvas(
             move |floor_bounds, window, _| {
@@ -1713,30 +1742,43 @@ impl Workspace {
                 if !live_on && held.live_views.is_empty() && held.transparent.remove(&id) {
                     window.set_background_appearance(gpui::WindowBackgroundAppearance::Opaque);
                 }
+                // Another folder (a workspace switched): a new layer over the old, which goes
+                // `UNCOVER` later. Drawn into, the old one showed the new city through the last
+                // frame's hole before that frame was replaced.
+                if live && held.live_views.get(&floor).is_some_and(|(_, of)| *of != dir) {
+                    let Drawn { live_views, leaving, presented, .. } = &mut *held;
+                    leaving.extend(live_views.remove(&floor).map(|(old, _)| (old, Instant::now())));
+                    presented.remove(&floor);
+                }
                 if live && !held.live_views.contains_key(&floor) {
                     // SAFETY: this window's own view, alive while it draws.
                     let made = crate::ns_view(window)
                         .and_then(|view| unsafe { ottospace_mac::live_layer::LiveLayer::below(view) });
                     if let Some(layer) = made {
-                        held.live_views.insert(floor, layer);
+                        held.live_views.insert(floor, (layer, dir.clone()));
                     }
                 }
                 if live && held.transparent.insert(id) {
                     window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
                 }
                 let live = live && held.live_views.contains_key(&floor);
-                if let Some(layer) = held.live_views.get(&floor) {
+                // Its rectangle opens only while the picture shown is a live one of this folder and
+                // the layer holds a present of it: never onto an empty layer, nor another folder's.
+                let open = (held.places.get(&floor).and_then(|place| held.picture(place)))
+                    .is_some_and(|made| made.live && made.key.dir == dir)
+                    && held.presented.get(&floor).is_some_and(|key| key.dir == dir);
+                let Drawn { live_views, unshown, .. } = &mut *held;
+                if let Some((layer, _)) = live_views.get(&floor) {
                     let r = rect(bounds).map(f64::from);
-                    // Shown once a picture of its folder is made: the lattice until then. Its
-                    // rectangle opens only while the picture shown is a live one and the layer
-                    // holds a present: never onto an empty layer.
-                    let open = (held.places.get(&floor).and_then(|place| held.picture(place)))
-                        .is_some_and(|made| made.live)
-                        && held.presented.contains_key(&floor);
-                    if live && shows {
+                    // Shown once it holds a present of its folder: the frame its hole opens. Hidden
+                    // `UNCOVER` after its hole closed, never in the frame that closes it.
+                    if live && shows && open {
                         layer.place(r, f64::from(scale));
-                    } else {
+                        unshown.remove(&floor);
+                    } else if unshown.entry(floor).or_insert_with(Instant::now).elapsed() >= UNCOVER {
                         layer.hide()
+                    } else {
+                        window.request_animation_frame();
                     }
                     if let Ok(mut targets) = targets.lock() {
                         targets.insert(floor, (layer.metal_layer(), (size(w), size(h))));
@@ -2667,6 +2709,15 @@ fn paint(
     // The GPU's time: the layout (made once, before the first frame) and names (none while it
     // rises) are no frame's cost.
     let slow = made.is_some_and(|made| made.key.rise < 1000 && made.gpu_us > RISE_BUDGET_US);
+    // A live picture whose layer still holds another folder's (a workspace switched): nothing
+    // over its closed rectangle, no names on the background, until its present opens it.
+    if made.is_some_and(|made| made.live && !slow) && !drawn.live_shown.contains_key(&floor) {
+        if let Some(place) = drawn.places.get_mut(&floor) {
+            // No icons: the last folder's are not to be clicked on this one's empty rectangle.
+            place.glimmer = glimmer;
+        }
+        return;
+    }
     let Some(made) = made.filter(|_| !slow) else {
         // Its lattice shows while it waits: its first picture will rise, or fade in.
         if let Some(place) = drawn.places.get_mut(&floor) {
