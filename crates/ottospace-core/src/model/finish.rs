@@ -71,9 +71,12 @@ impl Model {
         self.finish.away.contains(&id)
     }
 
-    /// A native turn runs.
+    /// A native turn runs, or a background task it started does: it goes on when that ends.
     fn native_turn(&self, subject: &Subject) -> bool {
-        self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.turn.is_some())
+        self.chat(subject).is_some_and(|chat| {
+            let t = &chat.transcript;
+            t.live && (t.turn.is_some() || t.waits_on_subtasks())
+        })
     }
 
     /// True if its agent is at work: a native turn runs, or in a terminal its task is Running.

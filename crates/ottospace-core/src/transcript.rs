@@ -157,7 +157,9 @@ pub enum Event {
         description: Text,
     },
     /// A sub-agent or background task ended, and what it said of it (`system/task_notification`).
+    /// `id`: the call that started it.
     SubtaskEnded {
+        id: Option<String>,
         status: Status,
         summary: Text,
     },
@@ -562,6 +564,9 @@ pub struct Transcript {
     shells: Vec<(String, Text)>,
     /// Its sub-agent calls (`Agent`, `Task`), running or ended: at most `MAX_SUBS`, the newest.
     subs: Vec<Face>,
+    /// Subtasks started and not yet ended, by the call that started them: a background shell
+    /// outlives its turn, and the agent goes on when it ends. At most `MAX_SUBS`, the newest.
+    open: Vec<String>,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
 }
@@ -767,7 +772,13 @@ impl Transcript {
         faces
     }
 
+    /// A subtask it started still runs.
+    pub fn waits_on_subtasks(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     /// How many sub-agents it keeps.
+
     pub fn faces_kept(&self) -> usize {
         self.subs.len()
     }
@@ -864,6 +875,8 @@ impl Transcript {
     /// is one quiet divider, in place of the end just before it: one conversation, not two.
     pub fn started(&mut self, resumed: bool) {
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
+        // Subtasks a past process started end with it.
+        self.open.clear();
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
         if !resumed {
@@ -1048,6 +1061,11 @@ impl Transcript {
             }
             // The call that started it says so (its gist); else a row of its own.
             Event::Subtask { id, description } => {
+                if let Some(id) = id.clone().filter(|id| !self.open.contains(id)) {
+                    self.open.push(id);
+                    let over = self.open.len().saturating_sub(MAX_SUBS);
+                    self.open.drain(..over);
+                }
                 // Only a sub-agent's row says it started one: a background shell's call does not.
                 let started = |item: &Item| {
                     matches!(&item.entry, Entry::Tool { id: of, gist: Some(gist), .. }
@@ -1057,7 +1075,8 @@ impl Transcript {
                     self.aside(Entry::Note { note: NoteKind::Subtask, text: description });
                 }
             }
-            Event::SubtaskEnded { status, summary } => {
+            Event::SubtaskEnded { id, status, summary } => {
+                self.open.retain(|open| Some(open) != id.as_ref());
                 self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
             }
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
@@ -1112,6 +1131,7 @@ impl Transcript {
                 self.settle();
                 self.end_calls();
                 (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
+                self.open.clear();
                 let by_user = std::mem::take(&mut self.stopping);
                 // An end the user did not ask for, by a code or a signal, is the dial's error.
                 let fault = match (code, signal) {
@@ -1709,7 +1729,7 @@ mod tests {
         );
         t.fold(Event::Subtask { id: Some("a".into()), description: text("Find it") }, 2);
         t.fold(Event::Subtask { id: Some("z".into()), description: text("Watch the build") }, 3);
-        t.fold(Event::SubtaskEnded { status: Status::Completed, summary: text("Found it") }, 4);
+        t.fold(Event::SubtaskEnded { id: Some("a".into()), status: Status::Completed, summary: text("Found it") }, 4);
         t.fold(Event::Note { text: text("Fast mode is off") }, 5);
         t.fold(Event::DeniedBy { tool: "Bash".into(), by: By::Settings }, 6);
         t.fold(Event::ModelFallback { from: Some("m-1".into()), to: "m-2".into() }, 7);
@@ -1753,7 +1773,7 @@ mod tests {
         let mut n = Transcript::default();
         n.fold(Event::TextDelta { text: text("Hel") }, 1);
         n.fold(Event::Note { text: text("ready") }, 2);
-        n.fold(Event::SubtaskEnded { status: Status::Failed, summary: text("x") }, 3);
+        n.fold(Event::SubtaskEnded { id: None, status: Status::Failed, summary: text("x") }, 3);
         n.fold(Event::DeniedBy { tool: "Bash".into(), by: By::Hook }, 4);
         n.fold(Event::Text { text: text("Hello") }, 5);
         assert_eq!(texts(&n).last().map(String::as_str), Some("done:Hello"));

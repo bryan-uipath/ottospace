@@ -845,6 +845,8 @@ impl Model {
                         event,
                         Event::TurnStarted
                             | Event::TurnFinished { .. }
+                            | Event::Subtask { .. }
+                            | Event::SubtaskEnded { .. }
                             | Event::Permission { .. }
                             | Event::PermissionClosed { .. }
                             | Event::Exited { .. }
@@ -1138,8 +1140,8 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// The task follows its native agent: running while a turn runs, needs you while a request
-    /// waits or once the turn is over.
+    /// The task follows its native agent: running while a turn runs or a background task it
+    /// started does (it goes on when that ends), needs you while a request waits or once both are over.
     fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere.
@@ -1147,8 +1149,8 @@ impl Model {
             return;
         }
         let transcript = &chat.transcript;
-        let state =
-            if transcript.turn.is_some() && transcript.cards.is_empty() { State::Running } else { State::NeedsYou };
+        let works = transcript.turn.is_some() || (transcript.live && transcript.waits_on_subtasks());
+        let state = if works && transcript.cards.is_empty() { State::Running } else { State::NeedsYou };
         if self.tasks.get(task).is_some_and(|task| task.state != state) {
             self.tasks.set_state(task, state);
         }
@@ -1261,7 +1263,7 @@ mod tests {
     use crate::model::{Action, Effect, Model, Origin};
     use crate::talk::Subject;
     use crate::tasks::State;
-    use crate::transcript::{Event, Outcome, Text, View};
+    use crate::transcript::{Event, Outcome, Status, Text, View};
 
     /// A model with two tasks whose Claude agents run natively, the first shown.
     fn add(m: &mut Model, title: &str) {
@@ -1971,6 +1973,31 @@ mod tests {
         m.tasks.set_state(one.task().unwrap_or_default(), State::Running);
         events(&mut m, &one, turn);
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));
+    }
+
+    /// A turn that ends with a background shell still running is not the user's yet: the agent
+    /// goes on when the shell ends.
+    #[test]
+    fn a_turn_over_with_a_background_task_running_still_runs_until_it_ends() {
+        let mut m = two_live();
+        let one = first(&m);
+        let state = |m: &Model| m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state);
+        let started = Event::Subtask { id: Some("bg".into()), description: Text::new("wait for reviewers") };
+        let over = Event::TurnFinished { outcome: Outcome::Completed };
+        events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
+        assert_eq!(state(&m), Some(State::Running));
+        // Still at work: no Done offered.
+        assert!(m.finish(&one).is_some_and(|b| !b.done));
+        assert!(!m.done_offered(&one));
+        let ended =
+            Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
+        events(&mut m, &one, vec![ended]);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+        // One its process never ended ends with it: a resumed agent does not wait on it.
+        events(&mut m, &one, vec![Event::TurnStarted, started, over]);
+        events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
+        let chat = m.chat(&one);
+        assert!(chat.is_some_and(|chat| !chat.transcript.waits_on_subtasks()));
     }
 
     #[test]
