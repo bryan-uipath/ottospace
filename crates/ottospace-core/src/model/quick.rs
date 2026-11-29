@@ -76,6 +76,8 @@ impl Model {
         if self.compose.is_some() && !empty {
             return;
         }
+        // The box's choices are not the note's: it shows its project alone.
+        self.compose_picked = super::Picked::default();
         let meeting = self.calendar.events.iter().find(|e| calendar::meeting(e) && e.start <= now && now < e.end);
         let meeting = meeting.map(|e| NoteMeeting { title: e.title.clone(), start: e.start, end: e.end });
         let heard = self.listen.on.as_ref().zip(transcript);
@@ -382,8 +384,11 @@ mod tests {
         let features = Features::all().with(Feature::OverlayPanels, true);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         m.update(Action::OpenCompose { text: String::new() });
+        // A choice the box's pickers made is not the note's: it files under its own project.
+        m.compose_picked.agent = Some("codex".into());
         open(&mut m, 0);
         assert!(m.quick_pills().is_some());
+        assert_eq!(m.compose_picked, super::super::Picked::default());
     }
 
     /// No client opens it or takes off a pill; the flag off, ⌘⇧N does nothing.

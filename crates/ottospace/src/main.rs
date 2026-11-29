@@ -2301,7 +2301,7 @@ impl Workspace {
         // Also when the cursor moved into another path: what finishes it is listed for it.
         // And when its repository picker chose another: its skills are read from there.
         match self.model.compose_line().cloned().map(|line| (line, self.model.compose_typing())) {
-            Some(now) if line.as_ref() != Some(&now) || self.tags_repo != Some(self.model.draft_repo(&now.0)) => {
+            Some(now) if line.as_ref() != Some(&now) || self.tags_repo != Some(self.model.compose_repo()) => {
                 self.ask_tags(now.0, now.1)
             }
             Some(_) => {}
@@ -2701,7 +2701,7 @@ impl Workspace {
     /// Asks the reader what the tags of the line in the new-task box may name. Agents and skills
     /// are read when the box opens and when the line's `>repo` changes; paths for every line.
     fn ask_tags(&mut self, line: String, typing: Option<String>) {
-        let repo = self.model.draft_repo(&line);
+        let repo = self.model.compose_repo();
         let names = self.tags_repo.as_ref() != Some(&repo);
         self.tags_repo = Some(repo.clone());
         if let Some(reader) = &self.tags {
@@ -2713,8 +2713,12 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
-        for tags::Read { call, line, typing, names, paths, entries } in read {
+        for tags::Read { call, line, typing, names, paths, entries, repo } in read {
             if call == 0 {
+                // Read in a repository the box's picker has since left: another read is on its way.
+                if repo != self.model.compose_repo() {
+                    continue;
+                }
                 let known = Action::SetKnown { line, typing, names, paths, entries };
                 self.dispatch(known, Origin::System, window, cx);
                 cx.notify();

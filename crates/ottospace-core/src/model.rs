@@ -5597,7 +5597,8 @@ impl Model {
                 if self.composing()
                     && !self.compose_theirs
                     && self.capture.is_none()
-                    && self.compose_line().is_some_and(|line| !line.is_empty()) =>
+                    && (self.compose_line().is_some_and(|line| !line.is_empty())
+                        || self.compose_picked != Picked::default()) =>
             {
                 Some(spaces::BOX_TYPING)
             }
@@ -6569,7 +6570,7 @@ impl Model {
                 }
                 // A folder's entries hold while that folder is typed, whatever else changed.
                 if let Some((folder, place)) = typing {
-                    let key = self.listing(&folder, &line);
+                    let key = self.listing(&folder);
                     if Some(&key) == self.listing_now().as_ref() {
                         (self.known.entries, self.known_typing, self.known_place) = (entries, Some(key), Some(place));
                     }
@@ -8992,11 +8993,12 @@ impl Model {
         if self.capture.is_some() {
             return;
         }
-        let line = self.compose.take().filter(|line| !line.text().is_empty());
+        let picked = std::mem::take(&mut self.compose_picked);
+        // A choice made before a word was typed is kept too.
+        let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default());
         let images = std::mem::take(&mut self.compose_images);
         let (refs, folder, quick) =
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
-        let picked = std::mem::take(&mut self.compose_picked);
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|_| !(users && self.compose_theirs)) {
@@ -9049,7 +9051,7 @@ impl Model {
     }
 
     /// What the box's line would file, with its pickers' choices where the line names none.
-    pub fn compose_draft(&self) -> Option<Draft> {
+    pub(crate) fn compose_draft(&self) -> Option<Draft> {
         let mut draft = self.draft(self.compose_line()?);
         self.with_picks(&mut draft);
         Some(draft)
@@ -9153,20 +9155,20 @@ impl Model {
         let folder = taken.typed.as_str();
         let bare = folder.strip_suffix('/').unwrap_or(folder);
         let named = compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare);
-        let same = !compose::relative(folder) || self.draft_repo(line) == taken.repo;
+        let same = !compose::relative(folder) || self.compose_repo() == taken.repo;
         (named && same).then_some(taken)
     }
 
     /// What the shell's listing for `folder` in `line` is good for: the folder, and the
     /// repository a `./` or `../` one is in.
-    fn listing(&self, folder: &str, line: &str) -> (String, Option<String>) {
-        (folder.to_string(), self.draft_repo(line).filter(|_| compose::relative(folder)))
+    fn listing(&self, folder: &str) -> (String, Option<String>) {
+        (folder.to_string(), self.compose_repo().filter(|_| compose::relative(folder)))
     }
 
     /// The listing the path at the cursor needs.
     fn listing_now(&self) -> Option<(String, Option<String>)> {
         let (_, folder) = self.path_at_cursor()?;
-        Some(self.listing(&folder, self.compose_line()?))
+        Some(self.listing(&folder))
     }
 
     /// What a `^name` points at: what is open by that name now; and for the box's own line
@@ -9314,8 +9316,8 @@ impl Model {
         Picks { wheres, whos }
     }
 
-    /// The line's tag of `mark` becomes `name` (one the picks offer), or goes: every word that
-    /// is such a tag is taken out, and the new one added at the end.
+    /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
+    /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
         if !matches!(mark, '#' | '>' | '@') {
             return;
@@ -9333,7 +9335,11 @@ impl Model {
         match (mark, self.quick.as_mut()) {
             ('#', Some(quick)) => quick.project = name,
             ('#', None) => self.compose_picked.project = name,
-            ('>', _) => self.compose_picked.repo = name,
+            ('>', _) if self.compose_picked.repo != name => {
+                self.compose_picked.repo = name;
+                (self.known.paths, self.known_line) = (Vec::new(), None);
+            }
+            ('>', _) => {}
             _ => self.compose_picked.agent = name,
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
@@ -9462,7 +9468,7 @@ impl Model {
     fn path_at_cursor(&self) -> Option<(String, String)> {
         let (_, _, typed) = self.menu_key().filter(|(_, mark, _)| *mark == '/')?;
         let line = self.compose_line()?;
-        if compose::relative(&typed) && self.draft_repo(line).is_none() {
+        if compose::relative(&typed) && self.compose_repo().is_none() {
             return None;
         }
         let folder = compose::path_folder(&typed);
@@ -9694,11 +9700,14 @@ impl Model {
     }
 
     /// The path of the listed repository `line` names with `>name`, for the shell to look in.
-    /// The box's own line: its picker's repository, if the line names none.
     pub fn draft_repo(&self, line: &str) -> Option<String> {
-        let own = self.compose_line().map(String::as_str) == Some(line);
-        let picked = self.compose_picked.repo.clone().filter(|_| own);
-        self.draft(line).repo.or(picked).and_then(|name| self.repo_named(&name))
+        self.draft(line).repo.and_then(|name| self.repo_named(&name))
+    }
+
+    /// The path of the repository the box's line names, else its picker's: where its `./` paths
+    /// and skills are read.
+    pub fn compose_repo(&self) -> Option<String> {
+        self.compose_draft()?.repo.and_then(|name| self.repo_named(&name))
     }
 
     /// A task's tags as one line: `#canvas · >app · @claude · 2 paths · 1 skill`.
@@ -17272,6 +17281,31 @@ mod tests {
         assert_eq!(m.compose_picked, Picked::default());
         m.open_box(String::new(), true, &mut Vec::new());
         assert_eq!((line(&m), m.compose_choices().and_then(|c| c.place)), ("fix zoom", Some("app".into())));
+    }
+
+    /// A choice made before a word is typed is the user's writing too: kept aside, guarded from a
+    /// client's close.
+    #[test]
+    fn a_choice_with_no_words_is_kept_and_guarded() {
+        let mut m = composing();
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        assert_eq!(m.refusal(&Action::CloseCompose, Origin::Socket), Some(spaces::BOX_TYPING));
+        m.put_compose_aside();
+        m.open_box(String::new(), true, &mut Vec::new());
+        assert_eq!(m.compose_choices().map(|c| c.agent), Some("codex".into()));
+    }
+
+    /// Another repository picked: what was read for the line is no longer known, until read there.
+    #[test]
+    fn a_repository_picked_reads_the_line_again() {
+        let mut m = composing();
+        keys(&mut m, "fix ./README.md");
+        let line = line(&m).to_string();
+        let found = compose::PathFound { typed: "./README.md".into(), resolved: "/code/app/README.md".into() };
+        m.update(Action::SetKnown { line, typing: None, names: None, paths: vec![found], entries: vec![] });
+        assert!(m.compose_read());
+        m.update(Action::ComposePick { mark: '>', name: Some("app-2".into()) });
+        assert_eq!((m.compose_read(), m.compose_repo().as_deref()), (false, Some("/code/app-2")));
     }
 
     /// ⌥↵ in the agent list makes the highlighted one the default, written as the user's own act;
