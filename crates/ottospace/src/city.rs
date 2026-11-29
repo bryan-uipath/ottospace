@@ -1516,14 +1516,16 @@ impl Workspace {
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
                 let (mood, sent_at) = (agent.mood, agent.sent_at);
-                // Each sub-agent's file, placed as its agent's is.
-                let subs: Vec<FloatSub> = (agent.subs.iter())
-                    .map(|sub| FloatSub {
-                        key: sub.id.to_string(),
-                        at: placed(plan.as_deref(), &folder, sub.at, &[]),
-                        station: sub.station,
-                    })
-                    .collect();
+                // Each sub-agent's file, placed as its agent's is; one counted but not known (a
+                // terminal session's at no file) is a blank icon in the row.
+                let known = (agent.subs.iter()).map(|sub| FloatSub {
+                    key: sub.id.to_string(),
+                    at: placed(plan.as_deref(), &folder, sub.at, &[]),
+                    station: sub.station,
+                });
+                let unknown =
+                    (agent.subs.len()..subagents).map(|n| FloatSub { key: format!("#{n}"), at: None, station: None });
+                let subs: Vec<FloatSub> = known.chain(unknown).take(SUBS).collect();
                 Some(match agent.who {
                     Who::Task(task) => {
                         let subject = ottospace_core::talk::Subject::Task(task);
