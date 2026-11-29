@@ -19205,12 +19205,15 @@ fn city_shown(name: &str, features: &str) -> (Otto, PathBuf, PathBuf) {
 }
 
 /// A spin's frames each showed a new picture of its place or repeated the one before: what it
-/// counts as repeated and what its place painted (or presented) agree, and some were new.
+/// counts as repeated and what its place painted (or presented) agree, and some were new. A live
+/// layer may present twice between two frames (the next then repeats); an image is painted once a frame.
 fn every_frame_new_or_repeated(spun: &Value) {
     let count = |k: &str| spun[k].as_u64().unwrap_or_else(|| panic!("{k}: {spun}"));
     let (frames, repeats, new) = (count("frames"), count("repeats"), count("new"));
     assert!(new > 0 && count("made") > 0, "no new picture seen in the spin: {spun}");
-    assert!((repeats + new).abs_diff(frames) <= 3, "repeated + new != frames: {spun}");
+    let fresh = frames - repeats;
+    assert!(new + 3 >= fresh, "frames not repeated with no new picture: {spun}");
+    assert!(spun["live"] == json!(true) || fresh + 3 >= new, "new pictures not seen in a frame: {spun}");
 }
 
 /// With `city_live_layer` the city is drawn on a layer of its own under the window: a spin counts
