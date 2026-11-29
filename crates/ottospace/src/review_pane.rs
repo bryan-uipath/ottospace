@@ -19,24 +19,25 @@ const DIFF_BYTES: u64 = 8 << 20;
 const ROW: f32 = 22.;
 
 pub struct Job {
-    pane: PaneId,
     root: String,
     bases: Vec<String>,
     roots: Vec<String>,
 }
 
 pub struct Read {
-    pane: PaneId,
+    root: String,
     asked: Vec<String>,
     base: Option<String>,
     files: Option<Vec<File>>,
     cut: bool,
 }
 
-/// Reads each change asked, in turn, on a thread of its own: one pane's ask never drops another's.
+/// Reads each change asked, in turn, on a thread of its own: one checkout's ask does not drop another's.
 pub struct Reader {
     jobs: Sender<Job>,
     reads: Receiver<Read>,
+    /// Each checkout's ask last sent (`Model::changes_asked`).
+    sent: std::collections::HashMap<String, u64>,
 }
 
 impl Reader {
@@ -46,13 +47,13 @@ impl Reader {
         std::thread::spawn(move || {
             for job in inbox {
                 let (base, files, cut) = read(&job.root, &job.bases, &job.roots);
-                if done.send(Read { pane: job.pane, asked: job.bases, base, files, cut }).is_err() {
+                if done.send(Read { root: job.root, asked: job.bases, base, files, cut }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads }
+        Self { jobs, reads, sent: Default::default() }
     }
 }
 
@@ -82,17 +83,25 @@ fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Opti
 }
 
 impl Workspace {
-    /// `ReadReview`: the change of review `pane`'s checkout.
-    pub(crate) fn read_review(&self, pane: PaneId, root: &str, bases: &[String]) {
-        let roots = self.model.checkout_roots();
-        let _ = self.review_reader.jobs.send(Job { pane, root: root.into(), bases: bases.to_vec(), roots });
-    }
-
-    /// What the reader read since, to the core.
+    /// Each tick: each change the core asks for and was not sent yet read, and what the reader read
+    /// since, to the core.
     pub(crate) fn take_review_reads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let asked = self.model.changes_asked();
+        let reader = &mut self.review_reader;
+        reader.sent.retain(|root, _| asked.iter().any(|(of, ..)| of == root));
+        let fresh: Vec<(&str, &[String], u64)> =
+            asked.into_iter().filter(|(root, _, at)| reader.sent.get(*root) != Some(at)).collect();
+        if !fresh.is_empty() {
+            let roots = self.model.checkout_roots();
+            for (root, bases, at) in fresh {
+                reader.sent.insert(root.to_string(), at);
+                let job = Job { root: root.into(), bases: bases.to_vec(), roots: roots.clone() };
+                let _ = reader.jobs.send(job);
+            }
+        }
         let came: Vec<Read> = self.review_reader.reads.try_iter().collect();
-        for Read { pane, asked, base, files, cut } in came {
-            self.dispatch(Action::ReviewListed { pane, asked, base, files, cut }, Origin::System, window, cx);
+        for Read { root, asked, base, files, cut } in came {
+            self.dispatch(Action::ReviewListed { root, asked, base, files, cut }, Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -125,7 +134,7 @@ impl Workspace {
         let files = std::rc::Rc::new(review.files().to_vec());
         let read = std::rc::Rc::new(review.read.clone());
         let selected = review.selected_at(&rows);
-        let said = match &review.listing {
+        let said = match &review.change.listing {
             Listing::Reading => Some("Reading the change…".to_string()),
             Listing::Unread => Some("git could not read the change".into()),
             Listing::NoBase => {
@@ -142,7 +151,7 @@ impl Workspace {
             handle.scroll_to_item(at, gpui::ScrollStrategy::Center);
         }
         let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or(root).to_string();
-        let head = match &review.listing {
+        let head = match &review.change.listing {
             Listing::Read { files, base, cut } => {
                 let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
                 let more = if *cut { "+" } else { "" };
@@ -268,7 +277,7 @@ impl Workspace {
         let shape = |review: &ottospace_core::review::Review| {
             let rows = review.rows();
             let files = review.files();
-            let status = match &review.listing {
+            let status = match &review.change.listing {
                 Listing::Reading => "reading",
                 Listing::Read { .. } => "read",
                 Listing::NoBase => "no_base",
@@ -276,7 +285,7 @@ impl Workspace {
                 Listing::Unlisted => "unlisted",
             };
             // The base by where it came from, never its name: the pull request's or the default branch's.
-            let base = match &review.listing {
+            let base = match &review.change.listing {
                 Listing::Read { .. } => Some(if review.from_pr() { "pr" } else { "default" }),
                 _ => None,
             };

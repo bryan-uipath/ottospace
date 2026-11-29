@@ -1595,6 +1595,12 @@ pub enum Action {
         id: String,
         folder: bool,
     },
+    /// The user's click on a building of the code city of an empty place (`review`): the file
+    /// `id`'s diff from its checkout's base, if it is in the change (`model::city`).
+    CityDiff {
+        at: city::At,
+        id: String,
+    },
     /// The button went down on the report's picture, at `at` (0..1 of it).
     BugPress {
         at: [f64; 2],
@@ -1797,10 +1803,10 @@ pub enum Action {
     ReviewOpen {
         root: Option<String>,
     },
-    /// What the shell read of review `pane`'s change, asked from `asked`: the base it came from
+    /// What the shell read of the change of the checkout at `root`, asked from `asked`: the base it came from
     /// (none: git has none of them) and its files (none: git could not). The shell's alone.
     ReviewListed {
-        pane: PaneId,
+        root: String,
         asked: Vec<String>,
         base: Option<String>,
         files: Option<Vec<crate::review::File>>,
@@ -2781,6 +2787,7 @@ impl Action {
                 | Action::EditSettings
                 | Action::OpenFile { .. }
                 | Action::CityOpen { .. }
+                | Action::CityDiff { .. }
                 | Action::OpenDiff { .. }
                 | Action::ProjectOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -3283,6 +3290,7 @@ impl Action {
             | Action::FocusEditSave { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
+            | Action::CityDiff { .. }
             | Action::ZoomMove { .. }
             | Action::ZoomEnter { .. }
             | Action::ZoomCamera { .. }
@@ -3323,6 +3331,7 @@ impl Action {
                 Some(Feature::CodeCity)
             }
             Action::OpenDiff { .. }
+            | Action::CityDiff { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
             | Action::ReviewKey { .. }
@@ -4139,13 +4148,6 @@ pub enum Effect {
         pane: PaneId,
         root: String,
     },
-    /// Read the change of the checkout at `root` from the first of `bases` git has, for review
-    /// `pane`: `ReviewListed` with it.
-    ReadReview {
-        pane: PaneId,
-        root: String,
-        bases: Vec<String>,
-    },
     /// Show `path` in Finder, selected: the user's own act (a row's menu).
     Reveal {
         path: String,
@@ -4847,6 +4849,9 @@ pub struct Model {
     /// Each review pane's change: paths, never in the state (the shell's `reviews` says its shape).
     #[serde(skip)]
     pub(crate) reviews: std::collections::BTreeMap<PaneId, crate::review::Review>,
+    /// Each checkout's change from its base, by its folder: its review lists' and its city's.
+    #[serde(skip)]
+    pub(crate) changes: std::collections::BTreeMap<String, std::sync::Arc<crate::review::Change>>,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -5091,6 +5096,7 @@ impl Default for Model {
             viewers: Default::default(),
             explorers: Default::default(),
             reviews: Default::default(),
+            changes: Default::default(),
             settings_file: crate::settings::Watch::default(),
             editing: None,
             editor_note: None,
@@ -5677,7 +5683,7 @@ impl Model {
             Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
             Action::FillDisplay | Action::FillWindow { .. } => Some(crate::fill::USERS_ALONE),
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
-            Action::CityOpen { .. } => Some(city::OPEN_USERS),
+            Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => Some(displays::USERS_ALONE),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
@@ -6072,7 +6078,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
-        self.settle_reviews(&mut effects);
+        self.settle_reviews();
         // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
         if origin != Origin::User && self.drawer_collapsed() && !self.drawer_opens() && self.welcome() {
             self.folded = Some(rail::Folded::Box);
@@ -8033,7 +8039,7 @@ impl Model {
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
-            Action::ReviewListed { pane, asked, base, files, cut } => self.review_listed(pane, asked, base, files, cut),
+            Action::ReviewListed { root, asked, base, files, cut } => self.review_listed(root, asked, base, files, cut),
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
@@ -8075,6 +8081,7 @@ impl Model {
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder } => self.city_open(at, &id, folder, effects),
+            Action::CityDiff { at, id } => self.city_diff(at, &id, effects),
             Action::BugPress { at } => drop(self.bug.as_mut().map(|report| report.press(at))),
             Action::BugDrag { to } => drop(self.bug.as_mut().map(|report| report.drag_to(to))),
             Action::BugRelease { at } => drop(self.bug.as_mut().map(|report| report.release(at))),
@@ -12360,6 +12367,7 @@ mod tests {
         Action::BugStart { .. },
         Action::CityCamera { .. },
         Action::CityOpen { .. },
+        Action::CityDiff { .. },
         Action::BugPress { .. },
         Action::BugDrag { .. },
         Action::BugRelease { .. },
@@ -12812,6 +12820,7 @@ mod tests {
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
+            Action::CityDiff { at: city::At::Tab(1), id: "src/a.rs".into() },
             Action::BugPress { at: [0.5, 0.5] },
             Action::BugDrag { to: [0.5, 0.5] },
             Action::BugRelease { at: [0.5, 0.5] },
@@ -12866,7 +12875,7 @@ mod tests {
             Action::ExplorerClick { pane: 1, row: 0 },
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
-            Action::ReviewListed { pane: 1, asked: vec![], base: None, files: None, cut: false },
+            Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ViewerEdit { pane: None },
@@ -13663,7 +13672,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
-                    Action::CityOpen { .. } => Some(city::OPEN_USERS),
+                    Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
@@ -21493,7 +21502,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
-                    Action::CityOpen { .. } => Some(city::OPEN_USERS),
+                    Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),

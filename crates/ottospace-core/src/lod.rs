@@ -30,6 +30,8 @@ pub struct Tree {
     merged: Vec<f32>,
     /// Closed, the colour of a lit leaf in it (the first), if any.
     lit: Vec<Option<u32>>,
+    /// Closed, the strongest change of the leaves in it (`with_changes`), if any.
+    changed: Vec<Option<crate::review::Status>>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -85,7 +87,26 @@ impl Tree {
             }
         }
         let merged = (0..n).map(|i| if weight[i] > 0. { weighed[i] / weight[i] } else { 0. }).collect();
-        Tree { parent, child_side, centre, merged, lit }
+        let changed = vec![None; n];
+        Tree { parent, child_side, centre, merged, lit, changed }
+    }
+
+    /// The tree with each box that has children glowing, closed, in the strongest change under it
+    /// (`review::Status::strength`), by block (`review::block_changes`); a lit leaf's colour first.
+    pub fn with_changes(mut self, changes: &[Option<crate::review::Status>]) -> Tree {
+        let n = self.parent.len();
+        let mut up: Vec<Option<crate::review::Status>> = vec![None; n];
+        // Children come after their parents: from the last, each hands its own up.
+        for i in (0..n).rev() {
+            let own = if self.child_side[i] > 0. { up[i] } else { changes.get(i).copied().flatten() };
+            if let (Some(p), Some(status)) = (self.parent[i], own)
+                && up[p].is_none_or(|was| was.strength() < status.strength())
+            {
+                up[p] = Some(status);
+            }
+        }
+        self.changed = (0..n).map(|i| up[i].filter(|_| self.child_side[i] > 0.)).collect();
+        self
     }
 
     /// The box `i` stands in, if any.
@@ -176,7 +197,7 @@ impl Tree {
             }
             blocks[i].max[1] = top;
             if open[i] < 1. {
-                glow[i] = self.lit[i];
+                glow[i] = self.lit[i].or(self.changed[i].map(crate::review::Status::colour));
             }
         }
         (shown, glow)
@@ -343,5 +364,32 @@ mod tests {
         assert!(lit.count() >= 1);
         // Still a folder: its label and hover are a folder's.
         assert!((0..blocks.len()).all(|i| blocks[i].kind == layout.blocks[i].kind));
+    }
+
+    /// A closed box glows in the strongest change under it (added over modified); a lit file's
+    /// colour wins; a box with no change under it, none.
+    #[test]
+    fn a_closed_box_glows_in_the_strongest_change_under_it() {
+        use crate::review::{Status, block_changes};
+        let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
+        let plan = atlas::atlas(&atlas::repo(&files));
+        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let changes = vec![
+            ("a/b1/f5.rs".to_string(), Status::Modified),
+            ("a/b1/f9.rs".into(), Status::Added),
+            ("a/b2/f6.rs".into(), Status::Modified),
+        ];
+        let changed = block_changes(&plan, &layout.blocks, &changes);
+        assert_eq!(changed.iter().flatten().count(), 3, "one building each");
+        let tree = Tree::new(&plan, &layout.blocks).with_changes(&changed);
+        let closed = Detail { open: vec![false; layout.blocks.len()], since: vec![None; layout.blocks.len()] };
+        let (_, glow) = tree.apply(&mut layout.blocks.clone(), &closed, 0, 0);
+        let plate = |id: &str| layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id == id));
+        let glow_of = |id: &str| plate(id).and_then(|i| glow[i]);
+        assert_eq!((glow_of("a/b1"), glow_of("a/b2")), (Some(Status::Added.colour()), Some(Status::Modified.colour())));
+        assert_eq!((glow_of("a/b3"), glow_of("a")), (None, Some(Status::Added.colour())));
+        // Open, nothing glows.
+        let open = Detail { open: vec![true; layout.blocks.len()], since: vec![None; layout.blocks.len()] };
+        assert!(tree.apply(&mut layout.blocks.clone(), &open, 0, 0).1.iter().all(Option::is_none));
     }
 }

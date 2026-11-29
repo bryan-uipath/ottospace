@@ -91,6 +91,11 @@ pub struct City<'a> {
     pub view: View,
     /// What its working agents read and searched lately, oldest first: the shell plays each once.
     pub glimpses: Vec<Glimpse>,
+    /// Its checkout's change from its base (`review`): each changed file there now, by its path
+    /// from the checkout's top, and its kind. Its buildings light by kind, the rest dim to glass.
+    pub changes: Vec<(&'a str, crate::review::Status)>,
+    /// The file a review list of its checkout on its tab has its cursor on: its beam.
+    pub cursor: Option<&'a str>,
 }
 
 /// A read or a search of an agent, as the city's places: `scope` the files or folders it covers
@@ -171,7 +176,7 @@ pub const SPIN_DEGREES: f32 = 360. / SPIN_STEPS as f32;
 
 /// Only the user's pointer moves a city's camera: a client's drag is refused.
 pub(crate) const USERS_ALONE: &str = "only the user's pointer moves the city's camera";
-pub(crate) const OPEN_USERS: &str = "only the user's double-click opens a file or folder from the city";
+pub(crate) const OPEN_USERS: &str = "only the user's click opens a file, a folder or a diff from the city";
 
 /// Each place's camera (a tab, or an empty pane, showing a city), each checkout's last one used,
 /// and the drag in flight with the view it started from.
@@ -495,7 +500,8 @@ impl Model {
                 glances.filter_map(|glance| glimpse(&who, colour, glance, dir, &from)).collect::<Vec<_>>()
             })
             .collect();
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses })
+        let (changes, cursor) = self.city_changes(at, dir);
+        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor })
     }
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a
@@ -735,6 +741,60 @@ impl Model {
         } else {
             self.open_file(path, Axis::Right, pane, false, None, effects);
         }
+    }
+
+    /// The changes layer of `at`'s city of `dir` (`review`): the change's files there now (a
+    /// removed one has no building), and the file a review list of `dir` on its tab has its
+    /// cursor on.
+    fn city_changes<'a>(&'a self, at: At, dir: &str) -> (Vec<(&'a str, crate::review::Status)>, Option<&'a str>) {
+        let Some(change) = self.changes.get(dir).filter(|_| self.features.on(Feature::Review)) else {
+            return (Vec::new(), None);
+        };
+        let there = change.files().iter().filter(|f| f.status != crate::review::Status::Removed);
+        let changes = there.map(|f| (f.path.as_str(), f.status)).collect();
+        let tab = match at {
+            At::Tab(tab) => Some(tab),
+            At::Pane(pane) => self.tab_of(pane),
+        };
+        let lists = (self.panes.iter())
+            .filter(|p| matches!(&p.kind, crate::Kind::Review { root } if root == dir) && self.tab_of(p.id) == tab);
+        let cursor = lists.filter_map(|p| self.reviews.get(&p.id)).find_map(|review| match &review.selected {
+            Some(crate::review::Pick::File(path)) => Some(path.as_str()),
+            _ => None,
+        });
+        (changes, cursor)
+    }
+
+    /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
+    /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
+    /// viewer reused), else in the empty place the city is in.
+    pub(crate) fn city_diff(&mut self, at: At, id: &str, effects: &mut Vec<Effect>) {
+        let id = id.strip_suffix('/').unwrap_or(id);
+        let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
+            return;
+        };
+        let Some(change) = self.changes.get(&dir).filter(|_| self.features.on(Feature::Review)) else { return };
+        let crate::review::Listing::Read { files, base, .. } = &change.listing else { return };
+        let Some(file) = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed) else {
+            return;
+        };
+        let (base, from) = (base.clone(), file.from.clone());
+        let tab = match at {
+            At::Tab(tab) => Some(tab),
+            At::Pane(pane) => self.tab_of(pane),
+        };
+        let list = (self.panes.iter())
+            .find(|p| matches!(&p.kind, crate::Kind::Review { root } if *root == dir) && self.tab_of(p.id) == tab)
+            .map(|p| p.id);
+        if let Some(list) = list {
+            return self.review_pick(list, id, effects);
+        }
+        let pane = match at {
+            At::Pane(pane) => Some(pane),
+            At::Tab(_) => None,
+        };
+        let path = format!("{}/{id}", dir.trim_end_matches('/'));
+        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from }), effects);
     }
 
     /// Every camera inside its clamps, and a drag only of a camera kept: for the model's check.
@@ -1897,5 +1957,83 @@ src/main.rs:9:loop
         go(&mut m, CameraStep::Cancel);
         m.update(Action::Close { pane: None });
         assert_eq!((m.city_view(at).yaw, m.camera_grabbed()), (View::default().yaw + 40., false));
+    }
+
+    /// `task_in_app`'s change from its base read: a file modified, one added, one removed.
+    fn with_change() -> Model {
+        use crate::review::{File, Status};
+        let mut m = task_in_app();
+        let asked = m.changes_asked().first().map(|(_, bases, _)| bases.to_vec()).unwrap_or_default();
+        assert!(!asked.is_empty(), "a city on show asks its checkout's change");
+        let file =
+            |path: &str, status| File { path: path.into(), from: None, status, added: 3, removed: 1, binary: false };
+        let files = vec![
+            file("src/a.rs", Status::Modified),
+            file("src/new.rs", Status::Added),
+            file("old.rs", Status::Removed),
+        ];
+        let read = Action::ReviewListed {
+            root: "/code/app".into(),
+            asked,
+            base: Some("main".into()),
+            files: Some(files),
+            cut: false,
+        };
+        m.update(read.sent_by(Origin::System));
+        m
+    }
+
+    /// The changes layer: the city lights its checkout's changed files by kind (a removed one has
+    /// no building); off, none; a review list on its tab puts its cursor's beam on that file.
+    #[test]
+    fn a_city_lights_its_checkouts_change_by_kind_and_the_lists_cursor() {
+        use crate::review::Status;
+        let mut m = with_change();
+        let at = m.empty_places()[0];
+        let city = m.city_at(at).map(|c| (c.changes.clone(), c.cursor.map(String::from)));
+        assert_eq!(city, Some((vec![("src/a.rs", Status::Modified), ("src/new.rs", Status::Added)], None)));
+        // A review list of the checkout beside the city: its cursor is the beam.
+        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let empty = m.empty_places()[0];
+        assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("old.rs".into()), "the first row");
+        let list = m.reviews.keys().next().copied().unwrap_or_default();
+        m.update(Action::Focus { pane: list });
+        m.update(Action::ReviewKey { key: "down".into() });
+        assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("src/a.rs".into()));
+        let mut off = with_change();
+        off.update(Action::SetFeatures { features: Features::all().with(Feature::Review, false) });
+        assert!(off.city_at(at).is_some_and(|c| c.changes.is_empty() && c.cursor.is_none()));
+        assert!(off.changes.is_empty(), "nothing read with the flag off");
+    }
+
+    /// The user's click on a changed building opens its diff from the base, in the empty place;
+    /// with a review list of the checkout on the tab, through it (ticked, its viewer). An unchanged
+    /// or removed file, or a client's click, opens nothing.
+    #[test]
+    fn a_click_on_a_changed_building_opens_its_diff() {
+        let diff = |m: &mut Model, at: At, id: &str, by: Origin| {
+            m.update(Action::CityDiff { at, id: id.into() }.sent_by(by));
+            let viewer = m.viewers.iter().find(|(_, v)| v.diff).map(|(id, v)| (*id, v.base.clone()));
+            viewer.and_then(|(id, base)| Some((m.pane(id)?.kind.clone(), base?.base)))
+        };
+        let file = |path: &str| Some((Kind::File { path: path.into() }, "main".to_string()));
+        let mut m = with_change();
+        let at = m.empty_places()[0];
+        for none in ["src/b.rs", "old.rs", "../x", ""] {
+            assert_eq!(diff(&mut m, at, none, Origin::User), None, "{none}");
+        }
+        assert_eq!(diff(&mut m, at, "src/a.rs", Origin::Socket), None, "a client's");
+        assert_eq!(diff(&mut m, at, "src/a.rs", Origin::User), file("/code/app/src/a.rs"));
+        // Through the list beside it.
+        let mut m = with_change();
+        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let at = m.empty_places()[0];
+        let list = m.reviews.keys().next().copied().unwrap_or_default();
+        assert_eq!(diff(&mut m, at, "src/new.rs", Origin::User), file("/code/app/src/new.rs"));
+        let review = m.review(list).cloned().unwrap_or_default();
+        assert!(review.read.contains("src/new.rs"));
+        assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
     }
 }

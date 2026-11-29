@@ -2060,6 +2060,8 @@ export interface CityDrawn {
   folder_colors: number | null;
   /** How many buildings drawn each kind's roof cap (`city_kinds`): null with it off. */
   kinds: CityKinds | null;
+  /** The changes layer (`review`): null with none. */
+  changes: CityChanges | null;
   /** The beam of the box under the user's pointer: a file's or a district's, lit, its label. */
   hovered: CityHovered | null;
   /** From the place laid out to its first picture painted (ms): null before. */
@@ -2231,6 +2233,34 @@ export interface CityKinds {
   docs: number;
   config: number;
   data: number;
+}
+
+/** Files by kind of change. */
+export interface ChangeCounts {
+  added: number;
+  modified: number;
+  renamed: number;
+  removed: number;
+}
+
+/** A lit building's kind and a point over its top. */
+export interface ChangeSpot {
+  kind: "added" | "modified" | "removed" | "renamed";
+  at: [number, number];
+}
+
+/** The changes layer as drawn, never a path. */
+export interface CityChanges {
+  /** The change's files there now (a removed one has no building) by kind. */
+  listed: ChangeCounts;
+  /** The buildings lit by kind (on show). */
+  lit: ChangeCounts;
+  /** Closed boxes glowing for a change under them. */
+  glows: number;
+  /** A point over each lit building's top, in window points. */
+  spots: ChangeSpot[];
+  /** A review list's cursor's beam (foot and end), if drawn. */
+  cursor: [number, number, number, number] | null;
 }
 
 export interface CitySpots {

@@ -1764,6 +1764,15 @@ const MAKERS: &[Make] = &[
         let id = ["src/a.rs", "src", "docs/b.md/", "../x", "", "/etc"][g.rng.below(6)].to_string();
         Action::CityOpen { at, id, folder: g.rng.coin() }
     },
+    |g| {
+        // A changed file of a city on show, sometimes; else any path.
+        let places = g.m.empty_places();
+        let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
+        let changed: Vec<String> =
+            g.m.changes.values().flat_map(|c| c.files().iter().map(|f| f.path.clone())).collect();
+        let id = g.one_of(&changed, |g| g.name(&["src/main.rs", "README.md", "../x", ""]));
+        Action::CityDiff { at, id }
+    },
     |g| Action::BugPress { at: g.point() },
     |g| Action::BugDrag { to: g.point() },
     |g| Action::BugRelease { at: g.point() },
@@ -1945,10 +1954,11 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::review::{File, Status};
-        let pane = g.review_pane();
-        // The bases it asked, or others (stale); a base among them or not.
-        let asked = match g.m.review(pane) {
-            Some(review) if g.rng.coin() => review.asked.clone(),
+        // A checkout whose change is read, or another; the bases it asked, or others (stale).
+        let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+        let root = g.one_of(&reading, |g| g.name(DIRS));
+        let asked = match g.m.changes.get(&root) {
+            Some(change) if g.rng.coin() => change.asked.clone(),
             _ => crate::review::bases(g.rng.coin().then_some("develop")),
         };
         let base = g.rng.coin().then(|| g.name(&["main", "origin/HEAD", "-x", "develop"]));
@@ -1964,7 +1974,7 @@ const MAKERS: &[Make] = &[
                 binary: g.rng.one_in(6),
             })
             .collect();
-        Action::ReviewListed { pane, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
+        Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
     },
     |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
@@ -3958,9 +3968,21 @@ fn check(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// One review for each review pane and none for another; its files plain paths, at most
-/// `MAX_FILES`, read from a base it asked; its cursor on a row or none; `]` typed only where the keys go.
+/// Each change of a listed checkout, its files plain paths, at most `MAX_FILES`, read from a base
+/// it asked; one review for each review pane and none for another, holding its checkout's change;
+/// its cursor on a row or none; `]` typed only where the keys go.
 fn check_reviews(m: &Model) -> Result<(), String> {
+    for (root, change) in &m.changes {
+        ensure!(m.repo_listed(root), "the change of {root:?}, not listed");
+        // Asked only from bases git takes as names.
+        ensure!(change.asked.iter().all(|base| crate::review::ref_name(base)), "{root:?} asked {:?}", change.asked);
+        if let crate::review::Listing::Read { files, base, .. } = &change.listing {
+            ensure!(change.asked.contains(base), "{root:?} read from {base:?}, asked {:?}", change.asked);
+            ensure!(files.len() <= crate::review::MAX_FILES, "{root:?} holds {} files", files.len());
+            let plain = files.iter().all(|f| f.path.split('/').all(crate::explorer::listable));
+            ensure!(plain, "{root:?} holds a path that is not plain");
+        }
+    }
     for pane in &m.panes {
         if let Kind::Review { root } = &pane.kind {
             ensure!(crate::viewer::sound(root), "review {} of {root:?}", pane.id);
@@ -3972,12 +3994,13 @@ fn check_reviews(m: &Model) -> Result<(), String> {
             m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Review { .. })),
             "a change for pane {id}, no review"
         );
-        if let crate::review::Listing::Read { files, base, .. } = &review.listing {
-            ensure!(review.asked.contains(base), "review {id} read from {base:?}, asked {:?}", review.asked);
-            ensure!(files.len() <= crate::review::MAX_FILES, "review {id} holds {} files", files.len());
-            let plain = files.iter().all(|f| f.path.split('/').all(crate::explorer::listable));
-            ensure!(plain, "review {id} holds a path that is not plain");
-        }
+        let root = match m.pane(*id).map(|p| &p.kind) {
+            Some(Kind::Review { root }) => root.as_str(),
+            _ => "",
+        };
+        let shared = m.changes.get(root).is_some_and(|change| std::sync::Arc::ptr_eq(change, &review.change));
+        let none = review.change.listing == crate::review::Listing::Unlisted;
+        ensure!(shared || none, "review {id} holds another change than its checkout's");
         let rows = review.rows();
         ensure!(review.selected.is_none() || review.selected_at(&rows).is_some(), "review {id}'s cursor is on no row");
         ensure!(review.bracket.is_none() || m.focused == Some(*id), "review {id} waits for `f` without the keys");
@@ -6523,15 +6546,6 @@ impl Run {
                 Effect::ExplorerMarks { pane, root } => {
                     let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Explorer { root: r }) if r == root);
                     ensure!(open, "{action:?} asked marks of {pane}");
-                }
-                // A review's change: of its own listed checkout, from bases git takes as names.
-                Effect::ReadReview { pane, root, bases } => {
-                    let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Review { root: r }) if r == root);
-                    let plain = bases.iter().all(|base| crate::review::ref_name(base));
-                    ensure!(
-                        open && plain && m.repo_listed(root),
-                        "{action:?} read the change of {pane} from {bases:?}"
-                    );
                 }
                 // Finder shows a file only for the user's own menu.
                 Effect::Reveal { .. } => {

@@ -2608,7 +2608,6 @@ impl Workspace {
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
                 Effect::ExplorerMarks { pane, root } => self.read_explorer_marks(*pane, root),
-                Effect::ReadReview { pane, root, bases } => self.read_review(*pane, root, bases),
                 // Finder, only for the user's own menu: never a client's.
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
                 Effect::Reveal { .. } => {}
