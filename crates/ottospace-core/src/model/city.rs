@@ -91,9 +91,10 @@ pub struct City<'a> {
     pub view: View,
     /// What its working agents read and searched lately, oldest first: the shell plays each once.
     pub glimpses: Vec<Glimpse>,
-    /// Its checkout's change from its base (`review`): each changed file there now, by its path
-    /// from the checkout's top, and its kind. Its buildings light by kind, the rest dim to glass.
-    pub changes: Vec<(&'a str, crate::review::Status)>,
+    /// Its checkout's change from its base (`review`): each changed file, by its path from the
+    /// checkout's top, and its kind. Its buildings light by kind (a removed file has none), the
+    /// rest dim to glass.
+    pub changes: &'a [crate::review::File],
     /// The file a review list of its checkout on its tab has its cursor on: its beam.
     pub cursor: Option<&'a str>,
 }
@@ -743,22 +744,14 @@ impl Model {
         }
     }
 
-    /// The changes layer of `at`'s city of `dir` (`review`): the change's files there now (a
-    /// removed one has no building), and the file a review list of `dir` on its tab has its
-    /// cursor on.
-    fn city_changes<'a>(&'a self, at: At, dir: &str) -> (Vec<(&'a str, crate::review::Status)>, Option<&'a str>) {
+    /// The changes layer of `at`'s city of `dir` (`review`): the change's files, and the file a
+    /// review list of `dir` on its tab has its cursor on.
+    fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
         let Some(change) = self.changes.get(dir).filter(|_| self.features.on(Feature::Review)) else {
-            return (Vec::new(), None);
+            return (&[], None);
         };
-        let there = change.files().iter().filter(|f| f.status != crate::review::Status::Removed);
-        let changes = there.map(|f| (f.path.as_str(), f.status)).collect();
-        let tab = match at {
-            At::Tab(tab) => Some(tab),
-            At::Pane(pane) => self.tab_of(pane),
-        };
-        let lists = (self.panes.iter())
-            .filter(|p| matches!(&p.kind, crate::Kind::Review { root } if root == dir) && self.tab_of(p.id) == tab);
-        let cursor = lists.filter_map(|p| self.reviews.get(&p.id)).find_map(|review| match &review.selected {
+        let changes = change.files();
+        let cursor = self.review_list_on(dir, self.tab_at(at)).and_then(|p| match &self.reviews.get(&p)?.selected {
             Some(crate::review::Pick::File(path)) => Some(path.as_str()),
             _ => None,
         });
@@ -773,20 +766,17 @@ impl Model {
         let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
             return;
         };
+        // An empty tab's city only while that tab is the one on show, as a double-click's.
+        if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
+            return;
+        }
         let Some(change) = self.changes.get(&dir).filter(|_| self.features.on(Feature::Review)) else { return };
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return };
         let Some(file) = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed) else {
             return;
         };
         let (base, from) = (base.clone(), file.from.clone());
-        let tab = match at {
-            At::Tab(tab) => Some(tab),
-            At::Pane(pane) => self.tab_of(pane),
-        };
-        let list = (self.panes.iter())
-            .find(|p| matches!(&p.kind, crate::Kind::Review { root } if *root == dir) && self.tab_of(p.id) == tab)
-            .map(|p| p.id);
-        if let Some(list) = list {
+        if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
             return self.review_pick(list, id, effects);
         }
         let pane = match at {
@@ -795,6 +785,29 @@ impl Model {
         };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
         self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from }), effects);
+    }
+
+    /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
+    /// file of the change there. Then a double-click opens nothing more.
+    pub fn city_changed(&self, at: At, id: &str) -> bool {
+        let id = id.strip_suffix('/').unwrap_or(id);
+        let change =
+            self.empty_folder(at).and_then(|dir| self.changes.get(dir)).filter(|_| self.features.on(Feature::Review));
+        change.is_some_and(|c| c.files().iter().any(|f| f.path == id && f.status != crate::review::Status::Removed))
+    }
+
+    /// The tab place `at` is on.
+    fn tab_at(&self, at: At) -> Option<u32> {
+        match at {
+            At::Tab(tab) => Some(tab),
+            At::Pane(pane) => self.tab_of(pane),
+        }
+    }
+
+    /// A review list of the checkout at `dir` on tab `tab`.
+    fn review_list_on(&self, dir: &str, tab: Option<u32>) -> Option<PaneId> {
+        let list = |p: &&crate::model::Pane| matches!(&p.kind, crate::Kind::Review { root } if root == dir);
+        self.panes.iter().filter(list).find(|p| self.tab_of(p.id) == tab).map(|p| p.id)
     }
 
     /// Every camera inside its clamps, and a drag only of a camera kept: for the model's check.
@@ -1971,6 +1984,7 @@ src/main.rs:9:loop
             file("src/a.rs", Status::Modified),
             file("src/new.rs", Status::Added),
             file("old.rs", Status::Removed),
+            file("Cargo.lock", Status::Modified),
         ];
         let read = Action::ReviewListed {
             root: "/code/app".into(),
@@ -1990,8 +2004,15 @@ src/main.rs:9:loop
         use crate::review::Status;
         let mut m = with_change();
         let at = m.empty_places()[0];
-        let city = m.city_at(at).map(|c| (c.changes.clone(), c.cursor.map(String::from)));
-        assert_eq!(city, Some((vec![("src/a.rs", Status::Modified), ("src/new.rs", Status::Added)], None)));
+        let kinds = |c: &City| c.changes.iter().map(|f| (f.path.clone(), f.status)).collect::<Vec<_>>();
+        let city = m.city_at(at).map(|c| (kinds(&c), c.cursor.map(String::from)));
+        let all = vec![
+            ("src/a.rs".to_string(), Status::Modified),
+            ("src/new.rs".into(), Status::Added),
+            ("old.rs".into(), Status::Removed),
+            ("Cargo.lock".into(), Status::Modified),
+        ];
+        assert_eq!(city, Some((all, None)));
         // A review list of the checkout beside the city: its cursor is the beam.
         m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
@@ -2035,5 +2056,10 @@ src/main.rs:9:loop
         let review = m.review(list).cloned().unwrap_or_default();
         assert!(review.read.contains("src/new.rs"));
         assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
+        assert!(m.city_changed(at, "src/a.rs") && !m.city_changed(at, "old.rs") && !m.city_changed(at, "src/b.rs"));
+        // A folded generated file: its rows open, so the list's cursor is on it.
+        diff(&mut m, at, "Cargo.lock", Origin::User);
+        let review = m.review(list).cloned().unwrap_or_default();
+        assert!(review.open && review.selected_at(&review.rows()).is_some(), "{review:?}");
     }
 }

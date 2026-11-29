@@ -269,7 +269,7 @@ Design note: `docs/ai/attention/plan.md`.
     a share of its height: `developer.city_frame`), `folder_colors` (how many `city_folder_colors` the
     picture's colours had), `kinds` (with `city_kinds`: how many buildings drawn each kind's roof cap, `code`,
     `test`, `docs`, `config`, `data`; never a path), `changes` (with `review`, the changes layer: `listed`
-    and `lit`, the change's files there now and the buildings lit, each by `added`, `modified`, `renamed`,
+    and `lit`, the change's files and the buildings lit, each by `added`, `modified`, `renamed`,
     `removed`; `glows`, closed boxes glowing for a change; `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no

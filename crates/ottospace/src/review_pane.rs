@@ -205,12 +205,14 @@ impl Workspace {
                                 let file = &files[*file];
                                 let ticked = read.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
-                                let (letter, colour) = match file.status {
-                                    Status::Added => ("A", theme::PICK),
-                                    Status::Modified => ("M", theme::MUTED),
-                                    Status::Removed => ("D", theme::ERROR),
-                                    Status::Renamed => ("R", theme::MUTED),
+                                let letter = match file.status {
+                                    Status::Added => "A",
+                                    Status::Modified => "M",
+                                    Status::Removed => "D",
+                                    Status::Renamed => "R",
                                 };
+                                // In the city's colours (`Status::colour`): one change, one colour.
+                                let colour = file.status.colour();
                                 let counts = if file.binary {
                                     div().text_color(rgb(theme::MUTED)).child("binary")
                                 } else {

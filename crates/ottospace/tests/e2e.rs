@@ -19546,8 +19546,8 @@ fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
         Some(city(o)).filter(|c| c["changes"]["lit"]["added"] == 1 && c["changes"]["lit"]["modified"] == 1)
     });
     let changes = &lit["changes"];
-    // The removed file has no building: none listed.
-    assert_eq!(changes["listed"], json!({"added": 1, "modified": 1, "renamed": 0, "removed": 0}), "{changes}");
+    // The removed file is listed, and has no building.
+    assert_eq!(changes["listed"], json!({"added": 1, "modified": 1, "renamed": 0, "removed": 1}), "{changes}");
     assert_eq!((&changes["glows"], &changes["cursor"]), (&json!(0), &Value::Null), "{changes}");
     assert!(!lit.to_string().contains("new.rs") && !lit.to_string().contains("SECRET"), "no path or line: {lit}");
     let spot = changes["spots"].as_array().unwrap().iter().find(|s| s["kind"] == "modified").unwrap().clone();

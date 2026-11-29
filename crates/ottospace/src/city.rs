@@ -546,9 +546,45 @@ struct Key {
     walls: Option<u32>,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
-    /// Its checkout's change from its base (`review`): changed files by path and kind, lit; the
-    /// rest glass.
-    changes: Vec<(String, ottospace_core::review::Status)>,
+    /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
+    changes: Changes,
+}
+
+/// A checkout's change as a picture's key holds it: copied once a change (the core's files, by
+/// where they are), compared and hashed by that, not file by file each frame.
+#[derive(Clone, Default)]
+pub(crate) struct Changes {
+    at: usize,
+    files: Arc<[ottospace_core::review::File]>,
+}
+
+impl Changes {
+    /// The core's `files`, the copy kept if it is of them.
+    fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
+        let at = files.as_ptr() as usize;
+        match kept {
+            Some(kept) if kept.at == at && kept.files.len() == files.len() => kept.clone(),
+            _ => Changes { at, files: files.into() },
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+}
+
+impl PartialEq for Changes {
+    fn eq(&self, other: &Self) -> bool {
+        (self.at, self.files.len()) == (other.at, other.files.len())
+    }
+}
+
+impl Eq for Changes {}
+
+impl std::hash::Hash for Changes {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.at, self.files.len()).hash(state);
+    }
 }
 
 impl Key {
@@ -1060,7 +1096,14 @@ impl Painter {
 }
 
 /// Layouts kept, newest last, with their folders' colours, boxes and ladder: by `Key::laid`.
-type Layouts = Vec<(Key, Layout, Vec<Option<(u32, u32)>>, Arc<Boxes>, Arc<lod::Tree>)>;
+type Layouts = Vec<(
+    Key,
+    Layout,
+    Vec<Option<(u32, u32)>>,
+    Vec<Option<ottospace_core::review::Status>>,
+    Arc<Boxes>,
+    Arc<lod::Tree>,
+)>;
 
 /// Each place's levels of detail, by its plan: its own camera's, kept across a new lit file or
 /// colour (the boxes' order is the plan's).
@@ -1090,8 +1133,8 @@ fn make(
     let (w, h) = key.size;
     let laid = key.laid();
     let kept = last.iter().position(|(was, ..)| *was == laid).map(|at| last.remove(at));
-    let (layout, tints, boxes, tree) = match kept {
-        Some((_, layout, tints, boxes, tree)) => (layout, tints, Some(boxes), Some(tree)),
+    let (layout, tints, changed, boxes, tree) = match kept {
+        Some((_, layout, tints, changed, boxes, tree)) => (layout, tints, changed, Some(boxes), Some(tree)),
         None => {
             let lit: Vec<(&str, u32)> = key.lit.iter().map(|(id, colour)| (id.as_str(), *colour)).collect();
             let layout = scene::layout(plan, &lit, w as f32 / h as f32, f32::from_bits(key.lower));
@@ -1099,28 +1142,33 @@ fn make(
             let user = key.folders.iter().cloned().collect();
             let rule = FolderColours::new(&user).unwrap_or_else(|_| FolderColours::built_in());
             let tints = city_colours::tints(plan, &layout.blocks, &rule);
-            (layout, tints, None, None)
+            let changed = match key.changes.is_empty() {
+                true => Vec::new(),
+                false => ottospace_core::review::block_changes(plan, &layout.blocks, &key.changes.files),
+            };
+            (layout, tints, changed, None, None)
         }
     };
     let mut scene = layout.scene(&key.view());
-    // The changes layer (`review`): each changed building's kind, by block.
-    if !key.changes.is_empty() {
-        scene.changes = ottospace_core::review::block_changes(plan, &scene.blocks, &key.changes);
-    }
+    // The changes layer (`review`): each changed building's kind, by block, once a layout.
+    scene.changes = changed;
     // Its boxes' colours and delays, once a layout: a camera move only places them.
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
         Arc::new(Boxes::new(&scene, key.glass))
     });
-    let tree = tree.unwrap_or_else(|| Arc::new(lod::Tree::new(plan, &layout.blocks).with_changes(&scene.changes)));
+    let tree = tree.unwrap_or_else(|| {
+        let tree = lod::Tree::new(plan, &layout.blocks);
+        Arc::new(if scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
+    });
     // Its levels of detail for this camera: boxes too small on screen stand for their contents.
     let (now, fade) = (crate::loop_ms(), if key.calm { 0 } else { lod::FADE_MS });
     let camera = scene.camera.ok_or("no camera")?;
     let (detail, waits) = tree.select(&camera, h as f32, now, detail.as_ref());
     (scene.shown, scene.glow) = tree.apply(&mut scene.blocks, &detail, now, fade);
     let settling = waits || tree.changing(&detail, now, fade);
-    last.push((laid, layout, tints, boxes.clone(), tree.clone()));
+    last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
     }
@@ -1375,14 +1423,13 @@ impl Drawn {
     }
 }
 
-/// How many buildings drawn each kind's cap (`city_kinds`), by its name: never a path.
-/// The changes layer as drawn (`review`), never a path: the change's files there now by kind, the buildings
+/// The changes layer as drawn (`review`), never a path: the change's files by kind, the buildings
 /// lit by kind, the closed boxes glowing for one, a point over each lit building's top (window
 /// points, for a test's click) and the list's cursor's beam.
 fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> serde_json::Value {
     use ottospace_core::review::Status;
     let count = |of: &[Status], status: Status| of.iter().filter(|s| **s == status).count();
-    let listed: Vec<Status> = made.key.changes.iter().map(|(_, s)| *s).collect();
+    let listed: Vec<Status> = made.key.changes.files.iter().map(|f| f.status).collect();
     let camera = made.scene.camera;
     let lit: Vec<(Status, [f32; 2])> = (made.scene.changes.iter().enumerate())
         .filter(|(i, _)| made.scene.is_shown(*i))
@@ -1403,6 +1450,7 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
     })
 }
 
+/// How many buildings drawn each kind's cap (`city_kinds`), by its name: never a path.
 fn kinds(made: &Made) -> serde_json::Value {
     let caps = city_kinds::caps(&made.plan, &made.scene.blocks);
     let shown = caps.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i));
@@ -1620,8 +1668,16 @@ impl Workspace {
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
-        let changes: Vec<(String, ottospace_core::review::Status)> =
-            city.changes.iter().map(|(path, status)| (path.to_string(), *status)).collect();
+        let changes = {
+            let mut kept = self.city_changes.borrow_mut();
+            let changes = Changes::of(city.changes, kept.get(city.dir));
+            if changes.is_empty() {
+                kept.remove(city.dir);
+            } else {
+                kept.insert(city.dir.to_string(), changes.clone());
+            }
+            changes
+        };
         let cursor = city.cursor.map(String::from);
         let badges = self.badges.borrow();
         let glimpses = std::mem::take(&mut city.glimpses);
@@ -2032,7 +2088,9 @@ impl Workspace {
         // A double-click opens what is under it: a building's file, a district's folder. On the
         // ground, a press as any other.
         let target = (e.button == MouseButton::Left && e.click_count == 2).then(|| self.city_target(floor, e.position));
-        if let Some((id, folder)) = target.flatten() {
+        // A changed building's first click opened its diff (`city_release`): the second, nothing more.
+        let target = target.flatten().filter(|(id, folder)| *folder || !self.model.city_changed(at, id));
+        if let Some((id, folder)) = target {
             cx.stop_propagation();
             self.dispatch(Action::CityOpen { at, id, folder }, self.input, window, cx);
             return;
@@ -2865,7 +2923,7 @@ fn paint(
         .collect();
     let extent = |b: &[f32; 4]| b[2].max(b[3]);
     // A review's changed files first (`city_labels::place_first`), then the largest, whatever its tier.
-    let changed: Vec<usize> =
+    let changed: std::collections::HashSet<usize> =
         (made.scene.blocks.iter().zip(&made.scene.changes)).filter_map(|(b, c)| c.and(b.place)).collect();
     let first = |m: &Mark| changed.contains(&m.place);
     marks.sort_by(|a, b| {
@@ -2890,7 +2948,7 @@ fn paint(
         })
         .collect();
     let mut names = Vec::new();
-    for (key, r) in city_labels::place_first(&candidates, [w, h], &avoid, &kept, &changed) {
+    for (key, r) in city_labels::place_first(&candidates, [w, h], &avoid, &kept, &|key| changed.contains(&key)) {
         let Some(i) = candidates.iter().position(|c| c.key == key) else { continue };
         let origin = bounds.origin + point(px(r[0]), px(r[1]));
         if lines[i].paint(origin, px(r[3]), window, cx).is_ok() {
@@ -2923,7 +2981,8 @@ fn paint(
     }
     // A review list's cursor: its file's beam, in its change's colour (on the box standing for it).
     let mut cursor_beam = None;
-    if let Some(i) = cursor.and_then(|id| block_of(made, id)) {
+    // A file that shares a folder's name has `/` after its id (`atlas::repo`).
+    if let Some(i) = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/")))) {
         let colour = made.scene.changes.get(i).copied().flatten().map_or(theme::TEXT, |s| s.colour());
         if let Some((foot, end)) = beam_of(i)
             && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
@@ -3882,7 +3941,7 @@ mod tests {
             walls: std::env::var_os("CITY_WALLS").map(|_| 200),
             // `CITY_KINDS=1`: roof caps by kind of file (`city_kinds`).
             kinds: std::env::var_os("CITY_KINDS").is_some(),
-            changes: Vec::new(),
+            changes: Changes::default(),
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -4073,7 +4132,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
-            changes: Vec::new(),
+            changes: Changes::default(),
         };
         let mut last = Layouts::new();
         let mut detail = None;

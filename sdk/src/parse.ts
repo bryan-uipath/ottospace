@@ -123,6 +123,7 @@ import type {
   CityChanges,
   ChangeCounts,
   ChangeSpot,
+  ChangeStatus,
   CityName,
   CitySpots,
   CityOn,
@@ -620,6 +621,8 @@ function explorerShape(value: unknown, at: string): ExplorerShape {
   };
 }
 
+const CHANGE_STATUSES: readonly ChangeStatus[] = ["added", "modified", "removed", "renamed"];
+
 function reviewRow(value: unknown, at: string): ReviewRow {
   const o = fields(value, at);
   if (o.row === "folder") return { row: "folder" };
@@ -629,7 +632,7 @@ function reviewRow(value: unknown, at: string): ReviewRow {
   if (o.row !== "file") throw wrong(`${at}.row`, "a review row", o.row);
   return {
     row: "file",
-    status: oneOf(["added", "modified", "removed", "renamed"] as const, "a file's change")(o.status, `${at}.status`),
+    status: oneOf(CHANGE_STATUSES, "a file's change")(o.status, `${at}.status`),
     added: num(o.added, `${at}.added`),
     removed: num(o.removed, `${at}.removed`),
     binary: bool(o.binary, `${at}.binary`),
@@ -2803,10 +2806,9 @@ function changeCounts(value: unknown, at: string): ChangeCounts {
 
 function cityChanges(value: unknown, at: string): CityChanges {
   const o = fields(value, at);
-  const kinds = ["added", "modified", "removed", "renamed"] as const;
   const spot = (value: unknown, at: string): ChangeSpot => {
     const s = fields(value, at);
-    return { kind: oneOf(kinds, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
+    return { kind: oneOf(CHANGE_STATUSES, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
   };
   return {
     listed: changeCounts(o.listed, `${at}.listed`),

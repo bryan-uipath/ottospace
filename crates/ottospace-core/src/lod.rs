@@ -374,10 +374,18 @@ mod tests {
         let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
         let plan = atlas::atlas(&atlas::repo(&files));
         let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let file = |path: &str, status| crate::review::File {
+            path: path.into(),
+            from: None,
+            status,
+            added: 1,
+            removed: 0,
+            binary: false,
+        };
         let changes = vec![
-            ("a/b1/f5.rs".to_string(), Status::Modified),
-            ("a/b1/f9.rs".into(), Status::Added),
-            ("a/b2/f6.rs".into(), Status::Modified),
+            file("a/b1/f5.rs", Status::Modified),
+            file("a/b1/f9.rs", Status::Added),
+            file("a/b2/f6.rs", Status::Modified),
         ];
         let changed = block_changes(&plan, &layout.blocks, &changes);
         assert_eq!(changed.iter().flatten().count(), 3, "one building each");

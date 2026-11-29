@@ -36,19 +36,18 @@ impl Model {
 
     /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
     /// list beside the focused pane, or in it if empty; the list of it on show, focused. Only a
-    /// checkout the Repos section lists. One on show is read again: its branch may have moved.
+    /// checkout the Repos section lists. Its change is read again: its branch may have moved
+    /// since a city or a list read it.
     pub(crate) fn review_open(&mut self, root: Option<String>, effects: &mut Vec<Effect>) {
         let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) else { return };
+        if let Some(change) = self.changes.get_mut(&root) {
+            std::sync::Arc::make_mut(change).asked.clear();
+        }
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let open =
             shown.into_iter().find(|id| self.pane(*id).is_some_and(|p| p.kind == Kind::Review { root: root.clone() }));
         match open {
-            Some(id) => {
-                if let Some(change) = self.changes.get_mut(&root) {
-                    std::sync::Arc::make_mut(change).asked.clear();
-                }
-                self.focus(id, effects);
-            }
+            Some(id) => self.focus(id, effects),
             None => {
                 self.open(Kind::Review { root }, Axis::Right, None, effects);
             }
@@ -120,6 +119,10 @@ impl Model {
     pub(super) fn review_pick(&mut self, pane: PaneId, path: &str, effects: &mut Vec<Effect>) {
         let Some(review) = self.reviews.get_mut(&pane) else { return };
         let pick = Pick::File(path.to_string());
+        // A generated file folded away: its rows shown, so the cursor is on one.
+        if !review.rows().iter().any(|row| review.pick(row).as_ref() == Some(&pick)) {
+            review.open = true;
+        }
         review.selected = Some(pick.clone());
         self.review_choose(pane, pick, effects);
     }
@@ -188,13 +191,17 @@ impl Model {
         for root in wanted {
             let pr = self.checkout_pr(&root).and_then(|pr| pr.base_ref_name.as_deref());
             let (asked, from_pr) = (bases(pr), pr.is_some_and(crate::review::ref_name));
-            let change = std::sync::Arc::make_mut(self.changes.entry(root.clone()).or_default());
-            if change.asked != asked {
-                if change.listing == Listing::Unlisted {
-                    change.listing = Listing::Reading;
-                }
-                (change.asked, change.pr, change.asking) = (asked, from_pr, change.asking + 1);
+            // Changed only when asked again: a list holding it shares it, uncopied, meanwhile.
+            if self.changes.get(&root).is_some_and(|change| change.asked == asked) {
+                continue;
             }
+            // Numbered across checkouts: one dropped and wanted again is never taken as read.
+            self.change_asks += 1;
+            let change = std::sync::Arc::make_mut(self.changes.entry(root).or_default());
+            if change.listing == Listing::Unlisted {
+                change.listing = Listing::Reading;
+            }
+            (change.asked, change.pr, change.asking) = (asked, from_pr, self.change_asks);
         }
         let panes: Vec<(PaneId, String)> = (self.panes.iter())
             .filter_map(|pane| match &pane.kind {
@@ -204,15 +211,24 @@ impl Model {
             .collect();
         self.reviews.retain(|id, _| panes.iter().any(|(pane, _)| pane == id));
         for (id, root) in panes {
-            let change = self.changes.get(&root).cloned().unwrap_or_default();
             let focused = self.focused == Some(id);
             let review = self.reviews.entry(id).or_default();
+            // None read (its checkout off Repos, the flag off): one unlisted, kept as it is.
+            let change = match self.changes.get(&root) {
+                Some(change) => change.clone(),
+                None if review.change.listing == Listing::Unlisted => review.change.clone(),
+                None => Default::default(),
+            };
             if !std::sync::Arc::ptr_eq(&review.change, &change) {
                 review.change = change;
-                // Ticks only of files still in the change; the cursor stays on its file while it
-                // is in the change, else the first.
-                let files: std::collections::HashSet<String> = review.files().iter().map(|f| f.path.clone()).collect();
-                review.read.retain(|path| files.contains(path));
+                // Ticks only of files still in a change read (kept while it is read again, or its
+                // checkout off Repos a while); the cursor stays on its file, else the first.
+                if matches!(review.change.listing, Listing::Read { .. }) {
+                    let change = review.change.clone();
+                    let files: std::collections::HashSet<&str> =
+                        change.files().iter().map(|f| f.path.as_str()).collect();
+                    review.read.retain(|path| files.contains(path.as_str()));
+                }
                 if review.selected_at(&review.rows()).is_none() {
                     review.selected = None;
                     review.selected = review.step(true, false);
@@ -372,6 +388,34 @@ mod tests {
         let none = Action::ReviewListed { root: ROOT.into(), asked, base: None, files: None, cut: false };
         m.update(none.sent_by(Origin::System));
         assert_eq!(m.review(id).map(|r| r.change.listing.clone()), Some(Listing::NoBase));
+    }
+
+    /// Ticks stay while the checkout's change is away a while (the flag off and on) and while it
+    /// is read again; a new answer keeps only those of files still in it.
+    #[test]
+    fn ticks_outlive_a_read_again_and_follow_its_answer() {
+        let (mut m, id) = opened();
+        m.update(Action::ReviewKey { key: "enter".into() });
+        m.update(Action::Focus { pane: id });
+        m.update(Action::ReviewKey { key: "down".into() });
+        m.update(Action::ReviewKey { key: "enter".into() });
+        let ticks = |m: &Model| m.review(id).map(|r| r.read.len());
+        assert_eq!(ticks(&m), Some(2));
+        m.update(Action::SetFeatures { features: crate::features::Features::default() });
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        assert_eq!(ticks(&m), Some(2), "kept while it is read again");
+        let (asked, at) = m.changes_asked().first().map(|(_, b, n)| (b.to_vec(), *n)).unwrap_or_default();
+        assert!(at > 1, "asked under a new number");
+        let files = vec![file("README.md", Status::Modified, 2)];
+        let read = Action::ReviewListed {
+            root: ROOT.into(),
+            asked,
+            base: Some("main".into()),
+            files: Some(files),
+            cut: false,
+        };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!(ticks(&m), Some(1), "README's alone");
     }
 
     #[test]

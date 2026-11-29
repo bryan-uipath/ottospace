@@ -180,18 +180,19 @@ pub fn change_colour(colour: u32) -> bool {
 }
 
 /// The changes layer's colours (`Status::colour`).
-pub const ADDED: u32 = 0x22c55e;
-pub const MODIFIED: u32 = 0x2f6bff;
-pub const REMOVED: u32 = 0xef4444;
+const ADDED: u32 = 0x22c55e;
+const MODIFIED: u32 = 0x2f6bff;
+const REMOVED: u32 = 0xef4444;
 
 /// Each block's change in a city of `atlas` (by its place's id, the path from the checkout's
 /// top): a building of a changed file, its kind; else none. A removed file has no building.
 pub fn block_changes(
     atlas: &crate::atlas::Atlas,
     blocks: &[crate::scene::Block],
-    changes: &[(String, Status)],
+    changes: &[File],
 ) -> Vec<Option<Status>> {
-    let by_path: std::collections::HashMap<&str, Status> = changes.iter().map(|(p, s)| (p.as_str(), *s)).collect();
+    let by_path: std::collections::HashMap<&str, Status> =
+        changes.iter().map(|f| (f.path.as_str(), f.status)).collect();
     let of = |b: &crate::scene::Block| {
         let place = atlas.places.get(b.place?).filter(|p| !p.group)?;
         // A file that shares a folder's name has `/` at the end of its id (`atlas::repo`).

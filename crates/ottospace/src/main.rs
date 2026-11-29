@@ -1327,6 +1327,8 @@ struct Workspace {
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
     city_ease: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant)>>,
+    /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
+    city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     city_frames: Cell<usize>,
@@ -2065,6 +2067,7 @@ impl Workspace {
             city_drag: None,
             middle_held: false,
             city_ease: Cell::new(None),
+            city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_frames: Cell::new(0),
             city_spin: None,

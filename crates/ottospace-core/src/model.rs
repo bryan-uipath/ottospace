@@ -4852,6 +4852,9 @@ pub struct Model {
     /// Each checkout's change from its base, by its folder: its review lists' and its city's.
     #[serde(skip)]
     pub(crate) changes: std::collections::BTreeMap<String, std::sync::Arc<crate::review::Change>>,
+    /// The changes asked so far, any checkout's: each ask's number (`Change::asking`).
+    #[serde(skip)]
+    pub(crate) change_asks: u64,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -5097,6 +5100,7 @@ impl Default for Model {
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
+            change_asks: 0,
             settings_file: crate::settings::Watch::default(),
             editing: None,
             editor_note: None,

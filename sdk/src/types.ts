@@ -365,7 +365,7 @@ export type ReviewRow =
   | { row: "generated"; count: number; open: boolean }
   | {
       row: "file";
-      status: "added" | "modified" | "removed" | "renamed";
+      status: ChangeStatus;
       added: number;
       removed: number;
       binary: boolean;
@@ -2243,15 +2243,18 @@ export interface ChangeCounts {
   removed: number;
 }
 
+/** What a change did to a file. */
+export type ChangeStatus = "added" | "modified" | "removed" | "renamed";
+
 /** A lit building's kind and a point over its top. */
 export interface ChangeSpot {
-  kind: "added" | "modified" | "removed" | "renamed";
+  kind: ChangeStatus;
   at: [number, number];
 }
 
 /** The changes layer as drawn, never a path. */
 export interface CityChanges {
-  /** The change's files there now (a removed one has no building) by kind. */
+  /** The change's files by kind (a removed one has no building). */
   listed: ChangeCounts;
   /** The buildings lit by kind (on show). */
   lit: ChangeCounts;

@@ -259,8 +259,8 @@ pub fn billboards(
             .iter()
             .map(|s| [s.rect[0] * points[0], s.rect[1] * points[1], s.rect[2] * points[0], s.rect[3] * points[1]])
             .collect();
-        let first: Vec<usize> = boxes.iter().filter(|b| changed(b.0)).map(|b| b.1).collect();
-        for (place, _) in city_labels::place_first(&candidates, points, &walls, kept, &first) {
+        let first: std::collections::HashSet<usize> = boxes.iter().filter(|b| changed(b.0)).map(|b| b.1).collect();
+        for (place, _) in city_labels::place_first(&candidates, points, &walls, kept, &|place| first.contains(&place)) {
             if let Some(&(_, i, ratio)) = ratios.iter().find(|(p, ..)| *p == place) {
                 picked.push((i, place, tier(scene.blocks[i].kind).unwrap_or(Tier::File), ratio));
             }
