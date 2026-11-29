@@ -680,7 +680,7 @@ impl Place {
     /// painted after the camera moved on (a spin's next step asks another before it paints).
     /// One asking for none (too small) shows none.
     fn forget_older(&mut self, made: impl Fn(&Key) -> bool) {
-        if self.asked.as_ref().is_none_or(made) {
+        if self.newest != self.asked && self.asked.as_ref().is_none_or(made) {
             self.newest = self.asked.clone();
         }
     }
@@ -2402,11 +2402,11 @@ impl Workspace {
         let taken =
             |list: &std::sync::Mutex<Vec<f32>>| list.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
         let (mut waits, mut shown): (Vec<f32>, Vec<f32>) = painted.into_iter().unzip();
-        // New pictures seen: painted for the first time, or presented on the live layer.
-        let new = if spin.live { stats.shown.lock().map_or(0, |l| l.len()) } else { waits.len() };
         if spin.live {
             shown = taken(&stats.shown);
         }
+        // New pictures seen: painted for the first time, or presented on the live layer.
+        let new = if spin.live { shown.len() } else { waits.len() };
         waits.sort_by(f32::total_cmp);
         shown.sort_by(f32::total_cmp);
         let mut render = taken(&stats.render);
