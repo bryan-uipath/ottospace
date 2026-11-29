@@ -775,10 +775,10 @@ impl Workspace {
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
         let brief = shown.filter(|task| !task.materials.is_empty()).map(|task| {
             let (task, on) = (task.id, self.model.brief == Some(task.id));
-            // What it was filed with, in the conversation's place: its captures and the brief its agent read.
+            // What it was filed with, in the conversation's place.
             let (label, tip) = match on {
                 true => ("Agent", "Back to the conversation"),
-                false => ("Brief", "Show what this task was filed with: its captures, and the brief its agent read"),
+                false => ("Brief", "Show this task's captures and brief"),
             };
             self.talk_action("talk-brief", label, tip).on_click(cx.listener(move |this, _, window, cx| {
                 let action = if on { Action::BriefClose } else { Action::BriefShow { id: task } };

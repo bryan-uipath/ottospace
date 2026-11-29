@@ -29,6 +29,8 @@ const PICTURE: f32 = 42.;
 /// A light's side, and its use bar's height.
 const LIGHT: f32 = 20.;
 const BAR: f32 = 2.;
+/// The widest the lights spread: nine lights, 10 pt apart.
+const SPREAD: f32 = 9. * LIGHT + 8. * 10.;
 /// The faces under the picture: how many, and a face's side; the list of them all, its width.
 const FACES: usize = 3;
 const FACE: f32 = 16.;
@@ -272,8 +274,8 @@ impl Workspace {
     }
 
     /// The header's third row while the lights are open: the picture (the task's badge, else the
-    /// runner's glyph) and, beside it, the status sentence over the lights, which stretch to the
-    /// right edge with the context's number at their end. A light is its station's colour once
+    /// runner's glyph) and, beside it, the status sentence over the lights, spread evenly up to
+    /// `SPREAD` wide, with the context's number at the right edge. A light is its station's colour once
     /// used (dimmer when not lit), filled while a call runs there, with a bar under it for its
     /// use; a red dot for a failure since the user's last message.
     pub(crate) fn talk_lights(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
@@ -355,8 +357,10 @@ impl Workspace {
         let number = context_words(&dial).map(|words| {
             div().ml_auto().min_w_0().truncate().pl_1().text_xs().text_color(rgb(theme::level(dial.level))).child(words)
         });
-        // Packed at the left: spread over a wide drawer they read as stray dots.
-        let row = div().flex().items_center().gap(px(6.)).min_w_0().children(lights).children(number);
+        // Spread at most `SPREAD`: across a wide drawer they read as stray dots.
+        let lights =
+            div().flex_1().max_w(px(SPREAD)).flex().items_center().justify_between().gap(px(2.)).children(lights);
+        let row = div().flex().items_center().min_w_0().child(lights).children(number);
         let column = div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(status).child(row);
         let row = div().flex().items_center().gap_2().child(picture).child(column);
         Some(div().py_1().flex().flex_col().gap_1().child(row).children(self.faces_row(subject, None, cx)))
