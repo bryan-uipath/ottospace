@@ -140,7 +140,7 @@ pub struct Running {
 /// Why a socket client's request is refused under the quit question.
 pub const CONFIRM_UP: &str = "the quit question is up";
 /// What the new-task box says when ↵ would make the selected workspace the task's.
-const BINDS_TOO: &str = ", in this workspace";
+const BINDS_TOO: &str = " in this workspace";
 /// A `task_brief` with no task to give.
 const NAME_A_TASK: &str = "name a task: {\"cmd\":\"task_brief\",\"id\":7}";
 /// A `task_brief` whose pass no live agent holds. Wrong or ended alike: which, it does not say.
@@ -9371,8 +9371,8 @@ impl Model {
     }
 
     /// The one line under the box: what ↵ does with the line as it is, then the other keys. `None`:
-    /// the box is closed. `↵ starts @codex in app on main · ⌘⇧↵ later · Esc`, `↵ takes >app · Esc
-    /// closes the list`, `↵ files it for later · ⌘↵ starts it now · Esc`.
+    /// the box is closed. `↵ start · ⌘⇧↵ later · Esc`, `↵ takes >app · Esc closes the list`,
+    /// `↵ file for later · ⌘↵ start now · Esc`.
     pub fn compose_status(&self) -> Option<String> {
         let plan = self.compose_plan()?;
         // A draft's "Discard?": ↵ discards it (`capture_model`), Esc keeps it; a list's row first.
@@ -9408,27 +9408,17 @@ impl Model {
                 Enter::Add => {}
             }
         }
-        // With no title ↵ files nothing (`file_titled`): a draft's captures name one.
-        let untitled = self.compose_line().is_some_and(|line| self.draft(line).title.is_empty());
-        // Short: it is the part of the line cut last (`fit_status`).
-        let first = if untitled && self.capture_title().is_none() { "Type, then " } else { "" };
+        // Terse: the pickers above it say who, where and on which branch.
         if self.quick.is_some() {
-            let under = self.quick_project().map(|project| format!(" under #{project}")).unwrap_or_default();
-            return Some(format!("{first}↵ files it for later{under} · ⌘↵ starts it now · Esc"));
+            return Some("↵ file for later · ⌘↵ start now · Esc".into());
         }
         if !plan.starts {
-            return Some(format!("{first}↵ files it; nothing starts · Esc"));
+            return Some("↵ file; nothing starts · Esc".into());
         }
-        let place = match (&plan.dir, &plan.branch, self.compose_worktree().filter(|choice| choice.new)) {
-            (Some(_), _, Some(choice)) => format!("in a new worktree of {} on {}", choice.repo, choice.branch),
-            (Some(dir), Some(branch), None) => format!("in {dir} on {branch}"),
-            (Some(dir), None, None) => format!("in {dir}"),
-            (None, ..) => "in your home folder".into(),
-        };
         // A workspace with something in it is about to be the task's: said, whatever else is.
         // Not "this workspace" while the box goes to another: its pinned line names that one.
         let takes = if self.compose_binds() && !self.compose_elsewhere() { BINDS_TOO } else { "" };
-        Some(format!("{first}↵ starts @{} {place}{takes} · ⌘⇧↵ later · Esc", plan.agent))
+        Some(format!("↵ start{takes} · ⌘⇧↵ later · Esc"))
     }
 
     /// The tags a line may hold, while the box is open and its sheet shows ("? tags", ⌘/). The
@@ -14740,10 +14730,7 @@ mod tests {
         let before = (pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone());
         m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        assert_eq!(
-            (m.joins(), m.compose_status().as_deref()),
-            (None, Some("↵ starts @claude in app · ⌘⇧↵ later · Esc"))
-        );
+        assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · Esc")));
         let effects = m.update(Action::ComposeEnter);
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         assert_eq!((m.tab_task(), m.mode(), m.tabs.len()), (Some(1), Mode::Talk, 3));
@@ -14776,10 +14763,7 @@ mod tests {
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone());
         assert_eq!(row(&m), [home.clone(), (book.clone(), false, vec![0, 1])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
-        assert_eq!(
-            m.compose_status().as_deref(),
-            Some("↵ starts @claude in your home folder, in this workspace · ⌘⇧↵ later · Esc")
-        );
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
         m.update(Action::ComposeEnter);
         // The workspace is the task's space: where it was on the row, with all its tabs. It is
         // still listed, bound to the task, and its row opens the task's space.
@@ -14917,7 +14901,7 @@ mod tests {
         let mut m = workspace_of_one_task();
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m));
         m.update(Action::OpenCompose { text: "second".into() });
-        let said = "↵ starts @claude in app, in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
         // No space is made, no pane moves; the new one is in front, in the first one's folder.
@@ -15163,7 +15147,7 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
         term(&mut m);
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        let said = "↵ starts @claude in app, in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
         let cwd = effects.iter().find_map(|effect| match effect {
@@ -15199,7 +15183,7 @@ mod tests {
         assert_eq!((m.space(), m.workbooks.list[0].task), (&Owner::Workbook { id: 1 }, None));
         // For later: no.
         m.update(Action::OpenCompose { text: "later".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ starts @claude in your home folder · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · Esc"));
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!(m.workbooks.list[0].task, None);
         // The user's ↵: bound, with nothing said, since it takes nothing.
@@ -15580,10 +15564,7 @@ mod tests {
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::OpenCompose { text: "first".into() });
-        assert_eq!(
-            m.compose_status().as_deref(),
-            Some("↵ starts @claude in app-2 on fix/login, in this workspace · ⌘⇧↵ later · Esc")
-        );
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
         let cwd = |effects: &[Effect], id: TaskId| {
             effects.iter().find_map(|effect| match effect {
                 Effect::StartAgent { task: Subject::Task(task), cwd, .. } if *task == id => cwd.clone(),
@@ -15716,7 +15697,7 @@ mod tests {
         }
         m.update(toggle);
         assert_eq!(m.compose_worktree(), choice(true, "fix-the-zoom"));
-        let said = "↵ starts @claude in a new worktree of app on fix-the-zoom, in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let path = format!("{root}/app/fix-the-zoom");
         let asked = |branch: &str, path: &str| Effect::AddWorktree {
@@ -16727,7 +16708,7 @@ mod tests {
         keys(&mut m, " folder");
         // ↵ will start the agent there; the path stays in the title as typed.
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("~/notes/"));
-        let said = "↵ starts @claude in ~/notes/, in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // ↵ at once, before the shell read the line again: the folder is where its listing was.
         m.update(Action::ComposeSubmit { open: false });
@@ -17240,9 +17221,9 @@ mod tests {
         m.update(Action::ComposeComplete);
         m.update(Action::ComposeEscape);
         assert_eq!((open(&m), m.composing()), (None, true));
-        // ↵ with no list open does what the line says.
-        let said = m.compose_status().unwrap_or_default();
-        assert!(said.starts_with("↵ starts @claude-fable-5-2 in app"), "{said}");
+        // ↵ with no list open does what the pickers say.
+        let plan = m.compose_plan().expect("open");
+        assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("claude-fable-5-2", Some("app")));
         let effects = m.update(Action::ComposeEnter);
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
     }
@@ -17294,10 +17275,7 @@ mod tests {
         assert_eq!(fit_status(said, room(1)), "↵ starts @claude in your home folder");
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: "fix".into() });
-        assert_eq!(
-            fit_status(&m.compose_status().unwrap_or_default(), room(40)),
-            "↵ starts @claude in your home folder"
-        );
+        assert_eq!(fit_status(&m.compose_status().unwrap_or_default(), room(12)), "↵ start");
     }
 
     #[test]
@@ -17307,7 +17285,7 @@ mod tests {
         assert_eq!((m.compose_status(), m.compose_hint()), (None, None), "closed");
         m.update(Action::OpenCompose { text: String::new() });
         // Empty: what ↵ will do once there is a title. No tags until asked for.
-        let said = "Type, then ↵ starts @claude in your home folder · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · Esc";
         assert_eq!((m.compose_status().as_deref(), m.compose_hint()), (Some(said), None));
         // The sheet: "? tags" or ⌘/ (the key reference's key) while the line has the keyboard.
         m.update(Action::ComposeSheet);
@@ -17327,17 +17305,17 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
         m.update(Action::ComposeComplete);
         assert_eq!(line(&m), "fix zoom >app ");
-        assert_eq!(m.compose_status().as_deref(), Some("↵ starts @claude in app · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · Esc"));
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         keys(&mut m, "fix zoom");
         m.update(Action::ComposePick { mark: '@', name: Some("codex-gpt-6-astra".into()) });
-        let said = "↵ starts @codex-gpt-6-astra in your home folder · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // A saved agent as the default: ↵ starts nothing, and the box says so.
         m.update(Action::ComposePick { mark: '@', name: None });
         let saved = Some("ana".into());
         m.update(Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: saved, shows: View::Native });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ files it; nothing starts · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ file; nothing starts · Esc"));
         // Closed, the sheet is gone with it.
         m.update(Action::CloseCompose);
         m.update(Action::OpenCompose { text: String::new() });

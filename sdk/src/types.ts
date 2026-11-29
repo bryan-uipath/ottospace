@@ -2374,7 +2374,7 @@ export interface Snapshot {
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
   compose_plan: { agent: string; starts: boolean; dir: string | null; branch: string | null } | null;
-  /** The one line under the box: what ↵ does with the line as it is, then the other keys (`↵ starts @codex in app on main · ⌘⇧↵ later · Esc`). Null while the box is closed. */
+  /** The one line under the box: what ↵ does, then the other keys (`↵ start · ⌘⇧↵ later · Esc`; who and where are the pickers'). Null while the box is closed. */
   compose_status: string | null;
   /** Images pasted in the new-task box: how many, never their names. */
   compose_images: number;
@@ -2397,7 +2397,7 @@ export interface Snapshot {
   compose_menu_bounds: Rect | null;
   /** Where each tag's cap in the box's tags' sheet was drawn, by its key (`#`, `>`, `p1`); a click on one types its mark. Empty while the sheet is put away; null with the box closed. */
   compose_tags: Record<string, Rect> | null;
-  /** Test runs only: where the open box's controls were drawn, by id (`compose-attach`, `compose-pen`, `compose-sheet`, `compose-edge`, `compose-start`, `picker:#`, `picker:>`, `picker:@`, `picker-list`). Null otherwise. */
+  /** Test runs only: where the open box's controls were drawn, by id (`compose-attach`, `compose-pen`, `compose-sheet`, `compose-edge`, `compose-tags`, `compose-start`, `picker:#`, `picker:>`, `picker:@`, `picker-list`). Null otherwise. */
   compose_rects: Record<string, Rect> | null;
   /** The folder taken from a path's dropdown that the task's agent will run in, as the line has it (`~/notes/`), or null. */
   compose_folder: string | null;
