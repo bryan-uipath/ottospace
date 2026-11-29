@@ -1171,7 +1171,7 @@ pub enum Action {
     ComposeTag {
         mark: char,
     },
-    /// "? tags" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
+    /// "?" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
     /// may hold shows, or goes.
     ComposeSheet,
     /// A click on a picker in the box's edge (`#`, `>`, `@`): its list opens, or closes if open.
@@ -4500,7 +4500,7 @@ pub struct Model {
     /// The user chose a new worktree for the task in the box (`ComposeWorktree`).
     #[serde(skip)]
     pub(crate) compose_worktree: bool,
-    /// The tags' sheet shows under the box ("? tags", ⌘/).
+    /// The tags' sheet shows under the box ("?", ⌘/).
     #[serde(skip)]
     compose_sheet: bool,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
@@ -9415,10 +9415,8 @@ impl Model {
         // A picker's list: ↵ takes its row; in the agent's, ⌥↵ makes it the default.
         if let Some(menu) = self.picker_menu() {
             let row = menu.selected.and_then(|at| menu.rows.get(at));
-            let name = row.map_or_else(String::new, |row| match row.kind {
-                pickers::NONE => row.name.clone(),
-                _ => format!("{}{}", menu.mark, row.name),
-            });
+            // By name alone, as the picker shows it: the marks are the line's.
+            let name = row.map_or("", |row| row.name.as_str());
             let default = if self.picker_default().is_some() { " · ⌥↵ makes it the default" } else { "" };
             return Some(format!("↵ takes {name}{default} · Esc closes the list"));
         }
@@ -9450,7 +9448,7 @@ impl Model {
         Some(format!("↵ start{takes} · ⌘⇧↵ later · Esc"))
     }
 
-    /// The tags a line may hold, while the box is open and its sheet shows ("? tags", ⌘/). The
+    /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
     /// dropdown teaches the rest.
     pub fn compose_hint(&self) -> Option<&'static str> {
         self.compose_line().filter(|_| self.compose_sheet).map(|_| TAG_HINT)
@@ -17239,13 +17237,13 @@ mod tests {
         m.update(Action::ComposeComplete);
         assert_eq!(open(&m), Some('>'));
         m.update(Action::ComposeMove { delta: 1 });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
         // To the agent's: ⇧Tab from the line goes to the last.
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('@'));
-        let said = "↵ takes @claude · ⌥↵ makes it the default · Esc closes the list";
+        let said = "↵ takes claude · ⌥↵ makes it the default · Esc closes the list";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         m.update(Action::ComposeMove { delta: 1 });
         m.update(Action::ComposeEnter);
@@ -17366,7 +17364,7 @@ mod tests {
         // Empty: what ↵ will do once there is a title. No tags until asked for.
         let said = "↵ start · ⌘⇧↵ later · Esc";
         assert_eq!((m.compose_status().as_deref(), m.compose_hint()), (Some(said), None));
-        // The sheet: "? tags" or ⌘/ (the key reference's key) while the line has the keyboard.
+        // The sheet: "?" or ⌘/ (the key reference's key) while the line has the keyboard.
         m.update(Action::ComposeSheet);
         assert_eq!(m.compose_hint(), Some(TAG_HINT));
         m.update(Action::ComposeSheet);
