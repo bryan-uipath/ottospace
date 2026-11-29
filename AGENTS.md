@@ -466,7 +466,7 @@ Design note: `docs/ai/attention/plan.md`.
   They go in the pull request's body through a secret gist, never into the repository.
 - If a picture cannot be taken (the screen is locked: a locked screen draws nothing), the pull
   request says so and waits; it is not merged unseen.
-- Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes pictures. Add
+- Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes a pull request's pictures. Add
   a scenario under `scripts/shots/` for a view none covers. A change to `scripts/shot` or its scenarios runs
   `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.

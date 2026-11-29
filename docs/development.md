@@ -135,7 +135,7 @@ pictures with the `pr-image-upload` skill, never commit them.
   folder (a clone of this one's), runs the same scenarios with the same fixtures on both, and
   writes one labelled side-by-side per shot. A scenario that fails on the base (its view did not
   exist) gives an "after only" picture. `--bin-before`/`--bin-after` skip the builds.
-- **Local only.** No CI takes pictures: run `--compare` against the base on your machine, screen
+- **Local only.** No CI takes a pull request's before/after pictures: run `--compare` against the base on your machine, screen
   unlocked, and upload them with the `pr-image-upload` skill.
 - **Its test.** `scripts/test-shot.sh [binary]`: one scenario, a compare of a build with itself,
   and nothing left in `$TMPDIR`. It needs a screen that draws: run it locally.
