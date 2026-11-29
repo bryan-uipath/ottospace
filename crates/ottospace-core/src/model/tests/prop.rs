@@ -5705,7 +5705,7 @@ impl Run {
             ensure!(!rows.contains(&chosen) || now == Some(chosen), "the picker was on {chosen:?} and is on {now:?}");
         }
         // What the new-task box files is what its line reads as: one task, or none and the box stays.
-        if takes && refused.is_none() {
+        if takes && !answers && refused.is_none() {
             ensure!(m.tasks.list.len() == task_ids.len() && m.compose.is_some(), "↵ on a row to take filed a task");
         }
         if let Some((mark, name, _)) = taken.filter(|_| refused.is_none()) {
@@ -10673,4 +10673,33 @@ fn seed_2652_one_window_is_offered_by_one_slot() {
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":2}").sent_by(Origin::System),
     ])
         .unwrap();
+}
+
+/// Seed 4087 of the long run (main 06e36bcc): × on a draft with a capture asks, and ↵ answers it
+/// (discards), the agent picker's list open or not. The rule took that ↵ for a row taken.
+#[test]
+fn seed_4087_enter_answers_the_discard_question_over_a_picker() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: Some(3),
+            draft: "u3".into(),
+            word: "مرحبا/../..$".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::ComposePickerStep { delta: -2147483648 }.sent_by(Origin::User),
+        Action::CloseCompose.sent_by(Origin::User),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }
