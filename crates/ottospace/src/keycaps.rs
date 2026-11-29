@@ -78,8 +78,8 @@ impl Workspace {
         let row = |hint: Hint| -> Stateful<Div> {
             let stroke = stroke(&keymap, hint.command());
             let fired = hint == Hint::OpenApp && picking;
-            // Their room also with no key, so the labels line up.
-            let keys = div().min_w(px(48.)).children(stroke.map(|stroke| key_caps(&stroke, held, fired)));
+            // Room for three caps (⌘⇧X), also with no key, so the labels line up.
+            let keys = div().min_w(px(76.)).children(stroke.map(|stroke| key_caps(&stroke, held, fired)));
             let row = div()
                 .id(SharedString::from(format!("{prefix}:{}", hint.id())))
                 .relative()
