@@ -456,8 +456,15 @@ impl Workspace {
             let list = if up { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
             gpui::deferred(if mark == '@' { list.right_0() } else { list.left_0() })
         });
+        // Names the picker and its mark: a project and a repository may share a name.
+        let tip: &'static str = match mark {
+            '#' => "Project · type #",
+            '>' => "Repository · type >",
+            _ => "Agent · type @",
+        };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
             .child(self.controls.mark(id))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
             // On the press, and no further: the line keeps the keyboard.
             .on_mouse_down(
                 MouseButton::Left,

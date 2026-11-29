@@ -1171,7 +1171,7 @@ pub enum Action {
     ComposeTag {
         mark: char,
     },
-    /// "? tags" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
+    /// "?" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
     /// may hold shows, or goes.
     ComposeSheet,
     /// A click on a picker in the box's edge (`#`, `>`, `@`): its list opens, or closes if open.
@@ -4500,7 +4500,7 @@ pub struct Model {
     /// The user chose a new worktree for the task in the box (`ComposeWorktree`).
     #[serde(skip)]
     pub(crate) compose_worktree: bool,
-    /// The tags' sheet shows under the box ("? tags", ⌘/).
+    /// The tags' sheet shows under the box ("?", ⌘/).
     #[serde(skip)]
     compose_sheet: bool,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
@@ -9448,7 +9448,7 @@ impl Model {
         Some(format!("↵ start{takes} · ⌘⇧↵ later · Esc"))
     }
 
-    /// The tags a line may hold, while the box is open and its sheet shows ("? tags", ⌘/). The
+    /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
     /// dropdown teaches the rest.
     pub fn compose_hint(&self) -> Option<&'static str> {
         self.compose_line().filter(|_| self.compose_sheet).map(|_| TAG_HINT)
@@ -17364,7 +17364,7 @@ mod tests {
         // Empty: what ↵ will do once there is a title. No tags until asked for.
         let said = "↵ start · ⌘⇧↵ later · Esc";
         assert_eq!((m.compose_status().as_deref(), m.compose_hint()), (Some(said), None));
-        // The sheet: "? tags" or ⌘/ (the key reference's key) while the line has the keyboard.
+        // The sheet: "?" or ⌘/ (the key reference's key) while the line has the keyboard.
         m.update(Action::ComposeSheet);
         assert_eq!(m.compose_hint(), Some(TAG_HINT));
         m.update(Action::ComposeSheet);

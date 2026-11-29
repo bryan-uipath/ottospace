@@ -185,8 +185,7 @@ last is the line again. In the agent's list ⌥↵ makes the highlighted runner 
 (written to `default_agent`). A typed tag fills its picker and wins over its choice. The row under
 the field wraps between pickers; a name past 220 points is cut with …. Where a repository's workspace offers it, "this checkout" /
 "new worktree" (⌥⌘N) sits beside them. Under them one line of keys: "↵ start · ⌘⇧↵ later · Esc",
-"↵ start in this workspace" when the task joins the workspace you are in; "↵ takes >app" while a
-row would be taken; "↵ file; nothing starts" for a saved agent. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
+"↵ start in this workspace" when the task joins the workspace you are in; "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
 each; a click types its mark at the cursor (spaced from the words beside it) and opens its
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
 

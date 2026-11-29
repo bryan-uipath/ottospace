@@ -4694,7 +4694,7 @@ impl Workspace {
             // as it opened, or the one its picker took; null untagged or closed.
             "quick_project": self.model.quick_project(),
             // The one line under the box: what ↵ does with the line as it is, then the other keys;
-            // null while it is closed. The tag hint, while the box's tags' sheet shows ("? tags", ⌘/).
+            // null while it is closed. The tag hint, while the box's tags' sheet shows ("?", ⌘/).
             "compose_status": self.model.compose_status(),
             // Images pasted in the new-task box: how many, never their names.
             "compose_images": self.model.compose_images().len(),
