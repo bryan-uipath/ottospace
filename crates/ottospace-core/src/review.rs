@@ -209,7 +209,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
 }
 
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
-pub fn generated(path: &str) -> bool {
+fn generated(path: &str) -> bool {
     const NAMES: &[&str] = &[
         "Cargo.lock",
         "package-lock.json",
@@ -237,25 +237,24 @@ pub fn generated(path: &str) -> bool {
 /// Folders that hold tests: a test in one is of the code in the folder above.
 const TEST_DIRS: &[&str] = &["tests", "test", "__tests__", "spec", "specs"];
 
-/// A file's folder and its name before the first dot: `("src", "store")` of `src/store.rs`.
+/// A file's folder and its name without its extension: `("src", "user.service")` of
+/// `src/user.service.ts`.
 fn split(path: &str) -> (&str, &str) {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-    (dir, name.split('.').next().unwrap_or(name))
+    (dir, name.rsplit_once('.').map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem }))
 }
 
 /// The folder and stem of the code a test is of, if `path` is a test: `src/store_test.rs`,
 /// `src/store.test.ts`, `src/__tests__/store.ts`, `test_store.py` are all `("src", "store")`'s.
-pub fn tested(path: &str) -> Option<(String, String)> {
+fn tested(path: &str) -> Option<(String, String)> {
     let (dir, stem) = split(path);
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let dotted = [".test.", ".spec."].iter().any(|mark| name.contains(mark));
-    let ends = ["_test", "_tests", "_spec", "Test", "Tests", "Spec"];
+    let ends = [".test", ".spec", "_test", "_tests", "_spec", "Test", "Tests", "Spec"];
     let bare = (ends.iter().find_map(|end| stem.strip_suffix(end)))
         .or_else(|| stem.strip_prefix("test_"))
         .filter(|bare| !bare.is_empty());
     let (parent, last) = dir.rsplit_once('/').unwrap_or(("", dir));
     let in_tests = TEST_DIRS.contains(&last);
-    if !(dotted || bare.is_some() || in_tests) {
+    if !(bare.is_some() || in_tests) {
         return None;
     }
     let dir = if in_tests { parent } else { dir };
@@ -265,51 +264,62 @@ pub fn tested(path: &str) -> Option<(String, String)> {
 /// The files in reading order: groups by folder (`""` the top first, then by name), each with
 /// its biggest change first and a test right after the code it tests (wherever it is); then the
 /// generated files, by path. Indices into `files`.
-pub fn order(files: &[File]) -> (Vec<(String, Vec<usize>)>, Vec<usize>) {
+pub(crate) fn order(files: &[File]) -> (Vec<(String, Vec<usize>)>, Vec<usize>) {
+    use std::collections::HashMap;
     let (mut made, mut code): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|at| generated(&files[*at].path));
     made.sort_by(|a, b| natural(&files[*a].path, &files[*b].path));
     let size = |at: &usize| files[*at].added + files[*at].removed;
     code.sort_by(|a, b| size(b).cmp(&size(a)).then_with(|| natural(&files[*a].path, &files[*b].path)));
-    // Each test whose code is in the change goes after it.
-    let subject = |at: usize| {
-        let (dir, stem) = tested(&files[at].path)?;
-        code.iter()
-            .copied()
-            .find(|of| *of != at && tested(&files[*of].path).is_none() && split(&files[*of].path) == (&dir, &stem))
-    };
-    let tests: Vec<(usize, usize)> = code.iter().filter_map(|at| Some((*at, subject(*at)?))).collect();
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    for at in code.iter().copied().filter(|at| !tests.iter().any(|(test, _)| test == at)) {
-        let dir = split(&files[at].path).0.to_string();
-        let group = match groups.iter().position(|(of, _)| *of == dir) {
-            Some(group) => group,
-            None => {
-                groups.push((dir, Vec::new()));
-                groups.len() - 1
-            }
-        };
+    // Each test whose code is in the change goes after it: the code by folder and stem, once.
+    let tests: Vec<Option<(String, String)>> = code.iter().map(|at| tested(&files[*at].path)).collect();
+    let mut subjects: HashMap<(&str, &str), usize> = HashMap::new();
+    for (at, test) in code.iter().zip(&tests) {
+        if test.is_none() {
+            subjects.entry(split(&files[*at].path)).or_insert(*at);
+        }
+    }
+    let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut placed = vec![false; files.len()];
+    for (at, test) in code.iter().zip(&tests) {
+        if let Some(of) = test.as_ref().and_then(|(dir, stem)| subjects.get(&(dir.as_str(), stem.as_str()))) {
+            after.entry(*of).or_default().push(*at);
+            placed[*at] = true;
+        }
+    }
+    let (mut groups, mut by_dir): (Vec<(String, Vec<usize>)>, HashMap<&str, usize>) = Default::default();
+    for at in code.iter().copied().filter(|at| !placed[*at]) {
+        let dir = split(&files[at].path).0;
+        let group = *by_dir.entry(dir).or_insert_with(|| {
+            groups.push((dir.to_string(), Vec::new()));
+            groups.len() - 1
+        });
         groups[group].1.push(at);
-        groups[group].1.extend(tests.iter().filter(|(_, of)| *of == at).map(|(test, _)| *test));
+        groups[group].1.extend(after.get(&at).into_iter().flatten());
     }
     groups.sort_by(|(a, _), (b, _)| (!a.is_empty()).cmp(&!b.is_empty()).then_with(|| natural(a, b)));
     (groups, made)
 }
 
-/// A base name from a pull request, as git takes a branch name (`git check-ref-format`), and no
-/// more: plain parts of letters, digits, `-`, `_`, `.` and `/`, never starting with `-`.
+/// A base name from a pull request, as `git check-ref-format --branch` takes one: no control
+/// character, space or `~^:?*[\`, no `..` or `@{`, not `@`, no empty part, none starting with `.`
+/// or ending `.lock`, not ending with `.`; and never starting with `-` (an option).
 pub fn ref_name(name: &str) -> bool {
-    let part = |p: &str| !p.is_empty() && !p.starts_with('.') && !p.ends_with(".lock") && !p.ends_with('.');
+    let part = |p: &str| !p.is_empty() && !p.starts_with('.') && !p.ends_with(".lock");
+    let bad = |c: char| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c);
     !name.is_empty()
         && name.len() <= 255
+        && name != "@"
         && !name.starts_with('-')
+        && !name.ends_with('.')
         && !name.contains("..")
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+        && !name.contains("@{")
+        && !name.chars().any(bad)
         && name.split('/').all(part)
 }
 
 /// The refs a change is read from, in turn, the first git has: the pull request's base (as
 /// fetched, then as a local branch), then the default branch.
-pub fn bases(pr_base: Option<&str>) -> Vec<String> {
+pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
     let pr = pr_base.filter(|name| ref_name(name)).map(|name| [format!("origin/{name}"), name.to_string()]);
     let default = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].map(String::from);
     pr.into_iter().flatten().chain(default).fold(Vec::new(), |mut all, base| {
@@ -325,6 +335,8 @@ pub fn bases(pr_base: Option<&str>) -> Vec<String> {
 pub struct Base {
     pub root: String,
     pub base: String,
+    /// A rename's old path: its diff is read across both, as a rename.
+    pub from: Option<String>,
 }
 
 /// A review list's change: being read, read (from `base`), no base git has, not read, or
@@ -435,20 +447,20 @@ impl Review {
         rows.iter().position(|row| self.pick(row).as_ref() == Some(selected))
     }
 
-    /// The row `by` picks away from the selected one (none selected: from before the first),
-    /// headings skipped; `files`: only files. `None`: none that way.
-    pub fn step(&self, by: isize, files: bool) -> Option<Pick> {
+    /// The next row (`forward`) or the previous one from the selected one (none selected: the
+    /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
+    pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
         let rows = self.rows();
-        let picks: Vec<Pick> = (rows.iter().filter_map(|row| self.pick(row)))
-            .filter(|pick| !files || matches!(pick, Pick::File(_)))
-            .collect();
+        let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
         let at = self.selected.as_ref().and_then(|s| picks.iter().position(|p| p == s));
-        let to = match at {
-            Some(at) => at.checked_add_signed(by)?,
-            None if by > 0 => 0,
-            None => picks.len().checked_sub(1)?,
+        let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
+        let found = match (at, forward) {
+            (Some(at), true) => picks[at + 1..].iter().find(wanted),
+            (Some(at), false) => picks[..at].iter().rev().find(wanted),
+            (None, true) => picks.iter().find(wanted),
+            (None, false) => picks.iter().rev().find(wanted),
         };
-        picks.get(to).cloned()
+        found.cloned()
     }
 }
 
@@ -599,6 +611,8 @@ index 1111111..2222222 100644
         assert_eq!(of("app/test_store.py").as_deref(), Some("app:store"));
         assert_eq!(of("tests/e2e.rs").as_deref(), Some(":e2e"));
         assert_eq!(of("src/FooTest.java").as_deref(), Some("src:Foo"));
+        // A compound name keeps its middle: the service's test, not the controller's.
+        assert_eq!(of("src/user.service.test.ts").as_deref(), Some("src:user.service"));
         assert_eq!((of("src/store.rs"), of("src/contest.rs")), (None, None));
     }
 
@@ -608,11 +622,11 @@ index 1111111..2222222 100644
     fn bases_are_the_pull_requests_then_the_default_branchs_and_only_plain_names() {
         assert_eq!(bases(Some("develop"))[..3], ["origin/develop", "develop", "origin/HEAD"]);
         assert_eq!(bases(Some("main")).iter().filter(|b| *b == "main").count(), 1);
-        for bad in ["-x", "a..b", "a b", ".hidden", "x.lock", "a//b", "a/", "@{1}", ""] {
+        for bad in ["-x", "a..b", "a b", ".hidden", "x.lock", "a//b", "a/", "@{1}", "", "@", "a:b", "x."] {
             assert!(!ref_name(bad), "{bad:?}");
             assert_eq!(bases(Some(bad))[0], "origin/HEAD");
         }
-        assert!(ref_name("release/1.2") && ref_name("feature_x"));
+        assert!(ref_name("release/1.2") && ref_name("feature_x") && ref_name("release+2026"));
     }
 
     /// The rows: the top's files with no heading, a heading a folder, the generated folded to one
@@ -625,13 +639,19 @@ index 1111111..2222222 100644
         let rows = review.rows();
         assert_eq!(rows.len(), 5);
         assert_eq!((&rows[1], &rows[4]), (&Entry::Folder("src".into()), &Entry::Generated { count: 1, open: false }));
-        assert_eq!(review.step(1, false), Some(Pick::File("a.rs".into())));
+        assert_eq!(review.step(true, false), Some(Pick::File("a.rs".into())));
         review.selected = Some(Pick::File("a.rs".into()));
-        assert_eq!(review.step(1, false), Some(Pick::File("src/b.rs".into())), "the heading is skipped");
+        assert_eq!(review.step(true, false), Some(Pick::File("src/b.rs".into())), "the heading is skipped");
         review.selected = Some(Pick::File("src/b_test.rs".into()));
-        assert_eq!((review.step(1, false), review.step(1, true)), (Some(Pick::Generated), None));
+        assert_eq!((review.step(true, false), review.step(true, true)), (Some(Pick::Generated), None));
         review.open = true;
-        assert_eq!(review.step(1, true), Some(Pick::File("Cargo.lock".into())));
-        assert_eq!(review.selected_at(&review.rows()), Some(3));
+        assert_eq!(review.step(true, true), Some(Pick::File("Cargo.lock".into())));
+        // From the fold's own row, `]f` goes on to the file after it, not back to the first.
+        review.selected = Some(Pick::Generated);
+        assert_eq!(
+            (review.step(true, true), review.step(false, true)),
+            (Some(Pick::File("Cargo.lock".into())), Some(Pick::File("src/b_test.rs".into())))
+        );
+        assert_eq!(review.selected_at(&review.rows()), Some(4));
     }
 }

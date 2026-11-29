@@ -209,10 +209,23 @@ impl Model {
                     }
                     return;
                 }
-                // The next or previous file of the review list that opened it.
+                // The next or previous file of the review list that opened it, from the one on show.
                 (Some(forward), "f") => {
                     let list = view.opener.filter(|opener| self.reviews.contains_key(opener));
+                    let shown = view.base.as_ref().map(|base| base.root.clone());
                     if let Some(list) = list {
+                        let path = match self.pane(id).map(|pane| &pane.kind) {
+                            Some(Kind::File { path }) => path.clone(),
+                            _ => String::new(),
+                        };
+                        let rel = shown.and_then(|root| {
+                            Some(path.strip_prefix(root.trim_end_matches('/'))?.trim_start_matches('/').to_string())
+                        });
+                        if let (Some(rel), Some(review)) = (rel, self.reviews.get_mut(&list))
+                            && review.files().iter().any(|file| file.path == rel)
+                        {
+                            review.selected = Some(crate::review::Pick::File(rel));
+                        }
                         self.review_step(list, forward, effects);
                     }
                     return;

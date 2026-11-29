@@ -35,21 +35,19 @@ impl Model {
 
     /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
     /// list beside the focused pane, or in it if empty; the list of it on show, focused. Only a
-    /// checkout the Repos section lists.
+    /// checkout the Repos section lists. One on show is read again: its branch may have moved.
     pub(crate) fn review_open(&mut self, root: Option<String>, effects: &mut Vec<Effect>) {
-        let tab = self.tabs[self.main_at()].id;
-        let root = root.or_else(|| self.empty_folder(super::city::At::Tab(tab)).map(String::from));
-        let Some(root) = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root)) else {
-            if self.by_user {
-                effects.push(Effect::Notice { text: NO_CHECKOUT.into() });
-            }
-            return;
-        };
+        let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) else { return };
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let open =
             shown.into_iter().find(|id| self.pane(*id).is_some_and(|p| p.kind == Kind::Review { root: root.clone() }));
         match open {
-            Some(id) => self.focus(id, effects),
+            Some(id) => {
+                if let Some(review) = self.reviews.get_mut(&id) {
+                    review.asked.clear();
+                }
+                self.focus(id, effects);
+            }
             None => {
                 self.open(Kind::Review { root }, Axis::Right, None, effects);
             }
@@ -79,11 +77,14 @@ impl Model {
                 Listing::Read { files, base, cut }
             }
         };
+        // Ticks only of files still in the change.
+        let files = review.files().iter().map(|file| file.path.clone()).collect::<std::collections::HashSet<_>>();
+        review.read.retain(|path| files.contains(path));
         // The cursor stays on its file while it is in the change; else the first.
         let rows = review.rows();
         if review.selected_at(&rows).is_none() {
             review.selected = None;
-            review.selected = review.step(1, false);
+            review.selected = review.step(true, false);
         }
     }
 
@@ -96,8 +97,7 @@ impl Model {
             (None, "]" | "[") => review.bracket = Some(key == "]"),
             (Some(forward), "f") => self.review_step(id, forward, effects),
             (_, "down" | "j" | "up" | "k") => {
-                let by = if matches!(key, "down" | "j") { 1 } else { -1 };
-                if let Some(to) = review.step(by, false) {
+                if let Some(to) = review.step(matches!(key, "down" | "j"), false) {
                     review.selected = Some(to);
                 }
             }
@@ -125,7 +125,7 @@ impl Model {
     /// `]f` or `[f`, in the list or in the diff view it opened: the next or previous file's diff.
     pub(super) fn review_step(&mut self, pane: PaneId, forward: bool, effects: &mut Vec<Effect>) {
         let Some(review) = self.reviews.get_mut(&pane) else { return };
-        let Some(pick) = review.step(if forward { 1 } else { -1 }, true) else { return };
+        let Some(pick) = review.step(forward, true) else { return };
         review.selected = Some(pick.clone());
         self.review_choose(pane, pick, effects);
     }
@@ -142,8 +142,9 @@ impl Model {
             }
             Pick::File(path) => path,
         };
-        let Listing::Read { base, .. } = &review.listing else { return };
-        let base = Base { root: root.clone(), base: base.clone() };
+        let Listing::Read { base, files, .. } = &review.listing else { return };
+        let from = files.iter().find(|file| file.path == path).and_then(|file| file.from.clone());
+        let base = Base { root: root.clone(), base: base.clone(), from };
         review.read.insert(path.clone());
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.open_diff(full, Some(pane), Some(base), effects);
@@ -167,7 +168,7 @@ impl Model {
             let (asked, from_pr) = (bases(pr), pr.is_some_and(crate::review::ref_name));
             let review = self.reviews.entry(id).or_default();
             if !listed {
-                (review.listing, review.asked) = (Listing::Unlisted, Vec::new());
+                (review.listing, review.asked, review.selected) = (Listing::Unlisted, Vec::new(), None);
             } else if review.asked != asked {
                 if review.listing == Listing::Unlisted {
                     review.listing = Listing::Reading;
@@ -249,7 +250,7 @@ mod tests {
         assert!(effects.contains(&Effect::ViewFile { pane: viewer }) && viewer != id, "{effects:?}");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
-        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into() }));
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None }));
         assert!(m.review(id).is_some_and(|r| r.read.contains("src/store.rs")));
         // `]f` in the diff view: the test beside its code, in the same viewer.
         m.update(Action::ViewerKey { key: "]".into() });
@@ -267,6 +268,13 @@ mod tests {
         m.update(Action::ViewerKey { key: "f".into() });
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
         assert_eq!(m.review(id).map(|r| r.read.len()), Some(2));
+        // The list's cursor moved off the file on show: `]f` in the viewer goes on from the file shown.
+        m.update(Action::Focus { pane: id });
+        m.update(Action::ReviewKey { key: "up".into() });
+        m.update(Action::Focus { pane: viewer });
+        m.update(Action::ViewerKey { key: "]".into() });
+        m.update(Action::ViewerKey { key: "f".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
     }
 
     /// The generated files' row turns them, by ↵ or a click.

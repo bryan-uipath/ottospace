@@ -1272,8 +1272,9 @@ says so.
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
   name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
   diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
-  `[f`, in the list or in that viewer, open the next or previous file's. Read when opened, and
-  again once the pull request's base is known. The state has its rows' kinds and counts, never a
+  `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
+  its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
+  the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - The state has its shape (rows, selected, open folders), never a name.
 

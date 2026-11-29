@@ -3,7 +3,6 @@
 //! hardened, only in a checkout Repos lists) on a thread of its own, and draws the rows. Never a
 //! path in the state outside a test run.
 
-use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
@@ -34,7 +33,7 @@ pub struct Read {
     cut: bool,
 }
 
-/// Reads each change asked, the newest of those waiting, on a thread of its own.
+/// Reads each change asked, in turn, on a thread of its own: one pane's ask never drops another's.
 pub struct Reader {
     jobs: Sender<Job>,
     reads: Receiver<Read>,
@@ -42,9 +41,16 @@ pub struct Reader {
 
 impl Reader {
     pub fn new() -> Self {
-        let (jobs, reads) = crate::child::newest(|job: Job| {
-            let (base, files, cut) = read(&job.root, &job.bases, &job.roots);
-            Read { pane: job.pane, asked: job.bases, base, files, cut }
+        let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
+        let (done, reads) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for job in inbox {
+                let (base, files, cut) = read(&job.root, &job.bases, &job.roots);
+                if done.send(Read { pane: job.pane, asked: job.bases, base, files, cut }).is_err() {
+                    return;
+                }
+                ottospace_mac::wake::post();
+            }
         });
         Self { jobs, reads }
     }
@@ -53,20 +59,20 @@ impl Reader {
 /// The change of the checkout at `root`, from the first of `bases` git has: that base, the files
 /// (none: git failed or said too much), and whether they were cut. Only where Repos lists it.
 fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Option<Vec<File>>, bool) {
-    let top = Path::new(root)
-        .canonicalize()
-        .ok()
-        .filter(|top| top.to_str().is_some_and(|top| ottospace_core::status_bar::reads_changes(top, roots)));
-    let Some(top) = top else { return (None, None, false) };
+    let Some(top) = crate::explorer_pane::listed_top(root, roots) else { return (None, None, false) };
     let has = |base: &&String| {
         let mut ask = crate::child::git_read(&top);
+        // Local objects only: a partial clone never fetches what it lacks.
+        ask.env("GIT_NO_LAZY_FETCH", "1");
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
     let Some(base) = bases.iter().filter(|base| ref_name(base)).find(has) else { return (None, None, false) };
     let mut diff = crate::child::git_read(&top);
+    diff.env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
-    diff.args(["--merge-base", base, "HEAD"]);
+    // `--`: a base that is also a folder's name is still the base.
+    diff.args(["--merge-base", base, "HEAD", "--"]);
     let files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.ok && (said.out.len() as u64) < DIFF_BYTES => Some(parse_change(&said.out)),
         _ => None,
@@ -347,6 +353,9 @@ mod tests {
         };
         git(&["init", "-q", "-b", "develop"]);
         std::fs::write(top.join("a.rs"), "one\n").expect("a file");
+        // A folder named as the base: still the base (`--`).
+        std::fs::create_dir_all(top.join("develop")).expect("a folder");
+        std::fs::write(top.join("develop/x"), "x\n").expect("a file");
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "one"]);
         git(&["checkout", "-q", "-b", "feature"]);
