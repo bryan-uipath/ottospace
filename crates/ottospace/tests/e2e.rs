@@ -18828,8 +18828,8 @@ fn a_city_rises_once_and_at_once_under_reduce_motion() {
         };
         otto.call(json!({"cmd": "open_repo", "path": app}));
         otto.call(json!({"cmd": "close"}));
-        let city = otto.wait_for("the city", |o| Some(state(o)["city"].clone()).filter(|c| !c["picture"].is_null()));
-        assert!(city["first_ms"].as_u64().is_some(), "{city}");
+        // Painted, not just made: `first_ms` is set at its first paint.
+        otto.wait_for("the city painted", |o| state(o)["city"]["first_ms"].as_u64());
         // Its rise over (as long as a busy machine takes): no frame asked for in 400 ms.
         let after = otto.wait_for("the rise over", |o| {
             let before = fades(o);
