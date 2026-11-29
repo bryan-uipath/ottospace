@@ -1912,7 +1912,7 @@ const MAKERS: &[Make] = &[
                 "{",
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
-                r#"{"terminal_opacity": 0.85, "explorer_opacity": 0.1}"#,
+                r#"{"opacity": 0.1}"#,
             ])
             .into(),
         written: g.rng.coin(),

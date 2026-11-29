@@ -301,8 +301,7 @@ impl Model {
     /// every other 1 (an app pane is another app's window: nothing of ours is under it).
     fn see_through(&self, id: PaneId) -> f32 {
         match self.pane(id).map(|pane| &pane.kind) {
-            Some(crate::Kind::Terminal) => self.opacity.0,
-            Some(crate::Kind::Explorer { .. }) => self.opacity.1,
+            Some(crate::Kind::Terminal | crate::Kind::Explorer { .. }) => self.opacity,
             _ => 1.,
         }
     }
@@ -1829,20 +1828,20 @@ src/main.rs:9:loop
         // Opaque, as by default: nothing behind.
         assert!(m.city_behind().is_none());
         assert_eq!(opacities(&m), [1., 1., 1.]);
-        settings(&mut m, r#"{"terminal_opacity": 0.85, "explorer_opacity": 0.2}"#);
+        settings(&mut m, r#"{"opacity": 0.85}"#);
         let (at, city) = m.city_behind().unwrap();
         assert_eq!((at, city.dir), (At::Tab(tab), "/code/app"));
         assert_eq!(city.view, m.city_view(At::Tab(tab)), "the tab's own camera");
-        assert_eq!(opacities(&m), [0.85, 0.6, 1.], "kept in range; an empty pane draws its own city");
-        assert_eq!(m.see_through_panes(), [(terminal, 0.85), (explorer, 0.6)]);
+        assert_eq!(opacities(&m), [0.85, 0.85, 1.], "an empty pane draws its own city");
+        assert_eq!(m.see_through_panes(), [(terminal, 0.85), (explorer, 0.85)]);
         // The empty pane's city turns; the one behind stays where it was.
         let behind = m.city_view(At::Tab(tab));
         m.update(Action::CityCamera { at: At::Pane(empty), step: CameraStep::Orbit { yaw: 30., pitch: 0. } });
         assert!(m.city_view(At::Pane(empty)) != behind);
         assert_eq!(m.city_view(At::Tab(tab)), behind);
-        // Only the explorer lets it show: still behind.
-        settings(&mut m, r#"{"explorer_opacity": 0.9}"#);
-        assert_eq!(opacities(&m), [1., 0.9, 1.]);
+        // Kept in range.
+        settings(&mut m, r#"{"opacity": 0.2}"#);
+        assert_eq!(opacities(&m), [0.6, 0.6, 1.]);
         assert!(m.city_behind().is_some());
         // The flag off: none, all opaque.
         m.update(Action::SetFeatures { features: m.features.with(Feature::CityBehind, false) }.sent_by(Origin::System));
