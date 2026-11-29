@@ -7128,6 +7128,13 @@ fn code(sent: &Envelope) -> String {
             (serde_json::to_string(kept).unwrap_or_default(), serde_json::to_string(trusted).unwrap_or_default());
         return format!("restore_decisions({kept:?}, {trusted:?}).sent_by(Origin::{:?})", sent.origin);
     }
+    // Its `from` is a seed, not a speaker.
+    if let Action::FocusEditOpen { from } = &sent.action {
+        return format!(
+            "Action::FocusEditOpen {{ from: crate::model::focus::Seed::{from:?} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
     // Its source is a decision's, not a capture's (`source` names `ax::Source` elsewhere).
     if let Action::DecisionWithdraw { source, key, now } = &sent.action {
         return format!(
@@ -10701,6 +10708,20 @@ fn seed_4087_shift_enter_over_a_picker_takes_its_row_while_asked() {
         Action::ComposePickerStep { delta: -2147483648 }.sent_by(Origin::User),
         Action::CloseCompose.sent_by(Origin::User),
         Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 4950 of the long run (main 33117a79): ↵ in the editor opened from last week's focus wrote
+/// `focus.json` before marking "keep last week's?" answered, so the file lacked it.
+#[test]
+fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
+    replay(&[
+        restore_focus("{\"weeks\":[{\"week\":\"2026-W47\",\"areas\":[],\"set_by\":\"user\",\"at\":0}]}")
+            .sent_by(Origin::User),
+        Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
+        Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
+        Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

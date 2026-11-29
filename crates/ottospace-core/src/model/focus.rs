@@ -116,7 +116,6 @@ impl Model {
                 // The seed's areas keep their order; new ones follow.
                 areas.sort_by_key(|a| seed.iter().position(|s| s == a).unwrap_or(usize::MAX));
                 if self.focus.set(&areas, SetBy::User, at) {
-                    effects.push(Effect::SaveFocus { kept: self.focus.kept() });
                     // Set from a proposal or last week's: that question is answered too.
                     match edit.from {
                         Seed::Proposal(revision) => {
@@ -125,6 +124,8 @@ impl Model {
                         Seed::Last => self.focus.carried = Some(self.focus.week.clone()),
                         Seed::Current => {}
                     }
+                    // Written after: with the answer.
+                    effects.push(Effect::SaveFocus { kept: self.focus.kept() });
                 }
             }
             _ => {}
