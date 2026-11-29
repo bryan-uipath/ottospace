@@ -9464,10 +9464,9 @@ impl Model {
     }
 
     /// The path at the cursor of the new-task box and its folder. None for `./` or `../` while
-    /// the line names no repository: there is nothing for them to start in.
+    /// neither the line nor its picker names a repository: there is nothing for them to start in.
     fn path_at_cursor(&self) -> Option<(String, String)> {
         let (_, _, typed) = self.menu_key().filter(|(_, mark, _)| *mark == '/')?;
-        let line = self.compose_line()?;
         if compose::relative(&typed) && self.compose_repo().is_none() {
             return None;
         }
