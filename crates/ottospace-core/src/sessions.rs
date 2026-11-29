@@ -140,9 +140,13 @@ pub struct InPane {
 impl InPane {
     /// Idle at `now`: not busy, its file quiet `quiet_ms` (0: never). Its turn over, nothing asked.
     pub fn idle(&self, now: u64, quiet_ms: u64) -> bool {
-        let quiet = quiet_ms > 0 && self.last_activity.is_some_and(|at| now.saturating_sub(at) >= quiet_ms);
-        quiet && !self.busy && self.waits_for.is_none()
+        quiet(self.last_activity, now, quiet_ms) && !self.busy && self.waits_for.is_none()
     }
+}
+
+/// A file last changed at `last` has been quiet `quiet_ms` at `now`. 0: never; unknown: not quiet.
+pub fn quiet(last: Option<u64>, now: u64, quiet_ms: u64) -> bool {
+    quiet_ms > 0 && last.is_some_and(|at| now.saturating_sub(at) >= quiet_ms)
 }
 
 /// A session id kept: 1 to 128 bytes, no control characters.
@@ -236,7 +240,7 @@ pub enum CardState {
     NeedsYou,
     /// It runs: under Running.
     Running,
-    /// Its turn is over and it asked nothing: at the end of Running, counted nowhere.
+    /// Its turn is over and it asked nothing: under Running, counted nowhere.
     Idle,
     /// A read showed it ended, less than `CARD_GRACE_MS` ago: dim, at the end of Running, counted nowhere.
     Ended,

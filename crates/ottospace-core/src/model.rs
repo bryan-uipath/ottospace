@@ -8587,7 +8587,7 @@ impl Model {
                 let task = self.tasks.get(*id)?;
                 match &task.session {
                     // At work elsewhere (a terminal of the user's): a second program on it would clash.
-                    Some(link) if link.state == Some(State::Running) => None,
+                    Some(link) if self.link_in_use(link) => None,
                     // A program in one of our panes runs it, whatever its file says.
                     Some(link) if self.pane_runs(&link.runner, &link.id) => None,
                     Some(link) => {
@@ -8679,7 +8679,7 @@ impl Model {
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));
-                    link.state == Some(State::Running) || held
+                    self.link_in_use(link) || held
                 })
             }
         };
@@ -10497,15 +10497,29 @@ impl Model {
         (self.waiting(runner, id).map(|(_, why)| why), last)
     }
 
-    /// A live terminal session is idle: its turn over and nothing asked. In one of our panes,
-    /// `InPane::idle`; else listed and not at work (`Found::works`), its file quiet `session_quiet_ms`.
+    /// A live terminal session is idle: its turn over and nothing asked. Never while its listing
+    /// says it works (`Found::works`: sub-agents too). In one of our panes, `InPane::idle`; else
+    /// listed, its file quiet `session_quiet_ms`.
     fn idle_now(&self, runner: &str, id: &str, last: Option<u64>) -> bool {
-        if let Some(at) = self.in_panes.iter().find(|at| (at.runner.as_str(), at.id.as_str()) == (runner, id)) {
-            return at.idle(self.now, self.session_quiet_ms);
+        let listed = self.found.iter().find(|s| (s.runner.as_str(), s.id.as_str()) == (runner, id));
+        if listed.is_some_and(Found::works) {
+            return false;
         }
-        let quiet =
-            self.session_quiet_ms > 0 && last.is_some_and(|at| self.now.saturating_sub(at) >= self.session_quiet_ms);
-        quiet && self.found.iter().any(|s| (s.runner.as_str(), s.id.as_str()) == (runner, id) && !s.works())
+        let pane = self
+            .runs_in(runner, id)
+            .and_then(|_| self.in_panes.iter().find(|at| (at.runner.as_str(), at.id.as_str()) == (runner, id)));
+        match pane {
+            Some(at) => at.idle(self.now, self.session_quiet_ms),
+            None => listed.is_some() && sessions::quiet(last, self.now, self.session_quiet_ms),
+        }
+    }
+
+    /// A task's session it followed as running is in use elsewhere, unless its facts say no
+    /// process holds it and its file has been quiet `session_quiet_ms`: then it may be gone on
+    /// with here. Not known: in use.
+    fn link_in_use(&self, link: &sessions::Link) -> bool {
+        let free = |s: &Found| !self.in_use(s) && sessions::quiet(s.last_activity, self.now, self.session_quiet_ms);
+        link.state == Some(State::Running) && !self.facts(&link.runner, &link.id).flatten().is_some_and(free)
     }
 
     /// The terminal sessions that run now, as cards (`terminal_tasks`): each in one of our panes,
@@ -18689,6 +18703,17 @@ mod tests {
         // Quiet for three minutes, its turn over and nothing asked: idle, never needs you (#45).
         at(&mut m, start + 3 * MINUTE, 3 * MINUTE);
         assert_eq!((state(&m), m.tasks.needs_you()), ((State::Running, Some(State::Running)), 0));
+        // Quiet and no process holds it: it may be gone on with here. Held: in use elsewhere.
+        m.update(Action::TaskTalk { id: 1 });
+        let note = m.talk_note();
+        assert_eq!(
+            note.as_deref(),
+            Some("its session id is not one Claude Code can resume"),
+            "not in use: only its id"
+        );
+        let held = Found { held: true, ..session("claude", "s1", "/code/app", false, start) };
+        m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
         at(&mut m, start + 4 * MINUTE, 4 * MINUTE);
         at(&mut m, start + 5 * MINUTE, 0);
         assert_eq!(state(&m), (State::Running, Some(State::Running)));
@@ -19069,6 +19094,12 @@ mod tests {
         m.update(Action::SetSessions { found: vec![quiet], day: 0 }.sent_by(Origin::System));
         assert_eq!(cards(&m), [("h".into(), sessions::CardState::Idle)]);
         assert_eq!((m.agents().in_terminal, m.agents().needs_you), (0, 0), "idle: counted nowhere");
+        // In one of our panes, quiet, its sub-agents at work by its listing: at work, not idle.
+        let pane = in_pane(1, "claude", "h", now - sessions::QUIET_MS, None);
+        m.update(Action::SessionsInPanes { found: vec![pane] }.sent_by(Origin::System));
+        let working = Found { subagents: 1, ..session("claude", "h", "/code/app", false, now - sessions::QUIET_MS) };
+        m.update(Action::SetSessions { found: vec![working], day: 0 }.sent_by(Origin::System));
+        assert_eq!(cards(&m), [("h".into(), sessions::CardState::Running)]);
     }
 
     #[test]

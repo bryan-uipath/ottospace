@@ -1139,7 +1139,8 @@ impl Model {
     }
 
     /// The task follows its native agent: needs you while a request (permission, question) waits
-    /// or its turn failed, else running. A turn over asks nothing: idle, not needs you (#45).
+    /// or its turn failed; running while a turn runs. A turn over asks nothing (#45): the task
+    /// keeps its state, so an agent's own `needs_you` stays.
     fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere.
@@ -1148,7 +1149,11 @@ impl Model {
         }
         let transcript = &chat.transcript;
         let failed = transcript.turn.is_none() && transcript.activity.has_failed();
-        let state = if transcript.cards.is_empty() && !failed { State::Running } else { State::NeedsYou };
+        let state = match (transcript.cards.is_empty() && !failed, transcript.turn.is_some()) {
+            (false, _) => State::NeedsYou,
+            (true, true) => State::Running,
+            (true, false) => return,
+        };
         if self.tasks.get(task).is_some_and(|task| task.state != state) {
             self.tasks.set_state(task, state);
         }
@@ -1968,10 +1973,20 @@ mod tests {
         }
         // A turn that starts and ends in one report, asking nothing: the task runs on, idle (#45).
         let turn = vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }];
-        m.tasks.set_state(one.task().unwrap_or_default(), State::NeedsYou);
-        events(&mut m, &one, turn);
-        assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::Running));
+        let state = |m: &Model| m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state);
+        m.tasks.set_state(one.task().unwrap_or_default(), State::Running);
+        events(&mut m, &one, turn.clone());
+        assert_eq!(state(&m), Some(State::Running));
+        // The agent's own `needs_you` in its turn stays when the turn ends.
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert_eq!(state(&m), Some(State::Running));
+        m.update(
+            Action::TaskSetState { id: one.task().unwrap_or_default(), state: State::NeedsYou }.sent_by(Origin::Socket),
+        );
+        events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert_eq!(state(&m), Some(State::NeedsYou));
         // A turn that failed is something to act on: needs you.
+        m.tasks.set_state(one.task().unwrap_or_default(), State::Running);
         let failed = Outcome::Failed { kind: "overloaded".into() };
         events(&mut m, &one, vec![Event::TurnStarted, Event::TurnFinished { outcome: failed }]);
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));

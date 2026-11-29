@@ -290,7 +290,7 @@ impl Activity {
         self.error = Some(kind.to_string());
     }
 
-    /// It failed, and no turn has started since: something for the user to act on.
+    /// It failed, and the user has sent nothing since: something for them to act on.
     pub(crate) fn has_failed(&self) -> bool {
         self.error.is_some()
     }
