@@ -507,8 +507,8 @@ pub struct Turn {
     pub tool: Option<String>,
 }
 
-/// How long after a message is sent its agent shows it (`Transcript::mood`).
-pub const SENT_MS: u64 = 1_500;
+/// How long after a message is sent its agent shows it (`Transcript::mood`): its ring's length.
+pub const SENT_MS: u64 = 600;
 
 /// What an agent does between its calls, for the code city's icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -673,16 +673,27 @@ impl Transcript {
     /// runs, a question waits, or its turn is over.
     pub fn mood(&self, now: u64) -> Option<Mood> {
         let is = self.is();
-        if self.activity.pulse(&is) != Pulse::Running {
+        // A call running is shown by its call (`Station`), never a mood beside it.
+        if self.activity.pulse(&is) != Pulse::Running || self.calling() {
             return None;
         }
         if self.activity.messaged_at().is_some_and(|at| now.saturating_sub(at) < SENT_MS) {
             return Some(Mood::Sent);
         }
-        if matches!(self.items.back().map(|item| &item.entry), Some(Entry::Assistant { streaming: true, .. })) {
+        if self.streams() {
             return Some(Mood::Talking);
         }
-        (!self.calling()).then_some(Mood::Thinking)
+        self.activity.model_lit(&is).then_some(Mood::Thinking)
+    }
+
+    /// When the message its `Mood::Sent` shows was sent.
+    pub fn sent_at(&self) -> Option<u64> {
+        self.activity.messaged_at()
+    }
+
+    /// Its last item is the model's reply, still streaming.
+    fn streams(&self) -> bool {
+        matches!(self.items.back().map(|item| &item.entry), Some(Entry::Assistant { streaming: true, .. }))
     }
 
     /// When its `Mood::Sent` ends, while its turn runs: for the shell to look again then.

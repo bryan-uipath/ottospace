@@ -54,6 +54,8 @@ pub struct Agent<'a> {
     pub context: Option<(f32, crate::activity::Level)>,
     /// What it does between calls: thinks, talks, a message just sent to it (`Transcript::mood`).
     pub mood: Option<crate::transcript::Mood>,
+    /// When the message its `Mood::Sent` shows was sent: a new one plays its ring again.
+    pub sent_at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -359,7 +361,20 @@ impl Model {
                 let (context, mood, followed) = (transcript.context_used(), transcript.mood(now), false);
                 (
                     *task,
-                    Agent { who, colour: *colour, at, near, busy, subagents, station, line, followed, context, mood },
+                    Agent {
+                        who,
+                        colour: *colour,
+                        at,
+                        near,
+                        busy,
+                        subagents,
+                        station,
+                        line,
+                        followed,
+                        context,
+                        mood,
+                        sent_at: transcript.sent_at(),
+                    },
                 )
             })
             .collect();
@@ -423,6 +438,7 @@ impl Model {
                 followed: false,
                 context: None,
                 mood: None,
+                sent_at: None,
             });
         let agents: Vec<Agent> = tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -488,6 +504,7 @@ impl Model {
                 followed,
                 context,
                 mood,
+                sent_at: None,
             };
         };
         let at = t.file_at();
@@ -499,8 +516,10 @@ impl Model {
         // Its file, read as it is written, says what runs now: an older reading of it does not.
         let (station, line) = (t.calling_station(), t.live_label().and_then(talk::call_line));
         let (busy, subagents) = (busy || t.calling(), subagents.max(t.subagents()));
-        let (context, mood) = (t.context_used(), t.mood(self.now));
-        Agent { who, colour, at, near, busy, subagents, station, line, followed: true, context, mood }
+        // Its file says when it writes, not whether its runner works: no thinking from that alone.
+        let mood = t.mood(self.now).filter(|mood| *mood != crate::transcript::Mood::Thinking);
+        let (context, sent_at) = (t.context_used(), t.sent_at());
+        Agent { who, colour, at, near, busy, subagents, station, line, followed: true, context, mood, sent_at }
     }
 
     /// The transcript of a session's file a city follows, once read to its end (`CaughtUp`):
@@ -982,6 +1001,7 @@ mod tests {
                 followed: false,
                 context: None,
                 mood: None,
+                sent_at: None,
             }]
         );
         assert_eq!(city.lit, vec![Lit { label: "src/main.rs", colour: None, running: true }]);
@@ -1047,8 +1067,10 @@ mod tests {
         // Its history, read in two batches: nothing plays while it comes, nor after.
         session(&mut m, vec![Event::WatchFromStart, read("h", "src/old.rs")], 900);
         assert_eq!(city(&m).map(|c| c.glimpses.len()), Some(0), "its history, coming in, plays nothing");
-        session(&mut m, vec![end("h"), Event::CaughtUp], 1_000);
+        let said = Event::UserText { text: Text::new("made-up words") };
+        session(&mut m, vec![end("h"), said, Event::CaughtUp], 1_000);
         assert_eq!(city(&m).map(|c| c.glimpses.len()), Some(0), "its history plays nothing");
+        assert_eq!(city(&m).map(|c| c.agents[0].mood), Some(None), "its last message, history: not just sent");
         // A read now: lit, the agent over it, glimpsed.
         session(&mut m, vec![read("r", "src/main.rs")], 2_000);
         let shown = city(&m).unwrap();
@@ -1378,10 +1400,13 @@ mod tests {
         assert_eq!(mood(&m), Some(Mood::Thinking));
         at(&mut m, vec![call("s", Station::Shell, "cargo test")], 10_300);
         assert_eq!(mood(&m), None, "a call runs");
+        // A reply streams while the call runs: still the call's, no mood.
+        at(&mut m, vec![Event::TextDelta { text: Text::new("so") }], 10_400);
+        assert_eq!(mood(&m), None, "a call runs, a reply beside it");
         at(&mut m, vec![end("s"), Event::UserText { text: Text::new("and the docs") }], 20_000);
         assert_eq!(mood(&m), Some(Mood::Sent));
         let until = 20_000 + crate::transcript::SENT_MS;
-        assert!(m.next_due() <= Some(until) && m.due(until), "the shell looks again when it ends");
+        assert_eq!(m.next_due(), Some(until), "the shell looks again when it ends");
         m.update(Action::Tick { now: until }.sent_by(Origin::System));
         assert_eq!(mood(&m), Some(Mood::Thinking), "sent a while ago");
     }

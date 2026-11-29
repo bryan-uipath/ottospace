@@ -104,8 +104,8 @@ const ICON: f32 = 22.;
 /// A station's effect goes round once this long: a shell beam's dashes fall, a network call's
 /// waves rise.
 const STATION_CYCLE: Duration = Duration::from_millis(1200);
-/// A message sent to an agent draws in to its icon this long.
-const MOOD_SENT: Duration = Duration::from_millis(600);
+/// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
+const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
 const STATION: f32 = 12.;
 /// How far a network call's waves rise over its icon, in points.
@@ -757,8 +757,9 @@ struct Floating {
     followed: bool,
     /// Its context window used, and its level (`Agent::context`).
     context: Option<(f32, ottospace_core::activity::Level)>,
-    /// What it does between calls (`Agent::mood`).
+    /// What it does between calls (`Agent::mood`), and when the message `Sent` shows was sent.
     mood: Option<Mood>,
+    sent_at: Option<u64>,
 }
 
 /// An agent's icon as a paint drew it: its centre, where it glides to and since when (window
@@ -785,8 +786,9 @@ struct Icon {
     effect: Option<Around>,
     context: Option<(f32, ottospace_core::activity::Level)>,
     mood: Option<Mood>,
-    /// When a message sent to it was first drawn: its ring plays from then (`MOOD_SENT`).
-    sent: Option<Instant>,
+    /// The message its ring plays for (when it was sent) and when that ring was first drawn
+    /// (`MOOD_SENT`): a new message plays it again.
+    sent: Option<(u64, Instant)>,
 }
 
 /// What an agent's running call draws round its icon (`agents`).
@@ -1484,7 +1486,7 @@ impl Workspace {
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
-                let mood = agent.mood;
+                let (mood, sent_at) = (agent.mood, agent.sent_at);
                 Some(match agent.who {
                     Who::Task(task) => {
                         let subject = ottospace_core::talk::Subject::Task(task);
@@ -1505,6 +1507,7 @@ impl Workspace {
                             followed,
                             context,
                             mood,
+                            sent_at,
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -1526,6 +1529,7 @@ impl Workspace {
                             followed,
                             context,
                             mood,
+                            sent_at,
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -1547,6 +1551,7 @@ impl Workspace {
                             followed,
                             context,
                             mood,
+                            sent_at,
                         }
                     }
                 })
@@ -3038,8 +3043,11 @@ fn agents(
         // What it does between calls: thinking dots over it, a reply's bubble beside it, a message
         // just sent drawing in to it once. Still under Reduce Motion (the ring then not drawn).
         let ink = Hsla::from(rgb(theme::TEXT));
-        let sent = match agent.mood {
-            Some(Mood::Sent) => Some(before.and_then(|icon| icon.sent).unwrap_or(now)),
+        let sent = match (agent.mood, agent.sent_at) {
+            (Some(Mood::Sent), Some(at)) => {
+                let same = before.and_then(|icon| icon.sent).filter(|(was, _)| *was == at);
+                Some(same.unwrap_or((at, now)))
+            }
             _ => None,
         };
         match agent.mood {
@@ -3052,7 +3060,7 @@ fn agents(
                 stationing |= !calm;
             }
             Some(Mood::Sent) if !calm => {
-                let t = sent.map_or(1., |since| since.elapsed().as_secs_f32() / MOOD_SENT.as_secs_f32());
+                let t = sent.map_or(1., |(_, since)| since.elapsed().as_secs_f32() / MOOD_SENT.as_secs_f32());
                 if t < 1. {
                     let r = ICON / 2. + 2. + ICON * (1. - t);
                     let ring = crate::dial::arc(1.5, shown, r, 0., std::f32::consts::TAU);
