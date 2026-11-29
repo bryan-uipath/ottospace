@@ -1,0 +1,10 @@
+# The first message, longer than the drawer is wide: it wraps (#49 bug report).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"can you draft a message to myself that demonstrates all the formatting options? do not send it, just leave it in the box so I can look it over before anything goes out >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"wheel":{"rect":"drawer.body"},"at":[0.5,0.5],"dy":200}
+{"shot":"first-message"}
