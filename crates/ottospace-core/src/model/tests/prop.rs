@@ -10674,3 +10674,32 @@ fn seed_2652_one_window_is_offered_by_one_slot() {
     ])
         .unwrap();
 }
+
+/// Seed 4087 of the long run (main 06e36bcc): × on a draft with a capture asks; ⇧↵ over the agent
+/// picker's list discarded the draft, though ↵ there takes the row and the hint says so.
+#[test]
+fn seed_4087_shift_enter_over_a_picker_takes_its_row_while_asked() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: Some(3),
+            draft: "u3".into(),
+            word: "مرحبا/../..$".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::ComposePickerStep { delta: -2147483648 }.sent_by(Origin::User),
+        Action::CloseCompose.sent_by(Origin::User),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
