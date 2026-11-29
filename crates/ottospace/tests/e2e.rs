@@ -1399,6 +1399,45 @@ fn a_tab_is_renamed_in_place_from_its_right_click_or_a_double_click() {
     assert_eq!(tab(&otto), (id, auto));
 }
 
+/// An empty tab of a checkout offers its explorer: a File explorer row (⌘⇧X) between Terminal
+/// and New task, whose click opens the checkout's explorer there. Home, with no checkout, has none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_empty_tab_of_a_checkout_offers_its_explorer() {
+    let root = support::temp(&format!("ottospace-e2e-empty-explorer-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("empty-explorer", &settings);
+    let otto = Otto::launch_with("empty-explorer", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    otto.wait_for("Home's rows", |o| o.control_opt("home:terminal"));
+    assert_eq!(otto.control_opt("home:explorer"), None, "Home has no checkout");
+    // The checkout's tab, its terminal closed: empty, still the checkout's.
+    otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    otto.user_key("cmd-w");
+    let rows = otto.wait_for("the explorer row", |o| {
+        let [terminal, explorer, task] =
+            ["home:terminal", "home:explorer", "home:new_task"].map(|id| o.control_opt(id));
+        Some((terminal?, explorer?, task?))
+    });
+    let (terminal, explorer, task) = rows;
+    assert!(terminal[1] < explorer[1] && explorer[1] < task[1], "in order: {terminal:?} {explorer:?} {task:?}");
+    let opened = otto.user_click(at(explorer, 0.5, 0.5));
+    let panes = opened["state"]["panes"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&Value> = panes.iter().map(|p| &p["kind"]["type"]).collect();
+    assert_eq!(kinds, [&json!("explorer")], "the explorer fills the tab: {}", opened["state"]["panes"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file hidden until
 /// Show ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
 /// file in a viewer beside; a row's right click copies its path. The state has its shape only.

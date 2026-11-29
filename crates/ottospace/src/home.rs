@@ -305,9 +305,9 @@ fn build_floor(
     build_lattice(&HOME, bounds, (0.6, 19.), keep)
 }
 
-/// The rows of Home's list, or an empty tab's.
-fn empty_hints(on_home: bool) -> &'static [empty::Hint] {
-    empty::empty(if on_home { Surface::Home } else { Surface::Tab }, (0., 0.), false).hints
+/// The rows of Home's list, or an empty tab's; `folder`: the tab has a checkout (its explorer).
+fn empty_hints(on_home: bool, folder: bool) -> &'static [empty::Hint] {
+    empty::empty(if on_home { Surface::Home } else { Surface::Tab }, (0., 0.), false, folder).hints
 }
 
 impl Workspace {
@@ -329,7 +329,8 @@ impl Workspace {
             Floor::Main => ("home".to_string(), None),
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
-        let hints = empty::empty(surface, (f32::MAX, f32::MAX), false).hints;
+        let folder = self.model.empty_folder(self.at_of(floor)).is_some();
+        let hints = empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints;
         let list = div()
             .relative()
             .flex()
@@ -346,7 +347,7 @@ impl Workspace {
             |_, _, _| {},
             move |bounds, _, window, _| {
                 let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                if empty::empty(surface, size, false).backdrop == empty::Backdrop::None {
+                if empty::empty(surface, size, false, false).backdrop == empty::Backdrop::None {
                     return;
                 }
                 let panel = shared.borrow().bare.get(&floor).copied().unwrap_or_default();
@@ -367,6 +368,7 @@ impl Workspace {
     /// workspace, the lattice and the key caps only. `held`: the modifiers down now.
     pub(crate) fn render_home(&self, home: Option<Home<'_>>, held: Modifiers, cx: &mut Context<Self>) -> AnyElement {
         let on_home = home.is_some();
+        let folder = !on_home && self.model.empty_folder(self.at_of(Floor::Main)).is_some();
         let home = home.unwrap_or_default();
         let (counts, view, drawn) = (home.counts, cx.entity_id(), &self.home);
         let any = on_home && counts.total() > 0;
@@ -440,7 +442,7 @@ impl Workspace {
             .items_center()
             .gap_2()
             .children(heading)
-            .child(div().pt_2().child(self.hint_list(empty_hints(on_home), "home", None, held, cx)));
+            .child(div().pt_2().child(self.hint_list(empty_hints(on_home, folder), "home", None, held, cx)));
 
         let rows: Vec<_> = (home.needs_you.iter().enumerate())
             .map(|(i, task)| {

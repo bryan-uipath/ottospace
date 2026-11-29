@@ -49,7 +49,8 @@ impl Workspace {
         }
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
-        let strokes = [Hint::OpenApp, Hint::Terminal, Hint::NewTask].map(|hint| stroke(&keymap, hint.command()));
+        let strokes =
+            [Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::NewTask].map(|hint| stroke(&keymap, hint.command()));
         let lit = |held: Modifiers| strokes.each_ref().map(|s| s.as_ref().map(|s| caps(s, held, false)));
         if lit(held(window)) != lit(self.caps_drawn.get()) {
             cx.notify();
@@ -101,6 +102,14 @@ impl Workspace {
                 Hint::Terminal => row.on_click(cx.listener(|this, _, window, cx| {
                     let split = Action::Split { axis: Axis::Right, kind: Kind::Terminal };
                     this.dispatch(split, this.input, window, cx);
+                })),
+                // ⌘⇧X's explorer: in the empty pane it is in, else beside the focused one.
+                Hint::Explorer => row.on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(pane) = pane {
+                        this.dispatch(Action::Focus { pane }, this.input, window, cx);
+                    }
+                    let open = Action::ExplorerOpen { root: None, axis: Axis::Right };
+                    this.dispatch(open, this.input, window, cx);
                 })),
                 // ⌘N's box: in a workspace ↵ starts the task there, on Home in a space of its own.
                 Hint::NewTask => row.on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))),

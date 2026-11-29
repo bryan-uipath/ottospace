@@ -1679,7 +1679,7 @@ impl Workspace {
                 let mut held = drawn.borrow_mut();
                 // Too small for a city: the place's whole floor, not the part under the hints.
                 let room = (f32::from(floor_bounds.size.width), f32::from(floor_bounds.size.height));
-                let small = empty::empty(surface, room, true).backdrop != Backdrop::City;
+                let small = empty::empty(surface, room, true, false).backdrop != Backdrop::City;
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 // Pixels, as the window draws them: the picture is never scaled.
                 let scale = window.scale_factor();
