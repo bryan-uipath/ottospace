@@ -10716,7 +10716,8 @@ fn seed_4087_shift_enter_over_a_picker_takes_its_row_while_asked() {
 #[test]
 fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
     replay(&[
-        restore_focus("{\"weeks\":[{\"week\":\"2026-W47\",\"areas\":[{\"name\":\"  \",\"projects\":[],\"repos\":[]}],\"set_by\":\"user\",\"at\":0}],\"declined\":[],\"carried\":null}").sent_by(Origin::User),
+        restore_focus("{\"weeks\":[{\"week\":\"2026-W47\",\"areas\":[],\"set_by\":\"user\",\"at\":0}]}")
+            .sent_by(Origin::User),
         Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
         Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
         Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
