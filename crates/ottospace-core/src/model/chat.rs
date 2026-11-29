@@ -1172,7 +1172,7 @@ impl Model {
     fn paste_image(&mut self, id: &str, kind: &str, effects: &mut Vec<Effect>) {
         let Some(image) = Pasted::new(id, kind) else { return };
         // One already held is no new paste: not attached twice, and its file is not dropped.
-        if self.images_held.contains(&image) {
+        if self.holds_image(&image) {
             return;
         }
         let why = if self.composing() {
