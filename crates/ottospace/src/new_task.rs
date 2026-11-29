@@ -448,13 +448,23 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        // Its own width, not the picker's; the agent's, at the edge's right, opens leftward.
+        // Its own width, not the picker's; the agent's, at the edge's right, opens leftward. Over the
+        // centred box, low in the window, it opens upward: below there may be no room.
+        let up = self.model.compose_centred();
         let list = menu.map(|menu| {
-            let list = self.menu_list(&menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH)).top_full().mt_1();
+            let list = self.menu_list(&menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
+            let list = if up { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
             gpui::deferred(if mark == '@' { list.right_0() } else { list.left_0() })
         });
+        // Names the picker and its mark: a project and a repository may share a name.
+        let tip: &'static str = match mark {
+            '#' => "Project · type #",
+            '>' => "Repository · type >",
+            _ => "Agent · type @",
+        };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
             .child(self.controls.mark(id))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
             // On the press, and no further: the line keeps the keyboard.
             .on_mouse_down(
                 MouseButton::Left,
@@ -514,14 +524,15 @@ impl Workspace {
                 let untag = Action::ComposePick { mark: '#', name: None };
                 self.pill_off("quick-project-off".into(), Some("quick-project-off".into()), untag, cx)
             });
-            let label = project.map_or("#no project".into(), |name| format!("#{name}"));
+            let label = project.unwrap_or_else(|| "no project".into());
             let pill =
                 div().flex().flex_shrink().min_w_0().items_center().child(self.picker('#', label, cx)).children(off);
             return vec![pill.into_any_element()];
         }
         let Some(choices) = self.model.compose_choices() else { return Vec::new() };
-        let project = choices.project.map_or("#no project".into(), |name| format!("#{name}"));
-        let place = choices.place.map_or(">no repository".into(), |place| format!(">{place}"));
+        // Plain names: the marks are the line's, for who types them.
+        let project = choices.project.unwrap_or_else(|| "no project".into());
+        let place = choices.place.unwrap_or_else(|| "no repository".into());
         let worktree = self.model.compose_worktree().map(|choice| {
             let label = if choice.new { "new worktree" } else { "this checkout" };
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
@@ -541,7 +552,7 @@ impl Workspace {
     /// The agent's picker, at the edge's right: the default shows from the start.
     fn agent_picker(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let choices = self.model.compose_choices()?;
-        Some(self.picker('@', format!("@{}", choices.agent), cx))
+        Some(self.picker('@', choices.agent.to_string(), cx))
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
@@ -603,8 +614,9 @@ impl Workspace {
         let quick = self.model.quick_pills().is_some();
         let line = div()
             .relative()
-            .min_h(px(40.))
+            .min_h(px(44.))
             .px_3()
+            .pt_1()
             .flex()
             .items_center()
             .text_base()
@@ -613,34 +625,44 @@ impl Workspace {
         let attached = self.attachments(cx);
         let attached =
             (!attached.is_empty()).then(|| div().px_2().pb_1().flex().flex_wrap().gap_1().children(attached));
-        // One row, never two: +, the pickers (cut short with … when there is no room), the button.
+        // The field's own row: + and ✎ left; who runs it and the button right.
         let edge = div()
             .id("compose-edge")
             .relative()
-            .h(px(36.))
+            .h(px(40.))
             .px_1()
             .flex()
             .items_center()
             .gap_1()
             .overflow_hidden()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
             .child(attach)
             .children(pen)
-            .children(self.pickers(cx))
             .child(div().flex_1())
             .children(self.agent_picker(cx))
             .child(self.compose_button(quick, cx))
             .child(self.controls.mark("compose-edge"));
         let field = ui::well(div().flex().flex_col()).child(line).children(attached).child(edge);
+        // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
+        let pickers = self.pickers(cx);
+        let place = (!pickers.is_empty()).then(|| {
+            div()
+                .id("compose-tags")
+                .relative()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .children(pickers)
+                .child(self.controls.mark("compose-tags"))
+        });
         let sheet_open = self.model.compose_hint().is_some();
         let tags = ui::button(
             "compose-sheet",
-            ui::Button::Ghost(ui::Face::Label("? tags".into())),
+            ui::Button::Ghost(ui::Face::Label("?".into())),
             if sheet_open { ui::State::Pressed } else { ui::State::Rest },
         )
         .child(self.controls.mark("compose-sheet"))
-        .tooltip(tip("Tags a line may hold · ⌘/"))
+        .tooltip(tip("Tags you can type · ⌘/"))
         // On the press, and no further: the line keeps the keyboard and its cursor.
         .on_mouse_down(
             MouseButton::Left,
@@ -706,6 +728,7 @@ impl Workspace {
                     .size_full(),
             )
             .child(field)
+            .children(place)
             .children(note)
             .child(status)
             .children(sheet)
@@ -758,15 +781,23 @@ impl Workspace {
 
     /// The box centred over the dimmed panes (`Model::compose_centred`), `width` points wide: the
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
-    pub(crate) fn render_new_task_centred(&self, width: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        ui::lifted(div())
+    pub(crate) fn render_new_task_centred(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let lifted = ui::lifted(div())
             .id("new-task-centred")
             .relative()
             .w(px(width))
             .occlude()
             .child(self.new_task_body(cx))
             .child(self.controls.mark("new-task-centred"))
-            .child(crate::mark(&self.marks, crate::Mark::CentredBox))
+            .child(crate::mark(&self.marks, crate::Mark::CentredBox));
+        // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
+        let glow = gpui::BoxShadow {
+            color: gpui::Hsla::from(rgb(theme::COMPOSE)).opacity(0.10),
+            offset: gpui::point(px(0.), px(24.)),
+            blur_radius: px(120.),
+            spread_radius: px(0.),
+        };
+        div().rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
     }
 
     /// The new-task state's box (or, closed, the line to open it), under the line that says where it goes.

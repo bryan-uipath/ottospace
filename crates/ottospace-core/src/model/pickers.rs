@@ -1,7 +1,8 @@
 //! The new-task box's pickers, in its field's bottom edge: project (`#`), repository (`>`) and
 //! agent (`@`), each showing what ↵ will use. A click, or Tab and ⇧Tab, opens one's list; taking a
-//! row writes its tag into the line, as typing it would: the line is the one place a choice is
-//! kept. ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone.
+//! row is the picker's choice (`Picked`), kept off the line, so the line is only what is asked (typed
+//! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
+//! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone.
 
 use serde::Serialize;
 
@@ -24,7 +25,7 @@ pub struct Choices {
     pub default: bool,
 }
 
-/// The kind of a list's first row, the one that takes the tag out of the line.
+/// The kind of a list's first row, the one that takes the choice back.
 pub(super) const NONE: &str = "none";
 
 impl Model {
@@ -42,7 +43,7 @@ impl Model {
         if self.compose_pickers().len() < 3 {
             return None;
         }
-        let draft = self.draft(self.compose_line()?);
+        let draft = self.compose_draft()?;
         let plan = self.compose_plan()?;
         let place = plan.dir.map(|dir| match plan.branch {
             Some(branch) => format!("{dir} · {branch}"),
@@ -54,7 +55,7 @@ impl Model {
 
     /// The name a picker's list has highlighted at first: the line's own (`""` for its none row).
     fn picker_current(&self, mark: char) -> String {
-        let draft = self.compose_line().map(|line| self.draft(line));
+        let draft = self.compose_draft();
         let draft = draft.as_ref();
         match mark {
             '#' if self.quick.is_some() => self.quick_project(),
@@ -65,7 +66,7 @@ impl Model {
         .unwrap_or_default()
     }
 
-    /// A picker's rows: for a project or a repository first "none", which takes the tag out; the
+    /// A picker's rows: for a project or a repository first "none", which takes the choice back; the
     /// agent's default first, then each runner and its models, then the saved agents.
     pub(super) fn picker_rows(&self, mark: char) -> Vec<Row> {
         let row = |kind: &'static str, name: String, detail: String| Row { name, kind, detail, matched: Vec::new() };
@@ -182,7 +183,7 @@ impl Model {
     }
 
     /// ⌥↵ in the agent list: the highlighted agent becomes `default_agent`, written to the settings
-    /// as the user's own act. The line's `@agent` goes: the default needs none.
+    /// as the user's own act. The choice, and the line's `@agent`, go: the default needs none.
     pub(super) fn picker_make_default(&mut self, effects: &mut Vec<Effect>) {
         let Some(agent) = self.picker_default().filter(|_| self.by_user) else { return };
         self.compose_picker = None;

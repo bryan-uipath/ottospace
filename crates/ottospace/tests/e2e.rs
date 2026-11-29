@@ -1399,6 +1399,45 @@ fn a_tab_is_renamed_in_place_from_its_right_click_or_a_double_click() {
     assert_eq!(tab(&otto), (id, auto));
 }
 
+/// An empty tab of a checkout offers its explorer: a File explorer row (⌘⇧X) between Terminal
+/// and New task, whose click opens the checkout's explorer there. Home, with no checkout, has none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_empty_tab_of_a_checkout_offers_its_explorer() {
+    let root = support::temp(&format!("ottospace-e2e-empty-explorer-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("empty-explorer", &settings);
+    let otto = Otto::launch_with("empty-explorer", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    otto.wait_for("Home's rows", |o| o.control_opt("home:terminal"));
+    assert_eq!(otto.control_opt("home:explorer"), None, "Home has no checkout");
+    // The checkout's tab, its terminal closed: empty, still the checkout's.
+    otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    otto.user_key("cmd-w");
+    let rows = otto.wait_for("the explorer row", |o| {
+        let [terminal, explorer, task] =
+            ["home:terminal", "home:explorer", "home:new_task"].map(|id| o.control_opt(id));
+        Some((terminal?, explorer?, task?))
+    });
+    let (terminal, explorer, task) = rows;
+    assert!(terminal[1] < explorer[1] && explorer[1] < task[1], "in order: {terminal:?} {explorer:?} {task:?}");
+    let opened = otto.user_click(at(explorer, 0.5, 0.5));
+    let panes = opened["state"]["panes"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&Value> = panes.iter().map(|p| &p["kind"]["type"]).collect();
+    assert_eq!(kinds, [&json!("explorer")], "the explorer fills the tab: {}", opened["state"]["panes"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file hidden until
 /// Show ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
 /// file in a viewer beside; a row's right click copies its path. The state has its shape only.
@@ -4527,7 +4566,7 @@ fn the_users_enter_with_the_dropdown_open_completes_the_tag_and_starts_nothing()
         (field(&reply).0.as_str(), reply["mode"].as_str(), tasks(&reply)),
         ("fix it >flow-app ", Some("compose"), Some(0))
     );
-    // The tags show only when asked for: "? tags". A cap types its mark, and its dropdown opens.
+    // The tags show only when asked for: "?". A cap types its mark, and its dropdown opens.
     assert_eq!((&reply["compose_hint"], &reply["compose_tags"]), (&Value::Null, &json!({})));
     let reply = otto.user_click(at(rect(&reply["compose_rects"]["compose-sheet"]), 0.5, 0.5));
     assert!(reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")));
@@ -4591,7 +4630,7 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
     assert_eq!(reply["compose_plan"]["dir"], "~/notes/2026/");
     // The pane is in the workspace made for it (Home holds none): ↵ starts it there.
     // Once the folder's own rows are read: until then ↵ waits for the list.
-    let said = "↵ starts @claude in ~/notes/2026/, in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
     otto.wait_for("↵ to start the agent there", |o| {
         (o.call(json!({"cmd": "state"}))["compose_status"] == said).then_some(())
     });
@@ -4715,7 +4754,7 @@ fn files_dropped_on_the_new_task_box_and_what_is_pointed_at_go_into_the_line() {
 /// repository, and its line says what its ↵ does.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_boxs_pickers_show_the_choice_and_its_bottom_row_is_one_line() {
+fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
     let root = compose_fixture("pickers");
     for size in ["1024x674", "1400x900"] {
         let env =
@@ -4736,15 +4775,23 @@ fn the_boxs_pickers_show_the_choice_and_its_bottom_row_is_one_line() {
         let choices = &typed["compose_choices"];
         assert_eq!(choices["project"], "a-project-with-a-very-long-name", "{choices}");
         assert!(choices["place"].as_str().is_some_and(|place| place.starts_with("flow-app")), "{choices}");
-        // One line: each control of the edge inside its row, none past its end.
-        let row = rect(&typed["compose_rects"]["compose-edge"]);
-        for id in ["compose-attach", "picker:#", "picker:>", "picker:@", "compose-start"] {
-            let r = rect(&typed["compose_rects"][id]);
-            let inside =
-                r[1] >= row[1] - 0.5 && r[1] + r[3] <= row[1] + row[3] + 0.5 && r[0] + r[2] <= row[0] + row[2] + 0.5;
-            assert!(inside, "{id} {r:?} is out of the row {row:?} at {size}");
+        // Each control inside its row, none past its end: +, @ and Start in the field's; # and > under it.
+        let (edge, tags) =
+            (rect(&typed["compose_rects"]["compose-edge"]), rect(&typed["compose_rects"]["compose-tags"]));
+        assert!(tags[1] >= edge[1] + edge[3] - 0.5, "the pickers' row {tags:?} is under the edge {edge:?}");
+        for (of, row, ids) in [
+            ("edge", edge, &["compose-attach", "picker:@", "compose-start"][..]),
+            ("tags", tags, &["picker:#", "picker:>"]),
+        ] {
+            for id in ids {
+                let r = rect(&typed["compose_rects"][id]);
+                let inside = r[1] >= row[1] - 0.5
+                    && r[1] + r[3] <= row[1] + row[3] + 0.5
+                    && r[0] + r[2] <= row[0] + row[2] + 0.5;
+                assert!(inside, "{id} {r:?} is out of {of} {row:?} at {size}");
+            }
         }
-        // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it into the line.
+        // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it: the picker's, not the line's.
         for mark in ["#", ">", "@"] {
             assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
         }
@@ -4752,16 +4799,15 @@ fn the_boxs_pickers_show_the_choice_and_its_bottom_row_is_one_line() {
         let at = list["compose_picker"]["selected"].as_u64().unwrap_or_default() as usize;
         let agent = list["compose_picker"]["rows"][at]["name"].as_str().unwrap_or_default().to_string();
         assert!(
-            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes @{agent}"))),
+            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes {agent}"))),
             "{}",
             list["compose_status"]
         );
         let taken = otto.user_key("enter");
-        assert!(field(&taken).0.contains(&format!("@{agent} ")), "{}", field(&taken).0);
-        // The line says what ↵ will do with it, and the plan is that.
-        let said = taken["compose_status"].as_str().unwrap_or_default().to_string();
-        assert!(said.starts_with(&format!("↵ starts @{agent} in flow-app")), "{said}");
+        assert!(!field(&taken).0.contains('@'), "{}", field(&taken).0);
+        // ↵ will start that agent, in flow-app.
         assert_eq!(taken["compose_plan"]["agent"], json!(agent));
+        assert_eq!(taken["compose_plan"]["dir"], json!("flow-app"));
         // ⌘⇧↵, as the line says: for later, with that agent.
         let filed = otto.user_key("cmd-shift-enter");
         let tasks = filed["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
@@ -4772,19 +4818,15 @@ fn the_boxs_pickers_show_the_choice_and_its_bottom_row_is_one_line() {
         let drawn = quick["compose_rects"].as_object().cloned().unwrap_or_default();
         let pickers: Vec<&String> = drawn.keys().filter(|id| id.starts_with("picker:")).collect();
         assert!(drawn.contains_key("compose-start") && pickers == ["picker:#"], "{drawn:?}");
-        // Its project, if what is in front has one, is said where ↵ files it; × leaves it untagged.
-        let under = quick["quick_project"].as_str().map(|project| format!(" under #{project}")).unwrap_or_default();
-        let said = format!("Type, then ↵ files it for later{under} · ⌘↵ starts it now · Esc");
-        assert_eq!(quick["compose_status"], json!(said));
+        // Its line of keys: its picker says the project.
+        assert_eq!(quick["compose_status"], json!("↵ file for later · ⌘↵ start now · Esc"));
     }
     let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The box's one line says ↵ starts the task in the workspace on show.
 fn binds(reply: &Value) -> bool {
-    reply["compose_status"]
-        .as_str()
-        .is_some_and(|said| said.starts_with("↵ starts ") && said.contains(", in this workspace · "))
+    reply["compose_status"].as_str().is_some_and(|said| said.starts_with("↵ start in this workspace · "))
 }
 
 #[test]
@@ -4803,7 +4845,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     assert_eq!((reply["mode"].as_str(), reply["compose_host"].as_str()), (Some("compose"), Some("drawer")));
     let choices = &reply["compose_choices"];
     assert_eq!((&choices["agent"], &choices["default"]), (&json!("claude"), &json!(true)), "{choices}");
-    // The agent's picker opens its list on the default; a row taken goes into the line as its tag.
+    // The agent's picker opens its list on the default; a row taken is its own, the line untouched.
     let reply = otto.click(at(rect(&reply["compose_rects"]["picker:@"]), 0.5, 0.5), 1);
     let rows: Vec<String> = reply["compose_picker"]["rows"]
         .as_array()
@@ -4815,21 +4857,18 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     let codex = rows.iter().position(|name| name == "codex").expect("codex in the list");
     key(&vec!["down"; codex].join(" "));
     let reply = key("enter");
-    assert_eq!((field(&reply).0.as_str(), &reply["compose_picker"]), ("@codex ", &Value::Null));
-    // What `@codex` names is read a moment later.
-    let reply = otto.wait_for("the tags to be read", |o| {
-        Some(o.call(json!({"cmd": "state"}))).filter(|r| r["compose_read"] == true)
-    });
+    assert_eq!((field(&reply).0.as_str(), &reply["compose_picker"]), ("", &Value::Null));
     let plan = json!({"agent": "codex", "starts": true, "dir": null, "branch": null});
     assert_eq!(reply["compose_plan"], plan);
     // One line says what ↵ does; the tags only on demand.
-    assert_eq!(reply["compose_status"], json!("Type, then ↵ starts @codex in your home folder · ⌘⇧↵ later · Esc"));
+    assert_eq!(reply["compose_status"], json!("↵ start · ⌘⇧↵ later · Esc"));
     assert_eq!(reply["compose_hint"], Value::Null);
     // Typing goes into it; ⌘⇧↵ files the task for later and the box closes. A task is open now:
     // the drawer goes.
     key("cmd-a t i d y space # x");
     let reply = key("cmd-shift-enter");
-    assert_eq!(reply["state"]["tasks"]["list"][0]["title"], "tidy");
+    let filed = &reply["state"]["tasks"]["list"][0];
+    assert_eq!((&filed["title"], &filed["agent"]), (&json!("tidy"), &json!("codex")), "the picker's agent");
     assert_eq!(
         (&reply["compose_host"], &reply["welcome"], &reply["mode"]),
         (&Value::Null, &json!(false), &json!("normal"))
@@ -4837,7 +4876,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     // ⌘N opens it again, empty: what ↵ will do once it has words; ⌘/ shows the tags, again every key.
     let reply = key("cmd-n");
     assert_eq!(reply["compose_host"], "drawer");
-    assert_eq!(reply["compose_status"], "Type, then ↵ starts @claude in your home folder · ⌘⇧↵ later · Esc");
+    assert_eq!(reply["compose_status"], "↵ start · ⌘⇧↵ later · Esc");
     let reply = otto.user_key("cmd-/");
     assert!(
         reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")),
@@ -8764,7 +8803,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     // A task started there: its agent in the default worktree.
     otto.user_key("cmd-n");
     let typed = otto.user_key("o n e");
-    assert_eq!(typed["compose_status"], "↵ starts @claude in app-2 on fix/zoom, in this workspace · ⌘⇧↵ later · Esc");
+    assert_eq!(typed["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · Esc");
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -8847,7 +8886,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(reply["compose_worktree"]["new"], false, "a client chose: {}", reply["compose_worktree"]);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ starts @claude in a new worktree of app on fix-the-zoom, in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
     assert_eq!(chosen["compose_status"], said);
 
     // ↵: the worktree is made, the agent starts there, the workspace's default follows it.
@@ -9680,7 +9719,7 @@ fn quick_note_files_for_later_with_its_pills_and_note_gives_them() {
     assert!(!open.to_string().contains("Made-up review"), "a meeting's title in the state");
     // One line says what ↵ does, and it does that: a task for later; nothing starts, the box is gone.
     let typed = otto.user_key("f o l l o w space u p");
-    assert_eq!(typed["compose_status"], "↵ files it for later · ⌘↵ starts it now · Esc");
+    assert_eq!(typed["compose_status"], "↵ file for later · ⌘↵ start now · Esc");
     let filed = otto.user_key("enter");
     assert!(filed["quick_pills"].is_null() && filed["compose_host"].is_null(), "{}", filed["quick_pills"]);
     let tasks = filed["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
@@ -18821,7 +18860,9 @@ fn a_city_rises_once_and_at_once_under_reduce_motion() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing() {
-    for features in ["code_city,city_behind", "code_city,city_behind,city_live_layer"] {
+    for features in
+        ["code_city,city_behind", "code_city,city_behind,city_live_layer", "code_city,city_behind,city_wall_names"]
+    {
         let root = support::temp(&format!("ottospace-e2e-city-behind-{}", std::process::id()));
         let app = root.join("app");
         std::fs::create_dir_all(app.join("src")).unwrap();
@@ -19107,6 +19148,7 @@ fn a_spin_turns_the_city_once_round_and_times_its_frames() {
     let (otto, root, home, before, spun) = city_spun("city-spin", "code_city");
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     assert_eq!((spun["done"].clone(), spun["steps"].clone()), (json!(true), json!(240)), "{spun}");
+    every_frame_new_or_repeated(&spun);
     assert!(spun["frames"].as_u64().unwrap() >= 200 && spun["p50"].as_f64().unwrap() > 0., "{spun}");
     assert_eq!((city(&otto)["view"].clone(), city(&otto)["grabbed"].clone()), (before.clone(), json!(false)));
     // Esc stops one, the camera back where it was.
@@ -19198,6 +19240,18 @@ fn city_shown(name: &str, features: &str) -> (Otto, PathBuf, PathBuf) {
     (otto, root, home)
 }
 
+/// A spin's frames each showed a new picture of its place or repeated the one before: what it
+/// counts as repeated and what its place painted (or presented) agree, and some were new. A live
+/// layer may present twice between two frames (the next then repeats); an image is painted once a frame.
+fn every_frame_new_or_repeated(spun: &Value) {
+    let count = |k: &str| spun[k].as_u64().unwrap_or_else(|| panic!("{k}: {spun}"));
+    let (frames, repeats, new) = (count("frames"), count("repeats"), count("new"));
+    assert!(new > 0 && count("made") > 0, "no new picture seen in the spin: {spun}");
+    let fresh = frames - repeats;
+    assert!(new + 3 >= fresh, "frames not repeated with no new picture: {spun}");
+    assert!(spun["live"] == json!(true) || fresh + 3 >= new, "new pictures not seen in a frame: {spun}");
+}
+
 /// With `city_live_layer` the city is drawn on a layer of its own under the window: a spin counts
 /// that layer's presents, as `live`, and puts the camera back.
 #[test]
@@ -19205,6 +19259,7 @@ fn city_shown(name: &str, features: &str) -> (Otto, PathBuf, PathBuf) {
 fn a_live_layer_spins_the_city_and_counts_its_presents() {
     let (otto, root, home, before, spun) = city_spun("city-live", "code_city,city_live_layer");
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    every_frame_new_or_repeated(&spun);
     assert_eq!((spun["done"].clone(), spun["live"].clone()), (json!(true), json!(true)), "{spun}");
     assert!(spun["frames"].as_u64().unwrap() >= 200 && spun["render_p50"].as_f64().unwrap() > 0., "{spun}");
     assert_eq!(city(&otto)["view"], before);
@@ -19334,27 +19389,28 @@ fn a_live_citys_names_wait_out_a_turn_not_left_behind() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// With `city_wall_names` the top two folder tiers are named on their plinths, in the picture:
-/// reported as `plinth`, none of those tiers named by GPUI, none of the names in the state. A turn
+/// With `city_wall_names` the picture names the city: top folders on their plinths, files on labels
+/// over them, reported as `plinth`; GPUI names none, and none of the names is in the state. A turn
 /// keeps them, moved with the camera, on the image path and on a live layer alike.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_citys_top_folders_are_named_on_their_plinths_and_turn_with_it() {
+fn a_citys_folders_and_files_are_named_in_the_picture_and_turn_with_it() {
     for (name, features) in
         [("city-walls", "code_city,city_wall_names"), ("city-walls-live", "code_city,city_live_layer,city_wall_names")]
     {
         let (otto, root, home) = city_shown(name, features);
         let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
-        let plinths = |c: &Value| -> Vec<Value> {
+        let of = |c: &Value, tier: &str| -> Vec<Value> {
             let names = c["names"].as_array().cloned().unwrap_or_default();
-            names.into_iter().filter(|n| n["plinth"] == json!(true)).collect()
+            names.into_iter().filter(|n| n["tier"] == tier).collect()
         };
-        let rest = otto.wait_for("a name on a plinth", |o| Some(city(o)).filter(|c| !plinths(c).is_empty()));
+        let both = |c: &Value| !of(c, "wall").is_empty() && !of(c, "file").is_empty();
+        let rest = otto.wait_for("a folder and a file named", |o| Some(city(o)).filter(both));
         let names = rest["names"].as_array().unwrap();
-        assert!(names.iter().all(|n| n["tier"] == "wall" || n["plinth"] == json!(false)), "{rest}");
-        assert!(names.iter().all(|n| n["tier"] != "wall" || n["plinth"] == json!(true)), "GPUI names no wall: {rest}");
-        assert!(plinths(&rest).iter().all(|n| n["hidden"].is_boolean() && n["rect"][3].as_f64() > Some(8.)), "{rest}");
-        assert!(!rest.to_string().contains("SRC"), "no name in the state: {rest}");
+        assert!(names.iter().all(|n| n["plinth"] == json!(true)), "GPUI names none: {rest}");
+        assert!(names.iter().all(|n| n["hidden"].is_boolean() && n["rect"][3].as_f64() > Some(8.)), "{rest}");
+        let said = rest.to_string();
+        assert!(!said.contains("SRC") && !said.contains("main.rs"), "no name in the state: {rest}");
         // A turn (⌥ and a trackpad's scroll): the reply's frame still has them, where it turned.
         let n = |v: &Value| v.as_f64().unwrap();
         let b = &rest["bounds"];
@@ -19362,12 +19418,12 @@ fn a_citys_top_folders_are_named_on_their_plinths_and_turn_with_it() {
         let turn = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 6, "dy": 0, "precise": true,
             "modifiers": ["alt"], "as": "user"});
         let reply = otto.call(turn)["city"].clone();
-        assert!(!plinths(&reply).is_empty(), "{name}: none hidden while it turns: {reply}");
+        assert!(both(&reply), "{name}: none hidden while it turns: {reply}");
         // The turned picture's names: until it is made, the one shown still names the old places.
         let turned = otto.wait_for(&format!("{name}: names moved with the camera"), |o| {
-            Some(city(o)).filter(|c| c["view"] != rest["view"] && plinths(c) != plinths(&rest))
+            Some(city(o)).filter(|c| c["view"] != rest["view"] && of(c, "file") != of(&rest, "file"))
         });
-        assert!(!plinths(&turned).is_empty(), "{name}: named through the turn: {turned}");
+        assert!(both(&turned), "{name}: named through the turn: {turned}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&home);

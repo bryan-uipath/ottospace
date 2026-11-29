@@ -1,5 +1,5 @@
 //! Every component in every state, for a test run only (`ui_gallery`, `control::test_refusal`):
-//! `scripts/shot ui-gallery` pictures it, so `shots.yml` shows any change to one.
+//! `scripts/shot ui-gallery` pictures it, so `scripts/shot --compare` shows any change to one.
 
 use gpui::{AnyElement, Div, ElementId, SharedString, div, prelude::*, px, rgb};
 use ottospace_core::features::Stage;

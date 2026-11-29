@@ -53,10 +53,10 @@ impl Workspace {
             self.fly.now = None;
             let width = WIDTH.min(w - crate::RAIL - crate::drawer_rail::WIDTH - 2. * MARGIN).max(200.);
             let dim = div().absolute().size_full().bg(hsla(0., 0., 0., DIM));
-            // Centred over the panes, a little above the middle.
+            // Centred over the panes, a little below the middle's top: near where the eye rests.
             let place = div().absolute().top(px(crate::TOP_BAR)).bottom_0().flex().justify_center().items_start();
             let place = place.left(px(crate::RAIL)).right(px(crate::drawer_rail::WIDTH));
-            let place = place.pt(px((h * 0.2).max(MARGIN))).child(self.render_new_task_centred(width, cx));
+            let place = place.pt(px((h * 0.4).max(MARGIN))).child(self.render_new_task_centred(width, cx));
             return Some(div().absolute().size_full().child(dim).child(place).into_any_element());
         }
         // The box's ✎ marks up: the box is tucked away to a line at the bottom that says the keys,
