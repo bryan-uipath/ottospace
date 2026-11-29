@@ -1171,6 +1171,10 @@ impl Model {
     /// its file goes at once and the box says why.
     fn paste_image(&mut self, id: &str, kind: &str, effects: &mut Vec<Effect>) {
         let Some(image) = Pasted::new(id, kind) else { return };
+        // One already held is no new paste: not attached twice, and its file is not dropped.
+        if self.images_held.contains(&image) {
+            return;
+        }
         let why = if self.composing() {
             let takes = self.box_takes_images();
             match () {
