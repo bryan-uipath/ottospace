@@ -2145,6 +2145,22 @@ export interface CityAgent {
   followed: boolean;
   /** What its running call draws round it: a shell line's beam, a network or MCP call's antenna; null with none. */
   effect: "beam" | "antenna" | null;
+  /** The share of its context window used (0 to 1, two places), its arc drawn round it; null when not known. */
+  context: number | null;
+  /** That share's level, as the dial colours it; null when not known. */
+  context_level: "calm" | "amber" | "red" | null;
+  /** What it does between calls: thinks, talks (its reply streams), or a message was just sent to it; null otherwise. */
+  mood: "thinking" | "talking" | "sent" | null;
+  /** Each sub-agent's icon drawn, tied to it: over its call's building (`cone`) or in a row under it. */
+  subs: CitySub[];
+}
+
+export interface CitySub {
+  rect: Rect;
+  /** It shines on its call's building. */
+  cone: boolean;
+  /** Its call's station, its glyph drawn in the icon; null with none. */
+  station: Station | null;
 }
 
 export interface CityView {
@@ -2188,9 +2204,9 @@ export interface CitySpots {
 export interface CityName {
   tier: "wall" | "folder" | "file";
   rect: Rect;
-  /** Drawn by the city's renderer on its plinth's wall (`city_wall_names`), not by GPUI. */
+  /** Drawn by the city's renderer (`city_wall_names`), on its plinth or a label over its box, not by GPUI. */
   plinth: boolean;
-  /** A plinth's name a standing box is in front of (its middle): a solid one hides it, a glass one dims it. */
+  /** A box stands in front of what it names: a plinth's name is hidden by a solid one, dimmed by glass; a label is drawn on top, dimmed. */
   hidden: boolean;
 }
 

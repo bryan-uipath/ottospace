@@ -50,6 +50,15 @@ pub struct Agent<'a> {
     pub line: Option<String>,
     /// A session's, read from its file as a chat's while a city follows it (`follows`), caught up.
     pub followed: bool,
+    /// The share of its context window used and its level, as the dial says it (none: not known).
+    pub context: Option<(f32, crate::activity::Level)>,
+    /// What it does between calls: thinks, talks, a message just sent to it (`Transcript::mood`).
+    pub mood: Option<crate::transcript::Mood>,
+    /// When the message its `Mood::Sent` shows was sent: a new one plays its ring again.
+    pub sent_at: Option<u64>,
+    /// The sub-agents it runs, each a small icon tied to it: a chat's with its newest call; a
+    /// session read from its file, one at each file its sub-agents are at (`Found::sub_files`).
+    pub subs: Vec<crate::transcript::SubAgent<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +219,13 @@ fn below(cwd: &str, dir: &str) -> String {
     rest.map(|rest| rest.trim_start_matches('/').to_string()).unwrap_or_default()
 }
 
+/// A session's sub-agents as read (`Found::sub_files`): one at each file they are at.
+fn sub_files(s: &crate::sessions::Found) -> Vec<crate::transcript::SubAgent<'_>> {
+    (s.sub_files.iter())
+        .map(|label| crate::transcript::SubAgent { id: label, station: Some(Station::Files), at: Some(label.as_str()) })
+        .collect()
+}
+
 fn file_of(s: &crate::sessions::Found) -> Option<&str> {
     s.label.as_deref().filter(|_| station_of(s) == Some(Station::Files))
 }
@@ -344,15 +360,42 @@ impl Model {
         let working = chats.iter().filter(|(.., transcript)| transcript.pulse() == Pulse::Running);
         let mut tasks: Vec<(TaskId, Agent)> = (working)
             .map(|(task, colour, transcript)| {
-                let at = transcript.file_at();
-                let near = (transcript.shell_line().filter(|_| at.is_none()))
-                    .map_or_else(Vec::new, |line| crate::city_shell::paths(line, dir));
-                // At no file and no path named: over the file it just left, a while.
-                let at = at.or_else(|| transcript.file_held(now).filter(|_| near.is_empty()));
-                let (busy, subagents) = (transcript.calling(), transcript.subagents());
-                let (station, line) = (transcript.calling_station(), transcript.live_label().and_then(talk::call_line));
+                let subs = transcript.sub_agents();
+                let (at, shell, station) = if subs.is_empty() {
+                    (transcript.file_at(), transcript.shell_line(), transcript.calling_station())
+                } else {
+                    // Its sub-agents' calls are their own icons': it goes by its own alone.
+                    let own = transcript.own_call();
+                    let at = own.filter(|(station, ..)| *station == Station::Files).map(|(_, label, _)| label);
+                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station))
+                };
+                let near =
+                    (shell.filter(|_| at.is_none())).map_or_else(Vec::new, |line| crate::city_shell::paths(line, dir));
+                // At no file and no path named: over the file it just left, a while (not while sub-agents run).
+                let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
+                let at = at.or(held);
+                let (busy, subagents) = (transcript.calling(), subs.len());
+                let line = transcript.live_label().and_then(talk::call_line);
                 let who = Who::Task(*task);
-                (*task, Agent { who, colour: *colour, at, near, busy, subagents, station, line, followed: false })
+                let (context, mood, followed) = (transcript.context_used(), transcript.mood(now), false);
+                (
+                    *task,
+                    Agent {
+                        who,
+                        colour: *colour,
+                        at,
+                        near,
+                        busy,
+                        subagents,
+                        station,
+                        line,
+                        followed,
+                        context,
+                        mood,
+                        sent_at: transcript.sent_at(),
+                        subs,
+                    },
+                )
             })
             .collect();
         // A task whose agent runs in a terminal (Codex, or `conversation_view: terminal`) has no
@@ -413,6 +456,10 @@ impl Model {
                 station: None,
                 line: None,
                 followed: false,
+                context: None,
+                mood: None,
+                sent_at: None,
+                subs: Vec::new(),
             });
         let agents: Vec<Agent> = tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -464,8 +511,23 @@ impl Model {
         let (busy, subagents) = (s.station.is_some(), s.subagents);
         let Some(t) = self.followed(s) else {
             let (station, line) = (station_of(s), line_of(s));
-            let followed = false;
-            return Agent { who, colour, at: file_of(s), near: Vec::new(), busy, subagents, station, line, followed };
+            let (followed, context, mood) = (false, None, None);
+            let at = file_of(s);
+            return Agent {
+                who,
+                colour,
+                at,
+                near: Vec::new(),
+                busy,
+                subagents,
+                station,
+                line,
+                followed,
+                context,
+                mood,
+                sent_at: None,
+                subs: sub_files(s),
+            };
         };
         let at = t.file_at();
         let from = below(&s.cwd, dir);
@@ -476,7 +538,13 @@ impl Model {
         // Its file, read as it is written, says what runs now: an older reading of it does not.
         let (station, line) = (t.calling_station(), t.live_label().and_then(talk::call_line));
         let (busy, subagents) = (busy || t.calling(), subagents.max(t.subagents()));
-        Agent { who, colour, at, near, busy, subagents, station, line, followed: true }
+        // Its file says when it writes, not whether its runner works: no thinking from that alone.
+        let mood = t.mood(self.now).filter(|mood| *mood != crate::transcript::Mood::Thinking);
+        let (context, sent_at) = (t.context_used(), t.sent_at());
+        // A session's file says nothing of its sub-agents' calls (theirs are files of their own):
+        // one at each file they are at, as last read.
+        let subs = sub_files(s);
+        Agent { who, colour, at, near, busy, subagents, station, line, followed: true, context, mood, sent_at, subs }
     }
 
     /// The transcript of a session's file a city follows, once read to its end (`CaughtUp`):
@@ -956,6 +1024,10 @@ mod tests {
                 station: Some(Station::Files),
                 line: Some("files · src/main.rs".into()),
                 followed: false,
+                context: None,
+                mood: None,
+                sent_at: None,
+                subs: Vec::new(),
             }]
         );
         assert_eq!(city.lit, vec![Lit { label: "src/main.rs", colour: None, running: true }]);
@@ -1021,8 +1093,10 @@ mod tests {
         // Its history, read in two batches: nothing plays while it comes, nor after.
         session(&mut m, vec![Event::WatchFromStart, read("h", "src/old.rs")], 900);
         assert_eq!(city(&m).map(|c| c.glimpses.len()), Some(0), "its history, coming in, plays nothing");
-        session(&mut m, vec![end("h"), Event::CaughtUp], 1_000);
+        let said = Event::UserText { text: Text::new("made-up words") };
+        session(&mut m, vec![end("h"), said, Event::CaughtUp], 1_000);
         assert_eq!(city(&m).map(|c| c.glimpses.len()), Some(0), "its history plays nothing");
+        assert_eq!(city(&m).map(|c| c.agents[0].mood), Some(None), "its last message, history: not just sent");
         // A read now: lit, the agent over it, glimpsed.
         session(&mut m, vec![read("r", "src/main.rs")], 2_000);
         let shown = city(&m).unwrap();
@@ -1272,6 +1346,9 @@ mod tests {
         at(&mut m, vec![end("r"), shell("s", "cargo test")], 1_005);
         assert_eq!(held(&m), Some((Some("src/main.rs"), vec!["src/main.rs"])), "held");
         let until = 1_005 + crate::activity::HOLD_MS;
+        // Just before it ends, held still; at its end the shell looks again.
+        m.update(Action::Tick { now: until - 1 }.sent_by(Origin::System));
+        assert_eq!(held(&m), Some((Some("src/main.rs"), vec!["src/main.rs"])), "held still");
         assert!(!m.due(until - 1) && m.due(until), "the shell looks again when the hold ends");
         m.update(Action::Tick { now: until }.sent_by(Origin::System));
         assert_eq!(held(&m), Some((None, vec![])), "let go");
@@ -1310,6 +1387,97 @@ mod tests {
         events(&mut m, vec![end("s")]);
         let ended = city(&m).unwrap();
         assert_eq!((ended.agents[0].station, ended.agents[0].line.as_deref()), (None, None));
+    }
+
+    /// An agent carries its context used as the dial says it: the share and its level, none
+    /// before any usage is known.
+    #[test]
+    fn an_agent_carries_its_context_used_as_the_dial() {
+        use crate::activity::Level;
+        let mut m = task_in_app();
+        events(&mut m, vec![Event::TurnStarted]);
+        assert_eq!(city(&m).map(|c| c.agents[0].context), Some(None));
+        let usage = |context| Event::Usage { context: Some(context), window: Some(200), cost_micro_usd: None };
+        events(&mut m, vec![usage(50)]);
+        assert_eq!(city(&m).map(|c| c.agents[0].context), Some(Some((0.25, Level::Calm))));
+        events(&mut m, vec![usage(150)]);
+        assert_eq!(city(&m).map(|c| c.agents[0].context), Some(Some((0.75, Level::Amber))));
+        let dial = m.chat(&Subject::Task(1)).map(|chat| chat.transcript.dial(0));
+        assert_eq!(dial.map(|d| (d.context, d.level)), Some((Some(0.75), Level::Amber)), "the dial's");
+    }
+
+    /// Between its calls an agent's mood: a message just sent to it, then thinking, talking as
+    /// its reply streams, thinking again; none while a call runs or once its turn is over.
+    #[test]
+    fn an_agent_thinks_talks_and_shows_a_message_sent() {
+        use crate::transcript::Mood;
+        let mut m = task_in_app();
+        let at = |m: &mut Model, events: Vec<Event>, now: u64| {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+            m.update(Action::AgentEvents { task: Subject::Task(1), events, at: now }.sent_by(Origin::System));
+        };
+        let mood = |m: &Model| city(m).and_then(|c| c.agents.first().and_then(|a| a.mood));
+        // Its first message was sent as it started (at 0): long ago by 10 s.
+        at(&mut m, vec![Event::TurnStarted], 10_000);
+        assert_eq!(mood(&m), Some(Mood::Thinking));
+        at(&mut m, vec![Event::TextDelta { text: Text::new("Hel") }], 10_100);
+        assert_eq!(mood(&m), Some(Mood::Talking));
+        at(&mut m, vec![Event::Text { text: Text::new("Hello") }], 10_200);
+        assert_eq!(mood(&m), Some(Mood::Thinking));
+        at(&mut m, vec![call("s", Station::Shell, "cargo test")], 10_300);
+        assert_eq!(mood(&m), None, "a call runs");
+        // A reply streams while the call runs: still the call's, no mood.
+        at(&mut m, vec![Event::TextDelta { text: Text::new("so") }], 10_400);
+        assert_eq!(mood(&m), None, "a call runs, a reply beside it");
+        at(&mut m, vec![end("s"), Event::UserText { text: Text::new("and the docs") }], 20_000);
+        assert_eq!(mood(&m), Some(Mood::Sent));
+        let until = 20_000 + crate::transcript::SENT_MS;
+        assert_eq!(m.next_due(), Some(until), "the shell looks again when it ends");
+        m.update(Action::Tick { now: until }.sent_by(Origin::System));
+        assert_eq!(mood(&m), Some(Mood::Thinking), "sent a while ago");
+    }
+
+    /// Each sub-agent its agent runs is one of its small icons, at its own newest running call:
+    /// a file's (its label), else none, with its station; one that ends goes.
+    #[test]
+    fn an_agents_sub_agents_each_carry_their_own_call() {
+        let mut m = task_in_app();
+        let start = |id: &str, parent: Option<&str>, tool: &str, station: Station, label: &str| Event::ToolStart {
+            id: id.into(),
+            parent: parent.map(str::to_string),
+            tool: tool.into(),
+            station,
+            label: label.into(),
+            detail: Text::default(),
+            diff: None,
+            gist: None,
+        };
+        events(
+            &mut m,
+            vec![
+                Event::TurnStarted,
+                start("a", None, "Agent", Station::Agents, "Explore"),
+                start("b", None, "Agent", Station::Agents, "Explore"),
+                start("a1", Some("a"), "Read", Station::Files, "src/x.rs"),
+                start("b1", Some("b"), "Bash", Station::Shell, "cargo test"),
+            ],
+        );
+        fn subs(m: &Model) -> Option<Vec<(String, Option<Station>, Option<String>)>> {
+            let c = city(m)?;
+            let subs = c.agents[0].subs.iter();
+            Some(subs.map(|s| (s.id.to_string(), s.station, s.at.map(str::to_string))).collect())
+        }
+        let want = vec![
+            ("a".to_string(), Some(Station::Files), Some("src/x.rs".to_string())),
+            ("b".to_string(), Some(Station::Shell), None),
+        ];
+        assert_eq!(subs(&m), Some(want));
+        // Their calls are theirs: the agent is at no file, by its own call (no shell beam of b's).
+        let own = city(&m).map(|c| (c.agents[0].at.clone(), c.agents[0].station));
+        assert_eq!(own, Some((None, Some(Station::Agents))));
+        // b's call ends, then b itself: gone.
+        events(&mut m, vec![end("b1"), end("b")]);
+        assert_eq!(subs(&m).map(|s| s.len()), Some(1));
     }
 
     /// An agent counts the sub-agents it runs: its `Agent`/`Task` calls not ended (a sub-agent's

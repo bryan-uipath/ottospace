@@ -126,6 +126,8 @@ struct Use {
 #[derive(Clone, Debug, PartialEq)]
 struct Running {
     id: String,
+    /// The sub-agent's call it is (`None`: its agent's own).
+    parent: Option<String>,
     station: Station,
     label: String,
     since: u64,
@@ -156,6 +158,8 @@ pub struct Activity {
     error: Option<String>,
     /// Its file calls that ended lately, each label with when, the newest last (`HOLD_MS`).
     ended: Vec<(String, u64)>,
+    /// When a message was last sent to it as it happened (`messaged_at`).
+    sent: Option<u64>,
 }
 
 impl Activity {
@@ -173,6 +177,7 @@ impl Activity {
 
     /// The user's message (or one sent elsewhere, watched): a turn, and the red dots go.
     pub(crate) fn message(&mut self, at: u64) {
+        self.sent = Some(at);
         self.used(Station::You, "", at);
         self.turns = self.turns.saturating_add(1);
         self.uses.iter_mut().for_each(|used| used.failing = 0);
@@ -192,11 +197,18 @@ impl Activity {
         self.thinking = at;
     }
 
+    #[cfg(test)]
     pub(crate) fn start(&mut self, id: &str, station: Station, label: &str, at: u64) {
+        self.start_of(id, None, station, label, at);
+    }
+
+    /// A call starts, its parent's (`None`: its agent's own).
+    pub(crate) fn start_of(&mut self, id: &str, parent: Option<&str>, station: Station, label: &str, at: u64) {
         self.step(at);
         self.used(station, label, at);
         self.running.retain(|call| call.id != id);
-        self.running.push(Running { id: id.to_string(), station, label: label.to_string(), since: at });
+        let (id, parent, label) = (id.to_string(), parent.map(str::to_string), label.to_string());
+        self.running.push(Running { id, parent, station, label, since: at });
         if self.running.len() > MAX_RUNNING {
             self.running.remove(0);
         }
@@ -210,6 +222,23 @@ impl Activity {
     /// The id of the newest call on `station` that still runs.
     pub(crate) fn running_on(&self, station: Station) -> Option<&str> {
         self.running.iter().rev().find(|call| call.station == station).map(|call| call.id.as_str())
+    }
+
+    /// When a message was last sent to its agent as it happened (the user's, or one sent
+    /// elsewhere and read live): none for a file's history (`clear_holds`).
+    pub(crate) fn messaged_at(&self) -> Option<u64> {
+        self.sent
+    }
+
+    /// The model has the turn: it runs, no call runs, no question waits (the dial's Model light).
+    pub(crate) fn model_lit(&self, is: &Is) -> bool {
+        is.turn && self.running.is_empty() && is.asking.is_none()
+    }
+
+    /// The newest call of `parent` (`None`: its agent's own) that still runs: its id, station and label.
+    pub(crate) fn newest_of(&self, parent: Option<&str>) -> Option<(&str, Station, &str)> {
+        let call = self.running.iter().rev().find(|call| call.parent.as_deref() == parent)?;
+        Some((call.id.as_str(), call.station, call.label.as_str()))
     }
 
     /// The station of the newest call that still runs.
@@ -289,9 +318,9 @@ impl Activity {
         files
     }
 
-    /// Nothing held: a file's history played (`Event::CaughtUp`).
+    /// Nothing held and no message just sent: a file's history played (`Event::CaughtUp`).
     pub(crate) fn clear_holds(&mut self) {
-        self.ended.clear();
+        (self.ended, self.sent) = (Vec::new(), None);
     }
 
     /// `files`, and those whose call ended under `HOLD_MS` before `now` while the agent works:
@@ -354,7 +383,7 @@ impl Activity {
 
     /// The dial as drawn at `now`, for a conversation in the state `is`.
     pub fn dial(&self, now: u64, is: &Is) -> Dial {
-        let model_lit = is.turn && self.running.is_empty() && is.asking.is_none();
+        let model_lit = self.model_lit(is);
         let weights = Station::DIAL.map(|s| decayed(self.uses[s.at()].weight, self.uses[s.at()].at, now));
         let heaviest = weights.iter().cloned().fold(0., f64::max);
         let stations = Station::DIAL.map(|station| {
@@ -373,15 +402,7 @@ impl Activity {
             let (calls, failed, failing) = (used.calls, used.failed, used.failing);
             Spot { station, calls, failed, failing, lit, running, weight, for_ms: since }
         });
-        let context = match (is.context, is.window) {
-            (Some(context), Some(window)) if window > 0 => Some((context as f64 / window as f64).min(1.) as f32),
-            _ => None,
-        };
-        let level = match context {
-            Some(f) if f >= RED => Level::Red,
-            Some(f) if f >= AMBER => Level::Amber,
-            _ => Level::Calm,
-        };
+        let (context, level) = context_used(is.context, is.window);
         let pulse = self.pulse(is);
         let lines = self.lines(now, is, pulse, model_lit);
         let failed = stations.iter().any(|spot| spot.failing > 0);
@@ -496,6 +517,21 @@ pub struct Is<'a> {
     /// or a watched file read to its end once (`Event::CaughtUp`). Its starts may not be: a call
     /// running when the file was first read started earlier than it was seen.
     pub held: bool,
+}
+
+/// The share of its context window a conversation used (`context` of `window` tokens), and
+/// its level: amber from `AMBER`, red from `RED`. None without both.
+pub fn context_used(context: Option<u64>, window: Option<u64>) -> (Option<f32>, Level) {
+    let used = match (context, window) {
+        (Some(context), Some(window)) if window > 0 => Some((context as f64 / window as f64).min(1.) as f32),
+        _ => None,
+    };
+    let level = match used {
+        Some(f) if f >= RED => Level::Red,
+        Some(f) if f >= AMBER => Level::Amber,
+        _ => Level::Calm,
+    };
+    (used, level)
 }
 
 /// The centre's state, coloured as a task's (`theme::pulse`).

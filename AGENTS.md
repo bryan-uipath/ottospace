@@ -259,15 +259,16 @@ Design note: `docs/ai/attention/plan.md`.
     the user's pointer: `file`, `lit`, a file's `beam` its foot and dot `[x0, y0, x1, y1]`, a folder's `outline`
     (its top face's four corners), `beacon` its label's rect, `kind` a capped file's kind (`city_kinds`); null with none), `names` (each name drawn by
     `city_labels`: its `tier`, `wall`, `folder` or `file`, and its `rect`; never the name; with
-    `city_wall_names` also each one the renderer drew on a plinth, `plinth`, its em box's `rect` and
-    `hidden`, a standing box in front of its middle: solid hides it, glass dims it), `spots` (a point
+    `city_wall_names` every one is the renderer's, `plinth`: a top folder's on its plinth, others on
+    labels over their boxes, its `rect` (a plinth's em box, a label's pill) and `hidden`, a standing box in
+    front of what it names: a plinth's name is hidden by a solid one, dimmed by glass; a label is drawn on top, dimmed), `spots` (a point
     over an outer district's own ground, `folder`, and over a building, `file`, for a test's pointer), `lit_beams` (each lit building's beam drawn, as `beam`), `glass` (its buildings see-through:
     `developer.city_opaque` off), `lower` (how far below the picture's middle the fitted city's is,
     a share of its height: `developer.city_frame`), `folder_colors` (how many `city_folder_colors` the
     picture's colours had), `kinds` (with `city_kinds`: how many buildings drawn each kind's roof cap, `code`,
     `test`, `docs`, `config`, `data`; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
-    task has), `rect`, `cone` (it shines on a building), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it)), `glimmer` (the reads' flashes, searches' sweeps and
+    task has), `rect`, `cone` (it shines on a building), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
     tab's panes, `city_behind`: each pane that lets it show, `pane` and `opacity`; null in front), `spin` (`running`, and the last
     spin's `result`: `steps`, `done`, `frames`, each frame's time from the one before as `mean`, `p50`,
@@ -281,7 +282,7 @@ Design note: `docs/ai/attention/plan.md`.
     `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_pulse_frames` those a busy agent's pulse asked for (none
-    once its calls end, none under Reduce Motion); `counts.city_station_frames` those a running call's beam or antenna asked for (none once it ends, none under Reduce Motion); `counts.city_glimmer_frames` those the reads' and
+    once its calls end, none under Reduce Motion); `counts.city_station_frames` those a running call's beam or antenna, or an agent's mood, asked for (none once they end, none under Reduce Motion); `counts.city_glimmer_frames` those the reads' and
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
     city's camera is in flight); `counts.city_frames`: frames a camera's reset asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
@@ -404,7 +405,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build`, `bench`, `shots`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build`, `bench`, `e2e`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
@@ -421,14 +422,9 @@ Design note: `docs/ai/attention/plan.md`.
   and on changes to `scripts/e2e-for`, its table or its test: `scripts/test-e2e-for.sh`.
   A file the test starts to read is added to its `paths`.
 - One Rust cache for the macOS dev build: `macos.yml` saves it, on `main` only, red or green
-  (`shared-key: e2e`); `e2e.yml`'s run of it, `app-windows.yml`, `shots.yml`, `bench.yml` and
+  (`shared-key: e2e`); `e2e.yml`'s run of it, `app-windows.yml`, `bench.yml` and
   `reliability.yml` restore it and save none (`save-if: false`). A job that builds the same
   dependencies joins it; one that saves from a pull request does not. Linux's `check` keeps its own.
-- `.github/workflows/shots.yml`, on pull requests that carry the label `pr-shots` and change `crates/ottospace/src/**`,
-  `crates/ottospace-core/src/**`, `crates/ottospace-mac/**`, `scripts/shot`, `scripts/shots/**` or `scripts/test-shot.sh`:
-  `scripts/test-shot.sh`, then `scripts/shot --compare` of every scenario against the merge base;
-  the pictures are the artifact `shots`. Read-only token, no comment on the pull request. Not a
-  required check. (`test-shot.sh` needs a screen that draws, so it runs here, not in scripts.yml.)
 - `.github/workflows/bench.yml`, on pull requests that carry the label `pr-bench` and change `crates/**`, `Cargo.lock`, `scripts/bench`,
   `scripts/shot`, the fixtures it copies or `bench.yml`: `scripts/bench --compare` against the base branch's tip, the pull request merged into it after (dev build, both sides on one
   runner), the table in the job summary, the JSON as an artifact. Red past the thresholds in
@@ -461,8 +457,9 @@ Design note: `docs/ai/attention/plan.md`.
 
 ## Pull requests
 
-- **Every pull request shows evidence.** A change to anything on screen has a before and an after
-  picture (or a short recording when the change is motion); a tool, CLI, parser or CI change has
+- **Every pull request shows evidence.** Screenshots are required: a change to anything on screen has a
+  before and an after picture in its body (or a short recording when the change is motion), taken
+  locally (`scripts/shot --compare`) before it is opened or marked ready. A tool, CLI, parser or CI change has
   the command's output, before and after where there is a before. No evidence, no merge.
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
@@ -470,12 +467,12 @@ Design note: `docs/ai/attention/plan.md`.
   They go in the pull request's body through a secret gist, never into the repository.
 - If a picture cannot be taken (the screen is locked: a locked screen draws nothing), the pull
   request says so and waits; it is not merged unseen.
-- Visual evidence: `scripts/shot --compare <base> <scenario>…` (or the `shots.yml` artifact: label the pull request `pr-shots`); add
-  a scenario under `scripts/shots/` for a view none covers. See `docs/development.md`.
+- Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes a pull request's pictures. Add
+  a scenario under `scripts/shots/` for a view none covers. A change to `scripts/shot` or its scenarios runs
+  `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
-  shell (see "CI"). So a visual change's before and after pictures are in its body (Shots runs only
-  with `pr-shots`), and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
 
 ## Install scripts
 

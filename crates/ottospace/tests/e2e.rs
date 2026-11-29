@@ -18821,7 +18821,9 @@ fn a_city_rises_once_and_at_once_under_reduce_motion() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing() {
-    for features in ["code_city,city_behind", "code_city,city_behind,city_live_layer"] {
+    for features in
+        ["code_city,city_behind", "code_city,city_behind,city_live_layer", "code_city,city_behind,city_wall_names"]
+    {
         let root = support::temp(&format!("ottospace-e2e-city-behind-{}", std::process::id()));
         let app = root.join("app");
         std::fs::create_dir_all(app.join("src")).unwrap();
@@ -19337,27 +19339,28 @@ fn a_live_citys_names_wait_out_a_turn_not_left_behind() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// With `city_wall_names` the top two folder tiers are named on their plinths, in the picture:
-/// reported as `plinth`, none of those tiers named by GPUI, none of the names in the state. A turn
+/// With `city_wall_names` the picture names the city: top folders on their plinths, files on labels
+/// over them, reported as `plinth`; GPUI names none, and none of the names is in the state. A turn
 /// keeps them, moved with the camera, on the image path and on a live layer alike.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_citys_top_folders_are_named_on_their_plinths_and_turn_with_it() {
+fn a_citys_folders_and_files_are_named_in_the_picture_and_turn_with_it() {
     for (name, features) in
         [("city-walls", "code_city,city_wall_names"), ("city-walls-live", "code_city,city_live_layer,city_wall_names")]
     {
         let (otto, root, home) = city_shown(name, features);
         let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
-        let plinths = |c: &Value| -> Vec<Value> {
+        let of = |c: &Value, tier: &str| -> Vec<Value> {
             let names = c["names"].as_array().cloned().unwrap_or_default();
-            names.into_iter().filter(|n| n["plinth"] == json!(true)).collect()
+            names.into_iter().filter(|n| n["tier"] == tier).collect()
         };
-        let rest = otto.wait_for("a name on a plinth", |o| Some(city(o)).filter(|c| !plinths(c).is_empty()));
+        let both = |c: &Value| !of(c, "wall").is_empty() && !of(c, "file").is_empty();
+        let rest = otto.wait_for("a folder and a file named", |o| Some(city(o)).filter(both));
         let names = rest["names"].as_array().unwrap();
-        assert!(names.iter().all(|n| n["tier"] == "wall" || n["plinth"] == json!(false)), "{rest}");
-        assert!(names.iter().all(|n| n["tier"] != "wall" || n["plinth"] == json!(true)), "GPUI names no wall: {rest}");
-        assert!(plinths(&rest).iter().all(|n| n["hidden"].is_boolean() && n["rect"][3].as_f64() > Some(8.)), "{rest}");
-        assert!(!rest.to_string().contains("SRC"), "no name in the state: {rest}");
+        assert!(names.iter().all(|n| n["plinth"] == json!(true)), "GPUI names none: {rest}");
+        assert!(names.iter().all(|n| n["hidden"].is_boolean() && n["rect"][3].as_f64() > Some(8.)), "{rest}");
+        let said = rest.to_string();
+        assert!(!said.contains("SRC") && !said.contains("main.rs"), "no name in the state: {rest}");
         // A turn (⌥ and a trackpad's scroll): the reply's frame still has them, where it turned.
         let n = |v: &Value| v.as_f64().unwrap();
         let b = &rest["bounds"];
@@ -19365,12 +19368,12 @@ fn a_citys_top_folders_are_named_on_their_plinths_and_turn_with_it() {
         let turn = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 6, "dy": 0, "precise": true,
             "modifiers": ["alt"], "as": "user"});
         let reply = otto.call(turn)["city"].clone();
-        assert!(!plinths(&reply).is_empty(), "{name}: none hidden while it turns: {reply}");
+        assert!(both(&reply), "{name}: none hidden while it turns: {reply}");
         // The turned picture's names: until it is made, the one shown still names the old places.
         let turned = otto.wait_for(&format!("{name}: names moved with the camera"), |o| {
-            Some(city(o)).filter(|c| c["view"] != rest["view"] && plinths(c) != plinths(&rest))
+            Some(city(o)).filter(|c| c["view"] != rest["view"] && of(c, "file") != of(&rest, "file"))
         });
-        assert!(!plinths(&turned).is_empty(), "{name}: named through the turn: {turned}");
+        assert!(both(&turned), "{name}: named through the turn: {turned}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&home);
@@ -19709,6 +19712,133 @@ fn a_shell_line_beams_down_and_a_network_call_rises_from_the_agent() {
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// A followed terminal session's agent carries its context used, as the dial says it, and draws
+/// it as an arc round its icon: from its file's model step (its usage, its model's window).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_followed_sessions_context_used_rings_its_icon() {
+    let root = support::temp(&format!("ottospace-e2e-city-context-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("src/main.rs"), "x".repeat(3000)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let claude = root.join("sessions/claude");
+    let id = "55555555-5555-4555-8555-555555555555";
+    let project = claude.join("projects").join(ottospace_sessions::claude::slug(&app));
+    std::fs::create_dir_all(&project).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": app, "sessionId": id});
+    let bash = json!({"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": {"command": "cargo test"}});
+    // 163,000 of a Haiku's 200,000: amber, 82% as the dial rounds it (81.5).
+    let usage = json!({"input_tokens": 162000, "output_tokens": 1000});
+    let call = json!({"type": "assistant", "message": {"id": "msg_1", "model": "claude-haiku-5-5", "content": [bash],
+        "usage": usage}, "timestamp": "2026-11-13T09:00:01.000Z", "cwd": app, "sessionId": id});
+    std::fs::write(project.join(format!("{id}.jsonl")), format!("{user}\n{call}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
+    std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
+    let settings = json!({"repos": [app], "restore_layout": false, "session_dirs": {"claude": [claude]}});
+    let home = user_folder("city-context", &settings.to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "code_city")];
+    let otto = Otto::launch_with("city-context", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let agent = otto.wait_for("the session's context used", |o| {
+        let c = o.call(json!({"cmd": "state"}))["city"].clone();
+        c["agents"]
+            .as_array()?
+            .iter()
+            .find(|a| a["followed"] == json!(true) && a["context"].as_f64() > Some(0.))
+            .cloned()
+    });
+    assert_eq!((agent["context"].as_f64(), &agent["context_level"]), (Some(0.82), &json!("amber")), "{agent}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Between its calls an agent shows what it does: a message just sent to it, then thinking
+/// (no call, no reply yet), then talking as its reply streams.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_shows_a_message_sent_then_thinks_then_talks() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    // Each mood held in a run of its own: no reply yet (thinking), a reply streaming (talking).
+    for (want, reply) in [("thinking", false), ("talking", true)] {
+        let extra = [("OTTOSPACE_FEATURES", "code_city"), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+        let name = format!("city-{want}");
+        let (root, _, env) = native_setup(&name, &[], &extra);
+        let app = root.join("repos/app");
+        git(&app, &["init", "-q"]);
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("src/main.rs"), "x".repeat(3000)).unwrap();
+        let delta = json!({"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003",
+            "parent_tool_use_id": null,
+            "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Made-up"}}});
+        let init =
+            format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+        let mut lines = vec![init];
+        lines.extend(reply.then(|| delta.to_string()));
+        lines.push(r#"{"_sleep":60}"#.into());
+        std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
+        let otto = launch_env(&name, &env);
+        otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.start_task(1);
+        otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+        let mood = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0]["mood"].clone();
+        otto.wait_for(want, |o| (mood(o) == json!(want)).then_some(()));
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Each sub-agent an agent runs is a small icon of its own, tied to it: one reading a file over
+/// that file's building, one running a shell line in the row under its agent, each with its
+/// station.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agents_sub_agents_each_float_where_their_own_call_is() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let extra = [("OTTOSPACE_FEATURES", "code_city"), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let (root, _, env) = native_setup("city-sub-icons", &[], &extra);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("src/main.rs"), "x".repeat(3000)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let tool = |parent: Option<&str>, id: &str, name: &str, input: Value| {
+        let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
+        let parent = parent.map_or("null".to_string(), |p| format!("\"{p}\""));
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":{parent},"message":{{"content":[{call}]}}}}"#)
+    };
+    let lines = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        tool(None, "a", "Agent", json!({"subagent_type": "Explore", "prompt": "made-up"})),
+        tool(None, "b", "Agent", json!({"subagent_type": "Explore", "prompt": "made-up"})),
+        tool(Some("a"), "a1", "Read", json!({"file_path": app.join("src/main.rs")})),
+        tool(Some("b"), "b1", "Bash", json!({"command": "cargo test"})),
+        r#"{"_sleep":60}"#.into(),
+    ];
+    std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
+    let otto = launch_env("city-sub-icons", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    otto.wait_for("two sub-agents, each where its call is", |o| {
+        let subs = o.call(json!({"cmd": "state"}))["city"]["agents"][0]["subs"].as_array()?.clone();
+        // Both calls started (an earlier frame has the two with none): the reader over its
+        // building, the shell's in the row under its agent.
+        let is =
+            |station: &str, cone: bool| subs.iter().any(|s| s["station"] == json!(station) && s["cone"] == json!(cone));
+        (subs.len() == 2 && is("files", true) && is("shell", false)).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A `claude` in the user's own terminal, followed by its file while its checkout's city shows:

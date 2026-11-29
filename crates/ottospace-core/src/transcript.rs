@@ -507,6 +507,21 @@ pub struct Turn {
     pub tool: Option<String>,
 }
 
+/// How long after a message is sent its agent shows it (`Transcript::mood`): its ring's length.
+pub const SENT_MS: u64 = 600;
+
+/// What an agent does between its calls, for the code city's icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mood {
+    /// Its turn runs and no call does: the model thinks.
+    Thinking,
+    /// Its reply streams.
+    Talking,
+    /// A message was just sent to it.
+    Sent,
+}
+
 /// One conversation as the drawer draws it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Transcript {
@@ -565,6 +580,15 @@ pub struct Face {
     pub about: String,
     pub since: u64,
     pub ended: Option<u64>,
+}
+
+/// A sub-agent at work, for the code city: its call's id, the station of its newest running
+/// call, and the file that call is at (its label), if a file's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubAgent<'a> {
+    pub id: &'a str,
+    pub station: Option<Station>,
+    pub at: Option<&'a str>,
 }
 
 /// The most running shell calls whose lines are kept.
@@ -653,6 +677,46 @@ impl Transcript {
         self.activity.pulse(&self.is())
     }
 
+    /// What its agent does between calls, at `now`, while its turn runs: a message just sent to
+    /// it (`SENT_MS`), its reply streaming, or thinking (no call running). None while a call
+    /// runs, a question waits, or its turn is over.
+    pub fn mood(&self, now: u64) -> Option<Mood> {
+        let is = self.is();
+        // A call running is shown by its call (`Station`), never a mood beside it.
+        if self.activity.pulse(&is) != Pulse::Running || self.calling() {
+            return None;
+        }
+        if self.activity.messaged_at().is_some_and(|at| now.saturating_sub(at) < SENT_MS) {
+            return Some(Mood::Sent);
+        }
+        if self.streams() {
+            return Some(Mood::Talking);
+        }
+        self.activity.model_lit(&is).then_some(Mood::Thinking)
+    }
+
+    /// When the message its `Mood::Sent` shows was sent.
+    pub fn sent_at(&self) -> Option<u64> {
+        self.activity.messaged_at()
+    }
+
+    /// Its last item is the model's reply, still streaming.
+    fn streams(&self) -> bool {
+        matches!(self.items.back().map(|item| &item.entry), Some(Entry::Assistant { streaming: true, .. }))
+    }
+
+    /// When its `Mood::Sent` ends, while its turn runs: for the shell to look again then.
+    pub fn sent_until(&self) -> Option<u64> {
+        let at = self.activity.messaged_at()?;
+        (self.activity.pulse(&self.is()) == Pulse::Running).then_some(at + SENT_MS)
+    }
+
+    /// The share of its context window used and its level, when known (`activity::context_used`).
+    pub fn context_used(&self) -> Option<(f32, crate::activity::Level)> {
+        let (used, level) = crate::activity::context_used(self.context, self.window);
+        used.map(|used| (used, level))
+    }
+
     /// The station of its agent's newest call that runs now.
     pub fn calling_station(&self) -> Option<Station> {
         self.activity.running_station()
@@ -667,6 +731,20 @@ impl Transcript {
     /// whose end never came is over once its calls are: an interrupt, an exit).
     pub fn subagents(&self) -> usize {
         self.subs.iter().filter(|face| face.parent.is_none() && self.activity.runs(&face.id)).count()
+    }
+
+    /// The sub-agents its agent runs now (its own `Agent`/`Task` calls), each with its newest
+    /// running call: its station and, a file's, its label (for the code city's small icons).
+    pub fn sub_agents(&self) -> Vec<SubAgent<'_>> {
+        let running = self.subs.iter().filter(|face| face.parent.is_none() && self.activity.runs(&face.id));
+        running
+            .map(|face| {
+                let newest = self.activity.newest_of(Some(&face.id));
+                let station = newest.map(|(_, station, _)| station);
+                let at = newest.filter(|(_, station, _)| *station == Station::Files).map(|(.., label)| label);
+                SubAgent { id: &face.id, station, at }
+            })
+            .collect()
     }
 
     /// The sub-agents `of` started (`None`: the agent's own) for the header's faces: the running
@@ -719,8 +797,18 @@ impl Transcript {
 
     /// The command line of its newest shell call that still runs.
     pub fn shell_line(&self) -> Option<&str> {
-        let id = self.activity.running_on(Station::Shell)?;
+        self.shell_of(self.activity.running_on(Station::Shell)?)
+    }
+
+    fn shell_of(&self, id: &str) -> Option<&str> {
         self.shells.iter().find(|(of, _)| of == id).map(|(_, line)| line.text())
+    }
+
+    /// Its agent's own newest call that runs (not a sub-agent's): its station, label and, a
+    /// shell's, its line. For the code city, where each sub-agent's calls are its own icon's.
+    pub fn own_call(&self) -> Option<(Station, &str, Option<&str>)> {
+        let (id, station, label) = self.activity.newest_of(None)?;
+        Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
@@ -899,7 +987,7 @@ impl Transcript {
             },
             Event::ToolStart { id, parent, tool, station, label, detail, diff, gist } => {
                 self.settle();
-                self.activity.start(&id, station, &label, at);
+                self.activity.start_of(&id, parent.as_deref(), station, &label, at);
                 self.glances.start(&id, &tool, station, detail.text());
                 // A watched file's sub-agent start names no parent (`Some("")`): no face. One id is
                 // one face; a call its own parent has none (no loop to walk).

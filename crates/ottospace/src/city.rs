@@ -24,7 +24,7 @@ use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_filter;
 use ottospace_core::city_kinds;
 use ottospace_core::city_labels::{self, Candidate, Tier};
-use ottospace_core::city_walls::{self, Sign, WALL_TIERS};
+use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
@@ -33,6 +33,7 @@ use ottospace_core::scene::{self, Camera, Kind, Layout, Scene, View};
 use ottospace_core::settings::expand_home;
 use ottospace_core::stats::rank;
 use ottospace_core::tasks::{Group, TaskId};
+use ottospace_core::transcript::Mood;
 use ottospace_core::{status_bar, strata, theme};
 
 use crate::city_gpu::{Boxes, Gpu, Picture};
@@ -82,6 +83,8 @@ const KEEP_LOG: Duration = Duration::from_secs(3600);
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Cities kept, by folder: a task's tab shown again draws at once.
 const KEPT: usize = 8;
+/// A label whose box is hidden behind another is drawn this opaque, on top.
+pub(crate) const DIMMED: f32 = 0.4;
 /// Names are shaped for this many things at most, the largest: a few placed of each.
 const SHAPED: usize = 4 * city_labels::MOST;
 /// A hovered file's kind's swatch, points a side (`city_kinds`).
@@ -103,6 +106,8 @@ const ICON: f32 = 22.;
 /// A station's effect goes round once this long: a shell beam's dashes fall, a network call's
 /// waves rise.
 const STATION_CYCLE: Duration = Duration::from_millis(1200);
+/// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
+const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
 const STATION: f32 = 12.;
 /// How far a network call's waves rise over its icon, in points.
@@ -110,10 +115,10 @@ const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
 const FAN_GAP: f32 = 4.;
 const GLIDE: Duration = Duration::from_millis(280);
-/// The most sub-agents drawn under an agent's icon, each a square this wide, this far apart.
+/// The most sub-agents drawn for an agent, each a small icon this wide, this far apart in a row.
 const SUBS: usize = 8;
-const SUB: f32 = 5.;
-const SUB_GAP: f32 = 2.;
+const SUB_ICON: f32 = 14.;
+const SUB_GAP: f32 = 4.;
 /// A busy agent's pulse: once this long.
 const PULSE: Duration = Duration::from_millis(1600);
 /// Room kept between a name and the empty tab's hints, in points.
@@ -534,7 +539,7 @@ struct Key {
     calm: bool,
     /// Drawn straight to its place's live layer (`city_live_layer`), not read back as an image.
     live: bool,
-    /// The top tiers' names on their plinths (`city_wall_names`): the least em drawn, in pixels.
+    /// Names drawn in the picture (`city_wall_names`): the window's scale, in hundredths.
     walls: Option<u32>,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
@@ -745,13 +750,28 @@ struct Floating {
     at: Option<String>,
     /// A call of it runs: its building, or the icon at no file, pulses (`PULSE`).
     busy: bool,
-    /// The sub-agents it runs: small squares under its icon (`SUBS` at most, then `+n`).
+    /// The sub-agents it runs: their icons under it or over their files (`SUBS` at most, then `+n`).
     subagents: usize,
     /// The call it runs: its station's glyph at the icon's corner, its line (the sidebar's) under it.
     station: Option<ottospace_core::activity::Station>,
     line: Option<String>,
     /// A session followed by its file, caught up (`Agent::followed`).
     followed: bool,
+    /// Its context window used, and its level (`Agent::context`).
+    context: Option<(f32, ottospace_core::activity::Level)>,
+    /// What it does between calls (`Agent::mood`), and when the message `Sent` shows was sent.
+    mood: Option<Mood>,
+    sent_at: Option<u64>,
+    /// Its sub-agents at work, each a small icon tied to it (`Agent::subs`).
+    subs: Vec<FloatSub>,
+}
+
+/// A sub-agent to draw: its key (its call's id), the place it is at (a building), its station.
+#[derive(Clone)]
+struct FloatSub {
+    key: String,
+    at: Option<String>,
+    station: Option<Station>,
 }
 
 /// An agent's icon as a paint drew it: its centre, where it glides to and since when (window
@@ -776,6 +796,27 @@ struct Icon {
     followed: bool,
     /// What its call draws round it: a shell line's beam, a network call's antenna.
     effect: Option<Around>,
+    context: Option<(f32, ottospace_core::activity::Level)>,
+    mood: Option<Mood>,
+    /// The message its ring plays for (when it was sent) and when that ring was first drawn
+    /// (`MOOD_SENT`): a new message plays it again.
+    sent: Option<(u64, Instant)>,
+    /// Its sub-agents' icons as drawn.
+    subs: Vec<SubIcon>,
+}
+
+/// A sub-agent's small icon as a paint drew it: where it is and glides to and since when, its
+/// rect, whether it is over a building, its station.
+#[derive(Clone)]
+struct SubIcon {
+    key: String,
+    shown: Point<Pixels>,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    since: Instant,
+    rect: Bounds<Pixels>,
+    cone: bool,
+    station: Option<Station>,
 }
 
 /// What an agent's running call draws round its icon (`agents`).
@@ -906,6 +947,8 @@ impl Painter {
         // frames and a camera's moves lay one out once (two places of one checkout, two sizes).
         let mut last: Layouts = Vec::new();
         let mut details = Details::new();
+        // Each place's billboards named last (`city_walls::billboards`), by its plan.
+        let mut picks: HashMap<(Floor, usize), Vec<usize>> = HashMap::new();
         let bell = Arc::new(ottospace_mac::wake::Bell::default());
         let ring = bell.clone();
         let (live, stats) = (LiveTargets::default(), Arc::new(LiveStats::default()));
@@ -947,7 +990,9 @@ impl Painter {
                             None => None,
                         };
                         let spun = counted.spinning.lock().is_ok_and(|of| *of == Some(*floor));
-                        let made = make(gpu, key, plan, &mut last, detail, surface, *asked, spun.then_some(&*counted));
+                        let picked = picks.entry((*floor, key.plan)).or_default();
+                        let counted = spun.then_some(&*counted);
+                        let made = make(gpu, key, plan, &mut last, detail, surface, *asked, counted, picked);
                         // A layer that gave no drawable (resized, lost) gets a new surface next time.
                         if made.is_err() && target.is_some() {
                             surfaces.remove(floor);
@@ -1009,6 +1054,7 @@ fn make(
     live: Option<&wgpu::Surface<'static>>,
     asked_at: Instant,
     stats: Option<&LiveStats>,
+    picks: &mut Vec<usize>,
 ) -> Result<(Made, lod::Detail), String> {
     let started = Instant::now();
     let (w, h) = key.size;
@@ -1044,20 +1090,57 @@ fn make(
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
     }
-    // The top tiers' names on their plinths, in capitals, drawn in the picture: they turn with
-    // it, and a building in front hides them.
+    // Names drawn in the picture (`city_wall_names`): they turn with it, and a building in front
+    // hides them. The top folders on their plinths; deeper folders and files on billboards, picked
+    // at rest, the same ones moved while the camera moves, none while the city rises.
+    let rising = key.rise < 1000;
     let name = |place: usize| {
-        let label = plan.places.get(place)?.label.to_uppercase();
+        let place = plan.places.get(place)?;
+        let label = if place.group { place.label.to_uppercase() } else { place.label.clone() };
         (!label.contains(char::is_control)).then_some(label)
     };
-    let signs = key.walls.map_or_else(Vec::new, |least| {
-        city_walls::signs(&scene, |place| gpu.measure(&name(place)?), [w as f32, h as f32], least as f32)
-    });
-    let [r, g, b] = [theme::MUTED >> 16, theme::MUTED >> 8, theme::MUTED].map(|c| (c & 0xff) as f32 / 255.);
+    let view = [w as f32, h as f32];
+    let mut signs = Vec::new();
+    if let Some(scale) = key.walls.map(|s| s as f32 / 100.) {
+        signs = city_walls::signs(&scene, |place| gpu.measure(&name(place)?), view, scale);
+        if rising {
+            picks.clear();
+        } else {
+            let boards = city_walls::billboards(
+                &scene,
+                |place| gpu.measure(&name(place)?),
+                view,
+                scale,
+                picks,
+                key.moving,
+                &signs,
+            );
+            // Picked again only at rest: a label moved off the picture mid-drag comes back with it.
+            if !key.moving {
+                *picks = boards.iter().map(|s| s.place).collect();
+            }
+            signs.extend(boards);
+        }
+    }
+    let rgba = |hex: u32, a: f32| {
+        let [r, g, b] = crate::city_gpu::rgb(hex);
+        [r, g, b, a]
+    };
     let labels: Vec<Label> = (signs.iter())
         .filter_map(|s| {
-            let (origin, across, up, em) = (s.origin, s.across, [0., 1., 0.], s.em);
-            Some(Label { text: name(s.place)?, origin, across, up, em, colour: [r, g, b, 1.] })
+            let (origin, across, up, em) = (s.origin, s.across, s.up, s.em);
+            // Brightest the top tier, then the second; labels as GPUI drew names, on a pill, on top,
+            // dimmed where a box stands in front of what they name.
+            let (colour, on_top) = match scene.blocks[s.block].kind {
+                Kind::Plate(1) => (rgba(theme::TEXT, 0.95), false),
+                Kind::Plate(t) if t <= WALL_TIERS => (rgba(theme::TEXT, 0.8), false),
+                Kind::Plate(_) => (rgba(theme::MUTED, 1.), true),
+                _ => (rgba(theme::MUTED, 0.9), true),
+            };
+            let dim = if on_top && city_walls::hidden(&scene, s) { DIMMED } else { 1. };
+            let colour = [colour[0], colour[1], colour[2], colour[3] * dim];
+            let backing = on_top.then(|| rgba(theme::BACKGROUND, 0.78 * dim));
+            Some(Label { text: name(s.place)?, origin, across, up, em, colour, on_top, backing })
         })
         .collect();
     let scene_us = started.elapsed().as_micros() as u64;
@@ -1101,28 +1184,22 @@ fn make(
         })
         .collect();
     // What may be named: the top two folder tiers on their front wall, deeper folders and files
-    // over their top (folders in capitals). None while the city rises or its camera moves.
-    let rising = key.rise < 1000 || key.moving;
+    // over their top (folders in capitals). None while the city rises or its camera moves, nor
+    // when the picture names them (`city_wall_names`).
+    let unnamed = rising || key.moving || key.walls.is_some();
     let marks_at = Instant::now();
     let marks: Vec<Mark> = (scene.blocks.iter().enumerate())
-        .filter(|(i, _)| !rising && scene.is_shown(*i))
+        .filter(|(i, _)| !unnamed && scene.is_shown(*i))
         .filter_map(|(i, b)| {
             let place = b.place?;
-            let tier = match b.kind {
-                // On their plinths, in the picture (`city_wall_names`).
-                Kind::Plate(tier) if tier <= WALL_TIERS && key.walls.is_some() => return None,
-                Kind::Plate(tier) if tier <= WALL_TIERS => Tier::Wall,
-                Kind::Plate(_) => Tier::Folder,
-                Kind::Building | Kind::Lit(_) => Tier::File,
-                Kind::Ground => return None,
-            };
+            let tier = tier_of(b.kind)?;
             let top = camera.project(b.top())?;
             let label = &plan.places[place].label;
             let text = if tier == Tier::File { label.clone() } else { label.to_uppercase() };
             Some(Mark { place, tier, text, bounds: camera.bounds(b)?, top, face: scene.outline(i)? })
         })
         .collect();
-    if !rising {
+    if !unnamed {
         crate::trace::record("city_marks", serde_json::json!({ "us": marks_at.elapsed().as_micros() as u64 }));
     }
     let groups = plan.places.iter().filter(|p| p.group).count();
@@ -1213,6 +1290,12 @@ impl Drawn {
                     "pulsing": i.pulsing, "subagents": i.subagents,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
+                    "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
+                    "context_level": i.context.map(|(_, level)| level),
+                    "mood": i.mood,
+                    "subs": i.subs.iter().map(|sub| serde_json::json!({
+                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()),
+                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -1226,11 +1309,13 @@ impl Drawn {
                 |(_, t, r)| serde_json::json!({ "tier": tier(*t), "rect": rect(*r), "plinth": false, "hidden": false }),
             )
             .collect();
-        // Those on plinths, as the picture drew them: hidden where a box stands in front.
+        // Those the picture drew, on plinths and buildings: hidden where a box stands in front.
         names.extend(made.iter().flat_map(|made| made.signs.iter().map(move |s| (made, s))).map(|(made, s)| {
             let [rx, ry, rw, rh] = s.rect;
             let at = [x + rx * w, y + ry * h, rw * w, rh * h];
-            serde_json::json!({ "tier": "wall", "rect": at, "plinth": true, "hidden": city_walls::hidden(&made.scene, s) })
+            let of = tier_of(made.scene.blocks[s.block].kind).unwrap_or(Tier::File);
+            let hidden = city_walls::hidden(&made.scene, s);
+            serde_json::json!({ "tier": tier(of), "rect": at, "plinth": true, "hidden": hidden })
         }));
         serde_json::json!({
             "on": on(floor), "places": made.map(|made| made.places), "groups": made.map(|made| made.groups),
@@ -1468,7 +1553,19 @@ impl Workspace {
             .filter_map(|agent| {
                 let at = placed(plan.as_deref(), &folder, agent.at, &agent.near);
                 let (busy, subagents) = (agent.busy, agent.subagents);
-                let (station, line, followed) = (agent.station, agent.line.clone(), agent.followed);
+                let (station, line, followed, context) =
+                    (agent.station, agent.line.clone(), agent.followed, agent.context);
+                let (mood, sent_at) = (agent.mood, agent.sent_at);
+                // Each sub-agent's file, placed as its agent's is; one counted but not known (a
+                // terminal session's at no file) is a blank icon in the row.
+                let known = (agent.subs.iter()).map(|sub| FloatSub {
+                    key: sub.id.to_string(),
+                    at: placed(plan.as_deref(), &folder, sub.at, &[]),
+                    station: sub.station,
+                });
+                let unknown =
+                    (agent.subs.len()..subagents).map(|n| FloatSub { key: format!("#{n}"), at: None, station: None });
+                let subs: Vec<FloatSub> = known.chain(unknown).take(SUBS).collect();
                 Some(match agent.who {
                     Who::Task(task) => {
                         let subject = ottospace_core::talk::Subject::Task(task);
@@ -1487,6 +1584,10 @@ impl Workspace {
                             station,
                             line,
                             followed,
+                            context,
+                            mood,
+                            sent_at,
+                            subs,
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -1494,7 +1595,23 @@ impl Workspace {
                         let spec = ottospace_core::runner::RunnerId::named(runner)?.spec();
                         let (key, colour) = (format!("pane:{pane}"), theme::task(Group::Running));
                         let (mono, title) = (spec.glyph.to_string(), spec.display.to_string());
-                        Floating { task: None, key, colour, mono, title, at, busy, subagents, station, line, followed }
+                        Floating {
+                            task: None,
+                            key,
+                            colour,
+                            mono,
+                            title,
+                            at,
+                            busy,
+                            subagents,
+                            station,
+                            line,
+                            followed,
+                            context,
+                            mood,
+                            sent_at,
+                            subs,
+                        }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
                     Who::Session { runner, id, title } => {
@@ -1513,6 +1630,10 @@ impl Workspace {
                             station,
                             line,
                             followed,
+                            context,
+                            mood,
+                            sent_at,
+                            subs,
                         }
                     }
                 })
@@ -1628,8 +1749,8 @@ impl Workspace {
                     detail_at,
                     calm: crate::dial::calm(),
                     live,
-                    // No smaller than the size GPUI named them in (`paint`).
-                    walls: walls.then(|| (theme::TEXT_XS * scale).round() as u32),
+                    // None behind panes.
+                    walls: (walls && !behind).then(|| (scale * 100.).round() as u32),
                     kinds,
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
@@ -2879,6 +3000,20 @@ fn name_agent(
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(14.), window, cx);
 }
 
+/// An icon's last glide: its target, start, place and start time.
+type Glided = (Point<Pixels>, Point<Pixels>, Point<Pixels>, Instant);
+
+/// Where an icon is drawn now, gliding from where it was (`was`) to `to`: (shown, from, since). At once under Reduce Motion.
+fn glide(was: Option<Glided>, to: Point<Pixels>, now: Instant, calm: bool) -> (Point<Pixels>, Point<Pixels>, Instant) {
+    let (from, since) = match was {
+        Some((target, from, _, since)) if target == to => (from, since),
+        Some((_, _, shown, _)) => (shown, now),
+        None => (to, now),
+    };
+    let t = if calm { 1. } else { (since.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.) };
+    (from + (to - from) * (1. - (1. - t).powi(3)), from, since)
+}
+
 /// Each agent's icon (`Scene::marks`): over the building it is at, at its beam's end, a cone of
 /// its colour from the icon down onto the building's top; fanned beside others there; at no file,
 /// hovering at the picture's top edge over its middle, with no cone. Lowered along the beam until inside the picture,
@@ -2917,14 +3052,16 @@ fn agents(
         static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         (START.get_or_init(Instant::now).elapsed().as_secs_f64() / STATION_CYCLE.as_secs_f64()).fract() as f32
     };
-    for (agent, mark) in floating.iter().zip(made.scene.marks(&boxes)) {
+    let marks = made.scene.marks(&boxes);
+    // Sub-agents already put beside each building: the next goes past them.
+    let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for (agent, mark) in floating.iter().zip(&marks) {
         let Some(end) = to_window(mark.at) else { continue };
         let block = mark.over.and_then(|i| made.scene.blocks.get(i));
         let foot = block.and_then(|block| to_window(block.top()));
         let offset = point(px((mark.fan.0 as f32 - (mark.fan.1 as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
-        // Its sub-agents' row (`SUBS` at most; fanned, as many as its room in the fan) under it.
-        let most = if mark.fan.1 > 1 { ((ICON + FAN_GAP + SUB_GAP) / (SUB + SUB_GAP)) as usize } else { SUBS };
-        let below = if agent.subagents > 0 { px(3. + SUB) } else { px(0.) };
+        // Its sub-agents' row under it, when it has one.
+        let below = if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) };
         let fits = |at: Point<Pixels>| {
             let rect = Bounds::centered_at(at, side);
             let rect = Bounds { size: gpui::size(rect.size.width, rect.size.height + below), ..rect };
@@ -2941,14 +3078,9 @@ fn agents(
         };
         let Some(to) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
-        let (from, since) = match before {
-            Some(icon) if icon.to == to => (icon.from, icon.since),
-            Some(icon) => (icon.shown, now),
-            None => (to, now),
-        };
-        let t = if calm { 1. } else { (since.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.) };
-        gliding |= t < 1. && from != to;
-        let shown = from + (to - from) * (1. - (1. - t).powi(3));
+        let (shown, from, since) =
+            glide(before.map(|icon| (icon.to, icon.from, icon.shown, icon.since)), to, now, calm);
+        gliding |= shown != to;
         let rect = Bounds::centered_at(shown, side);
         let colour = Hsla::from(rgb(agent.colour));
         let pulse = (agent.busy && !calm).then_some(beat);
@@ -3001,6 +3133,45 @@ fn agents(
             _ => None,
         };
         stationing |= effect.is_some() && !calm;
+        // What it does between calls: thinking dots over it, a reply's bubble beside it, a message
+        // just sent drawing in to it once. Still under Reduce Motion (the ring then not drawn).
+        let ink = Hsla::from(rgb(theme::TEXT));
+        let sent = match (agent.mood, agent.sent_at) {
+            (Some(Mood::Sent), Some(at)) => {
+                let same = before.and_then(|icon| icon.sent).filter(|(was, _)| *was == at);
+                Some(same.unwrap_or((at, now)))
+            }
+            _ => None,
+        };
+        match agent.mood {
+            Some(Mood::Thinking) => {
+                think(window, point(shown.x, rect.top() - px(5.)), ink, (!calm).then_some(cycle));
+                stationing |= !calm;
+            }
+            Some(Mood::Talking) => {
+                talk(window, point(rect.right() + px(3.), rect.top() - px(2.)), ink, (!calm).then_some(cycle));
+                stationing |= !calm;
+            }
+            Some(Mood::Sent) if !calm => {
+                let t = sent.map_or(1., |(_, since)| since.elapsed().as_secs_f32() / MOOD_SENT.as_secs_f32());
+                if t < 1. {
+                    let r = ICON / 2. + 2. + ICON * (1. - t);
+                    let ring = crate::dial::arc(1.5, shown, r, 0., std::f32::consts::TAU);
+                    crate::dial::stroke(window, ring, colour.opacity(0.9 * t));
+                    stationing = true;
+                }
+            }
+            _ => {}
+        }
+        // Its context used, as the dial says it: an arc round it from the top, faint until amber.
+        if let Some((used, level)) = agent.context {
+            let hue = match level {
+                ottospace_core::activity::Level::Calm => Hsla::from(rgb(theme::BORDER_STRONG)).opacity(0.7),
+                level => Hsla::from(rgb(theme::level(level))),
+            };
+            let arc = crate::dial::arc(2., shown, ICON / 2. + 4., 0., used.clamp(0., 1.) * std::f32::consts::TAU);
+            crate::dial::stroke(window, arc, hue);
+        }
         // The task's badge, as drawn on its row: its letters in a square bordered in its colour.
         window.paint_quad(
             fill(rect, rgb(theme::SELECTED)).corner_radii(px(ICON / 4.)).border_widths(px(2.)).border_color(colour),
@@ -3008,18 +3179,70 @@ fn agents(
         let mono = shape(&agent.mono, Hsla::from(rgb(theme::TEXT)), (ICON * 0.4).max(9.), window);
         let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(7.)), px(14.), window, cx);
         let (task, key, cone) = (agent.task, agent.key.clone(), corners.is_some());
-        // Its sub-agents: small squares in its colour in a row under it, then `+n`.
-        let shown_subs = agent.subagents.min(most);
-        let row = shown_subs as f32 * (SUB + SUB_GAP) - SUB_GAP;
-        for k in 0..shown_subs {
-            let x = shown.x - px(row / 2.) + px(k as f32 * (SUB + SUB_GAP));
-            let sub = Bounds { origin: point(x, rect.bottom() + px(3.)), size: gpui::size(px(SUB), px(SUB)) };
-            window.paint_quad(fill(sub, colour.opacity(0.85)).corner_radii(px(2.)));
+        // Its sub-agents, each a small icon of its own tied to it by a line: over its file's
+        // building (a small pool of its colour on it), else in a row under it; its station's glyph
+        // inside. One that moves glides as its agent does. Past `SUBS`, or unknown, `+n`.
+        // Beside its building's beam end, past the icons fanned there and the sub-agents before
+        // it, so none covers another. The row: those at no building, as many as its own width
+        // holds when fanned beside others.
+        let mut subs = Vec::new();
+        let blocks: Vec<Option<usize>> =
+            agent.subs.iter().map(|sub| sub.at.as_deref().and_then(|id| block_of(made, id))).collect();
+        let step = SUB_ICON + SUB_GAP;
+        let width = if mark.fan.1 > 1 { ((ICON + FAN_GAP + SUB_GAP) / step) as usize } else { SUBS };
+        let in_row = blocks.iter().filter(|b| b.is_none()).count().min(width.max(1));
+        let mut k = 0;
+        for (sub, block) in agent.subs.iter().zip(&blocks).take(SUBS) {
+            let to = match block.and_then(|i| Some((i, to_window(made.scene.beam(i)?.1)?))) {
+                Some((i, end)) => {
+                    let fanned = marks.iter().filter(|m| m.over == Some(i)).count() as f32;
+                    let j = beside.entry(i).or_default();
+                    let dx = fanned * (ICON + FAN_GAP) / 2. - FAN_GAP / 2. + SUB_GAP + SUB_ICON / 2. + *j as f32 * step;
+                    *j += 1;
+                    end + point(px(dx), px(0.))
+                }
+                None if k < in_row => {
+                    k += 1;
+                    let offset = (k as f32 - 1. - (in_row as f32 - 1.) / 2.) * step;
+                    point(shown.x + px(offset), rect.bottom() + px(4. + SUB_ICON / 2.))
+                }
+                None => continue,
+            };
+            let size = gpui::size(px(SUB_ICON), px(SUB_ICON));
+            let room = Bounds::centered_at(to, size);
+            if !(bounds.contains(&room.origin) && bounds.contains(&room.bottom_right())) {
+                continue;
+            }
+            let was = before.and_then(|icon| icon.subs.iter().find(|s| s.key == sub.key));
+            let (at, from, since) = glide(was.map(|s| (s.to, s.from, s.shown, s.since)), to, now, calm);
+            gliding |= at != to;
+            let small = Bounds::centered_at(at, size);
+            let mut tie = PathBuilder::stroke(px(1.));
+            tie.move_to(point(shown.x, rect.bottom()));
+            tie.line_to(at);
+            crate::dial::stroke(window, tie, colour.opacity(0.45));
+            let foot = block.and_then(|i| made.scene.blocks.get(i)).and_then(|b| to_window(b.top()));
+            if let Some(foot) = foot {
+                crate::dial::disc(window, foot, 3., colour.opacity(0.6));
+            }
+            window.paint_quad(
+                fill(small, rgb(theme::SELECTED)).corner_radii(px(3.)).border_widths(px(1.5)).border_color(colour),
+            );
+            if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
+                let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
+                let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
+                let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
+            }
+            let (key, cone) = (sub.key.clone(), foot.is_some());
+            subs.push(SubIcon { key, shown: at, from, to, since, rect: small, cone, station: sub.station });
         }
-        if agent.subagents > most {
-            let more =
-                shape(&format!("+{}", agent.subagents - most), Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
-            let at = point(shown.x + px(row / 2. + 3.), rect.bottom() + px(3. + SUB / 2. - 7.));
+        let more = agent.subagents.max(agent.subs.len()).saturating_sub(subs.len());
+        if more > 0 {
+            let more = shape(&format!("+{more}"), Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
+            let at = point(
+                shown.x + px(in_row as f32 * (SUB_ICON + SUB_GAP) / 2. + 3.),
+                rect.bottom() + px(4. + SUB_ICON / 2. - 7.),
+            );
             let _ = more.paint(at, px(14.), window, cx);
         }
         // The call it runs: its station's glyph on the icon's corner, in its colour, as on the dial.
@@ -3066,6 +3289,10 @@ fn agents(
             caption,
             followed: agent.followed,
             effect,
+            context: agent.context,
+            mood: agent.mood,
+            sent,
+            subs,
         });
     }
     (icons, gliding, pulsing, stationing)
@@ -3097,6 +3324,31 @@ fn fall(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, colour: Hsl
         at += DASH * 2.;
     }
     true
+}
+
+/// Thinking: three dots centred at `at`, each brightening in turn with `phase` (none: all half lit).
+fn think(window: &mut Window, at: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
+    for k in 0..3 {
+        let lit = phase.map_or(0.5, |phase| {
+            let d = (phase * 3. - k as f32).rem_euclid(3.);
+            if d < 1. { 1. - d } else { 0.25 }
+        });
+        let c = at + point(px((k as f32 - 1.) * 4.), px(0.));
+        crate::dial::disc(window, c, 1.4, colour.opacity(0.3 + 0.7 * lit));
+    }
+}
+
+/// Talking: a small bubble with its corner at `at` (the icon's top right), its dots filling in
+/// turn with `phase` (none: all lit).
+fn talk(window: &mut Window, at: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
+    let bubble = Bounds { origin: at - point(px(0.), px(8.)), size: gpui::size(px(16.), px(10.)) };
+    let quad = fill(bubble, rgb(theme::SELECTED)).corner_radii(px(4.)).border_widths(px(1.));
+    window.paint_quad(quad.border_color(colour.opacity(0.6)));
+    let shown = phase.map_or(3, |phase| (phase * 4.) as usize);
+    for k in 0..shown.min(3) {
+        let c = bubble.center() + point(px((k as f32 - 1.) * 4.), px(0.));
+        crate::dial::disc(window, c, 1.2, colour);
+    }
 }
 
 /// A network call's antenna over `top` (an icon's top): three arcs rising and fading with
@@ -3433,8 +3685,8 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            // `CITY_WALLS=1`: the top tiers named on their plinths (`city_wall_names`), at 2×.
-            walls: std::env::var_os("CITY_WALLS").map(|_| 24),
+            // `CITY_WALLS=1`: names drawn in the picture (`city_wall_names`), at 2×.
+            walls: std::env::var_os("CITY_WALLS").map(|_| 200),
             // `CITY_KINDS=1`: roof caps by kind of file (`city_kinds`).
             kinds: std::env::var_os("CITY_KINDS").is_some(),
         };
@@ -3464,7 +3716,10 @@ mod tests {
         set(&mut key, view);
         let skip = crate::trace::jsonl().lines().count();
         let at_rest = Instant::now();
-        let (first, mut detail) = make(gpu, &key, plan, &mut last, None, None, Instant::now(), None).unwrap();
+        // The labels picked at rest, moved through the turn (`city_wall_names`).
+        let mut picks = Vec::new();
+        let (first, mut detail) =
+            make(gpu, &key, plan, &mut last, None, None, Instant::now(), None, &mut picks).unwrap();
         let rest_ms = ms(at_rest);
         let blocks = first.scene.blocks.len();
         let districts = first.scene.blocks.iter().filter(|b| matches!(b.kind, Kind::Plate(_))).count();
@@ -3518,7 +3773,8 @@ mod tests {
             view = view.orbited(1.5, 0.);
             set(&mut key, view);
             let started = Instant::now();
-            let (made, next) = make(gpu, &key, plan, &mut last, Some(detail), None, Instant::now(), None).unwrap();
+            let (made, next) =
+                make(gpu, &key, plan, &mut last, Some(detail), None, Instant::now(), None, &mut picks).unwrap();
             detail = next;
             let total = ms(started);
             // Boxes shown or hidden by a level of detail since the last picture: none in a turn.
@@ -3555,7 +3811,8 @@ mod tests {
         for _ in 0..60 {
             view = view.orbited(1.5, 0.);
             set(&mut key, view);
-            detail = make(gpu, &key, plan, &mut last, Some(detail), None, Instant::now(), None).unwrap().1;
+            detail =
+                make(gpu, &key, plan, &mut last, Some(detail), None, Instant::now(), None, &mut Vec::new()).unwrap().1;
         }
         let trace = crate::trace::jsonl();
         let opaque: Vec<f64> = (trace.lines().skip(skip))
@@ -3631,7 +3888,8 @@ mod tests {
         for frame in 0..200 {
             view.zoom = 0.985f32.powi(frame);
             key.view = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
-            let (made, next) = make(&gpu, &key, &plan, &mut last, detail.take(), None, Instant::now(), None).unwrap();
+            let (made, next) =
+                make(&gpu, &key, &plan, &mut last, detail.take(), None, Instant::now(), None, &mut Vec::new()).unwrap();
             detail = Some(next);
             let rects: Vec<[f32; 4]> =
                 made.scene.blocks.iter().map(|b| [b.min[0], b.min[2], b.max[0], b.max[2]]).collect();
