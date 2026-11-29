@@ -41,6 +41,8 @@ pub struct Read {
     pub names: Option<Names>,
     pub paths: Vec<PathFound>,
     pub entries: Vec<String>,
+    /// The repository it was read in, as asked.
+    pub repo: Option<String>,
 }
 
 pub struct Reader {
@@ -91,6 +93,7 @@ impl Reader {
 }
 
 fn read(job: Job, models: &Models, agents_dir: Option<&Path>, skill_dirs: &[PathBuf]) -> Read {
+    let asked = job.repo.clone();
     let repo = job.repo.as_deref().map(Path::new);
     let names = job.names.then(|| Names { agents: agents(models, agents_dir), skills: skills(skill_dirs, repo) });
     let roots = Roots::now();
@@ -99,7 +102,7 @@ fn read(job: Job, models: &Models, agents_dir: Option<&Path>, skill_dirs: &[Path
     let place = |folder: String| Some((roots.place(&folder, repo)?.to_string_lossy().into_owned(), folder));
     let typing = job.typing.and_then(place).map(|(place, folder)| (folder, place));
     let entries = typing.as_ref().map(|(folder, _)| entries(folder, repo, &roots)).unwrap_or_default();
-    Read { call: job.call, line: job.line, typing, names, paths, entries }
+    Read { call: job.call, line: job.line, typing, names, paths, entries, repo: asked }
 }
 
 /// What a path word may reach. `home`: the folder `~` stands for. `inside`: a path in none of

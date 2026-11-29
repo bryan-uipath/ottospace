@@ -1,0 +1,16 @@
+# The File Explorer's vim keys: `3j` then `l` opens the folder reached; `/` then letters finds a
+# name, the status bar showing the find.
+{"tree": "repos/notes", "files": 120}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-x", "as": "user"}
+{"until": "explorers.2.rows", "exists": true}
+{"settle": 500}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"cmd": "key", "keys": "3 j l", "as": "user"}
+{"settle": 500}
+{"shot": "moved"}
+{"cmd": "key", "keys": "/ u i", "as": "user"}
+{"settle": 500}
+{"shot": "find"}

@@ -2118,6 +2118,10 @@ export interface CitySpun {
   render_p95: number;
   /** Drawn on the live layer (`city_live_layer`), not painted as an image. */
   live: boolean;
+  /** Pictures made for its place, its place's paints, and the new pictures seen there. */
+  made: number;
+  paints: number;
+  new: number;
   boxes: number;
 }
 
@@ -2413,7 +2417,7 @@ export interface Snapshot {
   compose_status: string | null;
   /** Images pasted in the new-task box: how many, never their names. */
   compose_images: number;
-  /** The tag hint, while the box's tags' sheet shows ("? tags", ⌘/); null otherwise. */
+  /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
   compose_choices: { project: string | null; place: string | null; agent: string; default: boolean } | null;

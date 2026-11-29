@@ -1399,6 +1399,45 @@ fn a_tab_is_renamed_in_place_from_its_right_click_or_a_double_click() {
     assert_eq!(tab(&otto), (id, auto));
 }
 
+/// An empty tab of a checkout offers its explorer: a File explorer row (⌘⇧X) between Terminal
+/// and New task, whose click opens the checkout's explorer there. Home, with no checkout, has none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_empty_tab_of_a_checkout_offers_its_explorer() {
+    let root = support::temp(&format!("ottospace-e2e-empty-explorer-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("empty-explorer", &settings);
+    let otto = Otto::launch_with("empty-explorer", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    otto.wait_for("Home's rows", |o| o.control_opt("home:terminal"));
+    assert_eq!(otto.control_opt("home:explorer"), None, "Home has no checkout");
+    // The checkout's tab, its terminal closed: empty, still the checkout's.
+    otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    otto.user_key("cmd-w");
+    let rows = otto.wait_for("the explorer row", |o| {
+        let [terminal, explorer, task] =
+            ["home:terminal", "home:explorer", "home:new_task"].map(|id| o.control_opt(id));
+        Some((terminal?, explorer?, task?))
+    });
+    let (terminal, explorer, task) = rows;
+    assert!(terminal[1] < explorer[1] && explorer[1] < task[1], "in order: {terminal:?} {explorer:?} {task:?}");
+    let opened = otto.user_click(at(explorer, 0.5, 0.5));
+    let panes = opened["state"]["panes"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&Value> = panes.iter().map(|p| &p["kind"]["type"]).collect();
+    assert_eq!(kinds, [&json!("explorer")], "the explorer fills the tab: {}", opened["state"]["panes"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file hidden until
 /// Show ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
 /// file in a viewer beside; a row's right click copies its path. The state has its shape only.
@@ -1444,19 +1483,21 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     };
     // Folders first; the link listed; the ignored log hidden; `.git` never.
     assert_eq!(paths(&first), ["src", ".gitignore", "out", "README.md"], "{first}");
-    // → opens `src`; ↓ to its file; ↵ opens it in a viewer beside, the keyboard stays.
-    otto.user_key("right");
+    // `l` opens `src`; `j` to its file; `o` opens it in a viewer beside, the keyboard stays.
+    otto.user_key("l");
     let opened = otto.wait_for("src listed", |o| shape(o).filter(|(_, s)| s["rows"] == 5).map(|(_, s)| s));
     assert_eq!(paths(&opened)[1], "src/main.rs");
-    otto.user_key("down enter");
+    otto.user_key("j o");
     let path = app.join("src/main.rs").to_string_lossy().into_owned();
     otto.wait_for("the file in a viewer", |o| {
         let s = o.call(json!({"cmd": "state"}));
         s["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": path})).then_some(())
     });
-    // The link: → does not open it.
-    otto.user_key("o");
-    otto.user_key("right");
+    // `/out` finds the link; `l` does not open it.
+    otto.user_key("/ o u t enter");
+    let found = shape(&otto).unwrap().1;
+    assert_eq!(paths(&found)[found["selected"].as_u64().unwrap() as usize], "out", "{found}");
+    otto.user_key("l");
     assert_eq!(shape(&otto).unwrap().1["rows"], 5);
     // Show ignored: the log too.
     otto.user_click(at(otto.control(&format!("explorer-ignored:{id}")), 0.5, 0.5));
@@ -4654,7 +4695,7 @@ fn the_users_enter_with_the_dropdown_open_completes_the_tag_and_starts_nothing()
         (field(&reply).0.as_str(), reply["mode"].as_str(), tasks(&reply)),
         ("fix it >flow-app ", Some("compose"), Some(0))
     );
-    // The tags show only when asked for: "? tags". A cap types its mark, and its dropdown opens.
+    // The tags show only when asked for: "?". A cap types its mark, and its dropdown opens.
     assert_eq!((&reply["compose_hint"], &reply["compose_tags"]), (&Value::Null, &json!({})));
     let reply = otto.user_click(at(rect(&reply["compose_rects"]["compose-sheet"]), 0.5, 0.5));
     assert!(reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")));
@@ -4879,7 +4920,7 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
                 assert!(inside, "{id} {r:?} is out of {of} {row:?} at {size}");
             }
         }
-        // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it into the line.
+        // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it: the picker's, not the line's.
         for mark in ["#", ">", "@"] {
             assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
         }
@@ -4887,12 +4928,12 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         let at = list["compose_picker"]["selected"].as_u64().unwrap_or_default() as usize;
         let agent = list["compose_picker"]["rows"][at]["name"].as_str().unwrap_or_default().to_string();
         assert!(
-            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes @{agent}"))),
+            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes {agent}"))),
             "{}",
             list["compose_status"]
         );
         let taken = otto.user_key("enter");
-        assert!(field(&taken).0.contains(&format!("@{agent} ")), "{}", field(&taken).0);
+        assert!(!field(&taken).0.contains('@'), "{}", field(&taken).0);
         // ↵ will start that agent, in flow-app.
         assert_eq!(taken["compose_plan"]["agent"], json!(agent));
         assert_eq!(taken["compose_plan"]["dir"], json!("flow-app"));
@@ -4933,7 +4974,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     assert_eq!((reply["mode"].as_str(), reply["compose_host"].as_str()), (Some("compose"), Some("drawer")));
     let choices = &reply["compose_choices"];
     assert_eq!((&choices["agent"], &choices["default"]), (&json!("claude"), &json!(true)), "{choices}");
-    // The agent's picker opens its list on the default; a row taken goes into the line as its tag.
+    // The agent's picker opens its list on the default; a row taken is its own, the line untouched.
     let reply = otto.click(at(rect(&reply["compose_rects"]["picker:@"]), 0.5, 0.5), 1);
     let rows: Vec<String> = reply["compose_picker"]["rows"]
         .as_array()
@@ -4945,11 +4986,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     let codex = rows.iter().position(|name| name == "codex").expect("codex in the list");
     key(&vec!["down"; codex].join(" "));
     let reply = key("enter");
-    assert_eq!((field(&reply).0.as_str(), &reply["compose_picker"]), ("@codex ", &Value::Null));
-    // What `@codex` names is read a moment later.
-    let reply = otto.wait_for("the tags to be read", |o| {
-        Some(o.call(json!({"cmd": "state"}))).filter(|r| r["compose_read"] == true)
-    });
+    assert_eq!((field(&reply).0.as_str(), &reply["compose_picker"]), ("", &Value::Null));
     let plan = json!({"agent": "codex", "starts": true, "dir": null, "branch": null});
     assert_eq!(reply["compose_plan"], plan);
     // One line says what ↵ does; the tags only on demand.
@@ -4959,7 +4996,8 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     // the drawer goes.
     key("cmd-a t i d y space # x");
     let reply = key("cmd-shift-enter");
-    assert_eq!(reply["state"]["tasks"]["list"][0]["title"], "tidy");
+    let filed = &reply["state"]["tasks"]["list"][0];
+    assert_eq!((&filed["title"], &filed["agent"]), (&json!("tidy"), &json!("codex")), "the picker's agent");
     assert_eq!(
         (&reply["compose_host"], &reply["welcome"], &reply["mode"]),
         (&Value::Null, &json!(false), &json!("normal"))
@@ -18964,11 +19002,8 @@ fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing
         git(&app, &["add", "-A"]);
         git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
         let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
-        let settings = |terminal: f64, explorer: f64| {
-            json!({"repos": [app], "restore_layout": false, "terminal_opacity": terminal, "explorer_opacity": explorer})
-                .to_string()
-        };
-        let home = user_folder("city-behind", &settings(0.85, 0.7));
+        let settings = |opacity: f64| json!({"repos": [app], "restore_layout": false, "opacity": opacity}).to_string();
+        let home = user_folder("city-behind", &settings(0.85));
         let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", features)];
         let otto = Otto::launch_with("city-behind", &env);
         let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
@@ -19007,12 +19042,12 @@ fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing
         otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^streamed$", "timeout_ms": 40000}));
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert_eq!(city(&otto)["renders"].as_u64(), renders, "{features}: a terminal's output renders no picture");
-        // An explorer beside it lets it show too, at its own opacity.
+        // An explorer beside it lets it show too, at the same opacity.
         otto.user_key("cmd-shift-x");
         let both = otto.wait_for("an explorer over it", |o| Some(city(o)).filter(|c| opacities(c).len() == 2));
-        assert_eq!(opacities(&both), [(Some(1), 85.), (Some(2), 70.)], "{features}");
+        assert_eq!(opacities(&both), [(Some(1), 85.), (Some(2), 85.)], "{features}");
         // Opaque: none behind, as before the flag.
-        std::fs::write(home.join("settings.json"), settings(1., 1.)).unwrap();
+        std::fs::write(home.join("settings.json"), settings(1.)).unwrap();
         otto.wait_for("no city behind", |o| Some(()).filter(|_| city(o).is_null()));
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
@@ -19242,6 +19277,7 @@ fn a_spin_turns_the_city_once_round_and_times_its_frames() {
     let (otto, root, home, before, spun) = city_spun("city-spin", "code_city");
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     assert_eq!((spun["done"].clone(), spun["steps"].clone()), (json!(true), json!(240)), "{spun}");
+    every_frame_new_or_repeated(&spun);
     assert!(spun["frames"].as_u64().unwrap() >= 200 && spun["p50"].as_f64().unwrap() > 0., "{spun}");
     assert_eq!((city(&otto)["view"].clone(), city(&otto)["grabbed"].clone()), (before.clone(), json!(false)));
     // Esc stops one, the camera back where it was.
@@ -19333,6 +19369,18 @@ fn city_shown(name: &str, features: &str) -> (Otto, PathBuf, PathBuf) {
     (otto, root, home)
 }
 
+/// A spin's frames each showed a new picture of its place or repeated the one before: what it
+/// counts as repeated and what its place painted (or presented) agree, and some were new. A live
+/// layer may present twice between two frames (the next then repeats); an image is painted once a frame.
+fn every_frame_new_or_repeated(spun: &Value) {
+    let count = |k: &str| spun[k].as_u64().unwrap_or_else(|| panic!("{k}: {spun}"));
+    let (frames, repeats, new) = (count("frames"), count("repeats"), count("new"));
+    assert!(new > 0 && count("made") > 0, "no new picture seen in the spin: {spun}");
+    let fresh = frames - repeats;
+    assert!(new + 3 >= fresh, "frames not repeated with no new picture: {spun}");
+    assert!(spun["live"] == json!(true) || fresh + 3 >= new, "new pictures not seen in a frame: {spun}");
+}
+
 /// With `city_live_layer` the city is drawn on a layer of its own under the window: a spin counts
 /// that layer's presents, as `live`, and puts the camera back.
 #[test]
@@ -19340,6 +19388,7 @@ fn city_shown(name: &str, features: &str) -> (Otto, PathBuf, PathBuf) {
 fn a_live_layer_spins_the_city_and_counts_its_presents() {
     let (otto, root, home, before, spun) = city_spun("city-live", "code_city,city_live_layer");
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    every_frame_new_or_repeated(&spun);
     assert_eq!((spun["done"].clone(), spun["live"].clone()), (json!(true), json!(true)), "{spun}");
     assert!(spun["frames"].as_u64().unwrap() >= 200 && spun["render_p50"].as_f64().unwrap() > 0., "{spun}");
     assert_eq!(city(&otto)["view"], before);
@@ -20065,7 +20114,7 @@ fn a_terminal_session_floats_on_the_city_behind_a_terminal() {
     std::fs::create_dir_all(claude.join("sessions")).unwrap();
     let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
     std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
-    let settings = json!({"repos": [app], "restore_layout": false, "terminal_opacity": 0.8,
+    let settings = json!({"repos": [app], "restore_layout": false, "opacity": 0.8,
         "session_dirs": {"claude": [claude]}});
     let home = user_folder("city-behind-session", &settings.to_string());
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "code_city,city_behind")];

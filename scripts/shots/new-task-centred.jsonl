@@ -14,7 +14,7 @@
 {"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
 {"settle":500}
 {"shot":"open"}
-# The tags' sheet, on demand (⌘/), then put away by its "? tags".
+# The tags' sheet, on demand (⌘/), then put away by its "?".
 {"cmd":"key","keys":"cmd-/","as":"user"}
 {"settle":300}
 {"shot":"tags-sheet"}

@@ -32,13 +32,13 @@ ottospace            # opens on the Repos list
 | Read a pane's header | A terminal's directory, and its program while one runs (`app-api · cargo test`); an app's icon and window title |
 | Rearrange with the mouse | Drag a pane by its header: onto another pane's edge to split there, its centre to swap, a tab to move there. Esc cancels. Dragging an app you are in parks it: click it to go back in |
 | Close the pane | ⌘W (in the drawer's conversation: Later) |
-| New tab | ⌘T: its empty pane offers Open an app, Terminal and New task; ⌘D fills it with a terminal |
+| New tab | ⌘T: its empty pane offers Open an app, Terminal, File explorer (with a checkout) and New task; ⌘D fills it with a terminal |
 | Hide ottospace | ⌘H |
 | Quit | ⌘Q, or the window's close button. Asks first while a terminal or an agent runs ("Quitting ends these:") or a draft has words ("Not sent yet"; click a row to go to it): ↵, Q or ⌘Q again quits; Esc, any other key or shortcut cancels and does nothing else. Shells at a prompt and drafts of only spaces do not count. Dock ▸ Quit and logout do not ask |
 | Start empty next time | File ▸ Start Fresh. Otherwise the tabs, splits, the tab on show and the drawer come back after quitting (`restore_layout`) |
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
-| Browse the checkout's files | ⌘⇧X: the File Explorer. Arrows and → / ← move and open folders, ↵ opens a file beside, letters jump to a name. Show ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
+| Browse the checkout's files | ⌘⇧X: the File Explorer. `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Show ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff (`review` flag) | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
 | Review a checkout's change (`review` flag) | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file |
 | Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
@@ -60,7 +60,7 @@ ottospace            # opens on the Repos list
 | See a checkout as a 3D city, the file its agents are at lit (`code_city` flag) | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
 | Name a building or district of the city | Point at it |
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
-| See the city behind a terminal or explorer (`city_behind` flag) | `terminal_opacity` / `explorer_opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
+| See the city behind a terminal or explorer (`city_behind` flag) | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
@@ -162,14 +162,14 @@ Key Counts forgets it.
 
 | I want to | Do |
 |---|---|
-| Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (#project, >repo, @agent) show what ↵ uses: click one, or Tab through them, to change it |
+| Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (project, repository, agent) show what ↵ uses: click one, or Tab through them, to change it |
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or ✎), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
-| Change the default agent | ⌘N, Tab to the @agent picker, ↓ to one, ⌥↵ |
+| Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ⌥⌘N (or `new worktree`), ↵: git makes a branch named for the task and its agent starts there. A name taken: the notice says so and the task waits in the checkout |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵ |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
-| See what ↵ will do, and the tags | The pickers say who and where; the line under them its keys (`↵ start · ⌘⇧↵ later · Esc`); "? tags" or ⌘/ shows the tags, ⌘/ again every key |
+| See what ↵ will do, and the tags | The pickers say who and where; the line under them its keys (`↵ start · ⌘⇧↵ later · Esc`); "?" or ⌘/ shows the tags, ⌘/ again every key |
 | Start a task where the box was opened | It always is: switch space with the box open and it says "This task goes to A · Switch to B"; ↵ starts it in A, Switch (or ⌘N) sends it to B |
 | Use the bar while writing a task | Click as usual: a rail icon or a fold leaves the box as it is; a click on a tab or a pane puts the line aside until the next ⌘N; a switch of space keeps the box open, pinned where it was opened |
 | Write a message in your editor | ⌃G in the composer or the new-task box: `$VISUAL`/`$EDITOR` opens in the drawer on the text. Save and quit puts it back (not sent; ↵ sends); quit with an error keeps it as it was. A permission card meanwhile shows under the editor: click it to answer, ⌃G back |

@@ -98,6 +98,9 @@ const FADE: Duration = Duration::from_millis(120);
 const RISE: Duration = Duration::from_millis(400);
 const RISE_BUDGET_US: u64 = 16_000;
 const FADE_IN: Duration = Duration::from_millis(250);
+/// A live layer whose hole closed hides, or goes, this long after: by then the window's frame
+/// without the hole is on screen. Hidden at once, the old frame's hole showed through (a flicker).
+const UNCOVER: Duration = Duration::from_millis(100);
 /// Pictures no place shows, kept so a tab come back shows its city at once: the newest this many.
 const KEPT_PICTURES: usize = 2;
 /// An agent's icon's side and the gap between icons fanned side by side, in points; an icon
@@ -622,6 +625,8 @@ struct Made {
     asked_at: Instant,
     /// Presented on its place's live layer: there is no image to paint.
     live: bool,
+    /// The layer it was presented on, by address (0: none): one replaced since holds none of it.
+    layer: usize,
     /// Its levels of detail (`lod`): the ladder, and whether a level still changes (or waits to),
     /// so more pictures are asked for until it settles.
     tree: Arc<lod::Tree>,
@@ -673,6 +678,17 @@ struct Place {
     glimmer: Glimmer,
     /// Behind its tab's panes (`city_behind`): no names, no hints, no pointer.
     behind: bool,
+}
+
+impl Place {
+    /// Its standing picture made: that one is its newest, no older one. Kept as newest, it is
+    /// painted after the camera moved on (a spin's next step asks another before it paints).
+    /// One asking for none (too small) shows none.
+    fn forget_older(&mut self, made: impl Fn(&Key) -> bool) {
+        if self.newest != self.asked && self.asked.as_ref().is_none_or(made) {
+            self.newest = self.asked.clone();
+        }
+    }
 }
 
 /// A read's flash, a search's sweep, and the files a search's result named, lit: this long each.
@@ -872,14 +888,22 @@ pub struct Drawn {
     /// While a spin runs: its place, and each new picture's wait there from made to painted and
     /// from asked to painted, in ms.
     waits: Option<(Floor, Vec<(f32, f32)>)>,
-    /// Each place's live layer (`city_live_layer`), and the windows made transparent over one.
-    live_views: HashMap<Floor, ottospace_mac::live_layer::LiveLayer>,
+    /// While a spin runs: the pictures made for its place, and its place's paints.
+    spin_made: usize,
+    spin_paints: usize,
+    /// Each place's live layer (`city_live_layer`) and the folder it draws, and the windows made
+    /// transparent over one.
+    live_views: HashMap<Floor, (ottospace_mac::live_layer::LiveLayer, String)>,
     transparent: HashSet<WindowId>,
     /// The picture last presented on each place's live layer.
     presented: HashMap<Floor, Key>,
     /// Where this frame placed a live layer showing a picture of its own: the only rectangles the
     /// main window's background leaves open (`background_around`). Emptied each frame.
     live_shown: HashMap<Floor, Bounds<Pixels>>,
+    /// Since when each place's live layer has had its hole closed, while it waits to hide (`UNCOVER`).
+    unshown: HashMap<Floor, Instant>,
+    /// Live layers of places gone, each since when: dropped `UNCOVER` later.
+    leaving: Vec<(ottospace_mac::live_layer::LiveLayer, Instant)>,
 }
 
 pub type Shared = Rc<RefCell<Drawn>>;
@@ -997,7 +1021,8 @@ impl Painter {
                         if made.is_err() && target.is_some() {
                             surfaces.remove(floor);
                         }
-                        made.map(|(made, detail)| {
+                        made.map(|(mut made, detail)| {
+                            made.layer = target.as_ref().map_or(0, |(layer, _)| layer.as_ptr() as usize);
                             details.retain(|(of, _), _| of != floor);
                             details.insert((*floor, key.plan), detail);
                             made
@@ -1222,6 +1247,7 @@ fn make(
         painted: false,
         asked_at,
         live: live.is_some(),
+        layer: 0,
         tree,
         settling,
     };
@@ -1424,9 +1450,15 @@ impl Workspace {
                 }
             }
             drawn.renders += 1;
+            if picture.as_ref().is_ok_and(|_| drawn.waits.as_ref().is_some_and(|(of, _)| *of == floor)) {
+                drawn.spin_made += 1;
+            }
             match picture {
                 Ok(made) => {
-                    if key.live {
+                    // Presented on the place's layer of now: one replaced since (a workspace switched
+                    // and back) holds none of it, and the picture is asked for again.
+                    let layer = drawn.live_views.get(&floor).map(|(l, _)| l.metal_layer().as_ptr() as usize);
+                    if key.live && layer == Some(made.layer) {
                         drawn.presented.insert(floor, key.clone());
                     }
                     if let Some(old) = drawn.pictures.insert(key, made) {
@@ -1463,10 +1495,13 @@ impl Workspace {
         drawn.places.retain(|floor, _| floors.contains(floor));
         // A live layer of a place gone (its tab switched away, a pane over it) goes with it, and
         // the window is drawn again without its rectangle.
-        let views = drawn.live_views.len();
-        drawn.live_views.retain(|floor, _| floors.contains(floor));
-        redraw |= drawn.live_views.len() != views;
-        let Drawn { live_views, presented, live_shown, .. } = &mut *drawn;
+        let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
+        let gone: Vec<Floor> = live_views.keys().filter(|floor| !floors.contains(floor)).copied().collect();
+        redraw |= !gone.is_empty();
+        leaving
+            .extend(gone.into_iter().filter_map(|floor| live_views.remove(&floor)).map(|(l, _)| (l, Instant::now())));
+        leaving.retain(|(_, since)| since.elapsed() < UNCOVER);
+        unshown.retain(|floor, _| live_views.contains_key(floor));
         presented.retain(|floor, _| live_views.contains_key(floor));
         live_shown.retain(|floor, _| live_views.contains_key(floor));
         if let Ok(mut targets) = self.city_painter.live.lock() {
@@ -1477,9 +1512,8 @@ impl Workspace {
         // rise: its frame shows until the next comes.
         let Drawn { places, pictures, .. } = &mut *drawn;
         let made = |k: &Key| k.rise == 1000 && pictures.contains_key(k);
-        // One asking for none (too small) shows none.
-        for place in places.values_mut().filter(|p| p.asked.as_ref().is_none_or(made)) {
-            place.newest = None;
+        for place in places.values_mut() {
+            place.forget_older(made);
         }
         let used: HashSet<Key> = (drawn.places.values())
             .flat_map(|place| [place.asked.clone(), place.newest.clone(), place.shown.clone()])
@@ -1649,9 +1683,20 @@ impl Workspace {
         let walls = self.model.features.on(ottospace_core::features::Feature::CityWallNames);
         let kinds = self.model.features.on(ottospace_core::features::Feature::CityKinds);
         let (home, hints) = (self.home.clone(), self.home.clone());
+        // Its picture made, or (the folder changed: a workspace switched) the one it will ask for
+        // kept: no lattice for a frame before it.
         let shows = {
             let drawn = drawn.borrow();
-            drawn.places.get(&floor).and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
+            let place = drawn.places.get(&floor);
+            let bits = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
+            let kept = |asked: &Key| {
+                let Some(plan) = &plan else { return false };
+                let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(plan) as usize, lit.clone());
+                let want = Key { dir, plan, lit, view: bits, rise: 1000, moving, detail_at: 0, ..asked.clone() };
+                drawn.pictures.contains_key(&want)
+            };
+            place.and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
+                || place.and_then(|place| place.asked.as_ref()).is_some_and(|asked| asked.dir != dir && kept(asked))
         };
         let picture = canvas(
             move |floor_bounds, window, _| {
@@ -1663,7 +1708,7 @@ impl Workspace {
                 let mut held = drawn.borrow_mut();
                 // Too small for a city: the place's whole floor, not the part under the hints.
                 let room = (f32::from(floor_bounds.size.width), f32::from(floor_bounds.size.height));
-                let small = empty::empty(surface, room, true).backdrop != Backdrop::City;
+                let small = empty::empty(surface, room, true, false).backdrop != Backdrop::City;
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 // Pixels, as the window draws them: the picture is never scaled.
                 let scale = window.scale_factor();
@@ -1697,30 +1742,43 @@ impl Workspace {
                 if !live_on && held.live_views.is_empty() && held.transparent.remove(&id) {
                     window.set_background_appearance(gpui::WindowBackgroundAppearance::Opaque);
                 }
+                // Another folder (a workspace switched): a new layer over the old, which goes
+                // `UNCOVER` later. Drawn into, the old one showed the new city through the last
+                // frame's hole before that frame was replaced.
+                if live && held.live_views.get(&floor).is_some_and(|(_, of)| *of != dir) {
+                    let Drawn { live_views, leaving, presented, .. } = &mut *held;
+                    leaving.extend(live_views.remove(&floor).map(|(old, _)| (old, Instant::now())));
+                    presented.remove(&floor);
+                }
                 if live && !held.live_views.contains_key(&floor) {
                     // SAFETY: this window's own view, alive while it draws.
                     let made = crate::ns_view(window)
                         .and_then(|view| unsafe { ottospace_mac::live_layer::LiveLayer::below(view) });
                     if let Some(layer) = made {
-                        held.live_views.insert(floor, layer);
+                        held.live_views.insert(floor, (layer, dir.clone()));
                     }
                 }
                 if live && held.transparent.insert(id) {
                     window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
                 }
                 let live = live && held.live_views.contains_key(&floor);
-                if let Some(layer) = held.live_views.get(&floor) {
+                // Its rectangle opens only while the picture shown is a live one of this folder and
+                // the layer holds a present of it: never onto an empty layer, nor another folder's.
+                let open = (held.places.get(&floor).and_then(|place| held.picture(place)))
+                    .is_some_and(|made| made.live && made.key.dir == dir)
+                    && held.presented.get(&floor).is_some_and(|key| key.dir == dir);
+                let Drawn { live_views, unshown, .. } = &mut *held;
+                if let Some((layer, _)) = live_views.get(&floor) {
                     let r = rect(bounds).map(f64::from);
-                    // Shown once a picture of its folder is made: the lattice until then. Its
-                    // rectangle opens only while the picture shown is a live one and the layer
-                    // holds a present: never onto an empty layer.
-                    let open = (held.places.get(&floor).and_then(|place| held.picture(place)))
-                        .is_some_and(|made| made.live)
-                        && held.presented.contains_key(&floor);
-                    if live && shows {
+                    // Shown once it holds a present of its folder: the frame its hole opens. Hidden
+                    // `UNCOVER` after its hole closed, never in the frame that closes it.
+                    if live && shows && open {
                         layer.place(r, f64::from(scale));
-                    } else {
+                        unshown.remove(&floor);
+                    } else if unshown.entry(floor).or_insert_with(Instant::now).elapsed() >= UNCOVER {
                         layer.hide()
+                    } else {
+                        window.request_animation_frame();
                     }
                     if let Ok(mut targets) = targets.lock() {
                         targets.insert(floor, (layer.metal_layer(), (size(w), size(h))));
@@ -2263,6 +2321,11 @@ pub(crate) struct Spun {
     pub(crate) render_p95: f32,
     /// Drawn on a live layer (`city_live_layer`), not painted as an image.
     pub(crate) live: bool,
+    /// Pictures made for its place, its place's paints, and the new pictures seen there (on a
+    /// live layer its presents: two may land between frames).
+    pub(crate) made: usize,
+    pub(crate) paints: usize,
+    pub(crate) new: usize,
     pub(crate) boxes: usize,
 }
 
@@ -2285,7 +2348,9 @@ impl Workspace {
             return cx.notify();
         };
         self.dispatch(Action::CityCamera { at, step: CameraStep::Grab }, origin, window, cx);
-        self.city_drawn.borrow_mut().waits = Some((floor, Vec::new()));
+        let mut drawn = self.city_drawn.borrow_mut();
+        (drawn.waits, drawn.spin_made, drawn.spin_paints) = (Some((floor, Vec::new())), 0, 0);
+        drop(drawn);
         // On its live layer: the picture shown was presented there.
         let live = {
             let drawn = self.city_drawn.borrow();
@@ -2367,7 +2432,11 @@ impl Workspace {
         self.dispatch(Action::CityCamera { at: spin.at, step: CameraStep::Cancel }, Origin::User, window, cx);
         let mut frames = spin.frames;
         frames.sort_by(f32::total_cmp);
-        let painted = self.city_drawn.borrow_mut().waits.take().map(|(_, waits)| waits).unwrap_or_default();
+        let (painted, made, paints) = {
+            let mut drawn = self.city_drawn.borrow_mut();
+            let waits = drawn.waits.take().map(|(_, waits)| waits).unwrap_or_default();
+            (waits, std::mem::take(&mut drawn.spin_made), std::mem::take(&mut drawn.spin_paints))
+        };
         let stats = &self.city_painter.stats;
         if let Ok(mut spinning) = stats.spinning.lock() {
             *spinning = None;
@@ -2378,6 +2447,8 @@ impl Workspace {
         if spin.live {
             shown = taken(&stats.shown);
         }
+        // New pictures seen: painted for the first time, or presented on the live layer.
+        let new = if spin.live { shown.len() } else { waits.len() };
         waits.sort_by(f32::total_cmp);
         shown.sort_by(f32::total_cmp);
         let mut render = taken(&stats.render);
@@ -2412,6 +2483,9 @@ impl Workspace {
             render_p50: rank(&render, 50),
             render_p95: rank(&render, 95),
             live: spin.live,
+            made,
+            paints,
+            new,
             boxes,
         };
         let text = format!(
@@ -2635,6 +2709,15 @@ fn paint(
     // The GPU's time: the layout (made once, before the first frame) and names (none while it
     // rises) are no frame's cost.
     let slow = made.is_some_and(|made| made.key.rise < 1000 && made.gpu_us > RISE_BUDGET_US);
+    // A live picture whose layer still holds another folder's (a workspace switched): nothing
+    // over its closed rectangle, no names on the background, until its present opens it.
+    if made.is_some_and(|made| made.live && !slow) && !drawn.live_shown.contains_key(&floor) {
+        if let Some(place) = drawn.places.get_mut(&floor) {
+            // No icons: the last folder's are not to be clicked on this one's empty rectangle.
+            place.glimmer = glimmer;
+        }
+        return;
+    }
     let Some(made) = made.filter(|_| !slow) else {
         // Its lattice shows while it waits: its first picture will rise, or fade in.
         if let Some(place) = drawn.places.get_mut(&floor) {
@@ -2808,6 +2891,7 @@ fn paint(
         window.request_animation_frame();
     }
     drawn.paints += 1;
+    drawn.spin_paints += usize::from(drawn.waits.as_ref().is_some_and(|(of, _)| *of == floor));
     // A live layer's pictures are timed where they are presented (`LiveStats`).
     if let Some((_, waits)) = drawn.waits.as_mut().filter(|(of, _)| new && !live_made && *of == floor) {
         waits.push((wait, asked));
@@ -3592,6 +3676,40 @@ mod tests {
                 (format!("{dir}f{i}.rs"), 200 + (next().powf(3.) * 60_000.) as u64)
             })
             .collect()
+    }
+
+    /// A turn's picture made stays the place's newest once the camera moved on, so it is painted
+    /// (a spin painted the picture before the turn instead: every frame "repeated"). A place
+    /// asking for none shows none; one whose asked picture is on its way keeps the newest.
+    #[test]
+    fn a_made_picture_stays_newest_when_the_camera_moves_on() {
+        let key = |yaw: u32| Key {
+            dir: "made-up".into(),
+            plan: 0,
+            lit: Vec::new(),
+            size: (10, 10),
+            glass: true,
+            rise: 1000,
+            view: [yaw, 0, 0, 0, 0, 0],
+            lower: 0,
+            folders: Vec::new(),
+            moving: false,
+            detail_at: 0,
+            calm: false,
+            live: false,
+            walls: None,
+            kinds: false,
+        };
+        let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
+        place.forget_older(|k| *k == key(1));
+        assert!(place.newest == Some(key(1)));
+        // The next step asks another, not made yet: the one made is still painted.
+        place.asked = Some(key(2));
+        place.forget_older(|k| *k == key(1));
+        assert!(place.newest == Some(key(1)));
+        place.asked = None;
+        place.forget_older(|_| false);
+        assert!(place.newest.is_none());
     }
 
     /// The pictures of a turn of the city, as the picture's thread makes them while the user's drag

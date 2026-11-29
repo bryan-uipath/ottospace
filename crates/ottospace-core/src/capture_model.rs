@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Source};
+use crate::complete::Enter;
 use crate::edit::Field;
 use crate::layout::Node;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
@@ -305,8 +306,9 @@ impl Model {
 
     /// What an action means while a draft is in the bar. ⌘N goes to its title, and the text it
     /// may come with is dropped: one draft at a time. While the bar asks before discarding, ↵
-    /// says yes, and Esc or × says no.
+    /// says yes, and Esc or × says no; ⇧↵ over a list's row takes it, as ↵ does.
     pub(crate) fn capture_route(&mut self, action: Action) -> Action {
+        let adds = self.enter() == Enter::Add;
         let Some(bar) = &mut self.capture else { return action };
         let asked = bar.asked;
         let action = match action {
@@ -315,7 +317,7 @@ impl Model {
                 Action::AnnotateLeave { title: true }
             }
             Action::OpenCompose { .. } => Action::CaptureTitle,
-            Action::ComposeSubmit { .. } if asked => Action::CaptureDiscard { yes: true },
+            Action::ComposeSubmit { open } if asked && (open || adds) => Action::CaptureDiscard { yes: true },
             Action::CloseCompose | Action::CaptureCancel if asked => Action::CaptureDiscard { yes: false },
             action => action,
         };
@@ -711,6 +713,9 @@ mod tests {
         listed.update(Action::CaptureCancel);
         assert!(bar(&listed).asked);
         assert_eq!(listed.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
+        // ⇧↵ too: the row is taken, the draft kept.
+        listed.update(Action::ComposeSubmit { open: false });
+        assert_eq!((title(&listed), listed.capture.is_some()), (Some("fix >app "), true));
         // Esc says no, and so does ×. Typing is no answer: the question goes.
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });

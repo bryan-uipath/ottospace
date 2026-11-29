@@ -2308,8 +2308,11 @@ impl Workspace {
         // The line in the new-task box changed: ask what its tags may name. The answer comes
         // later (`take_tags`): reading it is disk I/O, never done here.
         // Also when the cursor moved into another path: what finishes it is listed for it.
+        // And when its repository picker chose another: its skills are read from there.
         match self.model.compose_line().cloned().map(|line| (line, self.model.compose_typing())) {
-            Some(now) if line.as_ref() != Some(&now) => self.ask_tags(now.0, now.1),
+            Some(now) if line.as_ref() != Some(&now) || self.tags_repo != Some(self.model.compose_repo()) => {
+                self.ask_tags(now.0, now.1)
+            }
             Some(_) => {}
             None => self.tags_repo = None,
         }
@@ -2708,7 +2711,7 @@ impl Workspace {
     /// Asks the reader what the tags of the line in the new-task box may name. Agents and skills
     /// are read when the box opens and when the line's `>repo` changes; paths for every line.
     fn ask_tags(&mut self, line: String, typing: Option<String>) {
-        let repo = self.model.draft_repo(&line);
+        let repo = self.model.compose_repo();
         let names = self.tags_repo.as_ref() != Some(&repo);
         self.tags_repo = Some(repo.clone());
         if let Some(reader) = &self.tags {
@@ -2720,8 +2723,12 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
-        for tags::Read { call, line, typing, names, paths, entries } in read {
+        for tags::Read { call, line, typing, names, paths, entries, repo } in read {
             if call == 0 {
+                // Read in a repository the box's picker has since left: another read is on its way.
+                if repo != self.model.compose_repo() {
+                    continue;
+                }
                 let known = Action::SetKnown { line, typing, names, paths, entries };
                 self.dispatch(known, Origin::System, window, cx);
                 cx.notify();
@@ -4699,7 +4706,7 @@ impl Workspace {
             // as it opened, or the one its picker took; null untagged or closed.
             "quick_project": self.model.quick_project(),
             // The one line under the box: what ↵ does with the line as it is, then the other keys;
-            // null while it is closed. The tag hint, while the box's tags' sheet shows ("? tags", ⌘/).
+            // null while it is closed. The tag hint, while the box's tags' sheet shows ("?", ⌘/).
             "compose_status": self.model.compose_status(),
             // Images pasted in the new-task box: how many, never their names.
             "compose_images": self.model.compose_images().len(),
@@ -8923,7 +8930,7 @@ impl Workspace {
         });
         // "Copied 3 lines", from anywhere: the status bar says each copy and paste.
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
-        let pending = self.model.viewer_pending();
+        let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref()];
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
