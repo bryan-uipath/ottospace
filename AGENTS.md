@@ -456,8 +456,9 @@ Design note: `docs/ai/attention/plan.md`.
 
 ## Pull requests
 
-- **Every pull request shows evidence.** A change to anything on screen has a before and an after
-  picture (or a short recording when the change is motion); a tool, CLI, parser or CI change has
+- **Every pull request shows evidence.** Screenshots are required: a change to anything on screen has a
+  before and an after picture in its body (or a short recording when the change is motion), taken
+  locally (`scripts/shot --compare`) before it is opened or marked ready. A tool, CLI, parser or CI change has
   the command's output, before and after where there is a before. No evidence, no merge.
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
