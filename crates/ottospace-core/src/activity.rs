@@ -290,6 +290,11 @@ impl Activity {
         self.error = Some(kind.to_string());
     }
 
+    /// It failed, and no turn has started since: something for the user to act on.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     /// The turn or the process ended: its calls with it. `error`: why it failed.
     pub(crate) fn settle(&mut self, error: Option<String>, at: u64) {
         self.running.clear();

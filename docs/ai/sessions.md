@@ -343,8 +343,8 @@ runner (owner, 2026-11-20): per-runner differences live in `RunnerSpec` only.
 each terminal pane with a runner's CLI in front of its shell (`RunnerId::of_program`, the first
 argument's name, the foreground job or up to three levels below it; a suspended job is not) and that CLI's session: the one its process
 record names (`Disk::held`), else the one last active of those started in the folder it runs in.
-`Action::SessionsInPanes` (System only). Once its file has been quiet `session_quiet_minutes`, the
-rule adopted tasks follow, it needs you: "needs you · your turn" (`InPane::needs`).
+`Action::SessionsInPanes` (System only). Once its file has been quiet `session_quiet_minutes`,
+nothing asked, it is idle (`InPane::idle`): counted nowhere. A turn over is no question (#45).
 
 **A runner that says why (`Disk::waits`).** Faster and more specific, never different in kind:
 it needs you at once with the reason, "needs you · permission", "question" or "input". Claude Code

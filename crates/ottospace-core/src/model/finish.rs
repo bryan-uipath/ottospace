@@ -485,7 +485,7 @@ mod tests {
         assert!(!m.seal_plays(1), "an Undo ends the seal");
         assert_eq!(
             (state(&m, 1), m.put_away(1), m.rail()),
-            (Some(State::NeedsYou), false, vec![RailItem::Task { id: 1 }])
+            (Some(State::Running), false, vec![RailItem::Task { id: 1 }])
         );
         assert_eq!((m.drawer_collapsed(), m.done_notice()), (false, None));
         assert_eq!(m.composer_button(), Some(Primary::Resume));
@@ -771,7 +771,7 @@ mod tests {
         m.update(made.sent_by(Origin::System));
         assert_eq!(m.spaces.len(), spaces, "no workspace opened for it");
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
-        assert_eq!((state(&m, 1), m.task_worktree(1)), (Some(State::NeedsYou), Some(WORKTREE)));
+        assert_eq!((state(&m, 1), m.task_worktree(1)), (Some(State::Running), Some(WORKTREE)));
     }
 
     #[test]
@@ -882,7 +882,7 @@ mod tests {
             }
             .sent_by(Origin::System),
         );
-        assert_eq!((m.space_worktree(&of), state(&m, 1)), (Some(WORKTREE), Some(State::NeedsYou)));
+        assert_eq!((m.space_worktree(&of), state(&m, 1)), (Some(WORKTREE), Some(State::Running)));
     }
 
     /// A done task opened again from Done today: its worktree back first, then its session goes on there.

@@ -1490,13 +1490,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let at = |g: &mut Gen| {
             let (runner, id) = g.session();
-            let kinds = [
-                None,
-                Some(WaitsFor::Permission),
-                Some(WaitsFor::Question),
-                Some(WaitsFor::Input),
-                Some(WaitsFor::Turn),
-            ];
+            let kinds = [None, Some(WaitsFor::Permission), Some(WaitsFor::Question), Some(WaitsFor::Input)];
             let (pane, last_activity, waits_for) = (g.pane(), g.rng.coin().then(|| g.time()), g.rng.pick(&kinds));
             let cwd = g.rng.coin().then(|| g.repo_path());
             InPane { pane, runner, id, last_activity, waits_for, cwd, busy: false }
@@ -2717,6 +2711,12 @@ fn check_cards(m: &Model) -> Result<(), String> {
         "an ended card waits or has a pane"
     );
     ensure!(cards.iter().all(|c| !c.take_over || c.state == CardState::Ended), "a live card offers to be taken over");
+    // Needs you only for its runner's reason: a turn over is idle (#45).
+    let asks = |c: &&crate::sessions::Card| c.row.waits_for.is_some();
+    ensure!(
+        cards.iter().filter(|c| c.state == CardState::NeedsYou).all(|c| asks(&c)),
+        "a card needs you, asking nothing"
+    );
     Ok(())
 }
 
@@ -7753,7 +7753,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         runner: "claude".into(),
         id: id.into(),
         last_activity: None,
-        waits_for: Some(WaitsFor::Turn),
+        waits_for: None,
         cwd: None,
         busy: false,
     };
@@ -10475,7 +10475,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
         runner: "claude".into(),
         id: "s1".into(),
         last_activity: Some(1),
-        waits_for: Some(WaitsFor::Turn),
+        waits_for: Some(WaitsFor::Permission),
         cwd: Some("/code/canvas".into()),
         busy: false,
     };

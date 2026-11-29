@@ -843,11 +843,10 @@ unfolds it. A session at work does not unfold it.
   that task's from then on and leaves the group. Rename the task later. The task keeps the
   session's runner and id, and no path from the session's file. Its conversation opens in the
   drawer as the task's (see [Flow of a task](#flow-of-a-task)).
-- **An adopted task follows its session.** While the session works, the task is Running. When
-  the session has been quiet for 3 minutes (`session_quiet_minutes`), the task moves to Needs
-  you, once. When it works again, Running again. If you or an agent set the task's state (hold
-  it, mark it done), that state stays. Quiet is longer than idle on purpose: a row reads idle
-  after 30 seconds, but a build that prints nothing for a minute is not a question for you.
+- **An adopted task follows its session.** While the session works, the task is Running. A turn
+  that ends asks you nothing: the task stays Running, idle. Only the runner's own wait (a
+  permission or a question) moves it to Needs you. If you or an agent set the task's state (hold
+  it, mark it done), that state stays.
 - **With the Tasks section closed** adopted tasks follow their sessions all the same, so the
   status bar's count of tasks that need you is right. Every 20 seconds ottospace looks at when
   the files of those sessions last changed (one `stat` each): no directory is listed and no
@@ -1555,7 +1554,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `repos_prs` | Each worktree's open pull request, read with your `gh` (`gh pr list`, read-only) while Repos is open: every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
-| `session_quiet_minutes` | A task adopted from a session moves to Needs you once the session has been quiet this many minutes. `0`: a quiet session never moves its task | `3` |
+| `session_quiet_minutes` | A live terminal session's card reads idle once it has been quiet this many minutes, its turn over and nothing asked: counted nowhere. `0`: never idle | `3` |
 | `agent_models` | The models the `@agent` dropdown offers after each runner, in place of the built-in list: ids as the runner's CLI takes them. `claude` and `codex` are each a list; a runner left out keeps its own, an empty list offers the runner alone. An id that does not start with the runner's name gets it in the tag: `gpt-6-astra` is `@codex-gpt-6-astra`, `opus` is `@claude-opus`. An entry that is not a name (letters and digits, with `.`, `-` or `_` between them one at a time; at most 64) is left out and named in the status bar | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `gpt-6-astra` |
 | `agent_commands` | What your login shell runs in place of a runner's program, its arguments after it: `{"claude": "ja claude"}`. Shell text, so an alias or a `VAR=value` before the program works; in the terminal view and the native one, for a new session and one gone on with. One line each; `claude` and `codex` only. Never in the socket's state, but put no secret in it (a shell error may name it): let a command fetch one, as `ja` does. Only this file sets it: no socket request does | each runner's program |
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`) or a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it. A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
@@ -1679,12 +1678,12 @@ then does nothing (a toast says so). A preference is a normal setting.
   closes. On, see [Decisions](#decisions) (design: [attention/decisions.md](ai/attention/decisions.md)).
 - `code_city` off: every empty place draws the lattice, and no file list is read. On, see
   [Code city](#code-city) (design: [code-city/plan.md](ai/code-city/plan.md)).
-- `session_waits` off: a session needs you only through a task adopted from it, once quiet. On,
+- `session_waits` off: a session needs you only through a task adopted from it. On,
   every sessions round (5 s with Tasks open, 20 s closed) finds each terminal pane with an agent
   CLI in front of its shell (its program's name) and that CLI's session. The same for every
-  runner: it needs you once its file has been quiet `session_quiet_minutes` ("needs you · your
-  turn"); a runner that says why it waits needs you at once, with the reason ("needs you ·
-  permission", "question", "input"; today Claude Code, by its process record). A task adopted
+  runner: it needs you only when its runner says why it waits, at once, with the reason ("needs
+  you · permission", "question", "input"; today Claude Code, by its process record). A turn that
+  ends asks nothing: idle, never needs you. A task adopted
   from it needs you with it; one no task has counts in the status bar's `needs you`, its Elsewhere
   row's dot is the needs-you colour, and ⌘J, with no task needing you, focuses its pane. Nothing is
   installed and nothing is typed into it (design: [sessions.md](ai/sessions.md#waiting-on-the-user)).
@@ -1694,10 +1693,11 @@ then does nothing (a toast says so). A preference is a normal setting.
 - `terminal_tasks` off: terminal sessions are Elsewhere's rows only. On (it reads the sessions in
   panes, as `session_waits` does), each live `claude` or `codex` you started in a terminal (in one of ottospace's
   panes, anywhere; elsewhere, in a listed repository while Tasks is open) is a card under Needs you
-  or Running, after the tasks, and counts there (`needs you`, ⌘J, the status bar). Live: its pane
+  (its runner says it waits) or Running, after the tasks, and counts there (`needs you`, ⌘J, the
+  status bar). Quiet `session_quiet_minutes`, nothing asked, it is idle: under Running, counted nowhere. Live: its pane
   runs it, or its runner's process record holds it (Claude Code), or its file changed in the last
   30 s, or its record says busy, or its sub-agents' files were written lately (Claude Code: then
-  never "your turn", however quiet its own file). A click (its card, or its agent in a code city)
+  never idle, however quiet its own file). A click (its card, or its agent in a code city)
   opens it read-only in the drawer where you are: no tab of its own, the space on show stays, and
   it goes when another space is on show. Take over (once idle) makes it a task and goes on with it. Hide takes it out until it asks again in a new turn (answered or at
   work since, then a wait), never within 5 minutes; activity or the wait it had never ends a hide

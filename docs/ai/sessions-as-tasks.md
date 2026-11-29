@@ -28,7 +28,7 @@ in ottospace" makes it a task and goes on with it, offered only once no other pr
 | `SessionReader` per `RunnerId` | `crates/ottospace-sessions/src/lib.rs`, `docs/ai/sessions.md` | `sessions(dirs)`: sessions started in or below the given folders, newest first (`SessionRef`: runner, id, cwd, path, started, last_activity = file mtime, pid, busy, `holders`, parent). Codex: only among the newest 1000 rollouts. `read(cursor, budget)`: events (calls, sub-agents, errors, a `UserMessage` marker), never a message's text; a cursor `with_words` (the drawer's watch) gives the user's and the model's words (`What::Words`); a cursor `with_edits` (the drawer's watch) also carries edit diffs and a tool's output. `title`: the one free text, quoted. `process(pid)`: the runner's newest record naming that pid (`Process { id, waits_for, recorded }`); the caller checks the pid lives |
 | `RunnerSpec` | `crates/ottospace-core/src/runner.rs` | `disk.held` (Claude: `sessions/<pid>.json`; Codex: none), `disk.waits` (Claude only: `waitingFor`), `attach.watch`, `attach.take_over_when_idle` (both Yes for both), `attach.attach_live` (Claude `ViaOwnTerminal`, Codex `ViaDaemon`), `structured.status` (Claude `Verified`, Codex `Experimental`), the field `glyph` |
 | Shell poller | `crates/ottospace/src/sessions.rs`, `poll_sessions` in `main.rs` | A thread. Tasks open: every session of the listed repositories and worktrees, every 5 s (`EVERY_MS`), as `Found` → `SetSessions`. Repos open, a city or a session's space on show: the same listing, the same `SetSessions` (until #482 and its successor, Repos sent `SessionsAtWork`, which emptied `found`). None of these: an empty `SetSessions`, then every 20 s (`SLOW_MS`) only adopted sessions (a `stat` each, a listing to locate one not seen yet) and the work tallies of tasks' sessions (`SessionsSeen`, `SessionWork`). `Found.active` = mtime in the last 30 s (`IDLE_AFTER_MS`). `held` = a runner with `disk.held` records a live process that may have written that record (`sessions::holds`; a time not known is believed) |
-| Sessions in our panes | `pane_runners` (`main.rs`), `in_panes` (`sessions.rs`), `SessionsInPanes`, flag `session_waits` | Every round, open or closed: each terminal pane whose foreground job, or a process up to three levels below it, is a runner's program (`RunnerId::of_program`), any folder, listed or not; and its session: the one the process record names (`disk.held`), else the newest in exactly its folder. `InPane { pane, runner, id, last_activity, waits_for }`. `InPane::needs`: the runner's reason at once (`disk.waits`), else "your turn" once quiet `session_quiet_minutes` (default 3; 0: never) |
+| Sessions in our panes | `pane_runners` (`main.rs`), `in_panes` (`sessions.rs`), `SessionsInPanes`, flag `session_waits` | Every round, open or closed: each terminal pane whose foreground job, or a process up to three levels below it, is a runner's program (`RunnerId::of_program`), any folder, listed or not; and its session: the one the process record names (`disk.held`), else the newest in exactly its folder. `InPane { pane, runner, id, last_activity, waits_for }`. Needs you: the runner's reason alone, at once (`disk.waits`); `InPane::idle` once quiet `session_quiet_minutes` (default 3; 0: never), nothing asked |
 | Elsewhere | `Heading::Sessions` (`tasks.rs`), `Model::sessions_bar` (`model.rs`), `sessions::Bar`/`Row` | A heading below Done, folded at first (a count, no rows): sessions no task has and not hidden, in `sessions_range` (week by default), at work first. Row: name, title (quoted), model, age, `doing`, `pane`, `waits_for`, and the words Track (`SessionAdopt`) and Hide. The user's click opens it (`SessionOpen`, user only); a client's `session_click` focuses its pane if certain (`found_pane`), else selects the row |
 | Hide | `Action::SessionHide`, `Model::hidden` | `Vec<(runner, id)>`, `#[serde(skip)]`: out of Elsewhere, the status bar and ⌘J until the app starts again. Only a session in `found` can be hidden (`Model::session`). Its already-open space still resumes it (#391) |
 | Track (Adopt) | `Action::SessionAdopt` | Only a session in `found`. Files a task named after the repository (never the title), `@runner`, `>repo`, `Task::session = Link`; state NeedsYou / Running / Captured from the session. The task then follows it (`sessions::follow`, `waiting`). Any origin; the user's also opens its conversation and goes on with it if nothing runs it (the resume is guarded, the filing is not) |
@@ -129,14 +129,14 @@ shows the session no longer live.
 
 | Read | Card |
 |---|---|
-| live, the runner's reason (`waits_for` not `Turn`) | Needs you · permission / question / input |
-| live, quiet `session_quiet_ms` (0: never) | Needs you · your turn |
+| live, the runner's reason (`waits_for`) | Needs you · permission / question / input |
+| live, quiet `session_quiet_ms` (0: never), nothing asked | Idle: at the end of Running; never in a count |
 | live, otherwise | Running (its `doing` line while active) |
 | seen not live, within `CARD_GRACE_MS` | Ended: dim, at the end of Running; never in a count |
 | past the grace | no card |
 
 The runner's reason is known in our panes. For a session held outside them it needs `process`
-read for each holder (slice 2); until then such a session needs you only as "your turn".
+read for each holder (slice 2); until then such a session is only ever idle.
 
 ### Ordering
 
@@ -343,8 +343,10 @@ In-pane sessions qualify anywhere, as ⌘J already treats them.
    what is live.
 2. **Words in the read-only view**: prompts and replies are shown, drawn only, never in the
    state or the socket, in slice 3.
-3. **An idle Claude Code left open** in a terminal is "your turn" (needs you) while it stays
-   open; Hide is the way out.
+3. ~~**An idle Claude Code left open** in a terminal is "your turn" (needs you) while it stays
+   open; Hide is the way out.~~ Reversed (owner, 2026-11-29, #45): needs you only when there is
+   something to act on. A turn over is idle, counted nowhere; an agent asks through its question
+   tool or `needs_you`, and a question only in a reply is missed, by choice.
 4. **Cards sit after the tasks** within a heading.
 
 Earlier direction stands: active sessions only, ageing out, Hide.

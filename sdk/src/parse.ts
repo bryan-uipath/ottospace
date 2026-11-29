@@ -514,7 +514,7 @@ function sessionCard(value: unknown, at: string): SessionCard {
   const o = fields(value, at);
   return {
     ...sessionRow(value, at),
-    state: oneOf(["needs_you", "running", "ended"] as const, "a card's state")(o.state, `${at}.state`),
+    state: oneOf(["needs_you", "running", "idle", "ended"] as const, "a card's state")(o.state, `${at}.state`),
     take_over: bool(o.take_over, `${at}.take_over`),
     // An older app's card has none.
     hidden: o.hidden === undefined ? false : bool(o.hidden, `${at}.hidden`),
@@ -1635,7 +1635,7 @@ function sessionRow(value: unknown, at: string): SessionRow {
     pane: orNull(num)(o.pane, `${at}.pane`),
     quoted_title: orNull(str)(o.quoted_title, `${at}.quoted_title`),
     model: orNull(str)(o.model, `${at}.model`),
-    waits_for: orNull(oneOf(["permission", "question", "input", "turn"] as const, "what a session waits for"))(
+    waits_for: orNull(oneOf(["permission", "question", "input"] as const, "what a session waits for"))(
       o.waits_for,
       `${at}.waits_for`,
     ),

@@ -89,7 +89,8 @@ The capture draft is the same drawer in its collecting state.
 - **Who may.** Only the user (`Origin::User`): `Model::refusal` refuses `TaskTalk` and
   `TaskStop` from the socket, and a client's ↵ or `open` files the task with no agent and no tab. The property test fails on a `StartAgent` any other origin caused.
 - **Following.** Claude takes the session's id, so the task is linked to its session from the
-  start and follows it by the rule Adopt uses: Running while it works, Needs you when quiet.
+  start and follows it by the rule Adopt uses: Running while it works and while idle; Needs you
+  only while its runner says it waits.
   When the agent's terminal ends while the task runs, the task needs you.
 
 ## Tasks and tabs (2026-11-13)

@@ -3537,18 +3537,21 @@ fn a_session_in_a_terminal_needs_you_the_same_way_for_every_runner() {
         2,
         format!("RECORDS=/dev/null /bin/bash '{}' codex '{}' ''", stand_in.display(), work.join("crates").display()),
     );
-    // Claude Code says it waits for permission: at once. Codex says nothing: its turn, being quiet.
-    otto.wait_for("both need you", |o| Some(agents(o)).filter(needs(2)));
+    // Claude Code says it waits for permission: at once. Codex says nothing: quiet, it is idle,
+    // never needs you (#45).
+    otto.wait_for("Claude Code needs you", |o| Some(agents(o)).filter(needs(1)));
+    let waiting = |o: &Otto| o.call(json!({"cmd": "state"}))["status_bar"]["agents"]["needs_you"].clone();
+    assert_eq!(waiting(&otto), 1, "Codex's turn over asks nothing");
 
-    // ⌘J: no task needs you, so the first of their panes.
+    // ⌘J: no task needs you, so the pane of the one that waits.
     assert_eq!(otto.call(json!({"cmd": "focus", "pane": 3}))["state"]["focused"], 3);
     assert_eq!(otto.user_key("cmd-j")["state"]["focused"], 1);
 
-    // Answered (its record says busy): only Codex's turn is left.
+    // Answered (its record says busy): nothing needs you.
     let file = std::fs::read_dir(&records).unwrap().flatten().next().unwrap().path();
     let busy = std::fs::read_to_string(&file).unwrap().replace(r#""status":"waiting""#, r#""status":"busy""#);
     std::fs::write(&file, busy).unwrap();
-    otto.wait_for("one needs you", |o| Some(agents(o)).filter(needs(1)));
+    otto.wait_for("none needs you", |o| (waiting(o) == 0).then_some(()));
 }
 
 #[test]
@@ -3867,8 +3870,8 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
         (o.call(json!({"cmd": "state"}))["sessions_bar"]["reads"].as_u64() > Some(reads + 1)).then_some(())
     });
     assert_eq!(task_state(&otto), "running");
-    // The Tasks section closed, then quiet for four minutes: the task needs you all the same,
-    // and the status bar's count with it. Only a look at the adopted sessions' files, after the
+    // The Tasks section closed, then quiet for four minutes: its turn over, it asked nothing, so
+    // the task runs on, idle (#45). Only a look at the adopted sessions' files, after the
     // section closed, can have seen it: no listing was made.
     let closed = otto.call(json!({"cmd": "section", "section": "tasks"}));
     let reads = closed["sessions_bar"]["reads"].clone();
@@ -3877,19 +3880,22 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     });
     assert_eq!(task_state(&otto), "running", "two minutes idle is not quiet, closed or open");
     changed(240);
-    let reply = otto.wait_for("the task to follow its quiet session", |o| {
+    let reply = otto.wait_for("a look at the quiet session", |o| {
         let reply = o.call(json!({"cmd": "state"}));
-        let followed = reply["state"]["tasks"]["list"][0]["state"] == "needs_you";
-        (followed && reply["sessions_bar"]["slow_reads"].as_u64() > Some(slow)).then_some(reply)
+        (reply["sessions_bar"]["slow_reads"].as_u64() > Some(slow)).then_some(reply)
     });
-    assert_eq!((&reply["needs_you"], &reply["sessions_bar"]["count"]), (&json!(1), &json!(0)));
+    assert_eq!(reply["state"]["tasks"]["list"][0]["state"], "running", "idle is no question");
+    assert_eq!((&reply["needs_you"], &reply["sessions_bar"]["count"]), (&json!(0), &json!(0)));
     assert_eq!(reply["sessions_bar"]["reads"], reads, "no listing: {reply}");
     drop(otto);
 
-    // A new run, the section never opened: the task follows its session again once it works.
-    // (Its file is found with one listing, as nothing kept where it is.)
-    changed(0);
+    // A new run, the section never opened: what its file showed before the start is no work of
+    // now; written after it, the task follows its session again. (Its file is found with one
+    // listing, as nothing kept where it is.)
     let fresh = Otto::launch_with("sessions-close", &env);
+    fresh.wait_for("the start's tick", |o| (task_state(o) == "needs_you").then_some(()));
+    std::thread::sleep(Duration::from_millis(200));
+    changed(0);
     let reply = fresh.wait_for("the task to run again", |o| {
         Some(o.call(json!({"cmd": "state"}))).filter(|reply| reply["state"]["tasks"]["list"][0]["state"] == "running")
     });
@@ -13005,11 +13011,13 @@ fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
-    otto.start_task(1);
-    otto.start_task(2);
     let asks = |o: &Otto, id: &str| {
         o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
     };
+    otto.start_task(1);
+    // Its card moves its row under Needs you: settled before the next click.
+    otto.wait_for("the first question card", |o| asks(o, "1").then_some(()));
+    otto.start_task(2);
     otto.wait_for("two question cards", |o| (asks(o, "1") && asks(o, "2")).then_some(()));
     (otto, record, root)
 }
@@ -13085,11 +13093,13 @@ fn decisions_put_this_weeks_focus_first() {
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size #atlas >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
-    otto.start_task(1);
-    otto.start_task(2);
     let asks = |o: &Otto, id: &str| {
         o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
     };
+    otto.start_task(1);
+    // Its card moves its row under Needs you: settled before the next click.
+    otto.wait_for("the first question card", |o| asks(o, "1").then_some(()));
+    otto.start_task(2);
     otto.wait_for("two question cards", |o| (asks(o, "1") && asks(o, "2")).then_some(()));
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
@@ -14193,7 +14203,7 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     let (root, _record, otto) = finish_launch("done");
     let shown = finish(&otto);
     assert_eq!((&shown["later"], &shown["done"], &shown["offered"]), (&json!(true), &json!(true), &json!(true)));
-    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("needs_you"), vec![json!(1)]));
+    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![json!(1)]));
     // The offer goes once the user types, and comes back with an empty composer.
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("a");
@@ -14205,7 +14215,7 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     let reply = otto.click(at(done, 0.5, 0.5), 1);
     assert_eq!(reply["notice"], "only the user marks a task done or puts it away", "{reply}");
     otto.click(at(rect(&shown["rects"]["offer_done"]), 0.5, 0.5), 1);
-    assert_eq!(task_state(&otto), json!("needs_you"));
+    assert_eq!(task_state(&otto), json!("running"));
     // The user's.
     otto.user_click(at(done, 0.5, 0.5));
     let state = otto.wait_for("its agent stopped", |o| {
@@ -14229,7 +14239,7 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     assert_eq!((&today["count"], &today["collapsed"]), (&json!(1), &json!(false)), "{sections:?}");
     // Undo: done no more, on the rail, in front, the drawer on it.
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
-    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("needs_you"), vec![json!(1)]));
+    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![json!(1)]));
     assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["collapsed"], false);
     // ⌘↵ with the keyboard in the conversation: Done again (its agent is stopped: Resume, then ⌘↵).
     otto.user_start();
@@ -14262,7 +14272,7 @@ fn a_done_task_leaves_its_repo_row_and_its_workspaces_item_until_undo() {
     assert_eq!(marked(&otto), (false, Some(json!("name"))), "the workspace stays, with no task's badge");
     let bar = top_card(&otto.call(json!({"cmd": "state"}))).clone();
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
-    assert_eq!(task_state(&otto), json!("needs_you"));
+    assert_eq!(task_state(&otto), json!("running"));
     assert_eq!(marked(&otto), (true, Some(json!("tasks"))));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -14302,7 +14312,7 @@ fn an_undo_stops_dones_seal() {
     otto.user_key("cmd-enter");
     let bar = top_card(&otto.call(json!({"cmd": "state"}))).clone();
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
-    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("needs_you"), vec![json!(1)]));
+    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![json!(1)]));
     let after = counts(&otto);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(counts(&otto), after, "no frame after the Undo");
@@ -14360,7 +14370,7 @@ fn later_asks_while_a_turn_runs_and_the_composers_stop_stops_only_the_turn() {
     otto.wait_for("the turn's end", |o| (finish(o)["done"] == true).then_some(()));
     assert!(stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());
     let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
-    assert_eq!((&chat["native"], task_state(&otto)), (&json!(true), json!("needs_you")), "{chat}");
+    assert_eq!((&chat["native"], task_state(&otto)), (&json!(true), json!("running")), "{chat}");
     // Idle: Later at once, parked, off the rail.
     otto.user_click(at(rect(&finish(&otto)["rects"]["later"]), 0.5, 0.5));
     assert_eq!((task_state(&otto), rail_of(&otto)), (json!("parked"), vec![]));
@@ -14461,7 +14471,7 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     assert!(Path::new(&made).join("notes.md").exists());
     // Undo, clean it, go on, and Done again: removed, the branch kept.
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
-    assert_eq!(task_state(&otto), json!("needs_you"));
+    assert_eq!(task_state(&otto), json!("running"));
     std::fs::remove_file(Path::new(&made).join("notes.md")).unwrap();
     otto.user_start();
     otto.wait_for("its agent again", |o| (finish(o)["done"] == true).then_some(()));

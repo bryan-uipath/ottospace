@@ -121,8 +121,8 @@ pub struct Settings {
     /// Where the runners keep their sessions. Default: `~/.claude` and `~/.codex`.
     #[serde(default)]
     pub session_dirs: Option<SessionDirs>,
-    /// A task adopted from a session needs you once the session has been quiet this many
-    /// minutes. Default: 3. 0: a quiet session never moves its task.
+    /// A live terminal session reads idle once quiet this many minutes, nothing asked.
+    /// Default: 3. 0: never idle.
     #[serde(default)]
     pub session_quiet_minutes: Option<u32>,
     /// The models `@` offers after each runner, in place of the built-in list: ids as the
@@ -550,7 +550,7 @@ impl Settings {
         (kept(self.terminal_opacity), kept(self.explorer_opacity))
     }
 
-    /// How long an adopted session is quiet before its task needs the user, in milliseconds:
+    /// How long a live terminal session is quiet before it reads idle, in milliseconds:
     /// `session_quiet_minutes`, else 3 minutes. 0: never.
     pub fn quiet_ms(&self) -> u64 {
         let minutes = self.session_quiet_minutes.map(u64::from);

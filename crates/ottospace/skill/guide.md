@@ -466,10 +466,9 @@ tab that holds nothing is closed); `task_undo` brings them back to its space.
   open: closed, `sessions_bar` is empty and `session_adopt` finds nothing, so nothing acts on
   what a session did a while ago. `session_adopt` makes a task of one (named after its
   repository, `repo` that repository, `agent` its runner, `session` the link), so it leaves
-  the group. The task then follows the session: running while it works, `needs_you` once when
-  it has been quiet for 3 minutes (the `session_quiet_minutes` setting; a row reads idle after
-  30 seconds, which is not yet quiet), running again when it works again, until the user or an
-  agent sets the task's state. It follows with the section closed too: then only when those
+  the group. The task then follows the session: running while it works and while it is idle
+  (a turn that ends asks nothing), `needs_you` only when its runner says it waits, running again
+  when it works again, until the user or an agent sets the task's state. It follows with the section closed too: then only when those
   sessions' files last changed is read, every 20 seconds. `session_hide` stops listing one until the app starts again; with `terminal_tasks`, a card too, until it asks again in a new turn (never within 5 minutes), kept across restarts. `session_click`
   focuses the pane the session runs in if `pane` is set, else selects its row; it is refused
   while the picker, the new-task box, the key reference or visual mode has the keyboard.

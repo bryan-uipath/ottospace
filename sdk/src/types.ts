@@ -938,7 +938,7 @@ export interface SessionRow {
   /** The model in short: `opus-4.7`, `gpt-6`. */
   model: string | null;
   /** Why it needs you, while it runs in a terminal pane (flag `session_waits`): its runner's reason, or `turn` once quiet. */
-  waits_for: "permission" | "question" | "input" | "turn" | null;
+  waits_for: "permission" | "question" | "input" | null;
 }
 
 /** An app that is not running, in the Apps section. */
@@ -1147,8 +1147,8 @@ export interface TaskSection {
 
 /** A live terminal session listed with the tasks (flag `terminal_tasks`): not a task; nothing can be sent to it. */
 export interface SessionCard extends SessionRow {
-  /** `needs_you` or `running`; `ended`: a read showed it ended, a few minutes ago, counted nowhere. */
-  state: "needs_you" | "running" | "ended";
+  /** `needs_you` (its runner says it waits) or `running`; `idle`: its turn over, nothing asked; `ended`: a read showed it ended, a few minutes ago. `idle` and `ended` are counted nowhere. */
+  state: "needs_you" | "running" | "idle" | "ended";
   /** The user may take it over here (an ended one, listed, that no program has). */
   take_over: boolean;
   /** Hidden by the person, drawn only while they look at the hidden ones: counted nowhere. */

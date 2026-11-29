@@ -963,6 +963,8 @@ mod tests {
             m.update(Action::DecisionsAsk { task, ticket: 1, act: Act::Submit });
         }
         let c = live(&mut m, "docs", 2);
+        // Its agent says it needs the person (a turn over alone is idle).
+        m.update(Action::TaskSetState { id: c, state: State::NeedsYou }.sent_by(Origin::Socket));
         m.update(Action::TaskTalk { id: a });
         assert!(m.decision_queue().is_empty() && m.tasks.next().is_some_and(|t| t.id == c));
         // A client's is refused: nothing moves.

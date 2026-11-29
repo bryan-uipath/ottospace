@@ -71,28 +71,11 @@ pub struct Seen {
 
 /// What a task adopted from a session should be. `None`: leave the task alone.
 ///
-/// While the session works (`active`) the task runs. When the session has been quiet for
-/// `quiet_ms` (its file last changed at `last_activity`, and it is `now`), a task that was
-/// running for it needs the user, once. Between the two, idle but not yet quiet, nothing
-/// changes. When it works again the task runs again. `quiet_ms` 0: a quiet session never moves
-/// its task. `link`: the state the task last took from the session; a task whose state is
-/// another was changed by the user or an agent, and keeps it.
-pub fn follow(
-    active: bool,
-    last_activity: Option<u64>,
-    link: Option<State>,
-    state: State,
-    now: u64,
-    quiet_ms: u64,
-) -> Option<State> {
-    let quiet = !active && quiet_ms > 0 && last_activity.is_some_and(|at| now.saturating_sub(at) >= quiet_ms);
-    let next = match (active, quiet, state) {
-        (true, _, State::Running) => return None,
-        (true, _, _) => State::Running,
-        (false, true, State::Running) => State::NeedsYou,
-        _ => return None,
-    };
-    (link == Some(state)).then_some(next)
+/// While the session works (`active`) the task runs. A turn that ends moves nothing: it is idle,
+/// not a question (only its runner's reason is, `waiting`). `link`: the state the task last took
+/// from the session; a task whose state is another was changed by the user or an agent, and keeps it.
+pub fn follow(active: bool, link: Option<State>, state: State) -> Option<State> {
+    (active && state != State::Running && link == Some(state)).then_some(State::Running)
 }
 
 /// The session a task was adopted from: such a session is the task's, not listed by itself.
@@ -110,8 +93,8 @@ pub struct Link {
     pub state: Option<State>,
 }
 
-/// Why a session in a terminal waits on the user. Shown the same for every runner; a runner that
-/// cannot say more gives none of the first three, and its session shows `Turn` once quiet.
+/// Why a session in a terminal waits on the user, as its runner says. Shown the same for every
+/// runner; a runner that cannot say gives none, and its session, its turn over, is only idle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitsFor {
@@ -121,8 +104,6 @@ pub enum WaitsFor {
     Question,
     /// Some other input its runner names.
     Input,
-    /// Its turn ended and it has been quiet since: the next prompt is the user's.
-    Turn,
 }
 
 impl WaitsFor {
@@ -131,7 +112,6 @@ impl WaitsFor {
             WaitsFor::Permission => "permission",
             WaitsFor::Question => "question",
             WaitsFor::Input => "input",
-            WaitsFor::Turn => "your turn",
         }
     }
 }
@@ -158,12 +138,10 @@ pub struct InPane {
 }
 
 impl InPane {
-    /// Why it needs the user at `now`: its runner's reason, else its turn, once its file has been
-    /// quiet `quiet_ms` (the rule adopted tasks follow). `quiet_ms` 0: only a runner's reason.
-    pub fn needs(&self, now: u64, quiet_ms: u64) -> Option<WaitsFor> {
+    /// Idle at `now`: not busy, its file quiet `quiet_ms` (0: never). Its turn over, nothing asked.
+    pub fn idle(&self, now: u64, quiet_ms: u64) -> bool {
         let quiet = quiet_ms > 0 && self.last_activity.is_some_and(|at| now.saturating_sub(at) >= quiet_ms);
-        let quiet = quiet && !self.busy;
-        self.waits_for.filter(|w| *w != WaitsFor::Turn).or(quiet.then_some(WaitsFor::Turn))
+        quiet && !self.busy && self.waits_for.is_none()
     }
 }
 
@@ -258,6 +236,8 @@ pub enum CardState {
     NeedsYou,
     /// It runs: under Running.
     Running,
+    /// Its turn is over and it asked nothing: at the end of Running, counted nowhere.
+    Idle,
     /// A read showed it ended, less than `CARD_GRACE_MS` ago: dim, at the end of Running, counted nowhere.
     Ended,
 }
@@ -643,32 +623,17 @@ mod tests {
 
     #[test]
     fn a_task_follows_its_session_until_someone_else_sets_its_state() {
-        let now = 10 * QUIET_MS;
-        // The session at work, and one whose file last changed `ago` before now.
-        let working = |link, state| follow(true, Some(now), link, state, now, QUIET_MS);
-        let idle = |ago: u64, link, state| follow(false, Some(now - ago), link, state, now, QUIET_MS);
-        // Adopted idle (captured), it runs when the session works, needs you when it has been
-        // quiet for the threshold, and runs again when it works again.
-        assert_eq!(working(Some(State::Captured), State::Captured), Some(State::Running));
-        assert_eq!(idle(QUIET_MS, Some(State::Running), State::Running), Some(State::NeedsYou));
-        assert_eq!(working(Some(State::NeedsYou), State::NeedsYou), Some(State::Running));
-        // Idle is not quiet: a command that prints nothing for a minute moves nothing.
-        assert_eq!(idle(31_000, Some(State::Running), State::Running), None);
-        assert_eq!(idle(QUIET_MS - 1, Some(State::Running), State::Running), None);
-        // Nothing to do: it has the state already, or a quiet session says nothing of a task at rest.
-        assert_eq!(working(Some(State::Running), State::Running), None);
-        assert_eq!(idle(2 * QUIET_MS, Some(State::NeedsYou), State::NeedsYou), None, "needs you once");
-        assert_eq!(idle(2 * QUIET_MS, Some(State::Captured), State::Captured), None);
+        // Adopted idle (captured), it runs when the session works, and runs again after an answer.
+        assert_eq!(follow(true, Some(State::Captured), State::Captured), Some(State::Running));
+        assert_eq!(follow(true, Some(State::NeedsYou), State::NeedsYou), Some(State::Running));
+        // A turn over moves nothing: idle is not a question (#45).
+        assert_eq!(follow(false, Some(State::Running), State::Running), None);
+        assert_eq!(follow(false, Some(State::Captured), State::Captured), None);
+        // Nothing to do: it runs already.
+        assert_eq!(follow(true, Some(State::Running), State::Running), None);
         // The user put it on hold, or an agent said done: not the state it took from the session.
-        assert_eq!(working(Some(State::NeedsYou), State::Parked), None);
-        assert_eq!(idle(2 * QUIET_MS, Some(State::Running), State::Done), None);
-        assert_eq!(working(None, State::Captured), None, "a link from before this was kept");
-        // The threshold is the setting's. 0: a quiet session never moves its task; a working one still does.
-        let with = |quiet_ms| follow(false, Some(now - 60_000), Some(State::Running), State::Running, now, quiet_ms);
-        assert_eq!((with(60_000), with(60_001), with(0)), (Some(State::NeedsYou), None, None));
-        assert_eq!(follow(true, Some(now), Some(State::Captured), State::Captured, now, 0), Some(State::Running));
-        // When the file last changed is not known: never quiet.
-        assert_eq!(follow(false, None, Some(State::Running), State::Running, now, QUIET_MS), None);
+        assert_eq!(follow(true, Some(State::NeedsYou), State::Parked), None);
+        assert_eq!(follow(true, None, State::Captured), None, "a link from before this was kept");
     }
 
     #[test]
@@ -681,7 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_in_a_pane_needs_you_for_its_runners_reason_else_once_quiet() {
+    fn a_session_in_a_pane_is_idle_once_quiet_and_asking_nothing() {
         let at = |waits_for, last| InPane {
             pane: 1,
             runner: "codex".into(),
@@ -692,15 +657,13 @@ mod tests {
             busy: false,
         };
         let now = 10 * QUIET_MS;
-        // No reason from its runner: its turn, once quiet, for any runner alike.
-        assert_eq!(at(None, Some(now - QUIET_MS)).needs(now, QUIET_MS), Some(WaitsFor::Turn));
-        assert_eq!(at(None, Some(now - QUIET_MS + 1)).needs(now, QUIET_MS), None);
-        assert_eq!(at(None, None).needs(now, QUIET_MS), None, "never known to write: not quiet");
-        assert_eq!(at(None, Some(0)).needs(now, 0), None, "the setting's 0: never");
-        // Its runner's reason: at once, quiet or not.
-        assert_eq!(at(Some(WaitsFor::Permission), Some(now)).needs(now, QUIET_MS), Some(WaitsFor::Permission));
-        assert_eq!(at(Some(WaitsFor::Question), Some(now)).needs(now, 0), Some(WaitsFor::Question));
-        assert_eq!(at(Some(WaitsFor::Turn), Some(now)).needs(now, QUIET_MS), None, "a turn is the quiet rule's");
+        // No reason from its runner: idle once quiet, for any runner alike; never "needs you".
+        assert!(at(None, Some(now - QUIET_MS)).idle(now, QUIET_MS));
+        assert!(!at(None, Some(now - QUIET_MS + 1)).idle(now, QUIET_MS));
+        assert!(!at(None, None).idle(now, QUIET_MS), "never known to write: not quiet");
+        assert!(!at(None, Some(0)).idle(now, 0), "the setting's 0: never");
+        // Its runner's reason: waiting, not idle.
+        assert!(!at(Some(WaitsFor::Permission), Some(0)).idle(now, QUIET_MS));
     }
 
     #[test]

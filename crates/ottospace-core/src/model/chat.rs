@@ -1138,8 +1138,8 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// The task follows its native agent: running while a turn runs, needs you while a request
-    /// waits or once the turn is over.
+    /// The task follows its native agent: needs you while a request (permission, question) waits
+    /// or its turn failed, else running. A turn over asks nothing: idle, not needs you (#45).
     fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere.
@@ -1147,8 +1147,8 @@ impl Model {
             return;
         }
         let transcript = &chat.transcript;
-        let state =
-            if transcript.turn.is_some() && transcript.cards.is_empty() { State::Running } else { State::NeedsYou };
+        let failed = transcript.turn.is_none() && transcript.activity.has_failed();
+        let state = if transcript.cards.is_empty() && !failed { State::Running } else { State::NeedsYou };
         if self.tasks.get(task).is_some_and(|task| task.state != state) {
             self.tasks.set_state(task, state);
         }
@@ -1459,8 +1459,8 @@ mod tests {
         let said = |state, line: &str| Some((state, line.to_string()));
         assert_eq!(chip(&m), None, "open: no chip");
         m.update(Action::TalkToggle);
-        // Its turn over, its task under Needs you: the next word is the user's.
-        assert_eq!(chip(&m), said(Pulse::NeedsYou, "Needs you"));
+        // Its turn over, nothing asked: idle, not Needs you (#45).
+        assert_eq!(chip(&m), said(Pulse::Idle, "Idle"));
         assert_eq!(m.agent_chip().map(|chip| chip.task), Some(one.clone()));
         // A turn: the call it waits on, cleaned and cut; then the turn alone.
         let label = format!("cargo\u{1b}[31m test {}", "x".repeat(100));
@@ -1966,10 +1966,14 @@ mod tests {
             m.update(Action::AgentEvents { task: one.clone(), events: vec![card(9, false)], at: 1 }.sent_by(origin));
             assert!(m.chat(&one).is_some_and(|chat| chat.transcript.cards.is_empty()), "{origin:?}");
         }
-        // A turn that starts and ends in one report leaves the task waiting for the user.
+        // A turn that starts and ends in one report, asking nothing: the task runs on, idle (#45).
         let turn = vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }];
-        m.tasks.set_state(one.task().unwrap_or_default(), State::Running);
+        m.tasks.set_state(one.task().unwrap_or_default(), State::NeedsYou);
         events(&mut m, &one, turn);
+        assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::Running));
+        // A turn that failed is something to act on: needs you.
+        let failed = Outcome::Failed { kind: "overloaded".into() };
+        events(&mut m, &one, vec![Event::TurnStarted, Event::TurnFinished { outcome: failed }]);
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));
     }
 

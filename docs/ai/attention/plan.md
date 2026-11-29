@@ -44,7 +44,7 @@ Checked against the code, 2026-11-19.
 | Done and Later; Done's seal, fold and land: a ghost of the drawer plays over a model that has already moved on, and Undo stops it at once | Built (#278) | `model/finish.rs`, `ottospace-core/src/seal.rs`; [done.md](../done.md) |
 | Calendar feed: busy/free/tentative per entry; focus blocks (a block with no call link whose title starts with the word `Focus` or `Deep Work`) green by default; the next meeting in the status bar | Built | `ottospace-core/src/calendar.rs`; [meeting-timeline.md](../meeting-timeline.md) |
 | Session readers: Claude Code and Codex session files, read-only; for listing, names, counts and times leave the crate, never content (exceptions: the title; the drawer's watch view, `Cursor::with_edits`, reads more) | Built | `ottospace-sessions`; [sessions.md](../sessions.md) |
-| Elsewhere: sessions of **listed repositories** no task has adopted; Track makes one a task; a Running task that follows its session moves to Needs you after `session_quiet_minutes` quiet (0: never) | Built | reference "Sessions" |
+| Elsewhere: sessions of **listed repositories** no task has adopted; Track makes one a task; a Running task that follows its session stays Running when its turn ends (idle); Needs you only for its runner's own wait (#45) | Built | reference "Sessions" |
 | Capture (⌃⌥⌘Space): a pane frozen, annotated, its text read once, a task's brief | Built | [capture.md](../capture.md) |
 | Pick on screen: task context picked in panes | Designed, not built | [pick-and-app-profiles.md](../pick-and-app-profiles.md) |
 | Notice bar: one app-level message with Undo; a system notification and sound for a meeting that started | Built | reference "Notice bar", `ottospace/src/calendar.rs` |

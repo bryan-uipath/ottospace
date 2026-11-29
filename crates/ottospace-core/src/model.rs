@@ -10278,7 +10278,8 @@ impl Model {
                 }
             };
             let section = &mut sections[at];
-            section.count += usize::from(card.state != sessions::CardState::Ended && !card.hidden);
+            let counted = matches!(card.state, sessions::CardState::NeedsYou | sessions::CardState::Running);
+            section.count += usize::from(counted && !card.hidden);
             if !section.collapsed {
                 section.cards.push(card);
             }
@@ -10290,7 +10291,7 @@ impl Model {
     fn card_heading(card: &sessions::Card) -> Heading {
         match card.state {
             sessions::CardState::NeedsYou => Heading::NeedsYou,
-            sessions::CardState::Running | sessions::CardState::Ended => Heading::Running,
+            sessions::CardState::Running | sessions::CardState::Idle | sessions::CardState::Ended => Heading::Running,
         }
     }
 
@@ -10374,7 +10375,7 @@ impl Model {
             let active = *active && !self.ours_at(&link.runner, &link.id, *last);
             let next = match self.waiting(&link.runner, &link.id) {
                 Some(_) => sessions::waiting(link.state, task.state)?,
-                None => sessions::follow(active, *last, link.state, task.state, self.now, self.session_quiet_ms)?,
+                None => sessions::follow(active, link.state, task.state)?,
             };
             Some((task.id, next))
         };
@@ -10468,11 +10469,11 @@ impl Model {
     }
 
     /// Why a session in one of our terminal panes needs the user now, while `session_waits` is on:
-    /// the same rule for every runner (`InPane::needs`), at the last `Tick`.
+    /// its runner's reason alone, the same for every runner. A turn over asks nothing.
     fn waiting(&self, runner: &str, id: &str) -> Option<(&sessions::InPane, WaitsFor)> {
         let on = self.panes_read();
         let at = self.in_panes.iter().filter(|_| on).find(|at| at.runner == runner && at.id == id)?;
-        Some((at, at.needs(self.now, self.session_quiet_ms)?)).filter(|(at, _)| self.in_pane_live(at))
+        Some((at, at.waits_for?)).filter(|(at, _)| self.in_pane_live(at))
     }
 
     /// True if the user hid the session and it stays hidden. With `terminal_tasks`, until it asks
@@ -10487,22 +10488,24 @@ impl Model {
         entry.holds(self.needs_now(runner, id).0.is_some(), self.now)
     }
 
-    /// Why a terminal session needs the user now, and when its file last changed. In one of our
-    /// panes: `waiting`. Listed and held elsewhere (`terminal_tasks`): its turn, once quiet.
+    /// Why a terminal session needs the user now (`waiting`: its runner's reason, in one of our
+    /// panes), and when its file last changed.
     fn needs_now(&self, runner: &str, id: &str) -> (Option<WaitsFor>, Option<u64>) {
         let listed = self.found.iter().find(|s| (s.runner.as_str(), s.id.as_str()) == (runner, id));
         let pane = self.in_panes.iter().find(|at| (at.runner.as_str(), at.id.as_str()) == (runner, id));
         let last = listed.and_then(|s| s.last_activity).max(pane.and_then(|at| at.last_activity));
-        if let Some((_, why)) = self.waiting(runner, id) {
-            return (Some(why), last);
+        (self.waiting(runner, id).map(|(_, why)| why), last)
+    }
+
+    /// A live terminal session is idle: its turn over and nothing asked. In one of our panes,
+    /// `InPane::idle`; else listed and not at work (`Found::works`), its file quiet `session_quiet_ms`.
+    fn idle_now(&self, runner: &str, id: &str, last: Option<u64>) -> bool {
+        if let Some(at) = self.in_panes.iter().find(|at| (at.runner.as_str(), at.id.as_str()) == (runner, id)) {
+            return at.idle(self.now, self.session_quiet_ms);
         }
-        // Held, and not at work: its file quiet, its record not busy, no sub-agent at work (`Found::works`).
-        let held = RunnerId::named(runner).is_some_and(|r| r.spec().disk.held)
-            && listed.is_some_and(|s| Self::found_runs(s) && !s.works());
         let quiet =
             self.session_quiet_ms > 0 && last.is_some_and(|at| self.now.saturating_sub(at) >= self.session_quiet_ms);
-        let on = self.features.on(Feature::TerminalTasks);
-        ((on && held && quiet && self.runs_in(runner, id).is_none()).then_some(WaitsFor::Turn), last)
+        quiet && self.found.iter().any(|s| (s.runner.as_str(), s.id.as_str()) == (runner, id) && !s.works())
     }
 
     /// The terminal sessions that run now, as cards (`terminal_tasks`): each in one of our panes,
@@ -10546,7 +10549,11 @@ impl Model {
                 model: listed.and_then(|s| s.model.clone()),
                 waits_for: needs,
             };
-            let state = if needs.is_some() { sessions::CardState::NeedsYou } else { sessions::CardState::Running };
+            let state = match needs {
+                Some(_) => sessions::CardState::NeedsYou,
+                None if self.idle_now(&runner, &id, last) => sessions::CardState::Idle,
+                None => sessions::CardState::Running,
+            };
             let started = listed.and_then(|s| s.started);
             let hidden = self.is_hidden(&runner, &id);
             cards.push(sessions::Card { row, state, started, last_activity: last, take_over: false, hidden });
@@ -18679,9 +18686,9 @@ mod tests {
         // Idle for a minute, as during a build that prints nothing: the task runs on.
         at(&mut m, start + MINUTE, MINUTE);
         assert_eq!((state(&m).0, m.tasks.needs_you()), (State::Running, 0));
-        // Quiet for three minutes: the task needs you, once. It works again: the task runs.
+        // Quiet for three minutes, its turn over and nothing asked: idle, never needs you (#45).
         at(&mut m, start + 3 * MINUTE, 3 * MINUTE);
-        assert_eq!((state(&m), m.tasks.needs_you()), ((State::NeedsYou, Some(State::NeedsYou)), 1));
+        assert_eq!((state(&m), m.tasks.needs_you()), ((State::Running, Some(State::Running)), 0));
         at(&mut m, start + 4 * MINUTE, 4 * MINUTE);
         at(&mut m, start + 5 * MINUTE, 0);
         assert_eq!(state(&m), (State::Running, Some(State::Running)));
@@ -18694,7 +18701,7 @@ mod tests {
         m.update(Action::TaskUndo);
         assert_eq!(m.followed_sessions(), [("claude".to_string(), "s1".to_string())]);
         at(&mut m, start + 14 * MINUTE, 4 * MINUTE);
-        assert_eq!(state(&m).0, State::NeedsYou);
+        assert_eq!(state(&m).0, State::Running);
         // With the Tasks section closed the shell reads only when the file last changed: the same rule.
         let seen = |m: &mut Model, now: u64, ago: u64| {
             m.update(Action::Tick { now }.sent_by(Origin::System));
@@ -18707,17 +18714,7 @@ mod tests {
         seen(&mut m, start + 16 * MINUTE, MINUTE);
         assert_eq!(state(&m).0, State::Running);
         seen(&mut m, start + 19 * MINUTE, 4 * MINUTE);
-        assert_eq!((state(&m).0, m.tasks.needs_you()), (State::NeedsYou, 1));
-        // The setting: one minute is enough; 0 never moves it.
-        seen(&mut m, start + 20 * MINUTE, 0);
-        m.update(Action::SessionQuiet { ms: MINUTE }.sent_by(Origin::System));
-        seen(&mut m, start + 21 * MINUTE, MINUTE);
-        assert_eq!(state(&m).0, State::NeedsYou);
-        seen(&mut m, start + 22 * MINUTE, 0);
-        m.update(Action::SessionQuiet { ms: 0 }.sent_by(Origin::System));
-        seen(&mut m, start + 99 * MINUTE, 70 * MINUTE);
-        assert_eq!(state(&m).0, State::Running);
-        m.update(Action::SessionQuiet { ms: sessions::QUIET_MS }.sent_by(Origin::System));
+        assert_eq!((state(&m).0, m.tasks.needs_you()), (State::Running, 0));
         // An agent's report is kept too, and such a task is no longer read for. A session that
         // is not found says nothing.
         m.update(Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::Socket));
@@ -18769,10 +18766,10 @@ mod tests {
         // A Codex at work and a Claude Code at work: nothing needs you.
         found(&mut m, vec![at(1, "codex", "x", 0, None), at(2, "claude", "c", 0, None)]);
         assert_eq!(m.agents().needs_you, 0);
-        // Quiet for the threshold: each its turn, whatever the runner.
+        // Quiet for the threshold, nothing asked: idle, whatever the runner; never needs you (#45).
         let quiet = sessions::QUIET_MS;
         found(&mut m, vec![at(1, "codex", "x", quiet, None), at(2, "claude", "c", quiet, None)]);
-        assert_eq!(m.agents().needs_you, 2, "counted with the tasks that need you");
+        assert_eq!(m.agents().needs_you, 0, "a turn over asks nothing");
         // A runner that says why (`Disk::waits`): at once, with its reason.
         found(
             &mut m,
@@ -18791,7 +18788,8 @@ mod tests {
         m.update(Action::TaskGo { id: None });
         assert_eq!(m.focused, Some(2));
         // A pane that is gone: not counted. The flag off: none. Hidden by the user (its row): none.
-        found(&mut m, vec![at(9, "claude", "gone", quiet, None), at(2, "claude", "c", quiet, None)]);
+        let asks = Some(sessions::WaitsFor::Question);
+        found(&mut m, vec![at(9, "claude", "gone", quiet, asks), at(2, "claude", "c", quiet, asks)]);
         assert_eq!(m.agents().needs_you, 1);
         let off = Features::all().with(Feature::SessionWaits, false).with(Feature::TerminalTasks, false);
         m.update(Action::SetFeatures { features: off });
@@ -18858,11 +18856,11 @@ mod tests {
 
     #[test]
     fn a_terminal_session_that_runs_is_a_card_among_the_tasks_by_what_its_runner_can_say() {
-        use sessions::CardState::{NeedsYou, Running};
+        use sessions::CardState::{Idle, Running};
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
         let panes = |m: &mut Model, found| m.update(Action::SessionsInPanes { found }.sent_by(Origin::System));
-        // In a pane: a Codex quiet past its turn, a Claude Code at work.
+        // In a pane: a Codex quiet past its turn (idle: it asked nothing), a Claude Code at work.
         panes(
             &mut m,
             vec![in_pane(1, "codex", "x", now - sessions::QUIET_MS, None), in_pane(2, "claude", "c", now, None)],
@@ -18875,14 +18873,14 @@ mod tests {
         m.update(Action::SetSessions { found: vec![held, ended.clone(), codex], day: 0 }.sent_by(Origin::System));
         assert_eq!(
             cards(&m),
-            [("c".into(), Running), ("h".into(), Running), ("w".into(), Running), ("x".into(), NeedsYou)],
+            [("c".into(), Running), ("h".into(), Running), ("w".into(), Running), ("x".into(), Idle)],
             "steady order: when each started (unknown here), then runner and id"
         );
         // Named after the listed checkout it runs in, and its pane.
         let x = m.session_cards().into_iter().find(|c| c.row.id == "x").unwrap();
-        assert_eq!((x.row.name.as_str(), x.row.pane, x.row.waits_for), ("app", Some(1), Some(WaitsFor::Turn)));
-        // Counted once, as the tasks are; not Elsewhere's rows too (the ended one is).
-        assert_eq!((m.agents().needs_you, m.agents().in_terminal, m.needs_you()), (1, 3, 1));
+        assert_eq!((x.row.name.as_str(), x.row.pane, x.row.waits_for), ("app", Some(1), None));
+        // Counted once, as the tasks are, the idle one nowhere; not Elsewhere's rows too (the ended one is).
+        assert_eq!((m.agents().needs_you, m.agents().in_terminal, m.needs_you()), (0, 3, 0));
         m.update(Action::ToggleGroup { heading: Heading::Sessions });
         assert_eq!(session_rows(&m).1, ["e"]);
         // Under their headings, after the tasks there; list mode walks them in that order.
@@ -18896,7 +18894,7 @@ mod tests {
         let sections = m.task_sections(now);
         let heads: Vec<(Heading, usize, usize, usize)> =
             sections.iter().map(|s| (s.heading, s.count, s.rows.len(), s.cards.len())).collect();
-        assert_eq!(heads, [(Heading::NeedsYou, 2, 1, 1), (Heading::Running, 3, 0, 3)]);
+        assert_eq!(heads, [(Heading::NeedsYou, 1, 1, 0), (Heading::Running, 3, 0, 4)]);
         m.update(Action::ToggleSection { section: Section::Tasks });
         let rows = m.list_rows();
         let session = |id: &str, runner: &str| ListRow::Session(runner.into(), id.into());
@@ -18905,16 +18903,16 @@ mod tests {
             [
                 ListRow::Heading(Heading::NeedsYou),
                 ListRow::Task(1),
-                session("x", "codex"),
                 ListRow::Heading(Heading::Running),
                 session("c", "claude"),
                 session("h", "claude"),
+                session("w", "codex"),
             ]
         );
         // A task's session, or one hidden, is no card.
         m.update(Action::SessionAdopt { runner: "claude".into(), id: "h".into() }.sent_by(Origin::Socket));
         m.update(Action::SessionHide { runner: "codex".into(), id: "w".into() });
-        assert_eq!(cards(&m), [("c".into(), Running), ("x".into(), NeedsYou)]);
+        assert_eq!(cards(&m), [("c".into(), Running), ("x".into(), Idle)]);
         // The flag off: none, and Elsewhere as before.
         m.update(Action::SetFeatures { features: Features::all().with(Feature::TerminalTasks, false) });
         assert!(m.session_cards().is_empty() && m.task_sections(now).iter().all(|s| s.cards.is_empty()));
@@ -18932,14 +18930,13 @@ mod tests {
         assert_eq!(m.focused, Some(2));
         m.update(Action::TaskGo { id: None });
         assert_eq!(m.focused, Some(1));
-        // One outside our panes, held and quiet: its turn. ⌘J shows its conversation; no tab changes.
+        // One outside our panes, held and quiet: idle, it asked nothing. ⌘J does not go to it.
         m.update(Action::SessionsInPanes { found: Vec::new() }.sent_by(Origin::System));
         let held = Found { held: true, ..session("claude", "h", "/code/app", false, now - sessions::QUIET_MS) };
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
-        assert_eq!(cards(&m)[0], ("h".into(), sessions::CardState::NeedsYou));
+        assert_eq!(cards(&m)[0], ("h".into(), sessions::CardState::Idle));
         m.update(Action::TaskGo { id: None });
-        let shown = Subject::Session { runner: "claude".into(), id: "h".into() };
-        assert_eq!(m.talk.as_ref().map(|t| &t.task), Some(&shown));
+        assert_eq!(m.talk.as_ref().map(|t| &t.task), None);
     }
 
     /// The owner's case: a terminal session opened from its card with `overlay_panels`. The
@@ -19059,9 +19056,9 @@ mod tests {
     }
 
     /// The owner's case: a terminal session quiet past its turn while its sub-agents work is at
-    /// work, not "your turn"; they done, it is its turn.
+    /// work, not idle; they done, it is idle.
     #[test]
-    fn a_held_session_whose_subagents_work_is_not_your_turn() {
+    fn a_held_session_whose_subagents_work_is_not_idle() {
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
         let quiet = Found { held: true, ..session("claude", "h", "/code/app", false, now - sessions::QUIET_MS) };
@@ -19070,7 +19067,8 @@ mod tests {
         assert_eq!(cards(&m), [("h".into(), sessions::CardState::Running)]);
         assert_eq!(m.agents().in_terminal, 1);
         m.update(Action::SetSessions { found: vec![quiet], day: 0 }.sent_by(Origin::System));
-        assert_eq!(cards(&m), [("h".into(), sessions::CardState::NeedsYou)]);
+        assert_eq!(cards(&m), [("h".into(), sessions::CardState::Idle)]);
+        assert_eq!((m.agents().in_terminal, m.agents().needs_you), (0, 0), "idle: counted nowhere");
     }
 
     #[test]
