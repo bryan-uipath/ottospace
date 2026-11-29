@@ -93,7 +93,8 @@ blank lines.
   mentions, `#anchor` links); `highlight.rs` colours fences by label and code files by extension;
   `picture.rs` sizes thumbnails. Left: GPUI wraps a long address before any `/`.
 - **D, explorer** (built: `Kind::Explorer`, `crate::explorer`, `explorer_pane.rs`): a checkout's
-  tree; arrows and typed letters (not `j`/`k`: letters go to names); ↵ sends a file to
+  tree; `vim::Keys` (`j` `k` `gg` `G`, counts; no pages: the core knows no rows on show), `h` `l`,
+  `o`, and `/` to a name (letters used to go to names); ↵ sends a file to
   `OpenFile { beside: explorer, reuse: true }`. `Model::explorer_selection` is the pane's fact a
   city behind it may follow (not built).
 - **E, comments**: `V` in the viewer starts a line selection (a `Keys` motion extends it); a

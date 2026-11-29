@@ -1,10 +1,11 @@
 //! The file explorer pane in the model (`crate::explorer`): which checkout it opens on, its keys
-//! (arrows, ↵, letters typed to a name), clicks, and what a row's menu does. The shell lists a
+//! (vim's, arrows, ↵, `/` to a name), clicks, and what a row's menu does. The shell lists a
 //! folder when asked (`Effect::ListDir`) and says git's marks; never a name in the state.
 
 use super::{Action, Effect, Kind, Mode, Model, PaneId};
-use crate::explorer::{Entry, Explorer, Listing, MAX_ENTRIES, Mark, Row, TYPED_MS, listable};
+use crate::explorer::{Entry, Explorer, Listing, MAX_ENTRIES, Mark, Row, listable};
 use crate::layout::Axis;
+use crate::vim::{self, Press};
 
 /// Why a client's listing or marks are refused: only the shell reads the folders.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace lists an explorer's folders";
@@ -76,64 +77,86 @@ impl Model {
         }
     }
 
-    /// A key in the focused explorer: ↑ ↓ move, → opens a folder (or goes into it), ← closes it
-    /// (or goes to its parent), ↵ opens the file or turns the folder, a letter goes to the next
-    /// name that starts with what was typed. True: it was the explorer's.
+    /// A key in the focused explorer, vim's: `j` `k` ↑ ↓ move (a count repeats, `gg` `G` the
+    /// ends or the row counted), `l` → opens a folder (or goes into it), `h` ← closes it (or goes
+    /// to its parent), `o` ↵ opens the file or turns the folder, `/` finds a name (`n` `N` again).
     pub(super) fn explorer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_explorer() else { return };
-        let now = self.now;
+        let review = self.features.on(crate::features::Feature::Review);
         let Some(explorer) = self.explorers.get_mut(&id) else { return };
         let rows = explorer.rows();
         let at = explorer.selected_at(&rows);
         let row = at.and_then(|at| rows.get(at)).cloned();
         let go = |to: usize| rows.get(to).map(|row| row.path.clone());
-        let to = match key {
-            "down" => go(at.map_or(0, |at| (at + 1).min(rows.len().saturating_sub(1)))),
-            "up" => go(at.map_or(0, |at| at.saturating_sub(1))),
-            "right" => match &row {
-                Some(row) if row.dir && !row.open => return self.explorer_turn(id, &row.path, effects),
-                Some(row) if row.dir => {
-                    go(at.map_or(0, |at| at + 1)).filter(|next| next.starts_with(&format!("{}/", row.path)))
+        // After `/`: each letter goes to the next name holding what is typed; ↵ keeps it, Esc goes back.
+        if let Some((typed, from)) = explorer.find.as_mut() {
+            if key == "backspace" || printable(key) {
+                if key == "backspace" {
+                    typed.pop();
+                } else {
+                    typed.push_str(&key.to_lowercase());
                 }
-                _ => None,
-            },
-            "left" => match &row {
-                Some(row) if row.dir && row.open => return self.explorer_turn(id, &row.path, effects),
-                Some(row) => row.path.rsplit_once('/').map(|(parent, _)| parent.to_string()),
-                None => None,
-            },
-            "enter" => {
-                if let Some(row) = row {
-                    self.explorer_choose(id, &row, Axis::Right, effects);
+                let start = from.as_deref().and_then(|from| rows.iter().position(|row| row.path == from));
+                let to = if typed.is_empty() { from.clone() } else { next(&rows, start, typed, true).and_then(go) };
+                if to.is_some() {
+                    explorer.selected = to;
                 }
                 return;
             }
-            // D on a changed file: its diff beside (`review`). Else a letter, as any.
-            "D" if self.features.on(crate::features::Feature::Review)
-                && row.as_ref().is_some_and(crate::explorer::diffable) =>
-            {
-                let (Some(row), Some(Kind::Explorer { root })) = (row, self.pane(id).map(|p| p.kind.clone())) else {
+            match key {
+                "enter" => explorer.found = std::mem::take(typed),
+                "escape" => explorer.selected = from.take(),
+                // Any other key ends the find and is taken as itself.
+                _ => {}
+            }
+            explorer.find = None;
+            if matches!(key, "enter" | "escape") {
+                return;
+            }
+        }
+        let to = match explorer.keys.press(key) {
+            Press::Pending | Press::Cleared => return,
+            Press::Move { motion, count } => {
+                use vim::Motion::{Bottom, Down, Top, Up};
+                // Pages need the rows on show: not the explorer's.
+                if !matches!(motion, Down | Up | Top | Bottom) {
                     return;
-                };
-                let path = format!("{}/{}", root.trim_end_matches('/'), row.path);
-                return self.act(Action::OpenDiff { path, beside: Some(id) }, effects);
-            }
-            typed if typed.chars().count() == 1 && !typed.chars().any(char::is_control) => {
-                let fresh = now.saturating_sub(explorer.typed_at) > TYPED_MS;
-                if fresh {
-                    explorer.typed.clear();
                 }
-                explorer.typed.push_str(&typed.to_lowercase());
-                explorer.typed_at = now;
-                // From the selected row on (the next one when a fresh letter repeats), wrapping.
-                let from = at.map_or(0, |at| if fresh { at + 1 } else { at });
-                let typed = explorer.typed.clone();
-                let found = (0..rows.len())
-                    .map(|n| (from + n) % rows.len().max(1))
-                    .find(|at| rows.get(*at).is_some_and(|row| row.name().to_lowercase().starts_with(&typed)));
-                found.and_then(go)
+                let most = rows.len().saturating_sub(1) as u32;
+                go(vim::moved(motion, count, at.unwrap_or(0) as u32, most, 0) as usize)
             }
-            _ => None,
+            Press::Unbound => match key {
+                "l" | "right" => match &row {
+                    Some(row) if row.dir && !row.open => return self.explorer_turn(id, &row.path, effects),
+                    Some(row) if row.dir => {
+                        go(at.map_or(0, |at| at + 1)).filter(|next| next.starts_with(&format!("{}/", row.path)))
+                    }
+                    _ => None,
+                },
+                "h" | "left" => match &row {
+                    Some(row) if row.dir && row.open => return self.explorer_turn(id, &row.path, effects),
+                    Some(row) => row.path.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+                    None => None,
+                },
+                "o" | "enter" => {
+                    if let Some(row) = row {
+                        self.explorer_choose(id, &row, Axis::Right, effects);
+                    }
+                    return;
+                }
+                "/" => return explorer.find = Some((String::new(), explorer.selected.clone())),
+                "n" | "N" if !explorer.found.is_empty() => next(&rows, at, &explorer.found, key == "n").and_then(go),
+                // D on a changed file: its diff beside (`review`).
+                "D" if review && row.as_ref().is_some_and(crate::explorer::diffable) => {
+                    let (Some(row), Some(Kind::Explorer { root })) = (row, self.pane(id).map(|p| p.kind.clone()))
+                    else {
+                        return;
+                    };
+                    let path = format!("{}/{}", root.trim_end_matches('/'), row.path);
+                    return self.act(Action::OpenDiff { path, beside: Some(id) }, effects);
+                }
+                _ => None,
+            },
         };
         if let Some(to) = to
             && let Some(explorer) = self.explorers.get_mut(&id)
@@ -142,11 +165,24 @@ impl Model {
         }
     }
 
-    /// Whether `key` is the focused explorer's: else it is a shortcut's.
+    /// Whether `key` is the focused explorer's: else it is a shortcut's. Every letter is (one
+    /// unbound does nothing); Esc only while a count or a find waits.
     pub fn explorer_takes(&self, key: &str) -> bool {
-        self.keyboard_explorer().is_some()
-            && (matches!(key, "up" | "down" | "left" | "right" | "enter")
-                || (key.chars().count() == 1 && !key.chars().any(char::is_control) && key != " "))
+        let Some(explorer) = self.keyboard_explorer().and_then(|id| self.explorers.get(&id)) else { return false };
+        let waits = explorer.find.is_some() || explorer.keys.pending().is_some();
+        matches!(key, "up" | "down" | "left" | "right" | "enter")
+            || (printable(key) && (key != " " || explorer.find.is_some()))
+            || (waits && key == "escape")
+            || (explorer.find.is_some() && key == "backspace")
+    }
+
+    /// What waits in the focused explorer, for the status bar: a count (`10`, `g`) or a find (`/src`).
+    pub fn explorer_pending(&self) -> Option<String> {
+        let explorer = self.explorers.get(&self.keyboard_explorer()?)?;
+        match &explorer.find {
+            Some((typed, _)) => Some(format!("/{typed}")),
+            None => explorer.keys.pending(),
+        }
     }
 
     /// A click on row `at` of explorer `pane`: selected; a folder turns, a file opens in the
@@ -268,6 +304,20 @@ impl Model {
     }
 }
 
+/// One character typed, not a control.
+fn printable(key: &str) -> bool {
+    key.chars().count() == 1 && !key.chars().any(char::is_control)
+}
+
+/// The next row after `at` (`forward`, else before it) whose name holds `typed`, wrapping.
+fn next(rows: &[Row], at: Option<usize>, typed: &str, forward: bool) -> Option<usize> {
+    let len = rows.len();
+    let at = at.unwrap_or(if forward { len.saturating_sub(1) } else { 0 });
+    (1..=len)
+        .map(|n| if forward { (at + n) % len } else { (at + len * 2 - n) % len })
+        .find(|i| rows.get(*i).is_some_and(|row| row.name().to_lowercase().contains(typed)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,9 +368,9 @@ mod tests {
     }
 
     /// D on a changed file (`review`): its diff in the viewer beside, which takes the keyboard;
-    /// on an unchanged one it is a letter typed, as without the flag. The row's menu offers it.
+    /// on an unchanged one it does nothing, as without the flag. The row's menu offers it.
     #[test]
-    fn d_on_a_changed_file_opens_its_diff_and_elsewhere_is_a_letter() {
+    fn d_on_a_changed_file_opens_its_diff_and_elsewhere_does_nothing() {
         let (mut m, id) = opened();
         let marks = vec![("build.rs".to_string(), Mark::Modified)];
         m.update(Action::ExplorerMarks { pane: id, marks }.sent_by(Origin::System));
@@ -331,13 +381,13 @@ mod tests {
         assert!(effects.contains(&Effect::ViewFile { pane: viewer }) && viewer != id, "{effects:?}");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
-        // Unchanged: D is a letter typed (no name starts with it here), and no viewer opens.
+        // Unchanged: D does nothing, and no viewer opens.
         m.update(Action::Focus { pane: id });
         key(&mut m, "down");
         let panes = m.panes.len();
         key(&mut m, "D");
         assert_eq!((m.panes.len(), m.focused), (panes, Some(id)));
-        // Off: a letter on a changed file too.
+        // Off: nothing on a changed file too.
         let (mut off, pane) = opened();
         off.update(Action::SetFeatures { features: crate::features::Features::default() });
         let marks = vec![("build.rs".to_string(), Mark::Modified)];
@@ -368,8 +418,10 @@ mod tests {
         key(&mut m, "left");
         assert_eq!(names(&m, id).len(), 3);
         assert!(key(&mut m, "right").is_empty());
-        // Letters go to a name; ↵ opens it beside, the same viewer for the next file.
-        key(&mut m, "r");
+        // `/` finds a name; ↵ opens it beside, the same viewer for the next file.
+        for k in ["/", "r", "e", "enter"] {
+            key(&mut m, k);
+        }
         assert_eq!(m.explorer_selection(id), Some(("/code/app/README.md".into(), false)));
         key(&mut m, "enter");
         let viewers: Vec<PaneId> = m.viewers.keys().copied().collect();
@@ -378,6 +430,83 @@ mod tests {
         key(&mut m, "up");
         key(&mut m, "enter");
         assert_eq!(m.viewers.keys().copied().collect::<Vec<_>>(), viewers);
+    }
+
+    /// Vim's keys: `j` `k` with a count, `gg` `G` (a count names the row), `l` `h` open and close,
+    /// `o` opens a file; a count waits in the status bar and Esc takes it back.
+    #[test]
+    fn vim_keys_move_open_and_close() {
+        let (mut m, id) = opened();
+        let at = |m: &Model| m.explorer_selection(id).map(|(path, _)| path);
+        key(&mut m, "j");
+        assert_eq!(at(&m).as_deref(), Some("/code/app/build.rs"));
+        key(&mut m, "G");
+        assert_eq!(at(&m).as_deref(), Some("/code/app/README.md"));
+        key(&mut m, "k");
+        key(&mut m, "g");
+        assert_eq!(m.explorer_pending().as_deref(), Some("g"));
+        key(&mut m, "g");
+        assert_eq!(at(&m).as_deref(), Some("/code/app/src"));
+        for k in ["2", "j"] {
+            key(&mut m, k);
+        }
+        assert_eq!(at(&m).as_deref(), Some("/code/app/README.md"));
+        for k in ["2", "G"] {
+            key(&mut m, k);
+        }
+        assert_eq!(at(&m).as_deref(), Some("/code/app/build.rs"), "2G: the second row");
+        key(&mut m, "9");
+        assert!(m.explorer_takes("escape"));
+        key(&mut m, "escape");
+        assert_eq!((m.explorer_pending(), m.explorer_takes("escape")), (None, false));
+        // `l` opens `src`, `h` closes it; `o` opens a file beside.
+        for k in ["g", "g"] {
+            key(&mut m, k);
+        }
+        assert_eq!(key(&mut m, "l"), [Effect::ListDir { pane: id, root: ROOT.into(), dir: "src".into() }]);
+        key(&mut m, "h");
+        assert_eq!(names(&m, id).len(), 3);
+        key(&mut m, "j");
+        key(&mut m, "o");
+        assert_eq!((m.viewers.len(), m.focused), (1, Some(id)));
+    }
+
+    /// `/` then letters: the next name holding them, the status bar showing `/…`; ↵ keeps it and
+    /// `n` `N` find it again; Esc goes back to where it began.
+    #[test]
+    fn slash_finds_a_name_and_n_finds_it_again() {
+        let (mut m, id) = opened();
+        let at = |m: &Model| m.explorer_selection(id).map(|(path, _)| path);
+        for k in ["/", "R", "s"] {
+            key(&mut m, k);
+        }
+        assert_eq!((m.explorer_pending().as_deref(), at(&m).as_deref()), (Some("/rs"), Some("/code/app/build.rs")));
+        assert!(m.explorer_takes(" ") && m.explorer_takes("backspace"), "a find takes a space too");
+        key(&mut m, "enter");
+        assert_eq!(m.explorer_pending(), None);
+        key(&mut m, "n");
+        assert_eq!(at(&m).as_deref(), Some("/code/app/build.rs"), "the only one: it wraps to itself");
+        // A find that holds two: `n` forward, `N` back.
+        for k in ["/", "r", "enter"] {
+            key(&mut m, k);
+        }
+        assert_eq!(at(&m).as_deref(), Some("/code/app/README.md"));
+        key(&mut m, "n");
+        assert_eq!(at(&m).as_deref(), Some("/code/app/src"));
+        key(&mut m, "N");
+        assert_eq!(at(&m).as_deref(), Some("/code/app/README.md"));
+        // Esc: back where it began; backspace to nothing: back too.
+        for k in ["/", "b", "escape"] {
+            key(&mut m, k);
+        }
+        assert_eq!((at(&m).as_deref(), m.explorer_pending()), (Some("/code/app/README.md"), None));
+        for k in ["/", "b", "backspace"] {
+            key(&mut m, k);
+        }
+        assert_eq!(at(&m).as_deref(), Some("/code/app/README.md"));
+        // Another key ends the find and is taken as itself.
+        key(&mut m, "up");
+        assert_eq!((at(&m).as_deref(), m.explorer_pending()), (Some("/code/app/build.rs"), None));
     }
 
     #[test]

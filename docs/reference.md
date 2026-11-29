@@ -1244,9 +1244,11 @@ says so.
 
 - Folders first, then files, by name as a person sorts them (`f2` before `f10`); a glyph by kind
   (folder, markdown, code, picture, text, link).
-- ↑ ↓ move, → opens a folder (or goes into it), ← closes it (or goes to its parent), ↵ opens a
-  file in the viewer beside (the same viewer for the next one) and keeps the keyboard; letters
-  typed go to the next name that starts with them. A click does the same.
+- Vim's keys: `j` `k` (↑ ↓) move, a count repeats (`5j`), `gg` `G` go to the first and last row
+  (`3G`: the third); `l` (→) opens a folder (or goes into it), `h` (←) closes it (or goes to its
+  parent); `o` (↵) opens a file in the viewer beside (the same viewer for the next one) and keeps
+  the keyboard. `/` then letters goes to the next name holding them (the status bar shows `/…`),
+  ↵ keeps it, Esc goes back; `n` `N` find it again. A click opens as ↵ does.
 - What git ignores is hidden; **Show ignored** in its header shows it. `.git` is never listed.
   Git's marks: `M` changed, `A` added, `U` new, `!` in conflict; a folder carries the strongest
   under it. Read once (`git status`, hardened as the status bar's) in a checkout Repos lists.

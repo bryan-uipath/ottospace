@@ -264,18 +264,20 @@ impl Workspace {
             return false;
         }
         let name = match key.key.as_str() {
-            "up" | "down" | "left" | "right" | "enter" => key.key.clone(),
+            "up" | "down" | "left" | "right" | "enter" | "escape" | "backspace" | "home" | "end" => key.key.clone(),
             _ => match key.key_char.as_deref() {
                 Some(typed) if typed.chars().count() == 1 => typed.to_string(),
                 _ => return false,
             },
         };
-        if !self.model.explorer_takes(&name) {
+        // Not the explorer's: it goes on to its binding, and drops a count or find waiting.
+        let takes = self.model.explorer_takes(&name);
+        if !takes && self.model.explorer_pending().is_none() {
             return false;
         }
         self.dispatch(Action::ExplorerKey { key: name }, self.input, window, cx);
         cx.notify();
-        true
+        takes
     }
 
     /// An explorer pane's body: its folder's rows, a header with the root and Show ignored.

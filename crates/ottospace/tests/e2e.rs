@@ -1444,19 +1444,21 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     };
     // Folders first; the link listed; the ignored log hidden; `.git` never.
     assert_eq!(paths(&first), ["src", ".gitignore", "out", "README.md"], "{first}");
-    // → opens `src`; ↓ to its file; ↵ opens it in a viewer beside, the keyboard stays.
-    otto.user_key("right");
+    // `l` opens `src`; `j` to its file; `o` opens it in a viewer beside, the keyboard stays.
+    otto.user_key("l");
     let opened = otto.wait_for("src listed", |o| shape(o).filter(|(_, s)| s["rows"] == 5).map(|(_, s)| s));
     assert_eq!(paths(&opened)[1], "src/main.rs");
-    otto.user_key("down enter");
+    otto.user_key("j o");
     let path = app.join("src/main.rs").to_string_lossy().into_owned();
     otto.wait_for("the file in a viewer", |o| {
         let s = o.call(json!({"cmd": "state"}));
         s["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": path})).then_some(())
     });
-    // The link: → does not open it.
-    otto.user_key("o");
-    otto.user_key("right");
+    // `/out` finds the link; `l` does not open it.
+    otto.user_key("/ o u t enter");
+    let found = shape(&otto).unwrap().1;
+    assert_eq!(paths(&found)[found["selected"].as_u64().unwrap() as usize], "out", "{found}");
+    otto.user_key("l");
     assert_eq!(shape(&otto).unwrap().1["rows"], 5);
     // Show ignored: the log too.
     otto.user_click(at(otto.control(&format!("explorer-ignored:{id}")), 0.5, 0.5));

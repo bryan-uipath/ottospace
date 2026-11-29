@@ -8903,7 +8903,7 @@ impl Workspace {
         });
         // "Copied 3 lines", from anywhere: the status bar says each copy and paste.
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
-        let pending = self.model.viewer_pending();
+        let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref()];
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
