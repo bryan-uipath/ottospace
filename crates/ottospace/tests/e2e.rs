@@ -19826,13 +19826,14 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
     otto.call(json!({"cmd": "section", "section": "tasks"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
-    let subs = otto.wait_for("two sub-agents, each where its call is", |o| {
+    otto.wait_for("two sub-agents, each where its call is", |o| {
         let subs = o.call(json!({"cmd": "state"}))["city"]["agents"][0]["subs"].as_array()?.clone();
-        (subs.len() == 2).then_some(subs)
+        // Both calls started (an earlier frame has the two with none): the reader over its
+        // building, the shell's in the row under its agent.
+        let is =
+            |station: &str, cone: bool| subs.iter().any(|s| s["station"] == json!(station) && s["cone"] == json!(cone));
+        (subs.len() == 2 && is("files", true) && is("shell", false)).then_some(())
     });
-    let of = |station: &str| subs.iter().find(|s| s["station"] == json!(station)).cloned().unwrap_or_default();
-    assert_eq!(of("files")["cone"], json!(true), "the reader over its building: {subs:?}");
-    assert_eq!(of("shell")["cone"], json!(false), "the shell's in the row under its agent: {subs:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

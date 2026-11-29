@@ -374,7 +374,7 @@ impl Model {
                 // At no file and no path named: over the file it just left, a while (not while sub-agents run).
                 let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
                 let at = at.or(held);
-                let (busy, subagents) = (transcript.calling(), transcript.subagents());
+                let (busy, subagents) = (transcript.calling(), subs.len());
                 let line = transcript.live_label().and_then(talk::call_line);
                 let who = Who::Task(*task);
                 let (context, mood, followed) = (transcript.context_used(), transcript.mood(now), false);

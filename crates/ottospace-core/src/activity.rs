@@ -126,6 +126,8 @@ struct Use {
 #[derive(Clone, Debug, PartialEq)]
 struct Running {
     id: String,
+    /// The sub-agent's call it is (`None`: its agent's own).
+    parent: Option<String>,
     station: Station,
     label: String,
     since: u64,
@@ -195,11 +197,18 @@ impl Activity {
         self.thinking = at;
     }
 
+    #[cfg(test)]
     pub(crate) fn start(&mut self, id: &str, station: Station, label: &str, at: u64) {
+        self.start_of(id, None, station, label, at);
+    }
+
+    /// A call starts, its parent's (`None`: its agent's own).
+    pub(crate) fn start_of(&mut self, id: &str, parent: Option<&str>, station: Station, label: &str, at: u64) {
         self.step(at);
         self.used(station, label, at);
         self.running.retain(|call| call.id != id);
-        self.running.push(Running { id: id.to_string(), station, label: label.to_string(), since: at });
+        let (id, parent, label) = (id.to_string(), parent.map(str::to_string), label.to_string());
+        self.running.push(Running { id, parent, station, label, since: at });
         if self.running.len() > MAX_RUNNING {
             self.running.remove(0);
         }
@@ -226,9 +235,10 @@ impl Activity {
         is.turn && self.running.is_empty() && is.asking.is_none()
     }
 
-    /// A call that still runs, by its id: its station and label.
-    pub(crate) fn running_call(&self, id: &str) -> Option<(Station, &str)> {
-        self.running.iter().find(|call| call.id == id).map(|call| (call.station, call.label.as_str()))
+    /// The newest call of `parent` (`None`: its agent's own) that still runs: its id, station and label.
+    pub(crate) fn newest_of(&self, parent: Option<&str>) -> Option<(&str, Station, &str)> {
+        let call = self.running.iter().rev().find(|call| call.parent.as_deref() == parent)?;
+        Some((call.id.as_str(), call.station, call.label.as_str()))
     }
 
     /// The station of the newest call that still runs.
