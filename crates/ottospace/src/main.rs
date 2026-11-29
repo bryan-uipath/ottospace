@@ -2299,8 +2299,11 @@ impl Workspace {
         // The line in the new-task box changed: ask what its tags may name. The answer comes
         // later (`take_tags`): reading it is disk I/O, never done here.
         // Also when the cursor moved into another path: what finishes it is listed for it.
+        // And when its repository picker chose another: its skills are read from there.
         match self.model.compose_line().cloned().map(|line| (line, self.model.compose_typing())) {
-            Some(now) if line.as_ref() != Some(&now) => self.ask_tags(now.0, now.1),
+            Some(now) if line.as_ref() != Some(&now) || self.tags_repo != Some(self.model.draft_repo(&now.0)) => {
+                self.ask_tags(now.0, now.1)
+            }
             Some(_) => {}
             None => self.tags_repo = None,
         }

@@ -316,6 +316,17 @@ struct KeptDraft {
     quick: Option<quick::Quick>,
     /// Its pasted images, back with it.
     images: Vec<crate::tasks::Pasted>,
+    /// What its pickers chose.
+    picked: Picked,
+}
+
+/// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
+/// A tag typed in the line wins over its picker's choice; none chosen, the default (`compose_plan`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Picked {
+    pub(crate) project: Option<String>,
+    pub(crate) repo: Option<String>,
+    pub(crate) agent: Option<String>,
 }
 
 /// A folder the user took from a path's dropdown.
@@ -4495,6 +4506,9 @@ pub struct Model {
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
+    /// What the box's pickers chose, off its line.
+    #[serde(skip)]
+    pub(crate) compose_picked: Picked,
     /// The user's ✎ asked for a capture: the next `CaptureStart` is the box's (`capture_start`).
     #[serde(skip)]
     pub(crate) compose_pen: bool,
@@ -4902,6 +4916,7 @@ impl Default for Model {
             compose_worktree: false,
             compose_sheet: false,
             compose_picker: None,
+            compose_picked: Picked::default(),
             compose_pen: false,
             compose_kept: None,
             compose_to: None,
@@ -8981,10 +8996,12 @@ impl Model {
         let images = std::mem::take(&mut self.compose_images);
         let (refs, folder, quick) =
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
+        let picked = std::mem::take(&mut self.compose_picked);
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|_| !(users && self.compose_theirs)) {
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs: self.compose_theirs, quick, images });
+            let theirs = self.compose_theirs;
+            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked });
         }
         self.compose_reset();
     }
@@ -9029,6 +9046,21 @@ impl Model {
     /// what the box's line pointed at, or what is open by that name.
     pub fn draft(&self, line: &str) -> Draft {
         self.draft_knowing(line, &self.known, true)
+    }
+
+    /// What the box's line would file, with its pickers' choices where the line names none.
+    pub fn compose_draft(&self) -> Option<Draft> {
+        let mut draft = self.draft(self.compose_line()?);
+        self.with_picks(&mut draft);
+        Some(draft)
+    }
+
+    /// `draft`, the box's, with its pickers' choices where its line names none.
+    fn with_picks(&self, draft: &mut Draft) {
+        let Picked { project, repo, agent } = &self.compose_picked;
+        draft.project = draft.project.take().or_else(|| project.clone());
+        draft.repo = draft.repo.take().or_else(|| repo.clone());
+        draft.agent = draft.agent.take().or_else(|| agent.clone());
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -9076,6 +9108,7 @@ impl Model {
         {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
+            self.compose_picked = kept.picked;
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && self.overlays() && !self.welcome();
@@ -9105,7 +9138,7 @@ impl Model {
         (self.menu, self.compose_refs, self.compose_note) = (Menu::default(), Vec::new(), None);
         (self.path_shown, self.compose_folder, self.compose_worktree) = (None, None, false);
         (self.compose_centred, self.quick, self.compose_sheet) = (false, None, false);
-        (self.compose_picker, self.compose_pen) = (None, false);
+        (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word
@@ -9283,7 +9316,7 @@ impl Model {
 
     /// The line's tag of `mark` becomes `name` (one the picks offer), or goes: every word that
     /// is such a tag is taken out, and the new one added at the end.
-    fn compose_pick(&mut self, mark: char, mut name: Option<String>) {
+    fn compose_pick(&mut self, mark: char, name: Option<String>) {
         if !matches!(mark, '#' | '>' | '@') {
             return;
         }
@@ -9294,23 +9327,27 @@ impl Model {
             return;
         }
         self.compose_picker = None;
-        // The quick note keeps its project off the line (its pill's × too): a typed one goes.
-        if let Some(quick) = self.quick.as_mut().filter(|_| mark == '#') {
-            quick.project = name.take();
+        // The default agent is no choice: none is kept for it.
+        let name = name.filter(|name| mark != '@' || !name.eq_ignore_ascii_case(self.default_agent()));
+        // The quick note keeps its project as its own (its pill's × too).
+        match (mark, self.quick.as_mut()) {
+            ('#', Some(quick)) => quick.project = name,
+            ('#', None) => self.compose_picked.project = name,
+            ('>', _) => self.compose_picked.repo = name,
+            _ => self.compose_picked.agent = name,
         }
-        let picked = self.compose_picked(mark, name.as_deref());
+        // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
+        let Some(text) = self.compose_untagged(mark) else { return };
         let Some(field) = self.compose.as_mut() else { return };
-        let all = 0..field.text().len();
-        match picked {
-            Some(text) => field.splice(all, &text),
-            None => self.compose_note = Some("no room in the line for that name".into()),
+        if *field.text() != text {
+            let all = 0..field.text().len();
+            field.splice(all, &text);
         }
     }
 
-    /// The line with its tag of `mark` as `name`, or none: `None` if that does not fit. Every word
-    /// shaped as such a tag goes (`>old`, `#canvas,`; not `a\ #b`), each with the space after it;
-    /// the rest is as typed, and the new tag goes at the end.
-    fn compose_picked(&self, mark: char, name: Option<&str>) -> Option<String> {
+    /// The line with no tag of `mark`: every word shaped as such a tag goes (`>old`, `#canvas,`; not
+    /// `a\ #b`), each with the space after it; the rest is as typed.
+    fn compose_untagged(&self, mark: char) -> Option<String> {
         let field = self.compose.as_ref()?;
         let (line, mut text, mut at) = (field.text(), String::new(), 0);
         let tag = |word: &str| {
@@ -9328,24 +9365,14 @@ impl Model {
             at = word.end + space.map_or(0, char::len_utf8);
         }
         text.push_str(&line[at..]);
-        if let Some(name) = name {
-            // At the end of the title's line: in the body it would be read as text.
-            let end = compose::read_body_start(&text, repo, pointed, &self.known).map_or(text.len(), |at| at - 1);
-            let (mut head, body) = (text[..end].to_string(), text[end..].to_string());
-            if !head.is_empty() && !head.ends_with(' ') {
-                head.push(' ');
-            }
-            head.push_str(&format!("{mark}{name} "));
-            text = head + &body;
-        }
-        field.fits(0..line.len(), &text).then_some(text)
+        Some(text)
     }
 
     /// What ↵ in the new-task box would do with the line as it is: start this agent, in this
     /// repository (none: the home folder), on its branch; or in the folder taken from the
     /// dropdown, which wins. `None`: the box is closed.
     pub fn compose_plan(&self) -> Option<Plan> {
-        let draft = self.draft(self.compose_line()?);
+        let draft = self.compose_draft()?;
         let default = self.default_agent();
         let agent = draft.agent.clone().unwrap_or_else(|| default.to_string());
         // The quick note box's ↵ files it: nothing starts.
@@ -9386,10 +9413,6 @@ impl Model {
                 pickers::NONE => row.name.clone(),
                 _ => format!("{}{}", menu.mark, row.name),
             });
-            let named = row.filter(|row| row.kind != pickers::NONE).map(|row| row.name.as_str());
-            if self.compose_picked(menu.mark, named).is_none() {
-                return Some(format!("↵: no room in the line for {name} · Esc closes the list"));
-            }
             let default = if self.picker_default().is_some() { " · ⌥↵ makes it the default" } else { "" };
             return Some(format!("↵ takes {name}{default} · Esc closes the list"));
         }
@@ -9439,7 +9462,7 @@ impl Model {
     fn path_at_cursor(&self) -> Option<(String, String)> {
         let (_, _, typed) = self.menu_key().filter(|(_, mark, _)| *mark == '/')?;
         let line = self.compose_line()?;
-        if compose::relative(&typed) && self.draft(line).repo.and_then(|name| self.repo_named(&name)).is_none() {
+        if compose::relative(&typed) && self.draft_repo(line).is_none() {
             return None;
         }
         let folder = compose::path_folder(&typed);
@@ -9671,8 +9694,11 @@ impl Model {
     }
 
     /// The path of the listed repository `line` names with `>name`, for the shell to look in.
+    /// The box's own line: its picker's repository, if the line names none.
     pub fn draft_repo(&self, line: &str) -> Option<String> {
-        self.draft(line).repo.and_then(|name| self.repo_named(&name))
+        let own = self.compose_line().map(String::as_str) == Some(line);
+        let picked = self.compose_picked.repo.clone().filter(|_| own);
+        self.draft(line).repo.or(picked).and_then(|name| self.repo_named(&name))
     }
 
     /// A task's tags as one line: `#canvas · >app · @claude · 2 paths · 1 skill`.
@@ -9707,6 +9733,9 @@ impl Model {
         }
         // The box's own lines: a first line too long for a title is cut, and asked whole in the body.
         let own = known.is_none() && self.compose_line().map(String::as_str) == Some(line);
+        if own {
+            self.with_picks(&mut draft);
+        }
         if own && !made_up {
             compose::cut_title(&mut draft, MAX_TITLE);
         }
@@ -17081,27 +17110,28 @@ mod tests {
         let picks = m.compose_picks();
         assert_eq!(picks.wheres, ["app"]);
         assert_eq!(picks.whos[..3], ["claude", "claude-fable-5-2", "claude-opus-5-5"]);
-        // WHERE and WHO replace the line's own tags; "no repository" takes it out.
+        // WHERE and WHO are the pickers' own: the line's tags of theirs go, nothing is written in.
         m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
         m.update(Action::ComposePick { mark: '@', name: Some("codex-gpt-6-astra".into()) });
-        assert_eq!(line(&m), "fix zoom >app @codex-gpt-6-astra ");
+        assert_eq!(line(&m), "fix zoom ");
         let plan = Plan { agent: "codex-gpt-6-astra".into(), starts: true, dir: Some("app".into()), branch: None };
         assert_eq!(m.compose_plan(), Some(plan));
         m.update(Action::ComposePick { mark: '>', name: None });
-        assert_eq!(line(&m), "fix zoom @codex-gpt-6-astra ");
+        assert_eq!(m.compose_plan().map(|plan| plan.dir), Some(None));
         // A word that only starts with the mark is no tag: it stays, spaces and all.
         m.update(Action::FieldEdit { edit: Edit::Insert("  >= 3".into()) });
         m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
-        assert_eq!(line(&m), "fix zoom @codex-gpt-6-astra   >= 3 >app ");
+        assert_eq!(line(&m), "fix zoom   >= 3");
         m.update(Action::ComposePick { mark: '>', name: None });
-        // Only what the picks offer: nothing else is written into the line.
+        // Only what the picks offer: nothing else is chosen.
         for (mark, name) in [('>', "elsewhere"), ('@', "ana"), ('#', "app"), ('@', "--yolo")] {
             m.update(Action::ComposePick { mark, name: Some(name.into()) });
-            assert_eq!(line(&m), "fix zoom @codex-gpt-6-astra   >= 3 ", "{mark}{name}");
+            let c = m.compose_choices().expect("pickers");
+            assert_eq!((c.project, c.place, c.agent.as_str()), (None, None, "codex-gpt-6-astra"), "{mark}{name}");
         }
-        // No tag: the default agent, in the home folder. A saved agent starts nothing.
+        // No choice: the default agent, in the home folder. A saved agent starts nothing.
         m.update(Action::ComposePick { mark: '@', name: None });
-        assert_eq!(line(&m), "fix zoom   >= 3 ");
+        assert_eq!(line(&m), "fix zoom   >= 3");
         assert_eq!(
             m.compose_plan().map(|plan| (plan.agent, plan.starts, plan.dir)),
             Some(("claude".into(), true, None))
@@ -17120,8 +17150,8 @@ mod tests {
         );
     }
 
-    /// The pickers show the default agent at once, follow a typed tag, and write theirs into the
-    /// line: one source, two ways in.
+    /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
+    /// off the line, and a typed tag of theirs goes when they choose.
     #[test]
     fn the_pickers_show_the_default_agent_and_follow_the_line_both_ways() {
         let mut m = composing();
@@ -17137,14 +17167,17 @@ mod tests {
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(1)));
-        // A row taken goes into the line as its tag, in place of the other; the list closes.
+        // A row taken is the picker's: the typed tag goes from the line; the list closes.
         m.update(Action::ComposeAccept { index: 2 });
-        assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas >app-2 ", None));
+        assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas ", None));
         assert_eq!(choices(&m).place.as_deref(), Some("app-2"));
+        // A tag typed again wins over the picker's choice.
+        keys(&mut m, ">app ");
+        assert_eq!(choices(&m).place.as_deref(), Some("app"));
         // "no project" takes the tag out.
         m.update(Action::ComposePicker { mark: Some('#') });
         m.update(Action::ComposeAccept { index: 0 });
-        assert_eq!((line(&m), choices(&m).project), ("fix zoom >app-2 ", None));
+        assert_eq!((line(&m), choices(&m).project), ("fix zoom >app ", None));
         // A click on the open one closes it; typing closes it too.
         m.update(Action::ComposePicker { mark: Some('@') });
         m.update(Action::ComposePicker { mark: Some('@') });
@@ -17159,19 +17192,17 @@ mod tests {
         m.update(Action::ComposeAccept { index: 0 });
         m.update(Action::ComposePicker { mark: Some('@') });
         m.update(Action::ComposeEnter);
-        assert_eq!((line(&m), choices(&m).project), ("fix @claude-opus-9 ", None));
+        assert_eq!((line(&m), choices(&m).project, choices(&m).agent.as_str()), ("fix ", None, "claude-opus-9"));
         // A word is as the line reads it: a backslash keeps a space in it; any space ends one.
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         keys(&mut m, "see /tmp/a\\ #b fix\u{a0}#canvas ");
         m.update(Action::ComposePick { mark: '#', name: None });
         assert_eq!(line(&m), "see /tmp/a\\ #b fix\u{a0}");
-        // A name the line has no room for: its list says so.
+        // A full line takes a choice still: it is not written into the line.
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
-        m.update(Action::FieldEdit { edit: Edit::Insert("x".repeat(MAX_PROMPT - 4)) });
-        m.update(Action::ComposePicker { mark: Some('@') });
-        m.update(Action::ComposeMove { delta: 1 });
-        let said = m.compose_status().unwrap_or_default();
-        assert!(said.starts_with("↵: no room in the line for @"), "{said}");
+        m.update(Action::FieldEdit { edit: Edit::Insert("x".repeat(MAX_PROMPT)) });
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        assert_eq!((line(&m).len(), choices(&m).agent.as_str()), (MAX_PROMPT, "codex"));
         // The quick note has none, and no list stays open from the box it was.
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         m.update(
@@ -17202,7 +17233,7 @@ mod tests {
         m.update(Action::ComposeMove { delta: 1 });
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
         m.update(Action::ComposeEnter);
-        assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom >app ", None, 4), "taken, nothing filed");
+        assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
         // To the agent's: ⇧Tab from the line goes to the last.
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('@'));
@@ -17210,7 +17241,7 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some(said));
         m.update(Action::ComposeMove { delta: 1 });
         m.update(Action::ComposeEnter);
-        assert_eq!(line(&m), "fix zoom >app @claude-fable-5-2 ");
+        assert_eq!(line(&m), "fix zoom");
         // Tab past the last is the line again; Esc closes a list, the box stays.
         m.update(Action::ComposePickerStep { delta: -1 });
         m.update(Action::ComposeComplete);
@@ -17223,6 +17254,24 @@ mod tests {
         assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("claude-fable-5-2", Some("app")));
         let effects = m.update(Action::ComposeEnter);
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
+        // The task filed is the pickers' too.
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!(
+            (task.title.as_str(), task.agent.as_deref(), task.repo.as_deref()),
+            ("fix zoom", Some("claude-fable-5-2"), Some("/code/app"))
+        );
+    }
+
+    /// The pickers' choices go aside with the line, and come back with it.
+    #[test]
+    fn the_pickers_choices_go_aside_and_back_with_the_line() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom");
+        m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
+        m.put_compose_aside();
+        assert_eq!(m.compose_picked, Picked::default());
+        m.open_box(String::new(), true, &mut Vec::new());
+        assert_eq!((line(&m), m.compose_choices().and_then(|c| c.place)), ("fix zoom", Some("app".into())));
     }
 
     /// ⌥↵ in the agent list makes the highlighted one the default, written as the user's own act;

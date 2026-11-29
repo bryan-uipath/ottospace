@@ -178,11 +178,12 @@ path's dropdown, the quick note's pills) and its bottom edge: + (attach files, �
 picker and Start ↵; under the field, the project's and the repository's pickers. Each picker shows what ↵ will use, with its sigil: `#project`, `>app · main` (where
 the agent starts: a repository, the workspace's folder, or "no repository"), `@claude` (the
 `default_agent` from the start, so ↵ needs no choice). A click on one, or Tab with no tag to
-finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row into the
-line as its tag (as typing it would; "no project" takes the tag out), Esc closes it; Tab past the
+finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row as the picker's
+choice, kept off the line, so the line is only what you ask (a tag of its mark in the line goes;
+"no project" takes the choice back), Esc closes it; Tab past the
 last is the line again. In the agent's list ⌥↵ makes the highlighted runner or model the default
-(written to `default_agent`). A typed tag fills its picker. The row under the field wraps between
-pickers; a name past 220 points is cut with …. Where a repository's workspace offers it, "this checkout" /
+(written to `default_agent`). A typed tag fills its picker and wins over its choice. The row under
+the field wraps between pickers; a name past 220 points is cut with …. Where a repository's workspace offers it, "this checkout" /
 "new worktree" (⌥⌘N) sits beside them. Under them one line of keys: "↵ start · ⌘⇧↵ later · Esc",
 "↵ start in this workspace" when the task joins the workspace you are in; "↵ takes >app" while a
 row would be taken; "↵ file; nothing starts" for a saved agent. "? tags" at its right, or ⌘/, shows the tags a line may hold, a cap
