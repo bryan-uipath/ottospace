@@ -1,5 +1,5 @@
 //! The file explorer pane (`Kind::Explorer { root }`): a checkout's tree, folders opened and
-//! closed, a row selected, typed letters going to a name. Pure: the shell lists one folder at a
+//! closed, a row selected, vim's keys moving it and `/` finding a name. Pure: the shell lists one folder at a
 //! time (`Effect::ListDir`), off the main thread, never outside the root nor through a link, and
 //! says git's marks; the state has the shape only, never a name. Design: `docs/ai/file-viewer.md` (D).
 
@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 /// The most entries of one folder listed: past it, the first ones, and the folder says so.
 pub const MAX_ENTRIES: usize = 5000;
-/// Letters typed within this long of each other go to one name.
-pub const TYPED_MS: u64 = 800;
 
 /// A name in a folder, as the shell read it: never followed if a link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,9 +80,12 @@ pub struct Explorer {
     pub show_ignored: bool,
     /// Git's marks, by file path.
     pub marks: BTreeMap<String, Mark>,
-    /// Letters typed, and when the last came.
-    pub typed: String,
-    pub typed_at: u64,
+    /// Vim's count and `g` typed so far (`10`, `g`).
+    pub keys: crate::vim::Keys,
+    /// A find being typed after `/`, and the row selected when it began (Esc goes back to it).
+    pub find: Option<(String, Option<String>)>,
+    /// The last find, for `n` and `N`.
+    pub found: String,
 }
 
 impl Explorer {

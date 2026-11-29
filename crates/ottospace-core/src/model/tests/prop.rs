@@ -1898,7 +1898,29 @@ const MAKERS: &[Make] = &[
         Action::ExplorerMarks { pane, marks }
     },
     |g| {
-        let keys = ["up", "down", "left", "right", "enter", "r", "s", "m", "escape", " "];
+        let keys = [
+            "up",
+            "down",
+            "left",
+            "right",
+            "enter",
+            "r",
+            "s",
+            "m",
+            "escape",
+            " ",
+            "j",
+            "k",
+            "h",
+            "l",
+            "g",
+            "G",
+            "3",
+            "/",
+            "n",
+            "N",
+            "backspace",
+        ];
         Action::ExplorerKey { key: keys[g.rng.below(keys.len())].into() }
     },
     |g| Action::ExplorerClick { pane: g.explorer_pane(), row: g.rng.below(6) as usize },

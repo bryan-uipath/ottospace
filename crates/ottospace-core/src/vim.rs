@@ -1,4 +1,4 @@
-//! Vim's moves for anything read a line at a time (the file viewer; the explorer next): a count
+//! Vim's moves for anything read a line at a time (the file viewer, the explorer): a count
 //! typed before a motion repeats it (`10j`), or names a line (`3G`, `3gg`). Pure: a key in, what
 //! it does out. The caller keeps one `Keys` per view and moves its view.
 
