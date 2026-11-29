@@ -18832,11 +18832,8 @@ fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing
         git(&app, &["add", "-A"]);
         git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
         let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
-        let settings = |terminal: f64, explorer: f64| {
-            json!({"repos": [app], "restore_layout": false, "terminal_opacity": terminal, "explorer_opacity": explorer})
-                .to_string()
-        };
-        let home = user_folder("city-behind", &settings(0.85, 0.7));
+        let settings = |opacity: f64| json!({"repos": [app], "restore_layout": false, "opacity": opacity}).to_string();
+        let home = user_folder("city-behind", &settings(0.85));
         let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", features)];
         let otto = Otto::launch_with("city-behind", &env);
         let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
@@ -18875,12 +18872,12 @@ fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing
         otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^streamed$", "timeout_ms": 40000}));
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert_eq!(city(&otto)["renders"].as_u64(), renders, "{features}: a terminal's output renders no picture");
-        // An explorer beside it lets it show too, at its own opacity.
+        // An explorer beside it lets it show too, at the same opacity.
         otto.user_key("cmd-shift-x");
         let both = otto.wait_for("an explorer over it", |o| Some(city(o)).filter(|c| opacities(c).len() == 2));
-        assert_eq!(opacities(&both), [(Some(1), 85.), (Some(2), 70.)], "{features}");
+        assert_eq!(opacities(&both), [(Some(1), 85.), (Some(2), 85.)], "{features}");
         // Opaque: none behind, as before the flag.
-        std::fs::write(home.join("settings.json"), settings(1., 1.)).unwrap();
+        std::fs::write(home.join("settings.json"), settings(1.)).unwrap();
         otto.wait_for("no city behind", |o| Some(()).filter(|_| city(o).is_null()));
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
@@ -19932,7 +19929,7 @@ fn a_terminal_session_floats_on_the_city_behind_a_terminal() {
     std::fs::create_dir_all(claude.join("sessions")).unwrap();
     let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
     std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
-    let settings = json!({"repos": [app], "restore_layout": false, "terminal_opacity": 0.8,
+    let settings = json!({"repos": [app], "restore_layout": false, "opacity": 0.8,
         "session_dirs": {"claude": [claude]}});
     let home = user_folder("city-behind-session", &settings.to_string());
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "code_city,city_behind")];

@@ -4554,9 +4554,9 @@ pub struct Model {
     /// How long an adopted session is quiet before its task needs the user. 0: never.
     #[serde(skip)]
     session_quiet_ms: u64,
-    /// `terminal_opacity` and `explorer_opacity`, kept in range (`Settings::opacity`).
+    /// `opacity`, kept in range (`Settings::opacity`).
     #[serde(skip)]
-    opacity: (f32, f32),
+    opacity: f32,
     /// Sessions the user hid. Kept between runs only with `terminal_tasks` (its own file).
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -4924,7 +4924,7 @@ impl Default for Model {
             pane_agents: Vec::new(),
             in_panes: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
-            opacity: (1., 1.),
+            opacity: 1.,
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,

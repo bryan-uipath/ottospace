@@ -217,12 +217,10 @@ pub struct Settings {
     /// (`city_filter`).
     #[serde(default)]
     pub city_exclude: Option<std::collections::BTreeMap<String, Vec<String>>>,
-    /// How opaque a terminal's and an explorer's background are over their tab's city
-    /// (`city_behind`): 0.6 to 1 (`opacity`). Default: 1, no city behind.
+    /// How opaque terminals' and explorers' backgrounds are over their tab's city
+    /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
-    pub terminal_opacity: Option<f32>,
-    #[serde(default)]
-    pub explorer_opacity: Option<f32>,
+    pub opacity: Option<f32>,
     /// Feature flags by name, e.g. `{ "marks": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
@@ -542,12 +540,10 @@ impl Settings {
         self.calendar_workday.as_deref().and_then(crate::calendar::Workday::parse).unwrap_or_default()
     }
 
-    /// `terminal_opacity` and `explorer_opacity`, each kept in `OPACITY` (below it text loses
-    /// contrast on a lit city); not a number, or none: 1.
-    pub fn opacity(&self) -> (f32, f32) {
-        let kept =
-            |o: Option<f32>| o.filter(|o| o.is_finite()).map_or(1., |o| o.clamp(*OPACITY.start(), *OPACITY.end()));
-        (kept(self.terminal_opacity), kept(self.explorer_opacity))
+    /// `opacity`, kept in `OPACITY` (below it text loses contrast on a lit city); not a number,
+    /// or none: 1.
+    pub fn opacity(&self) -> f32 {
+        self.opacity.filter(|o| o.is_finite()).map_or(1., |o| o.clamp(*OPACITY.start(), *OPACITY.end()))
     }
 
     /// How long an adopted session is quiet before its task needs the user, in milliseconds:
@@ -731,8 +727,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         // Told to the core again on each good read.
-        terminal_opacity: _,
-        explorer_opacity: _,
+        opacity: _,
         // Told to the core again on each good read, as Features… writes them.
         features: _,
         paste_confirm: _,
@@ -1064,11 +1059,13 @@ mod tests {
     #[test]
     fn pane_opacity_is_kept_between_six_tenths_and_one() {
         let opacity = |text: &str| Settings::parse(text).unwrap().opacity();
-        assert_eq!(opacity("{}"), (1., 1.));
-        assert_eq!(opacity(r#"{ "terminal_opacity": 0.85, "explorer_opacity": 0.7 }"#), (0.85, 0.7));
-        assert_eq!(opacity(r#"{ "terminal_opacity": 0.1, "explorer_opacity": 4 }"#), (0.6, 1.));
-        let nan = Settings { terminal_opacity: Some(f32::NAN), ..Settings::default() };
-        assert_eq!(nan.opacity(), (1., 1.));
+        assert_eq!(opacity("{}"), 1.);
+        assert_eq!(opacity(r#"{ "opacity": 0.85 }"#), 0.85);
+        assert_eq!((opacity(r#"{ "opacity": 0.1 }"#), opacity(r#"{ "opacity": 4 }"#)), (0.6, 1.));
+        let nan = Settings { opacity: Some(f32::NAN), ..Settings::default() };
+        assert_eq!(nan.opacity(), 1.);
+        // The keys it replaced: an unknown key, said in the toast, never read.
+        assert!(Settings::parse(r#"{ "terminal_opacity": 0.85 }"#).is_err());
     }
 
     #[test]
