@@ -344,7 +344,11 @@ impl Gen<'_> {
         match self.rng.below(16) {
             15 => match self.rng.below(5) {
                 0 => Said::Subtask { id: self.rng.coin().then_some(id), description: text },
-                1 => Said::SubtaskEnded { status: crate::transcript::Status::Completed, summary: text },
+                1 => Said::SubtaskEnded {
+                    id: self.rng.coin().then_some(id),
+                    status: crate::transcript::Status::Completed,
+                    summary: text,
+                },
                 2 => Said::Note { text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 _ => Said::ModelFallback { from: None, to: "m-2".into() },
@@ -7362,8 +7366,9 @@ fn event_code(event: &Said) -> String {
             id.as_deref(),
             text(description)
         ),
-        Said::SubtaskEnded { status, summary } => format!(
-            "Said::SubtaskEnded {{ status: crate::transcript::Status::{status:?}, summary: {} }}",
+        Said::SubtaskEnded { id, status, summary } => format!(
+            "Said::SubtaskEnded {{ id: {:?}.map(str::to_string), status: crate::transcript::Status::{status:?}, summary: {} }}",
+            id.as_deref(),
             text(summary)
         ),
         Said::Note { text: t } => format!("Said::Note {{ text: {} }}", text(t)),

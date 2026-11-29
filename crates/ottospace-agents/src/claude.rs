@@ -129,6 +129,7 @@ impl Claude {
                     description: Untrusted::new(record["description"].as_str().unwrap_or(""), MAX_DETAIL),
                 }),
                 Some("task_notification") => emit.push(Event::SubtaskEnded {
+                    id: opaque(&record["tool_use_id"]),
                     status: Status::named(record["status"].as_str()),
                     summary: Untrusted::new(record["summary"].as_str().unwrap_or(""), MAX_DETAIL),
                 }),
@@ -956,7 +957,7 @@ mod tests {
                     format!("call {tool} {line} under:{}", *parent == agent)
                 }
                 Event::Subtask { id, description } => format!("subtask {} {}", *id == agent, description.text()),
-                Event::SubtaskEnded { status, summary } => format!("ended {status:?} {}", summary.text()),
+                Event::SubtaskEnded { status, summary, .. } => format!("ended {status:?} {}", summary.text()),
                 Event::DeniedBy { tool, by } => format!("denied {tool} {by:?}"),
                 Event::Note { text } => format!("note {}", text.text()),
                 Event::ModelFallback { from, to } => format!("fallback {from:?} {to}"),

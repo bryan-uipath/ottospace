@@ -2735,7 +2735,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
             Event::ToolEnd { id, failed, output: Some(text(&output)).filter(|output| !output.is_empty()) }
         }
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
-        Said::SubtaskEnded { status, summary } => Event::SubtaskEnded { status, summary: text(&summary) },
+        Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
         Said::Note { text: t } => Event::Note { text: text(&t) },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
         Said::ModelFallback { from, to } => Event::ModelFallback { from, to },

@@ -299,8 +299,9 @@ pub enum Event {
         id: Option<String>,
         description: Untrusted,
     },
-    /// A sub-agent or background task ended: how, and its summary.
+    /// A sub-agent or background task ended: how, and its summary. `id`: the call that started it.
     SubtaskEnded {
+        id: Option<String>,
         status: ottospace_core::transcript::Status,
         summary: Untrusted,
     },
