@@ -4426,7 +4426,8 @@ impl Run {
         let named = m.capture_title();
         // The box cuts a long first line for the title (`compose::cut_title`).
         let filing = filing.map(|line| {
-            let mut draft = m.draft(line);
+            // With the pickers' choices where the line names none.
+            let mut draft = m.compose_draft().unwrap_or_else(|| m.draft(line));
             crate::compose::cut_title(&mut draft, MAX_TITLE);
             (line.clone(), draft)
         });

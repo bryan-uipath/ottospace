@@ -524,7 +524,7 @@ impl Workspace {
                 return true;
             }
             ("home", "terminal", _) => Action::Split { axis: Axis::Right, kind: Kind::Terminal },
-            // The box's "? tags" and its +.
+            // The box's "?" and its +.
             ("compose-sheet", _, _) => Action::ComposeSheet,
             ("compose-pen", _, _) => Action::ComposePen,
             ("snapshot", n, _) => {

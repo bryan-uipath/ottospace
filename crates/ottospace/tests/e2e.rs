@@ -4527,7 +4527,7 @@ fn the_users_enter_with_the_dropdown_open_completes_the_tag_and_starts_nothing()
         (field(&reply).0.as_str(), reply["mode"].as_str(), tasks(&reply)),
         ("fix it >flow-app ", Some("compose"), Some(0))
     );
-    // The tags show only when asked for: "? tags". A cap types its mark, and its dropdown opens.
+    // The tags show only when asked for: "?". A cap types its mark, and its dropdown opens.
     assert_eq!((&reply["compose_hint"], &reply["compose_tags"]), (&Value::Null, &json!({})));
     let reply = otto.user_click(at(rect(&reply["compose_rects"]["compose-sheet"]), 0.5, 0.5));
     assert!(reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")));
@@ -4752,7 +4752,7 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
                 assert!(inside, "{id} {r:?} is out of {of} {row:?} at {size}");
             }
         }
-        // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it into the line.
+        // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it: the picker's, not the line's.
         for mark in ["#", ">", "@"] {
             assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
         }
@@ -4760,12 +4760,12 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         let at = list["compose_picker"]["selected"].as_u64().unwrap_or_default() as usize;
         let agent = list["compose_picker"]["rows"][at]["name"].as_str().unwrap_or_default().to_string();
         assert!(
-            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes @{agent}"))),
+            list["compose_status"].as_str().is_some_and(|said| said.starts_with(&format!("↵ takes {agent}"))),
             "{}",
             list["compose_status"]
         );
         let taken = otto.user_key("enter");
-        assert!(field(&taken).0.contains(&format!("@{agent} ")), "{}", field(&taken).0);
+        assert!(!field(&taken).0.contains('@'), "{}", field(&taken).0);
         // ↵ will start that agent, in flow-app.
         assert_eq!(taken["compose_plan"]["agent"], json!(agent));
         assert_eq!(taken["compose_plan"]["dir"], json!("flow-app"));
@@ -4806,7 +4806,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     assert_eq!((reply["mode"].as_str(), reply["compose_host"].as_str()), (Some("compose"), Some("drawer")));
     let choices = &reply["compose_choices"];
     assert_eq!((&choices["agent"], &choices["default"]), (&json!("claude"), &json!(true)), "{choices}");
-    // The agent's picker opens its list on the default; a row taken goes into the line as its tag.
+    // The agent's picker opens its list on the default; a row taken is its own, the line untouched.
     let reply = otto.click(at(rect(&reply["compose_rects"]["picker:@"]), 0.5, 0.5), 1);
     let rows: Vec<String> = reply["compose_picker"]["rows"]
         .as_array()
@@ -4818,11 +4818,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     let codex = rows.iter().position(|name| name == "codex").expect("codex in the list");
     key(&vec!["down"; codex].join(" "));
     let reply = key("enter");
-    assert_eq!((field(&reply).0.as_str(), &reply["compose_picker"]), ("@codex ", &Value::Null));
-    // What `@codex` names is read a moment later.
-    let reply = otto.wait_for("the tags to be read", |o| {
-        Some(o.call(json!({"cmd": "state"}))).filter(|r| r["compose_read"] == true)
-    });
+    assert_eq!((field(&reply).0.as_str(), &reply["compose_picker"]), ("", &Value::Null));
     let plan = json!({"agent": "codex", "starts": true, "dir": null, "branch": null});
     assert_eq!(reply["compose_plan"], plan);
     // One line says what ↵ does; the tags only on demand.
@@ -4832,7 +4828,8 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     // the drawer goes.
     key("cmd-a t i d y space # x");
     let reply = key("cmd-shift-enter");
-    assert_eq!(reply["state"]["tasks"]["list"][0]["title"], "tidy");
+    let filed = &reply["state"]["tasks"]["list"][0];
+    assert_eq!((&filed["title"], &filed["agent"]), (&json!("tidy"), &json!("codex")), "the picker's agent");
     assert_eq!(
         (&reply["compose_host"], &reply["welcome"], &reply["mode"]),
         (&Value::Null, &json!(false), &json!("normal"))
