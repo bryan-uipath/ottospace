@@ -448,9 +448,12 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        // Its own width, not the picker's; the agent's, at the edge's right, opens leftward.
+        // Its own width, not the picker's; the agent's, at the edge's right, opens leftward. Over the
+        // centred box, low in the window, it opens upward: below there may be no room.
+        let up = self.model.compose_centred();
         let list = menu.map(|menu| {
-            let list = self.menu_list(&menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH)).top_full().mt_1();
+            let list = self.menu_list(&menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
+            let list = if up { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
             gpui::deferred(if mark == '@' { list.right_0() } else { list.left_0() })
         });
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)

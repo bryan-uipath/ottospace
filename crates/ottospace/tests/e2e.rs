@@ -4736,13 +4736,21 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         let choices = &typed["compose_choices"];
         assert_eq!(choices["project"], "a-project-with-a-very-long-name", "{choices}");
         assert!(choices["place"].as_str().is_some_and(|place| place.starts_with("flow-app")), "{choices}");
-        // One line: each control of the edge inside its row, none past its end.
-        let row = rect(&typed["compose_rects"]["compose-edge"]);
-        for id in ["compose-attach", "picker:#", "picker:>", "picker:@", "compose-start"] {
-            let r = rect(&typed["compose_rects"][id]);
-            let inside =
-                r[1] >= row[1] - 0.5 && r[1] + r[3] <= row[1] + row[3] + 0.5 && r[0] + r[2] <= row[0] + row[2] + 0.5;
-            assert!(inside, "{id} {r:?} is out of the row {row:?} at {size}");
+        // Each control inside its row, none past its end: +, @ and Start in the field's; # and > under it.
+        let (edge, tags) =
+            (rect(&typed["compose_rects"]["compose-edge"]), rect(&typed["compose_rects"]["compose-tags"]));
+        assert!(tags[1] >= edge[1] + edge[3] - 0.5, "the pickers' row {tags:?} is under the edge {edge:?}");
+        for (of, row, ids) in [
+            ("edge", edge, &["compose-attach", "picker:@", "compose-start"][..]),
+            ("tags", tags, &["picker:#", "picker:>"]),
+        ] {
+            for id in ids {
+                let r = rect(&typed["compose_rects"][id]);
+                let inside = r[1] >= row[1] - 0.5
+                    && r[1] + r[3] <= row[1] + row[3] + 0.5
+                    && r[0] + r[2] <= row[0] + row[2] + 0.5;
+                assert!(inside, "{id} {r:?} is out of {of} {row:?} at {size}");
+            }
         }
         // Keys only: Tab to each list (#, >, @), ↓ to the next agent, ↵ takes it into the line.
         for mark in ["#", ">", "@"] {
@@ -4771,19 +4779,15 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         let drawn = quick["compose_rects"].as_object().cloned().unwrap_or_default();
         let pickers: Vec<&String> = drawn.keys().filter(|id| id.starts_with("picker:")).collect();
         assert!(drawn.contains_key("compose-start") && pickers == ["picker:#"], "{drawn:?}");
-        // Its project, if what is in front has one, is said where ↵ files it; × leaves it untagged.
-        let under = quick["quick_project"].as_str().map(|project| format!(" under #{project}")).unwrap_or_default();
-        let said = format!("Type, then ↵ files it for later{under} · ⌘↵ starts it now · Esc");
-        assert_eq!(quick["compose_status"], json!(said));
+        // Its line of keys: its picker says the project.
+        assert_eq!(quick["compose_status"], json!("↵ file for later · ⌘↵ start now · Esc"));
     }
     let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The box's one line says ↵ starts the task in the workspace on show.
 fn binds(reply: &Value) -> bool {
-    reply["compose_status"]
-        .as_str()
-        .is_some_and(|said| said.starts_with("↵ starts ") && said.contains(", in this workspace · "))
+    reply["compose_status"].as_str().is_some_and(|said| said.starts_with("↵ start in this workspace · "))
 }
 
 #[test]

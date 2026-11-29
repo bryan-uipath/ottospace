@@ -196,7 +196,7 @@ pub(crate) fn lifted(d: Div) -> Div {
         .rounded(px(crate::dialog::RADIUS))
         .bg(rgb(theme::RAISED))
         .border_1()
-        .border_color(Hsla::white().opacity(0.08))
+        .border_color(Hsla::white().opacity(0.07))
         .shadow(vec![layer(0.5, 1., 2.), layer(0.3, 8., 16.), layer(0.45, 28., 72.)])
 }
 

@@ -730,10 +730,12 @@ impl FieldElement {
         let mut drawn = self.drawn.borrow_mut();
         // Shaped again only when the text, its composition or the width changed: not to blink.
         let marked = self.marked.clone().filter(|_| !empty);
-        let key = Some((shown.clone(), marked.clone(), self.spans.clone(), bounds.size.width));
+        // A placeholder wraps in the width it is drawn in, right of the caret.
+        let width = bounds.size.width - px(if empty { PLACEHOLDER_GAP } else { 0. });
+        let key = Some((shown.clone(), marked.clone(), self.spans.clone(), width));
         if drawn.shaped != key || drawn.line_height != line_height {
             let runs = self.runs(&shown, color, style.font(), empty);
-            drawn.lines = wrapped(&shown, font_size, &runs, Some(bounds.size.width), window);
+            drawn.lines = wrapped(&shown, font_size, &runs, Some(width), window);
             drawn.rows = rows_of(&drawn.lines);
             (drawn.shaped, drawn.line_height) = (key, line_height);
         }

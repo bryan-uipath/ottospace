@@ -181,8 +181,8 @@ the agent starts: a repository, the workspace's folder, or "no repository"), `@c
 finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row into the
 line as its tag (as typing it would; "no project" takes the tag out), Esc closes it; Tab past the
 last is the line again. In the agent's list ⌥↵ makes the highlighted runner or model the default
-(written to `default_agent`). A typed tag fills its picker. The row under the field wraps to a
-second row rather than cut a name short. Where a repository's workspace offers it, "this checkout" /
+(written to `default_agent`). A typed tag fills its picker. The row under the field wraps between
+pickers; a name past 220 points is cut with …. Where a repository's workspace offers it, "this checkout" /
 "new worktree" (⌥⌘N) sits beside them. Under them one line of keys: "↵ start · ⌘⇧↵ later · Esc",
 "↵ start in this workspace" when the task joins the workspace you are in; "↵ takes >app" while a
 row would be taken; "↵ file; nothing starts" for a saved agent. "? tags" at its right, or ⌘/, shows the tags a line may hold, a cap
