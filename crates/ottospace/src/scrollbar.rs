@@ -117,6 +117,11 @@ impl Bars {
         self.down(id, list, handle, Fade::to(bg), true)
     }
 
+    /// As `tracked`, fading as `fade` says (a see-through pane's: `Fade::through`).
+    pub fn tracked_fade(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, fade: Fade) -> Div {
+        self.down(id, list, handle, fade, true)
+    }
+
     /// As `tracked`, its track paging nothing: a press beside the thumb is the item's under it (the rail's).
     pub fn tracked_under(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, bg: u32) -> Div {
         self.down(id, list, handle, Fade::to(bg), false)
@@ -418,6 +423,8 @@ impl Bars {
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
     pub bg: u32,
+    /// How much shows through `bg`: 0 opaque; a see-through pane's `1 - opacity` (`city_behind`).
+    pub through: f32,
     pub radius: (f32, f32),
     pub within: f32,
 }
@@ -436,10 +443,10 @@ fn paint_fades(
     area: Bounds<Pixels>,
     axis: Axis,
     edges: (bool, bool),
-    Fade { bg, radius, .. }: Fade,
+    Fade { bg, radius, through, .. }: Fade,
     window: &mut Window,
 ) {
-    let (solid, clear) = (Hsla::from(rgb(bg)), Hsla::from(rgb(bg)).opacity(0.));
+    let (solid, clear) = (Hsla::from(rgb(bg)).opacity(1. - through), Hsla::from(rgb(bg)).opacity(0.));
     let (w, h) = (area.size.width, area.size.height);
     let depth = px(EDGE_FADE).min(if axis == Axis::Down { h } else { w } / 4.);
     let (s, e) = (px(radius.0).min(depth), px(radius.1).min(depth));
