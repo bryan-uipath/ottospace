@@ -7761,6 +7761,25 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A picture zoomed from a fit of 0 (a pane with no size yet) zoomed to 0, under `MIN_ZOOM`.
+#[test]
+fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
+    let app = Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() };
+    let picture = crate::viewer::Read::Picture { width: 640, height: 480, frames: 1, bytes: 1000 };
+    replay(&[
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Right, beside: Some(2), reuse: true, at: None }
+            .sent_by(Origin::User),
+        Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
+        Action::DropPane { source: 4, target: 3, zone: Zone::Center }.sent_by(Origin::User),
+        Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::By { factor: 1.1 }, fit: 0.0 }
+            .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// An agent started at the clock's last millisecond: when its sent mood ends overflowed.
 #[test]
 fn seed_1782_an_agent_started_at_the_last_millisecond_ends_its_mood_in_range() {

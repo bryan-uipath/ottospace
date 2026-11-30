@@ -279,7 +279,7 @@ pub enum ZoomStep {
 
 /// The zoom after `step`, from `zoom` (`None`: fitted, at `fit` points a pixel). Kept within
 /// `MIN_ZOOM` and `MAX_ZOOM` (or where it is, past them); `None`: fitted. A step that is not a
-/// number changes nothing.
+/// number, or from no size (a fit of 0), changes nothing.
 pub fn zoomed(zoom: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
     let now = zoom.unwrap_or(fit);
     let factor = match step {
@@ -289,7 +289,7 @@ pub fn zoomed(zoom: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
         ZoomStep::By { factor } => factor,
     };
     let next = now * factor;
-    if !(next.is_finite() && now.is_finite() && factor > 0.) {
+    if !(next.is_finite() && now.is_finite() && now > 0. && factor > 0.) {
         return zoom;
     }
     // A step never goes the other way: a picture fitted under `MIN_ZOOM` stays where it is going out.
@@ -583,6 +583,7 @@ mod tests {
         assert_eq!(zoomed(Some(4.), 0.5, ZoomStep::Fit), None);
         assert_eq!(zoomed(Some(30.), 0.5, ZoomStep::By { factor: 10. }), Some(MAX_ZOOM));
         assert_eq!(zoomed(None, 0.06, ZoomStep::By { factor: 0.1 }), Some(MIN_ZOOM));
+        assert_eq!(zoomed(None, 0., ZoomStep::By { factor: 1.1 }), None, "no size: still fitted");
         // Fitted at 4%: farther stays at 4%, never nearer (review).
         assert_eq!(zoomed(None, 0.04, ZoomStep::Out), Some(0.04));
         // A pinch that is no number, or none, changes nothing.
