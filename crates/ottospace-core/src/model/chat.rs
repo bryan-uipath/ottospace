@@ -652,12 +652,11 @@ impl Model {
         self.facts(runner, id).flatten().map(|found| found.cwd.clone())
     }
 
-    /// The space on show is a session's (no task's) that no agent of ours runs: the sessions are
-    /// read while it shows, whatever section is open (an overlay sidebar closes as its row opens),
-    /// so its watch, its city and the counts hold.
+    /// The conversation shown is a session's (no task's), ours resumed or not: the sessions are
+    /// read while it shows, whatever section is open (the sidebar closes as its row opens), so its
+    /// watch, its city, the counts and its Track and Hide hold.
     pub fn shows_session(&self) -> bool {
-        let subject = self.talk.as_ref().map(|talk| &talk.task);
-        subject.is_some_and(|subject| matches!(subject, Subject::Session { .. }) && !self.agent_runs(subject))
+        self.talk.as_ref().is_some_and(|talk| matches!(talk.task, Subject::Session { .. }))
     }
 
     /// The conversation's transcript is followed from its session's file now (`watch_target`):

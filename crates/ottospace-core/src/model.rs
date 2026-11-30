@@ -5299,7 +5299,7 @@ impl Model {
         match action {
             _ if origin == Origin::User => None,
             // No client opens an overlay over the user's work, or dismisses theirs.
-            _ if self.overlay_refusal(action).is_some() => self.overlay_refusal(action),
+            _ if self.overlay_refusal(action, origin).is_some() => self.overlay_refusal(action, origin),
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
@@ -5336,8 +5336,6 @@ impl Model {
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
             Action::TalkToggle => Some(rail::DRAWER_USERS),
             Action::TalkWide => Some(overlay::WIDE_USERS),
-            // Nor opens the new-task box in a drawer the user collapsed: its ⌘N, the bar's or the rail's +.
-            Action::OpenCompose { .. } if self.folded.is_some() => Some(rail::DRAWER_USERS),
             Action::TalkKeys { on: true } if self.listen.shown => Some(rail::RAIL_USERS),
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
@@ -13672,7 +13670,7 @@ mod tests {
                 sneak(&mut m, 3);
                 let refused = match action {
                     _ if origin == Origin::User => None,
-                    _ if m.overlay_refusal(action).is_some() => m.overlay_refusal(action),
+                    _ if m.overlay_refusal(action, origin).is_some() => m.overlay_refusal(action, origin),
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
@@ -15489,7 +15487,7 @@ mod tests {
             [Action::CloseCompose, Action::ComposeEscape, Action::ComposeEnter, Action::ComposeSubmit { open: false }]
         {
             // The user's box over the panes: a client's close is the overlay's refusal first.
-            let refused = m.overlay_refusal(&action).or(Some(spaces::BOX_TYPING));
+            let refused = m.overlay_refusal(&action, Origin::Socket).or(Some(spaces::BOX_TYPING));
             assert_eq!(m.refusal(&action, Origin::Socket), refused, "{action:?}");
         }
         m.update(Action::NewTab.sent_by(Origin::Socket));
@@ -19184,6 +19182,13 @@ mod tests {
         // Another space on show: nothing asks for the sessions.
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(!m.shows_session());
+        // Resumed by our agent: still read, so still listed, its Track drawn.
+        let idle = session("claude", "i", "/code/app", false, now);
+        m.update(Action::SetSessions { found: vec![idle], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "i".into() });
+        let resumed = Subject::Session { runner: "claude".into(), id: "i".into() };
+        m.agents.push(resumed.clone());
+        assert!(m.agent_runs(&resumed) && m.shows_session() && m.session_listed("claude", "i"));
     }
 
     /// The owner's case (`terminal_tasks`): opening a terminal session (its card, or its agent in
@@ -21571,7 +21576,7 @@ mod tests {
                 let user = origin == Origin::User;
                 let refused = match action {
                     _ if user => None,
-                    _ if m.overlay_refusal(action).is_some() => m.overlay_refusal(action),
+                    _ if m.overlay_refusal(action, origin).is_some() => m.overlay_refusal(action, origin),
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),

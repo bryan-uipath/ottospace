@@ -383,9 +383,8 @@ mod tests {
         assert_eq!((m.welcome(), m.drawer_collapsed(), m.folded), (true, true, Some(Folded::Transcript)));
     }
 
-    /// The owner: ⌘⇧R collapses the fresh start's box too, and opens it again. While the user
-    /// collapsed the drawer, a client's ⌘N (the bar's +, the rail's +) is refused: only the user
-    /// opens it. The user's own ⌘N opens the box.
+    /// The owner: ⌘⇧R collapses the fresh start's box too, and opens it again. A client's ⌘N (the
+    /// bar's +, the rail's +) opens it too: its draft, for the user to file.
     #[test]
     fn the_fresh_start_box_collapses_and_only_the_user_opens_the_drawer_again() {
         let mut m = Model::default();
@@ -393,32 +392,29 @@ mod tests {
         m.update(Action::TalkToggle);
         assert!(m.drawer_collapsed() && !m.welcome_shown() && m.drawer_opens());
         let theirs = Action::OpenCompose { text: String::new() };
-        assert_eq!(m.refusal(&theirs, Origin::Socket), Some(crate::model::overlay::OVERLAY_USERS));
+        assert_eq!(m.refusal(&theirs, Origin::Socket), None);
         m.update(theirs.clone().sent_by(Origin::Socket));
+        assert!(!m.drawer_collapsed() && m.compose.is_some());
+        m.update(Action::TalkToggle);
         assert!(m.drawer_collapsed() && m.compose.is_none());
         m.update(Action::TalkToggle);
         assert!(!m.drawer_collapsed() && m.compose.is_some() && m.folded.is_none());
-        // The box collapsed in a workspace: the client's ⌘N refused, the user's opens it.
+        // The box collapsed in a workspace: the client's ⌘N opens it again, as the user's does.
         m.update(Action::CloseCompose);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(theirs.clone());
         m.update(Action::TalkToggle);
         assert!(m.drawer_collapsed() && m.compose.is_none());
         m.update(theirs.clone().sent_by(Origin::Socket));
-        assert!(m.compose.is_none());
+        assert!(!m.drawer_collapsed() && m.compose.is_some());
+        m.update(Action::CloseCompose);
         m.update(theirs.clone());
         assert!(!m.drawer_collapsed() && m.compose.is_some());
-        // Not collapsed by the user: still the user's to open, as an overlay.
-        m.update(Action::CloseCompose);
-        assert_eq!(
-            (m.drawer_collapsed(), m.folded, m.refusal(&theirs, Origin::Socket), m.compose.is_some()),
-            (true, None, Some(crate::model::overlay::OVERLAY_USERS), false)
-        );
         // Review: the fresh start's box collapsed, then a pane opened: ⌘⇧R still opens the box.
         let mut m = Model::default();
         m.update(Action::TalkToggle);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::Socket));
-        assert!(!m.welcome() && m.drawer_opens() && m.refusal(&theirs, Origin::Socket).is_some());
+        assert!(!m.welcome() && m.drawer_opens());
         m.update(Action::TalkToggle);
         assert!(m.compose.is_some() && m.folded.is_none());
         // Nothing left to reopen (a brief collapsed, no conversation, nothing heard): no fold to refuse by.

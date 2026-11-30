@@ -2853,7 +2853,7 @@ fn the_new_task_box_files_a_line() {
     assert_eq!(key("cmd-d")["state"]["panes"].as_array().map(Vec::len), Some(1));
     // ↵ on an empty line files nothing; Esc closes.
     assert_eq!(key("enter")["mode"], "compose");
-    assert_eq!(key("escape")["mode"], "normal");
+    assert_eq!(otto.user_key("escape")["mode"], "normal");
 
     // An agent offers a draft; Tab finishes the repository's name; ↵ files it.
     otto.call(json!({"cmd": "compose", "text": "fix zoom flicker #canvas p2 >flow"}));
@@ -2883,6 +2883,7 @@ fn the_new_task_box_files_a_line() {
         (&json!({"kind": "task", "id": 2}), &json!(1))
     );
     // Named after its repository, when it has one.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let reply = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let state = &reply["state"];
     assert_eq!(
@@ -2927,10 +2928,9 @@ fn the_new_task_box_files_a_line() {
         reply["state"]["talk"]
     );
     otto.user_key("cmd-shift-r");
-    // Collapsed by the user: a client's box is refused, until something shows there again.
-    let refused = otto.raw(r#"{"cmd":"compose","text":"x"}"#);
-    assert_eq!(refused["error"], "only the user collapses or opens the drawer", "{refused}");
-    otto.user_key("cmd-n");
+    // Collapsed by the user: a client's draft opens the drawer with the box.
+    let theirs = otto.call(json!({"cmd": "compose", "text": "x"}));
+    assert_eq!((&theirs["drawer"]["collapsed"], &theirs["state"]["compose"]), (&json!(false), &json!("x")));
     otto.user_key("escape");
 
     // What a line's tags may name is read off the window's thread: the box says when it is in.
@@ -2952,14 +2952,14 @@ fn the_new_task_box_files_a_line() {
         compose(typed);
         assert_eq!(key("tab")["state"]["compose"], completed, "{typed}");
         // Esc closes the dropdown first, if a folder's entries have opened it again.
-        while key("escape")["mode"] == "compose" {}
+        while otto.user_key("escape")["mode"] == "compose" {}
     }
     // An amount of money is no skill being typed: Tab leaves the line alone (it opens the first
     // picker's list instead), and Esc closes that list, then the box.
     compose("costs $5");
     let reply = key("tab");
     assert_eq!((&reply["state"]["compose"], &reply["compose_picker"]["mark"]), (&json!("costs $5"), &json!("#")));
-    while key("escape")["mode"] == "compose" {}
+    while otto.user_key("escape")["mode"] == "compose" {}
     // Every tag through the box. The skill is spelled as its folder is, once; the path is kept
     // as typed, with where it was found: inside the repository; and it stays in the title.
     let line = r"review the export PR #canvas >flow-app p2, @codex $Code-Review $code-review ./src/export, ./My\ Notes";
@@ -9607,12 +9607,12 @@ fn a_click_on_the_rails_item_shown_collapses_the_drawer_and_again_opens_it() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// Follow-ups to the collapse: ⌘⇧R collapses the fresh start's box and opens it again; while
-/// the user collapsed the drawer, a client's ⌘N or + is refused and said; ⌘⇧R reopens the
-/// transcript it collapsed; a client's ⌘⇧R under the user's typing is said, not silent.
+/// Follow-ups to the collapse: ⌘⇧R collapses the fresh start's box and opens it again; a client's
+/// ⌘N or +, its draft, opens the box; ⌘⇧R reopens the transcript it collapsed; a client's ⌘⇧R
+/// under the user's typing is said, not silent.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_drawer_reopens_what_it_collapsed_and_a_client_opens_no_box_in_it() {
+fn the_drawer_reopens_what_it_collapsed_and_a_clients_draft_opens_the_box() {
     let root = support::temp(&format!("ottospace-e2e-refold-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (bin, sessions) = (root.join("bin"), root.join("sessions"));
@@ -9635,12 +9635,13 @@ fn the_drawer_reopens_what_it_collapsed_and_a_client_opens_no_box_in_it() {
         text.contains("only the user collapses or opens the drawer")
             || text.contains("only the user opens or dismisses a side overlay")
     };
-    // The fresh start's box: ⌘⇧R collapses it; a client's ⌘N opens no overlay; ⌘⇧R opens it.
+    // The fresh start's box: ⌘⇧R collapses it, and ⌘⇧R or a client's ⌘N (its draft) opens it.
     assert_eq!(otto.drawn()["drawer"]["collapsed"], false);
     assert_eq!(otto.user_key("cmd-shift-r")["drawer"]["collapsed"], true);
-    let theirs = otto.call(json!({"cmd": "key", "keys": "cmd-n"}));
-    assert_eq!(theirs["drawer"]["collapsed"], true, "{theirs}");
     assert_eq!(otto.user_key("cmd-shift-r")["drawer"]["collapsed"], false);
+    assert_eq!(otto.user_key("cmd-shift-r")["drawer"]["collapsed"], true);
+    let theirs = otto.call(json!({"cmd": "key", "keys": "cmd-n"}));
+    assert_eq!((&theirs["drawer"]["collapsed"], &theirs["state"]["compose"]), (&json!(false), &json!("")), "{theirs}");
     otto.user_key("escape");
     // A workspace with a task and the transcript on: the transcript collapsed comes back.
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
@@ -9651,14 +9652,17 @@ fn the_drawer_reopens_what_it_collapsed_and_a_client_opens_no_box_in_it() {
     otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));
     otto.user_click(at(otto.control("drawer-rail:transcript"), 0.5, 0.5));
     assert_eq!(otto.user_key("cmd-shift-r")["drawer"]["collapsed"], true);
-    let theirs = otto.click(at(otto.control("drawer-rail:new"), 0.5, 0.5), 1);
-    assert_eq!(theirs["drawer"]["collapsed"], true, "a client's + opens no overlay: {theirs}");
     let back = otto.user_key("cmd-shift-r");
     let transcript = |reply: &Value| {
         let rail = reply["drawer"]["rail"].as_array().cloned().unwrap_or_default();
         rail.iter().any(|item| item["kind"] == "transcript" && item["selected"] == true)
     };
     assert!(back["drawer"]["collapsed"] == false && transcript(&back), "{}", back["drawer"]);
+    // A client's +, its draft: the box in the drawer; the user's Esc puts it away.
+    assert_eq!(otto.user_key("cmd-shift-r")["drawer"]["collapsed"], true);
+    let theirs = otto.click(at(otto.control("drawer-rail:new"), 0.5, 0.5), 1);
+    assert_eq!(theirs["drawer"]["collapsed"], false, "a client's + opens the box: {theirs}");
+    otto.user_key("escape");
     // The user typing in the conversation: a client's ⌘⇧R is refused, and said.
     let talk = otto.user_click(at(otto.control(&format!("drawer-rail:{one}")), 0.5, 0.5))["state"]["talk"].clone();
     let talk = if talk["keys"] == true { talk } else { otto.user_key("cmd-l")["state"]["talk"].clone() };
@@ -10048,7 +10052,9 @@ fn overlay_panels_a_socket_client_cannot_open_or_dismiss_them() {
     assert_eq!(theirs["error"], "only the user opens or dismisses a side overlay");
     assert!(otto.drawn()["state"]["sidebar"].is_null());
     assert!(otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}))["state"]["sidebar"].is_null());
-    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["drawer"]["collapsed"], true);
+    // But a client's ⌘N, its draft: the drawer opens with the box, for the user to file or close.
+    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["drawer"]["collapsed"], false);
+    assert_eq!(otto.user_key("escape")["drawer"]["collapsed"], true);
     // A task a client adds, or one that comes to need the user: the drawer stays as left.
     otto.call(json!({"cmd": "task_add", "title": "theirs", "state": "needs_you"}));
     assert_eq!(otto.drawn()["overlays"]["drawer"], Value::Null);
@@ -10977,6 +10983,8 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     // read before it stopped) is our own agent's. Resume session goes on with it at once, in the
     // folder it started in, below the repository; the task runs.
     let reads = |o: &Otto| o.call(json!({"cmd": "state"}))["sessions_bar"]["reads"].as_u64().unwrap_or(0);
+    // A task's conversation now: the sessions are read while Tasks is open.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let read = reads(&otto);
     otto.wait_for("a read that sees the agent's process", |o| (reads(o) > read + 1).then_some(()));
     stop_the_agent(&otto);
@@ -10984,9 +10992,13 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     otto.wait_for("its process gone", |o| {
         (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(())
     });
+    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    }
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let again = otto.user_start();
-    assert_eq!((&again["drawer"]["note"], &again["state"]["agents"]), (&Value::Null, &json!([1])), "{again}");
+    assert_eq!(again["drawer"]["note"], Value::Null, "{again}");
+    otto.wait_for("its agent", |o| (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([1])).then_some(()));
     let argv = otto.wait_for("claude --resume", |_| agent_argv(&bin, "claude"));
     assert_eq!(without_mcp(&argv), [below.to_str().unwrap(), "--resume", idle]);
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["state"], "running");
