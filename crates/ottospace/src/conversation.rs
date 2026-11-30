@@ -253,6 +253,24 @@ impl Follow {
     }
 }
 
+/// A session's whole file as a watched one's events, read once: its past, before a resume.
+/// A read that fails keeps what came before it.
+pub(crate) fn past_of(
+    reader: &dyn ottospace_sessions::SessionReader,
+    session: &ottospace_sessions::SessionRef,
+) -> Vec<Event> {
+    let (mut events, mut cursor) = (vec![Event::WatchFromStart], ottospace_sessions::Cursor::with_words());
+    while let Ok(batch) = reader.read(session, cursor, WATCH_BUDGET) {
+        events.extend(batch.events.iter().flat_map(watched));
+        cursor = batch.cursor;
+        if !batch.more {
+            break;
+        }
+    }
+    events.push(Event::CaughtUp);
+    events
+}
+
 impl Watch {
     /// Finds the session in its folder, then reads its file from the start and on as it grows.
     /// A look that fails is tried again: the watch ends only when it is dropped.
