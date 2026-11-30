@@ -2,3 +2,4 @@
 /.claude/worktrees/
 /.shots/
 /.bench/
+__pycache__/
