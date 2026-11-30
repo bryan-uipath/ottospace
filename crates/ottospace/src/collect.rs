@@ -1188,7 +1188,8 @@ impl Workspace {
             }
             // A bug report: its one picture, the marks drawn on it.
             Filed::Bug(brief) => {
-                let said = format!("{} marks", brief.marks.len());
+                let n = brief.marks.len();
+                let said = format!("{n} mark{}", if n == 1 { "" } else { "s" });
                 (brief.title.clone(), vec![item("Bug report · ottospace's window".into(), 1, said)])
             }
         };
