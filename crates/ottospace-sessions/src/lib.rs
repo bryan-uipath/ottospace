@@ -67,8 +67,10 @@ pub struct SessionRef {
     /// The session file `SessionReader::read` tails.
     pub path: PathBuf,
     pub started: Option<u64>,
-    /// The session file's modification time.
+    /// The session file's modification time when it last grew: a touch that writes nothing is no activity.
     pub last_activity: Option<u64>,
+    /// The session file's length in bytes, read with `last_activity`.
+    pub len: Option<u64>,
     /// Set when listing knows it for free; else ask `SessionReader::model`.
     pub model: Option<String>,
     /// The runner's process, when the runner records one: of several, the record written last.

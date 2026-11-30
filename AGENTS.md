@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 
 Rules:
 
@@ -506,6 +506,19 @@ Design note: `docs/ai/attention/plan.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
   shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+- **An agent merges its own pull request once it is validated**, without asking: it marks the draft
+  ready and squash-merges when all four hold, on its latest commit:
+  1. Its local `scripts/e2e-for --run --ci-size` summary is green and pasted in the body (run again
+     after `main` is merged in).
+  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
+     body pastes that job's own test run locally instead.
+  4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
+     calls) listed in the body.
+
+  Only a pull request the agent opened for the user; never another author's, never a force-push or
+  a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  left open) waits for them.
 
 ## Install scripts
 

@@ -2319,7 +2319,10 @@ pub(in crate::model) mod tests {
         });
         assert_eq!(asked.as_deref(), Some("plan my week ~/notes folder"), "the user's own words");
         let added = m.chat(&Subject::Task(task)).and_then(|chat| chat.added.clone()).expect("what ottospace added");
-        assert_eq!((added.via, added.tools.len(), added.briefed), (crate::agents::Via::Server, 7, false));
+        assert_eq!(
+            (added.via, added.tools.len(), added.briefed),
+            (crate::agents::Via::Server, crate::agents::MCP_TOOLS.len(), false)
+        );
         assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside ottospace")));
     }
 

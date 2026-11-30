@@ -2505,6 +2505,9 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         argv.starts_with("auth status --hostname github.com\npr list --state open --limit 100 --json number,"),
         "{argv}"
     );
+    // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
+    let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
+    assert!(argv.contains(head), "{argv}");
     // A client's click on the mark opens nothing; the user's opens its link.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
@@ -3265,6 +3268,23 @@ fn user_folder(name: &str, settings: &str) -> PathBuf {
     home
 }
 
+/// `settings` gives a client the file's keys, the private ones only named, and what is wrong.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_client_reads_the_settings_without_their_secrets() {
+    let text = r#"{"restore_layout": false, "opacity": 0.8, "calendar_ics": "https://cal.example/s3cret.ics",
+        "agent_commands": {"claude": "made-up claude"}, "nope": 1}"#;
+    let home = user_folder("settings-read", text);
+    let otto = Otto::launch_with("settings-read", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let reply = otto.call(json!({"cmd": "settings"}));
+    assert_eq!(reply["values"], json!({"restore_layout": false, "opacity": 0.8, "nope": 1}));
+    assert_eq!(reply["withheld"], json!(["calendar_ics", "agent_commands"]));
+    assert!(reply["wrong"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("nope:")), "{reply}");
+    assert!(!reply.to_string().contains("s3cret") && !reply.to_string().contains("made-up claude"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_own_keys_are_counted_and_kept_in_keys_json() {
@@ -3990,10 +4010,11 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     let reply = otto.call(json!({"cmd": "session_hide", "runner": "codex", "id": old}));
     assert_eq!((&reply["sessions_bar"]["count"], &reply["sessions_bar"]["slow_reads"]), (&json!(0), &json!(0)));
 
-    // The adopted session's file last changed `secs` ago.
+    // The adopted session's file last written `secs` ago: a line, as a touch alone is no work.
     let transcript = project.join(format!("{busy}.jsonl"));
     let changed = |secs: u64| {
-        let file = std::fs::File::options().write(true).open(&transcript).unwrap();
+        let mut file = std::fs::File::options().append(true).open(&transcript).unwrap();
+        file.write_all(b"\n").unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
     };
     let task_state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["state"].clone();
@@ -8986,6 +9007,33 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The owner: "an arrow at the repo's header … opens the workspace of the default worktree".
+/// The user's click on →, with the repository folded: its own folder's workspace, as its row's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_repos_arrow_goes_to_its_own_folders_workspace() {
+    let root = support::temp(&format!("ottospace-e2e-repo-go-{}", std::process::id()));
+    let repos = root.join("repos");
+    fake_repo(&repos.join("app"));
+    let repos = repos.canonicalize().unwrap();
+    fake_worktree(&repos, "app", "app-2", "fix/zoom");
+    let path = |name: &str| repos.join(name).to_string_lossy().into_owned();
+    let home = user_folder("repo-go", &json!({"repos": repos_in(&repos)}).to_string());
+    let otto = Otto::launch_with("repo-go", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let space = |reply: &Value| -> Value {
+        let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
+        spaces.iter().find(|s| s["selected"] == true).cloned().unwrap_or_default()
+    };
+
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.user_click(at(otto.control(&format!("repo-fold:{}", path("app"))), 0.25, 0.5));
+    assert!(otto.control_opt(&format!("repo:{}", path("app"))).is_none(), "not folded");
+    let went = otto.user_click(at(otto.control(&format!("repo-go:{}", path("app"))), 0.5, 0.5));
+    assert_eq!(space(&went)["worktree"], json!(path("app")), "{}", space(&went));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The user's ⌘; over the new-task box: labels on its controls alone, a label flips the worktree,
 /// and Esc gives the line back.
 #[test]
@@ -10822,8 +10870,9 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     let codex_argv = bin.join("codex.argv");
 
     // At work elsewhere, or held by a live process: the drawer opens on it, says so, and starts nothing.
-    let now = std::fs::File::options().write(true).open(codex.join(&rollout)).unwrap();
-    now.set_modified(std::time::SystemTime::now()).unwrap();
+    // A write: a touch alone is no work.
+    let mut now = std::fs::File::options().append(true).open(codex.join(&rollout)).unwrap();
+    now.write_all(b"\n").unwrap();
     otto.wait_for("the Codex session at work", |o| {
         let rows = o.call(json!({"cmd": "state"}))["sessions_bar"]["rows"].clone();
         rows.as_array()?.iter().any(|row| row["id"] == busy && row["active"] == true).then_some(())
@@ -14409,6 +14458,118 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     let _ = std::fs::remove_dir_all(&picture);
 }
 
+/// ottospace's shared folder: made at start, private, a new file kept. A reply's
+/// picture there is drawn by its full path and opens in Quick Look; one elsewhere on the disk is
+/// text.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_picture_in_the_shared_folder_is_drawn_in_the_chat_and_one_elsewhere_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("shared-picture", &[], &[]);
+    let (shared, elsewhere) = (root.join("home/shared"), root.join("elsewhere"));
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    // Made-up PNGs: a signature and a header that says 64 by 48, no picture.
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 48];
+    let png = [&header[..], &[7u8; 64]].concat();
+    let (shown, outside) = (shared.join("chart.png"), elsewhere.join("secret.png"));
+    for file in [&shown, &outside] {
+        std::fs::write(file, &png).unwrap();
+    }
+    let words = format!("The chart:\n\n![chart]({})\n\n![secret]({})", shown.display(), outside.display());
+    let words = serde_json::to_string(&words).unwrap();
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":{words}}}]}}}}"#
+    );
+    std::fs::write(root.join("fixtures/turn1.jsonl"), format!("{}\n", [init, said, done.into()].join("\n"))).unwrap();
+    let otto = launch_env("shared-picture", &env);
+    otto.wait_for("the folder private", |_| {
+        (std::fs::metadata(&shared).ok()?.permissions().mode() & 0o777 == 0o700).then_some(())
+    });
+    assert!(shown.exists(), "a new one stays");
+    assert_eq!(std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777, 0o700);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "draw the chart >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    // The shared one is a thumbnail; the one elsewhere never becomes one, however long it waits.
+    let pictures = otto.wait_for("its thumbnail", |o| {
+        let found: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with("chat-picture:")).collect();
+        (!found.is_empty()).then_some(found)
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let drawn = otto.controls().into_iter().filter(|(id, _)| id.starts_with("chat-picture:")).count();
+    assert_eq!((pictures.len(), drawn), (1, 1));
+    let shown = otto.user_click(at(pictures[0].1, 0.5, 0.5));
+    assert_eq!(shown["state"]["quick_look"], json!({"at": 0, "of": 1}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Quick Look: a reply's two pictures are thumbnails. The user's click shows one over the window,
+/// → ← step and stop at the ends, Esc closes; ↵ (Open in Pane) puts it in a viewer and the overlay
+/// goes; a client's click opens none, and the state never names a picture.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_replys_picture_shows_over_the_window_on_the_users_click_and_opens_in_a_pane() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let words = serde_json::to_string("Two looks:\n\n![first](a.png)\n\n![second](b.png)").unwrap();
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":{words}}}]}}}}"#
+    );
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("quick-look", &[("turn1.jsonl", [init, said, done.into()].join("\n"))], &[]);
+    // Made-up PNGs in the repository: a signature and a header that says 64 by 48, no picture.
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 48];
+    let app = root.join("repos/app");
+    for name in ["a.png", "b.png"] {
+        std::fs::write(app.join(name), [&header[..], &[7u8; 64]].concat()).unwrap();
+    }
+    let otto = launch_env("quick-look", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "compare the looks >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    let pictures = otto.wait_for("both thumbnails", |o| {
+        let mut found: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with("chat-picture:")).collect();
+        found.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        (found.len() == 2).then_some(found)
+    });
+    let look = |reply: &Value| reply["state"]["quick_look"].clone();
+    // A client's click shows nothing over the user's work.
+    assert!(look(&otto.click(at(pictures[0].1, 0.5, 0.5), 1)).is_null());
+    let shown = otto.user_click(at(pictures[0].1, 0.5, 0.5));
+    assert_eq!(look(&shown), json!({"at": 0, "of": 2}));
+    assert!(!shown.to_string().contains("a.png"), "no picture's name in the state");
+    // Sneak mode's labels would sit under it: refused while it shows.
+    assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
+    assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}));
+    assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}), "it stops at the last");
+    assert_eq!(look(&otto.user_key("left")), json!({"at": 0, "of": 2}));
+    assert!(look(&otto.user_key("escape")).is_null());
+    // The second, then ↵ (Open in Pane): a viewer of it beside, the overlay gone.
+    otto.user_click(at(pictures[1].1, 0.5, 0.5));
+    let opened = otto.user_key("enter");
+    assert!(look(&opened).is_null());
+    otto.wait_for("its viewer", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let file = |p: &Value| {
+            p["kind"]["type"] == "file" && p["kind"]["path"].as_str().is_some_and(|f| f.ends_with("/app/b.png"))
+        };
+        s["state"]["panes"].as_array()?.iter().any(file).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's first turn over: launched with `finish_fixtures`, its conversation open and idle.
 fn finish_launch(name: &str) -> (PathBuf, PathBuf, Otto) {
     finish_launch_with(name, &[])
@@ -14657,6 +14818,7 @@ fn done_mid_turn_stops_it_and_the_composers_stop_stops_only_the_turn() {
 /// user's workspace of it, and a task "fix login" started there in a new worktree the box made,
 /// its first reply in. Returns the root and home (to remove), `app` and the worktree's path.
 fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
+    use std::os::unix::fs::PermissionsExt;
     let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
     let (bin, record, dir, app) =
         (root.join("bin"), root.join("record"), root.join("fixtures"), root.join("repos/app"));
@@ -14673,6 +14835,11 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     .unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    // On GitHub to gh, which knows no pull request: a done worktree has nothing left to merge.
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let gh = root.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\necho '[]'\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let sessions = root.join("sessions/claude");
     std::fs::create_dir_all(&sessions).unwrap();
@@ -14683,6 +14850,7 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", dir.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];
@@ -14720,6 +14888,9 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     let (root, home, app, made, otto) = made_launch("done-worktree");
     let space = selected_space(&otto);
     assert_eq!(space["worktree"], json!(made), "{space}");
+    // Done's tip says what it will do with the worktree.
+    let tip = "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes";
+    assert_eq!(finish(&otto)["tip"], tip);
     // Dirty: kept, and said.
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
     otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
@@ -14729,6 +14900,17 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     });
     assert_eq!(bar["text"], "Done · fix login · Kept the worktree: 1 uncommitted change", "{bar}");
     assert!(Path::new(&made).join("notes.md").exists());
+    // Kept, its task done: Repos marks it `done`, once its agent has stopped.
+    otto.wait_for("the worktree marked done", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let rows = state["repos_bar"][0]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().any(|row| row["path"] == json!(made) && row["done"] == true).then_some(())
+    });
+    // Its × (the dot's place) asks Delete worktree…'s question; Esc keeps it.
+    otto.user_click(at(otto.control(&format!("repo-delete:{made}")), 0.5, 0.5));
+    let asked = otto.call(json!({"cmd": "state"}));
+    assert_eq!(asked["state"]["confirm"]["delete"], json!(made), "{}", asked["state"]["confirm"]);
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     // Undo, clean it, go on, and Done again: removed, the branch kept.
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
     assert_eq!(task_state(&otto), json!("needs_you"));
@@ -15463,7 +15645,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 7, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 9, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.
@@ -21810,6 +21992,44 @@ fn a_proposed_week_focus_waits_for_the_users_enter() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A proposed setting (`settings_propose`) writes nothing: Decisions shows it as one card; a
+/// client's ↵ writes nothing; the user's ↵ writes the value shown. Refused: a withheld key, a wrong value.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_proposed_setting_is_written_only_by_the_users_enter() {
+    let home = user_folder("setting-propose", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "decisions,decision_sources")];
+    let otto = Otto::launch_with("setting-propose", &env);
+    let propose =
+        |key: &str, value: Value| json!({"cmd": "settings_propose", "key": key, "value": value, "why": "made-up"});
+    let error = |request: Value| otto.raw(&request.to_string())["error"].as_str().unwrap_or_default().to_string();
+    assert!(error(propose("calendar_email", json!("made-up@example.com"))).contains("user's alone"));
+    assert!(error(propose("agent_mode", json!("act"))).contains("user's alone"));
+    assert!(otto.call(json!({"cmd": "settings"}))["proposable"].as_array().unwrap().contains(&json!("tasks_view")));
+    assert!(error(propose("tasks_view", json!("sideways"))).starts_with("tasks_view:"));
+    let file = || std::fs::read_to_string(home.join("settings.json")).unwrap();
+    let before = file();
+    let pending = otto.call(propose("tasks_view", json!("project")));
+    assert_eq!(pending["status"], "pending");
+    let opened = otto.user_key("cmd-j");
+    assert_eq!(
+        opened["state"]["decisions"]["week"]["setting"], pending["revision"],
+        "{}",
+        opened["state"]["decisions"]
+    );
+    otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert_eq!(file(), before, "a client's ↵ writes nothing");
+    let applied = otto.user_key("enter");
+    assert_eq!(applied["state"]["decisions"], Value::Null, "nothing else waits");
+    let written: Value = serde_json::from_str(&file()).unwrap();
+    assert_eq!(written["tasks_view"], "project");
+    // Another key's card waiting says nothing of this one: the file has it already.
+    assert_eq!(otto.call(propose("opacity", json!(0.8)))["status"], "pending");
+    assert_eq!(otto.call(propose("tasks_view", json!("project")))["status"], "same");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Dictation's fixture: a guess, then the words settled, as the mic would give them.

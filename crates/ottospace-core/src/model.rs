@@ -905,6 +905,19 @@ pub enum Action {
     /// Show or hide the key reference.
     ToggleKeys,
     CloseKeys,
+    /// The user's click on a chat's picture: that message's pictures (checked by the shell), the
+    /// one clicked on show over the window (`quick_look`). The user's alone.
+    QuickLookOpen {
+        pictures: Vec<String>,
+        at: usize,
+    },
+    /// The next (positive) or an earlier picture of its message; it stops at either end.
+    QuickLookStep {
+        delta: i32,
+    },
+    QuickLookClose,
+    /// The picture on show in a viewer beside the focused pane; the overlay goes.
+    QuickLookPane,
     /// A key the user pressed ran `binding`, at `at` (ms): one more use of it. No input to a
     /// mode or a view. Only the user's own keys count, never the palette or a menu.
     KeyUsed {
@@ -2115,6 +2128,23 @@ pub enum Action {
     FocusEditSave {
         at: u64,
     },
+    /// An agent proposes one setting (`settings_propose`): a card for the user; it writes nothing.
+    /// `value` and `current` (the file's value of `key` now, read by the shell) are JSON text.
+    SettingPropose {
+        key: String,
+        value: String,
+        why: String,
+        current: Option<String>,
+        now: u64,
+    },
+    /// ↵ on the setting card: the proposal of `revision`, the one shown, is written.
+    SettingAccept {
+        revision: u32,
+    },
+    /// N on the setting card: the file stays as it is.
+    SettingDecline {
+        revision: u32,
+    },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
     ZoomOut,
@@ -2902,6 +2932,7 @@ impl Action {
             | Action::OpenCompose { .. }
             | Action::QuickOpen { .. }
             | Action::ToggleKeys
+            | Action::QuickLookOpen { .. }
             | Action::ToggleVisual
             | Action::ToggleAxOverlay
             | Action::ZoomOut
@@ -2994,6 +3025,9 @@ impl Action {
             | Action::InspectorMove { .. }
             | Action::InspectorFilter { on: false }
             | Action::CloseKeys
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane
             | Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
@@ -3335,6 +3369,9 @@ impl Action {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
             | Action::CityDiff { .. }
@@ -3416,7 +3453,10 @@ impl Action {
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. } => Some(Feature::DecisionSources),
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. } => Some(Feature::DecisionSources),
             Action::SessionUnhide { .. } | Action::HiddenPeek { .. } => Some(Feature::TerminalTasks),
             Action::ZoomOut
             | Action::ZoomMove { .. }
@@ -3570,6 +3610,10 @@ impl Action {
             | Action::InspectorFilter { .. }
             | Action::ToggleKeys
             | Action::CloseKeys
+            | Action::QuickLookOpen { .. }
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane
             | Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
@@ -3988,6 +4032,11 @@ pub enum Effect {
     /// A closed decision's time is up: remove its file.
     RemoveDecision {
         id: u64,
+    },
+    /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
+    WriteSetting {
+        key: String,
+        value: String,
     },
     /// The week's focus changed: write `<home>/focus.json`.
     SaveFocus {
@@ -4473,6 +4522,7 @@ pub mod overlay;
 mod pick;
 pub mod pickers;
 pub mod quick;
+pub mod quick_look;
 pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
@@ -4767,6 +4817,8 @@ pub struct Model {
     pub clip: Option<Clip>,
     /// The key reference overlay is showing.
     pub keys: bool,
+    /// A chat's picture over the window, while it shows.
+    pub quick_look: Option<quick_look::QuickLook>,
     /// How much the user uses each key. Never in the snapshot: it describes the user's habits.
     #[serde(skip)]
     pub key_use: KeyUse,
@@ -4855,6 +4907,12 @@ pub struct Model {
     /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
     #[serde(skip)]
     left: (Vec<(String, String)>, Option<u64>),
+    /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
+    #[serde(skip)]
+    pub(crate) resume_left: Vec<crate::tasks::TaskId>,
+    /// Those whose session is being read (`resume_agents`): resumed only if the read finds it idle.
+    #[serde(skip)]
+    resume_reads: Vec<crate::tasks::TaskId>,
     /// The title of each session conversation opened this run, as it was when opened.
     #[serde(skip)]
     talk_titles: Vec<(String, String, String)>,
@@ -4934,6 +4992,10 @@ pub struct Model {
     pub focus: crate::focus::Focus,
     /// The week's focus editor while open: counts and ticks, no words.
     pub focus_edit: Option<focus::Edit>,
+    /// An agent's proposal of one setting, waiting for the user (`decision_sources`). Not in the
+    /// state: its words are an agent's (the card's `week` says one waits).
+    #[serde(skip)]
+    pub setting_asks: crate::setting_ask::SettingAsks,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -5129,6 +5191,7 @@ impl Default for Model {
             keys_known_open: false,
             visual: None,
             ax_overlay: false,
+            quick_look: None,
             sneak: None,
             marks: Marks::default(),
             workbooks: Workbooks::default(),
@@ -5156,6 +5219,8 @@ impl Default for Model {
             read_sessions: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
+            resume_left: Vec::new(),
+            resume_reads: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
@@ -5196,6 +5261,7 @@ impl Default for Model {
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
+            setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off), but
             // `overlay_panels`: an experiment that changes how the sidebar and the drawer close.
             features: if cfg!(test) {
@@ -5340,7 +5406,7 @@ impl Model {
     /// mode, sneak mode or the quit question has the keyboard.
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
-        let boxed = boxed || self.palette.is_some() || self.clone.is_some();
+        let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         // The Apps section's filter is a text field with the keyboard, as the picker's is.
         let filtering = self.app_lists.filtering;
@@ -5714,6 +5780,7 @@ impl Model {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+            Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
             }
@@ -5863,6 +5930,8 @@ impl Model {
             // A capture hands over a pane's picture and its text: no client's request, key or
             // label asks for one. Sneak mode and the quit question say their own reason first.
             Action::CaptureStart { .. } if self.confirm.is_none() => Some(capture::USERS_ALONE),
+            // A picture over the window is the user's ask: no client covers their work with one.
+            Action::QuickLookOpen { .. } if self.confirm.is_none() => Some(quick_look::USERS_ALONE),
             // Its brief says the ask, the notes and the drawings are the user's: so they are.
             action if self.capture.is_some() && self.drafts(action) => Some(capture::DRAFT_USERS),
             action if self.confirm.is_some() && action.takes_keyboard() => Some(CONFIRM_UP),
@@ -5977,6 +6046,10 @@ impl Model {
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
             return Some("the key reference is open");
+        }
+        // A picture over the window covers the panes the same way.
+        if self.quick_look.is_some() && !named_close && (for_panes || picker) {
+            return Some(quick_look::OPEN);
         }
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
@@ -6403,7 +6476,7 @@ impl Model {
         // The capture key is the user's "now": what lies over the workspace gives way to it.
         // (Visual mode ends after the picture is asked for: see `capture_start`.)
         if user && matches!(action, Action::CaptureStart { .. }) {
-            (self.keys, self.picker, self.palette) = (false, None, None);
+            self.clear_overlays();
         }
         let action = self.capture_route(action);
         // From the new task in the drawer, focus moves on, as the box waits pane actions.
@@ -6791,6 +6864,7 @@ impl Model {
                     self.note_cards(effects);
                 }
                 self.left.1.get_or_insert(now);
+                self.resume_agents(effects);
                 self.tasks.tick(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
@@ -7396,7 +7470,8 @@ impl Model {
                     if self.by_user && self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == shown) {
                         self.act(Action::TalkToggle, effects);
                     }
-                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false });
+                    let len = self.listed(&runner, &id).and_then(|s| s.len);
+                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false, len });
                     self.hidden = sessions::hidden_kept(std::mem::take(&mut self.hidden));
                     if cards {
                         effects.push(Effect::SaveHiddenSessions { hidden: self.hidden.clone() });
@@ -7870,11 +7945,15 @@ impl Model {
                     // It opens with what is known folded, in place of the box's tags.
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
-                    (self.picker, self.palette) = (None, None);
+                    (self.picker, self.palette, self.quick_look) = (None, None, None);
                     self.leave(effects);
                 }
             }
             Action::CloseKeys => self.keys = false,
+            Action::QuickLookOpen { .. }
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane => self.quick_look(action, effects),
             // Only while there is something known to show.
             Action::KeysKnown => {
                 let known = self.key_use.uses().any(|(binding, _)| self.key_use.known(binding, self.now));
@@ -7908,7 +7987,10 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk) && !self.keys {
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk)
+                    && !self.keys
+                    && self.quick_look.is_none()
+                {
                     // An app pane in focus: its elements get labels once read, beside these.
                     let app =
                         self.focused.and_then(|id| self.pane(id)).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
@@ -8363,7 +8445,10 @@ impl Model {
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. }) => self.focus_act(action, effects),
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }) => self.focus_act(action, effects),
             Action::ZoomOut => self.zoom_toggle(effects),
             Action::ZoomMove { dir } => self.zoom_move(dir),
             Action::ZoomCamera { step } => self.zoom_camera(step),
@@ -8525,7 +8610,13 @@ impl Model {
                 self.awaiting.retain(|subject| !answered.contains(subject));
                 // What this read found counts, whatever an older listing since said.
                 let busy = self.read_sessions[0].2.as_ref().is_some_and(|found| self.in_use(found));
-                for subject in answered.into_iter().filter(|_| !busy) {
+                // A resume by itself goes on only on proof: the read found the session, and idle.
+                let idle = self.read_sessions[0].2.as_ref().is_some_and(|found| !self.in_use(found));
+                let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
+                let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
+                self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
+                let auto = auto.into_iter().filter(|_| idle);
+                for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
                         self.starting.push((subject.clone(), None));
@@ -8536,6 +8627,7 @@ impl Model {
             Action::TaskStop { id } => {
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
+                self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
@@ -8765,6 +8857,20 @@ impl Model {
         self.agents.contains(subject) || self.starting.iter().any(|(id, _)| id == subject)
     }
 
+    /// The live tasks whose agent runs in the drawer, or is about to (also a restored one not
+    /// resumed yet): kept in the layout file.
+    pub(crate) fn running_tasks(&self) -> Vec<crate::tasks::TaskId> {
+        // Not one the user stopped that has not exited yet.
+        let starting = self.starting.iter().map(|(subject, _)| subject);
+        let subjects = self.agents.iter().chain(starting).chain(&self.awaiting).filter(|s| !self.ending.contains(s));
+        let left = self.resume_left.iter().chain(&self.resume_reads).copied();
+        let tasks = subjects.filter_map(Subject::task).chain(left);
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        tasks
+    }
+
     /// True if its agent runs, or is to once its session is read: the conversation keeps the keyboard.
     pub fn talk_live(&self, subject: &Subject) -> bool {
         self.agent_runs(subject) || self.awaiting.contains(subject)
@@ -8966,6 +9072,19 @@ impl Model {
                 self.tasks.set_state(id, State::NeedsYou);
             }
             self.tasks.followed(id, State::NeedsYou);
+        }
+    }
+
+    /// The agents that ran when ottospace last quit, gone on with once `left` knows when this run
+    /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Each is
+    /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
+    fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
+        for task in std::mem::take(&mut self.resume_left) {
+            let subject = Subject::Task(task);
+            let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
+            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+            self.resume_reads.push(task);
+            effects.push(Effect::ReadSession { runner, id });
         }
     }
 
@@ -10863,11 +10982,27 @@ impl Model {
             // Work seen since the hide: its record busy, or its file written after it. Idle (a turn
             // just ended), a dialog, or a read that misses it are no work.
             let (needs, last) = self.needs_now(&runner, &id);
-            let busy = self.in_panes.iter().any(|p| (&p.runner, &p.id) == (&runner, &id) && p.busy)
-                || self.listed(&runner, &id).is_some_and(|s| s.held && s.active);
-            let wrote = last.is_some_and(|last| last > since);
+            // Its length, where known (listed, or in one of our panes), tells a write from a touch,
+            // also after a restart, where a touched file's time reads as new: a write changed it
+            // after the hide. Growth before the hide only moves the length kept.
+            let pane = self.in_panes.iter().find(|p| (&p.runner, &p.id) == (&runner, &id));
+            let len = self.listed(&runner, &id).and_then(|s| s.len).or(pane.and_then(|p| p.len));
+            let after = last.is_some_and(|last| last > since);
+            let (wrote, same) = match (self.hidden[at].len, len) {
+                (Some(was), Some(now)) => (now != was && after, now == was),
+                // Kept but not read now: wait for a read that has it.
+                (Some(_), None) => (false, true),
+                (None, _) => (after, false),
+            };
+            // A runner's busy record, or a listing's recent time unless the length says it is a touch.
+            let busy =
+                pane.is_some_and(|p| p.busy) || self.listed(&runner, &id).is_some_and(|s| s.held && s.active && !same);
             if self.hidden_runs(&runner, &id) && !self.hidden[at].worked && needs.is_none() && (busy || wrote) {
                 self.hidden[at].worked = true;
+                changed = true;
+            }
+            if !wrote && len.is_some() && self.hidden[at].len != len {
+                self.hidden[at].len = len;
                 changed = true;
             }
         }
@@ -11773,6 +11908,14 @@ impl Model {
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
     }
 
+    /// The branch checked out at `path` as last read with its pull requests, if it is the one
+    /// listed now.
+    pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {
+        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
+        let (_, _, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
+        branches.iter().find(|b| b.path == path).filter(|b| b.name == now)
+    }
+
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
     /// or the group whose folder's row it is on.
     pub fn selected_repo(&self) -> Option<String> {
@@ -12369,6 +12512,10 @@ mod tests {
         Action::InspectorFilter { .. },
         Action::ToggleKeys,
         Action::CloseKeys,
+        Action::QuickLookOpen { .. },
+        Action::QuickLookStep { .. },
+        Action::QuickLookClose,
+        Action::QuickLookPane,
         Action::KeyUsed { .. },
         Action::ResetKeyUse,
         Action::RestoreKeyUse { .. },
@@ -12676,6 +12823,9 @@ mod tests {
         Action::FocusEditMove { .. },
         Action::FocusEditToggle { .. },
         Action::FocusEditSave { .. },
+        Action::SettingPropose { .. },
+        Action::SettingAccept { .. },
+        Action::SettingDecline { .. },
         Action::ZoomOut,
         Action::ZoomMove { .. },
         Action::ZoomEnter { .. },
@@ -12832,6 +12982,10 @@ mod tests {
             Action::InspectorFilter { on: true },
             Action::ToggleKeys,
             Action::CloseKeys,
+            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0 },
+            Action::QuickLookStep { delta: 1 },
+            Action::QuickLookClose,
+            Action::QuickLookPane,
             Action::KeyUsed { binding: Binding::Copy, at: 1 },
             Action::ResetKeyUse,
             Action::RestoreKeyUse { uses: KeyUse::default() },
@@ -13154,6 +13308,9 @@ mod tests {
             Action::FocusEditMove { delta: 1 },
             Action::FocusEditToggle { row: None },
             Action::FocusEditSave { at: 0 },
+            Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
+            Action::SettingAccept { revision: 1 },
+            Action::SettingDecline { revision: 1 },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -13891,6 +14048,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
@@ -15404,7 +15562,9 @@ mod tests {
         join(&mut m, "second");
         join(&mut m, "third");
         m.update(Action::TalkFront { task: 2 });
-        let layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        let mut layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        // Stopped before the quit: none resumes by itself, each by the user's ↵.
+        layout.drawer.running.clear();
         let ids = [(1, IDLE), (2, HELD), (3, BUSY)];
         let kept = |task: &Task| {
             let id = ids.iter().find(|(id, _)| *id == task.id).map(|(_, session)| *session).unwrap();
@@ -18151,6 +18311,7 @@ mod tests {
             cwd,
             repo,
             started,
+            len: None,
             last_activity,
             active,
             station,
@@ -19094,6 +19255,7 @@ mod tests {
             pane,
             runner: runner.into(),
             id: id.into(),
+            len: None,
             last_activity: Some(now - ago),
             waits_for,
             cwd: None,
@@ -19151,6 +19313,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19182,7 +19345,7 @@ mod tests {
     /// A session in a pane of ours, last written `ago` before `now`.
     fn in_pane(pane: PaneId, runner: &str, id: &str, last: u64, waits_for: Option<WaitsFor>) -> sessions::InPane {
         let (runner, id, cwd) = (runner.into(), id.into(), Some("/code/app/crates".into()));
-        sessions::InPane { pane, runner, id, last_activity: Some(last), waits_for, cwd, busy: false }
+        sessions::InPane { pane, runner, id, len: None, last_activity: Some(last), waits_for, cwd, busy: false }
     }
 
     /// The cards as (id, state).
@@ -19458,7 +19621,13 @@ mod tests {
         assert_eq!(m.needs_you(), 1);
         // Hidden: gone from the list in that step, counted nowhere, kept on disk. A client may hide too.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "c".into() }.sent_by(Origin::Socket));
-        let kept = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: false }];
+        let kept = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: false,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: kept.clone() }]);
         assert_eq!((m.needs_you(), m.session_cards().len()), (0, 0));
         assert_eq!(m.hidden_live(), [("claude".to_string(), "c".to_string())], "the section's \"1 hidden\"");
@@ -19473,7 +19642,13 @@ mod tests {
         assert_eq!(again.needs_you(), 0);
         // Answered, it works (a new turn begins), and asks again at once: within the least time, hidden.
         let effects = read(&mut m, works(now + 3_000));
-        let worked = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: true }];
+        let worked = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: true,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: worked }]);
         read(&mut m, waits(now + 4_000));
         assert_eq!(m.needs_you(), 0, "never back within MIN_HIDE_MS");
@@ -19515,6 +19690,58 @@ mod tests {
         // The user's hide of a session no longer read: said, not silently nothing.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "gone".into() });
         assert!(matches!(&effects[..], [Effect::Notice { text }] if text.contains("no longer listed")), "{effects:?}");
+    }
+
+    #[test]
+    fn a_hidden_session_touched_while_closed_stays_hidden_and_one_written_comes_back() {
+        // Held outside our panes, quiet: its turn. Hidden with its file's length.
+        let now = 100 * sessions::QUIET_MS;
+        // As the shell lists it: `active` while its file's time is recent.
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let active = m.now.saturating_sub(last) <= 30_000;
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", active, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        let mut m = cards_model(now);
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        assert_eq!(m.hidden[0].len, Some(100));
+        // A new run, the hide read from its file; the file's time new (touched meanwhile, read as
+        // at work), later quiet. In one of our panes, read there before any listing.
+        let later = now + sessions::MIN_HIDE_MS + 1;
+        for (pane, len, back) in [(false, 100, false), (true, 100, false), (false, 101, true), (true, 101, true)] {
+            let mut m2 = cards_model(later);
+            m2.update(Action::SetHiddenSessions { hidden: m.hidden.clone() });
+            if pane {
+                let at = sessions::InPane { len: Some(len), ..in_pane(1, "claude", "h", later - 1_000, None) };
+                m2.update(Action::SessionsInPanes { found: vec![at] }.sent_by(Origin::System));
+            }
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden.first().map(|h| h.worked), Some(back), "length {len}, pane {pane}");
+            let quiet = later + sessions::QUIET_MS;
+            m2.update(Action::Tick { now: quiet }.sent_by(Origin::System));
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden_live().is_empty(), back, "length {len}, pane {pane}: back {back}");
+        }
+    }
+
+    #[test]
+    fn a_hide_on_a_stale_listing_does_not_count_the_write_before_it() {
+        // Listed at 100 bytes; it writes (101) and goes quiet before a listing sees it; then hidden.
+        let now = 100 * sessions::QUIET_MS;
+        let mut m = cards_model(now);
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", false, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        // The next listing has the write, from before the hide: no work, the length kept moves.
+        read(&mut m, 101, now - 1_000);
+        assert_eq!((m.hidden[0].worked, m.hidden[0].len), (false, Some(101)));
+        m.update(Action::Tick { now: now + sessions::MIN_HIDE_MS + 1 }.sent_by(Origin::System));
+        read(&mut m, 101, now - 1_000);
+        assert_eq!(m.hidden_live().len(), 1, "still hidden");
     }
 
     #[test]
@@ -19657,6 +19884,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "a".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19691,6 +19919,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for: Some(sessions::WaitsFor::Permission),
             cwd: None,
@@ -21820,6 +22049,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }

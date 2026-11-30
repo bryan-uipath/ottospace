@@ -1,0 +1,19 @@
+# A worktree the box made, kept by Done (it has changes), its task done, no pull request (gh, a stand-in, knows none):
+# Repos marks it `done`, × in its dot's place.
+{"env":{"OTTOSPACE_GH":"{ROOT}/bin/gh"}}
+{"commit":"repos/canvas","remote":"git@github.com:o/canvas.git"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/canvas"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.finish.offered","is":true}
+{"write":"home/worktrees/canvas/fix-the-zoom/notes.md","text":"made-up"}
+{"click":"talk:talk-done"}
+{"until":"state.agents","len":0}
+{"settle":300}
+{"shot":"label"}
+{"hover":"repo:{ROOT}/home/worktrees/canvas/fix-the-zoom"}
+{"settle":1500}
+{"shot":"marked"}

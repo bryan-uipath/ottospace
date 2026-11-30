@@ -139,6 +139,8 @@ import type {
   MarkInput,
   MarkReply,
   MarksReply,
+  SettingsReply,
+  SettingsProposeReply,
   RecordReply,
   ProbeBuffer,
   AudioProbeReply,
@@ -1153,9 +1155,11 @@ function decisionAccepted(value: unknown, at: string): DecisionAccepted {
 
 const setBy = oneOf(["user", "proposal"] as const, "who set the focus");
 
-function weekCard(value: unknown, at: string): { proposal: number } | "carry" {
+function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | "carry" {
   if (value === "carry") return value;
-  return { proposal: num(fields(value, at).proposal, `${at}.proposal`) };
+  const o = fields(value, at);
+  if ("setting" in o) return { setting: num(o.setting, `${at}.setting`) };
+  return { proposal: num(o.proposal, `${at}.proposal`) };
 }
 
 function seed(value: unknown, at: string): FocusEdit["from"] {
@@ -1725,6 +1729,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
+    done: bool(o.done, `${at}.done`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }
@@ -2061,6 +2066,7 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
@@ -2270,6 +2276,10 @@ function model(value: unknown, at: string): Model {
     reorder: orNull(reorder)(o.reorder, `${at}.reorder`),
     clip: orNull(clip)(o.clip, `${at}.clip`),
     keys: bool(o.keys, `${at}.keys`),
+    quick_look: orNull((v: unknown, where: string) => {
+      const q = fields(v, where);
+      return { at: num(q.at, `${where}.at`), of: num(q.of, `${where}.of`) };
+    })(o.quick_look, `${at}.quick_look`),
     visual: orNull(num)(o.visual, `${at}.visual`),
     ax_overlay: bool(o.ax_overlay, `${at}.ax_overlay`),
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
@@ -3258,6 +3268,26 @@ function scrollbar(value: unknown, at: string): Scrollbar {
 export function taskNewReply(value: unknown): TaskNewReply {
   const opened = fields(value, "reply").opened;
   return { ...taskReply(value), ...(opened === undefined ? {} : { opened: bool(opened, "opened") }) };
+}
+
+export function settingsReply(value: unknown): SettingsReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    values: fields(o.values, "values"),
+    withheld: list(str)(o.withheld, "withheld"),
+    wrong: list(str)(o.wrong, "wrong"),
+    proposable: list(str)(o.proposable, "proposable"),
+  };
+}
+
+export function settingsProposeReply(value: unknown): SettingsProposeReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    status: oneOf(["pending", "same"] as const, "what a proposal came to")(o.status, "status"),
+    revision: orNull(num)(o.revision, "revision"),
+  };
 }
 
 export function marksReply(value: unknown): MarksReply {

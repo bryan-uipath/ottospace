@@ -112,7 +112,7 @@ pub struct SavedSpace {
     pub canvas_tiles: Option<usize>,
 }
 
-/// The right drawer. Its conversation is never started again here: it is shown, to go on with.
+/// The right drawer. Its conversation is shown, to go on with; agents that ran are in `running`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drawer {
     /// The task whose conversation it was on. A session's that is no task's is not kept.
@@ -133,6 +133,9 @@ pub struct Drawer {
     /// The tasks the user put away (Done, Later): off the rail and out of front until opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<TaskId>,
+    /// The tasks whose agent ran in the drawer: gone on with at the next start (`resume_agents`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<TaskId>,
 }
 
 fn width() -> f32 {
@@ -149,6 +152,7 @@ impl Default for Drawer {
             views: Vec::new(),
             dials: Vec::new(),
             away: Vec::new(),
+            running: Vec::new(),
         }
     }
 }
@@ -440,6 +444,7 @@ impl Model {
             away: (self.finish.away.iter().copied())
                 .filter(|task| self.tasks.live(*task).is_some() && !self.snoozed(*task))
                 .collect(),
+            running: self.running_tasks(),
         };
         // Not the Calendar or Projects: a build without it could not read the file back.
         let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects));
@@ -686,9 +691,11 @@ impl Model {
         let dials = layout.drawer.dials.iter().filter(|(task, _)| live(task)).map(|(task, c)| (*task, *c));
         let dials: Vec<_> = dials.collect();
         let away: Vec<TaskId> = layout.drawer.away.iter().copied().filter(live).collect();
+        let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(live).collect();
         self.restore_views(views);
         self.restore_dials(dials);
         self.finish.away = away;
+        self.resume_left = running;
         // The selected space's conversation, shown to go on with: never started here.
         self.drawer_open = layout.drawer.open;
         if let Some(subject) = self.space_subject(self.space()) {
@@ -1179,6 +1186,77 @@ mod tests {
         // The app pane waits for its window: no app is started for it.
         let hosts: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).collect();
         assert!(matches!(hosts[..], [Effect::HostWindow { launch: false, into: Some(_), .. }]), "{hosts:?}");
+    }
+
+    /// An agent that ran at quit is gone on with at the next start, once nothing else has its
+    /// session; one stopped before the quit is not.
+    #[test]
+    fn an_agent_that_ran_at_quit_is_resumed_at_the_next_start() {
+        const ID: &str = "0d6f2c1e-7b1a-4c2e-9f3a-1b2c3d4e5f60";
+        let mut m = Model::default();
+        task(&mut m, "fix zoom");
+        m.update(Action::TaskTalk { id: 1 });
+        assert!(m.update(Action::TalkStart).iter().any(|e| matches!(e, Effect::StartAgent { .. })));
+        let started = Action::AgentStarted { task: Subject::Task(1), session: Some(ID.into()), at: 1 };
+        m.update(started.sent_by(Origin::System));
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        assert_eq!(file.drawer.running, [1]);
+        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into() };
+        let found = |held: bool| {
+            let at = serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/code/app", "repo": "/code/app", "active": false, "held": held });
+            serde_json::from_value::<crate::sessions::Found>(at).unwrap()
+        };
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        let back = |m: &Model| {
+            let (mut back, effects) = restored(m, file.clone(), &[], false);
+            back.update(Action::SetRepos { repos: vec![app.clone()] });
+            (back, effects)
+        };
+        let answer =
+            |found| Action::SessionRead { runner: "claude".into(), id: ID.into(), found }.sent_by(Origin::System);
+        // Not on restore: at the first tick, the session read first; idle, it is gone on with.
+        let (mut r, effects) = back(&m);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read.clone()]);
+        assert!(r.update(Action::Tick { now: 6_000 }.sent_by(Origin::System)).is_empty(), "once");
+        assert_eq!(r.running_tasks(), [1], "kept while it is read");
+        let resumed = r.update(answer(Some(found(false))));
+        assert!(
+            matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, cwd: Some(cwd), .. }] if session == ID && cwd == "/code/app"),
+            "{resumed:?}"
+        );
+        // Held by a live process (the user's terminal took it), or not found: left alone.
+        for unsure in [Some(found(true)), None] {
+            let (mut r, _) = back(&m);
+            r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System));
+            assert!(r.update(answer(unsure)).is_empty());
+        }
+        // A Codex task's too: it records no live holder, but the task is ottospace's own.
+        let (mut r, _) = back(&m);
+        if let Some(link) = r.tasks.list[0].session.as_mut() {
+            link.runner = "codex".into();
+        }
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into() };
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
+        let mut idle = found(false);
+        idle.runner = "codex".into();
+        let codex = Action::SessionRead { runner: "codex".into(), id: ID.into(), found: Some(idle) };
+        let resumed = r.update(codex.sent_by(Origin::System));
+        assert!(
+            matches!(
+                &resumed[..],
+                [Effect::StartAgent {
+                    start: crate::agents::Start::Resume { runner: crate::runner::RunnerId::Codex, .. },
+                    ..
+                }]
+            ),
+            "{resumed:?}"
+        );
+        // Stopped before the quit, exited or not yet: not kept, not resumed.
+        m.update(Action::TaskStop { id: Subject::Task(1) });
+        assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
+        m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
+        assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
     }
 
     #[test]

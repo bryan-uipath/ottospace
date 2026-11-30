@@ -43,6 +43,11 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   once the removal is answered. A done task opened again (Done today) gets it back the same way,
   and its session goes on once it is (`Finishing::resume`).
 - Done while git still makes it: removed once made (`late_worktree`).
+- Done's tip (`done_tip`, the header's ✓ Done and the offer's) says it first, from the same
+  check (`done_worktree`): removes it unless it has changes (git's answer is not known before),
+  keeps it and why, "once made" while git still makes it, or names a worktree it works in and
+  Done never touches: one it made and changed since (branch switched), or one it did not make.
+  Made as it shows, after the shell tells where each terminal is now, as Done does.
 - A new task in that workspace: with no task in front, it shares the newest put-away task's
   place, and a removed worktree's repository in its place (`shared_place`); so while one is
   being removed.

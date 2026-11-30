@@ -1081,6 +1081,8 @@ export interface CheckoutRow {
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
   pulsing: boolean;
+  /** A linked worktree whose tasks are all done, nothing in it: marked `done`, for the user's Delete worktree…. */
+  done: boolean;
   /** Where the row was laid out, scrolled out of view or not. Null while the section is not drawn. */
   row: Rect | null;
 }
@@ -1451,6 +1453,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
+  tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
@@ -1630,6 +1634,8 @@ export interface Model {
   /** "Copied 3 lines", while it shows. */
   clip: Clip | null;
   keys: boolean;
+  /** A chat's picture over the window (Quick Look), while it shows: its place among its message's pictures. Never a path. Only the user opens one. */
+  quick_look: { at: number; of: number } | null;
   /** The terminal pane in visual mode. */
   visual: PaneId | null;
   ax_overlay: boolean;
@@ -1715,8 +1721,11 @@ export interface Decisions {
   ticket: number | null;
   /** Triage on show (`decision_sources`): its card (`item` null) or the item being sorted. */
   sort: DecisionSorting | null;
-  /** The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`. */
-  week: { proposal: number } | "carry" | null;
+  /**
+   * The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`; or
+   * an agent's proposal of one setting (`{"setting": revision}`).
+   */
+  week: { proposal: number } | { setting: number } | "carry" | null;
   /** The card on show changed since it was first drawn: the user's next key only says they saw it. */
   changed: boolean;
   at: number;
@@ -2811,6 +2820,23 @@ export interface Scrollbar {
   track: Rect;
   thumb: Rect;
   opacity: number;
+}
+
+/** The user's `settings.json` now: its keys, the private ones only named in `withheld`. */
+export interface SettingsReply {
+  ok: true;
+  values: Record<string, unknown>;
+  withheld: string[];
+  wrong: string[];
+  /** The keys `settingsPropose` may name. */
+  proposable: string[];
+}
+
+/** What a settings proposal came to: a card waiting (its revision), or what the file says already. */
+export interface SettingsProposeReply {
+  ok: true;
+  status: "pending" | "same";
+  revision: number | null;
 }
 
 export interface MarksReply {
