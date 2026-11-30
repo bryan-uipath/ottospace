@@ -1,7 +1,7 @@
 # A data file's weight (`atlas::path_weight`): a made-up tree of 400 files (`notes`, its folders m0
 # to m5) with `archives`, two captures of 30,000 lines each (`*.har`) beside it. By lines they
 # take about a third of the city; a data file grows by 64 a doubling past 64 lines, so archives
-# is a strip at its edge. city-data/ is a link to code-city/. A repository's tab, the drawer closed.
+# is a strip at its edge. city-data/ is a link to code-city/. A repository's tab, the new-task drawer folded (⌘⇧R).
 {"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/notes", "files": 400}
 {"write": "repos/notes/archives/evidence/good-run.har", "text": "{\"entries\": []}\n", "repeat": 30000}
@@ -9,10 +9,11 @@
 {"commit": "repos/notes"}
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
 {"until": "repos_bar.1"}
-{"cmd": "section", "section": "repos", "as": "user"}
+{"cmd": "section", "section": "repos"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
 {"cmd": "close"}
 {"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
 {"until": "city.picture", "timeout_ms": 60000}
 {"settle": 800}
 {"shot": "all"}
