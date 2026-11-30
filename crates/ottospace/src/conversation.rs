@@ -2469,7 +2469,14 @@ impl Workspace {
         let btw = self.btw_button(subject, cx);
         // A card waits and no turn to stop: nothing to write and nothing to say, so no empty strip.
         let queued = !self.model.queue_of(subject).is_empty();
-        if field.is_none() && editing.is_none() && hint.is_empty() && button.is_none() && btw.is_none() && !queued {
+        if field.is_none()
+            && editing.is_none()
+            && hint.is_empty()
+            && button.is_none()
+            && btw.is_none()
+            && !queued
+            && self.model.dictation.is_none()
+        {
             return div();
         }
         // The foot: the hint, and "btw" at its end.
@@ -2477,8 +2484,14 @@ impl Workspace {
             let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
             div().flex().items_center().gap_2().child(hint).children(btw)
         });
+        // While dictating into it, the strip floats above the composer: nothing in it moves.
+        let strip = self.dictate_strip(crate::dictate::Spot::Reply, cx).map(|strip| {
+            let float = div().absolute().left_3().right_3().top(px(-40.)).h(px(36.)).flex().rounded_md();
+            float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
+        });
         let takes_drops = field.is_some();
         div()
+            .relative()
             .flex_none()
             .px_3()
             .py_2()
@@ -2510,10 +2523,21 @@ impl Workspace {
                     .flex()
                     .items_end()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().text_sm().children(field).children(editing))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .children(field)
+                            .children(editing)
+                            .children(self.dictate_ring(crate::dictate::Spot::Reply)),
+                    )
+                    .children(self.dictate_mic(crate::dictate::Spot::Reply, cx))
                     .children(button.map(|button| button.flex_none())),
             )
             .children(foot)
+            .children(strip)
     }
 
     /// The messages queued while the agent works, above the composer: each on one line, with Send

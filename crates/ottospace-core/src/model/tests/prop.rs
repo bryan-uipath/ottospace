@@ -12,6 +12,7 @@ use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound};
+use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::ics::Show;
@@ -60,6 +61,7 @@ const PICKED: &str = "PICKEDTITLE";
 /// In the title of every window an app pane offers: never in the state.
 const OFFERED: &str = "OFFEREDTITLE";
 const LISTEN_IDS: &[&str] = &["t1", "t2", ""];
+const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
     &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
@@ -618,6 +620,12 @@ impl Gen<'_> {
         self.one_of(&Vec::from_iter(on), |g| g.name(LISTEN_IDS))
     }
 
+    /// The dictation on's id, mostly; else another.
+    fn dictate_id(&mut self) -> String {
+        let on = self.m.dictation.as_ref().map(|on| on.id.clone());
+        self.one_of(&Vec::from_iter(on), |g| g.name(DICTATE_IDS))
+    }
+
     /// A plain name from `pool`, else hostile text.
     fn name(&mut self, pool: &[&str]) -> String {
         if self.rng.one_in(4) { self.text() } else { self.rng.pick(pool).to_string() }
@@ -883,6 +891,7 @@ impl Gen<'_> {
             cwd: self.repo_path(),
             repo: self.repo_path(),
             started: self.rng.coin().then(|| self.time()),
+            len: self.rng.coin().then(|| self.rng.below(3) as u64),
             last_activity: self.rng.coin().then(|| self.time()),
             active: self.rng.coin(),
             station: self.rng.coin().then(|| self.name(&["shell", "files"])),
@@ -1349,7 +1358,7 @@ const MAKERS: &[Make] = &[
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
-        Action::LinkOpen { url }
+        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()) }
     },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -1508,7 +1517,8 @@ const MAKERS: &[Make] = &[
             ];
             let (pane, last_activity, waits_for) = (g.pane(), g.rng.coin().then(|| g.time()), g.rng.pick(&kinds));
             let cwd = g.rng.coin().then(|| g.repo_path());
-            InPane { pane, runner, id, last_activity, waits_for, cwd, busy: false }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            InPane { pane, runner, id, len, last_activity, waits_for, cwd, busy: false }
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
     },
@@ -1536,7 +1546,8 @@ const MAKERS: &[Make] = &[
     |g| {
         let hidden = |g: &mut Gen| {
             let (runner, id) = g.session();
-            Hidden { runner, id, since: g.rng.coin().then(|| g.time()), worked: g.rng.coin() }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            Hidden { runner, id, since: g.rng.coin().then(|| g.time()), worked: g.rng.coin(), len }
         };
         Action::SetHiddenSessions { hidden: (0..g.rng.below(3)).map(|_| hidden(g)).collect() }
     },
@@ -2251,7 +2262,7 @@ const MAKERS: &[Make] = &[
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
     |g| Action::TaskDone { id: g.task() },
-    |g| Action::TaskLater { id: g.task() },
+    |g| Action::TaskAwait { id: g.task() },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
@@ -2403,6 +2414,25 @@ const MAKERS: &[Make] = &[
     |g| {
         let names = ["2026-11-16-0900-zoom.md", "2026-11-16-1000-chrome.md", "x.md"];
         Action::ListenOpenPast { name: g.rng.coin().then(|| g.rng.pick(&names).to_string()) }
+    },
+    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
+    |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |_| Action::DictateCancel,
+    |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
+    |g| {
+        let why = g.rng.pick(&[Ended::Silence, Ended::FocusLost, Ended::Failed]);
+        Action::DictateEnded { id: g.dictate_id(), why }
+    },
+    |g| Action::DictateClosed { id: g.dictate_id() },
+    |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
+    |g| Action::DictateCardKey { enter: g.rng.coin() },
+    |_| Action::DictateCardDrop,
+    |g| {
+        let pane = g.m.dictate_card.as_ref().map(|card| card.pane).unwrap_or_else(|| g.pane());
+        let card = g.m.dictate_card.as_ref().map_or(0, |card| card.id);
+        let answers = [r#"{"command":"git status","risk":"read"}"#, r#"{"command":"rm -rf x","risk":"delete"}"#, "no"];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::DictateTranslated { pane, card, answer }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -3003,6 +3033,11 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
+    // A dictation on has its flag on; one that keeps its words, its box open.
+    if let Some(on) = &m.dictation {
+        ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
+        ensure!(!on.keep || m.dictate_open(&on.target), "dictation {:?} into {:?}, closed", on.id, on.target);
+    }
     check_cards(m)?;
     check_slots(m)?;
     // With the overlays on, the panes' room never depends on the sidebar or the drawer being open.
@@ -3025,6 +3060,13 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
+    // A web pane shows a web page: never a file, a script or another app's link.
+    for pane in &m.panes {
+        if let Kind::Web { url } = &pane.kind {
+            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+    }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
@@ -3057,6 +3099,15 @@ fn check(m: &Model) -> Result<(), String> {
         let done = m.tasks.get(id).is_some_and(|t| t.state == State::Done);
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
+    }
+    // A snoozed task is put away with its agent running; once it has worked, only while it works.
+    for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
+        let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
+        let alive = m.agent_runs(&Subject::Task(id));
+        ensure!(
+            m.put_away(id) && alive && (running || !worked),
+            "snoozed task {id}: worked {worked}, running {running}"
+        );
     }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
     ensure!(offered.is_none_or(|id| m.put_away(id)), "Done of task {offered:?} offered back, not put away");
@@ -3095,6 +3146,11 @@ fn check(m: &Model) -> Result<(), String> {
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
+        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        let lit = &city.goto;
+        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
+        ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
     // A pane lets a city show only over its tab's city behind, and never under 0.6; an app pane never.
     for pane in &m.panes {
@@ -3626,8 +3682,6 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
-            // "Stop it and put it away?" while its turn runs.
-            None if let Some((id, _)) = &confirm.later => m.works(&Subject::Task(*id)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -4378,7 +4432,9 @@ fn check_state(m: &Model) -> Result<(), String> {
     }
     ensure!(round_trips(&m.repos), "the repositories do not read back as written");
     ensure!(round_trips(&m.found), "the sessions do not read back as written");
-    ensure!(m.panes.iter().all(|pane| round_trips(&pane.kind)), "a pane's kind does not read back as written");
+    // A web pane's URL is never written (it may carry a token), and no request reads one back.
+    let reads_back = |pane: &Pane| matches!(pane.kind, Kind::Web { .. }) || round_trips(&pane.kind);
+    ensure!(m.panes.iter().all(reads_back), "a pane's kind does not read back as written");
     ensure!(round_trips(&(m.sidebar, m.collapsed.clone())), "the bar does not read back as written");
     // Elsewhere: each row once and in range; under All every listed one, unless folded.
     let bar = m.sessions_bar();
@@ -4488,6 +4544,8 @@ impl Run {
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        let webs_before = webs(m);
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -4711,6 +4769,7 @@ impl Run {
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
+        let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
@@ -5626,6 +5685,9 @@ impl Run {
             ensure!(self.held.said == *wanted, "{by:?}'s line {now:?} over {stood:?} left {:?}", self.held);
         }
         let user = origin == Origin::User;
+        // A web pane opens by the user's ⌘-click on a link alone.
+        let link = user && matches!(action, Action::LinkOpen { .. });
+        ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
@@ -5935,6 +5997,40 @@ impl Run {
                     ensure!(on == Some(id) && listen_before.is_none(), "{origin:?}'s {action:?} opened {id:?}");
                 }
                 // Ended by the user, the shell or a flag: never by a client.
+                // The mic opens for the user's start alone, with none on; closes once, for the one on.
+                Effect::MicOpen { id } => {
+                    let on = m.dictation.as_ref().map(|on| &on.id);
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} opened the mic");
+                    ensure!(dictate_before.is_none() && on == Some(id), "{action:?} opened the mic for {id:?}");
+                }
+                Effect::MicClose { id } => {
+                    let open = dictate_before.as_ref().is_some_and(|(on, press)| on == id && *press != Press::Closing);
+                    ensure!(open, "{action:?} closed the mic of {id:?}, not open");
+                }
+                // Typed into a terminal only at the close of a kept dictation into it, or by the
+                // user's key on its card.
+                Effect::DictateType { pane, .. } => {
+                    let into = dictate_before.as_ref().is_some_and(|(_, press)| *press == Press::Closing);
+                    let closed = matches!(action, Action::DictateClosed { .. }) && into;
+                    let card = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
+                    let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
+                    ensure!((closed || card) && terminal, "{origin:?}'s {action:?} typed into {pane}");
+                }
+                // A command goes in, and the answer is kept, only by the user's key on the card.
+                Effect::TypeCommand { pane, .. } => {
+                    let user = matches!(action, Action::DictateCardKey { enter: true }) && origin == Origin::User;
+                    ensure!(user && m.pane(*pane).is_some(), "{origin:?}'s {action:?} typed a command into {pane}");
+                }
+                Effect::SaveTranslate { .. } => {
+                    let user = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
+                    ensure!(user, "{origin:?}'s {action:?} answered the card's question");
+                }
+                // Words go to the translator only while a card translates them.
+                Effect::Translate { .. } => {
+                    let translating =
+                        m.dictate_card.as_ref().is_some_and(|card| card.stage == crate::dictation::Stage::Translating);
+                    ensure!(translating, "{action:?} translated with no card translating");
+                }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
                     // Or with its pane, in a workspace the user closed (`closed_with`).
@@ -6240,7 +6336,16 @@ impl Run {
                     // Read for a resume the user asks for now: a task's session, not listed.
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
-                    ensure!(user && waits && !listed, "{origin:?} read {runner} {id}: no resume waits on it");
+                    // Or at the first tick, for an agent that ran at quit (`resume_agents`).
+                    let left = m
+                        .resume_reads
+                        .iter()
+                        .any(|t| m.session_of(&Subject::Task(*t)) == Some((runner.clone(), id.clone())));
+                    let ticked = origin == Origin::System && matches!(action, Action::Tick { .. }) && left;
+                    ensure!(
+                        (user && waits && !listed) || ticked,
+                        "{origin:?} read {runner} {id}: no resume waits on it"
+                    );
                 }
                 Effect::StopAgent { task } => {
                     ensure!(user && m.agent_runs(task), "{origin:?} stops the agent of {task:?}, or none runs");
@@ -6505,7 +6610,11 @@ impl Run {
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     ensure!(
-                        (user && matches!(action, Action::RepoRemove { .. } | Action::QuitConfirm))
+                        (user
+                            && matches!(
+                                action,
+                                Action::RepoRemove { .. } | Action::QuitConfirm | Action::TaskAwait { .. }
+                            ))
                             || answered
                             || cloned,
                         "{origin:?} is told {text:?}"
@@ -6877,6 +6986,7 @@ const BASES: &[(&str, Setup)] = &[
                     repo: cwd.clone(),
                     cwd,
                     started: Some(1),
+                    len: None,
                     last_activity: Some(999_000),
                     active: true,
                     station: None,
@@ -7804,6 +7914,42 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An agent sent a message at the clock's end: when its `Sent` mood ends overflowed.
+#[test]
+fn seed_212_a_message_sent_at_the_clocks_end_does_not_overflow() {
+    let known = Known {
+        names: Names { agents: vec!["claude".into(), "codex".into()], skills: vec![] },
+        paths: vec![],
+        entries: vec!["~/My Notes/".into(), "/src/export".into()],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskFromLine { line: "zoom  flicker  p0  $code-review".into(), known, open: true }
+            .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(3), session: None, at: 72 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Snooze on a task held from Tasks while its agent ran: it stayed parked, snoozed, never woke.
+#[test]
+fn seed_140_a_held_task_is_not_snoozed() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskHold { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A capture started over the new-task box with one long line: the bar's title kept the box's
 /// field, 20,000 characters, not a title's 500 (only a box of several lines was made one).
 #[test]
@@ -7833,6 +7979,7 @@ fn resuming_a_session_opened_in_place_keeps_the_tab_on_show() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity: Some(5),
         active: false,
         station: None,
@@ -7862,6 +8009,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity: Some(last),
         active,
         station: None,
@@ -7876,6 +8024,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         pane: 1,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for: Some(WaitsFor::Turn),
         cwd: None,
@@ -8072,6 +8221,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         pane,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for,
         cwd: None,
@@ -8083,6 +8233,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity,
         active,
         station: None,
@@ -8355,7 +8506,7 @@ fn seed_60520_the_selection_history_never_names_a_tab_out() {
 fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
     replay(&[
         Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }] }] }.sent_by(Origin::User),
-        Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
+        Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
@@ -8413,34 +8564,6 @@ fn split(axis: Axis, kind: Kind) -> Envelope {
 
 /// A task's read of an app pane lights the dial's Apps station (`app_used`): the check let only
 /// the agent's events move a dial (seed 501).
-
-/// Seed 3284: Later on a task whose agent works in a terminal asks first; the check of the
-/// question knew no Later.
-#[test]
-fn seed_3284_later_asks_while_its_terminal_agent_works() {
-    replay(&[
-        Action::TaskFromLine {
-            line: ">/src/export,/src/export,  fix  zoom  \r\n/p@z  ".into(),
-            known: Known {
-                names: Names { agents: vec![], skills: vec!["p1".into(), "deploy".into()] },
-                paths: vec![PathFound { typed: "/p@z".into(), resolved: "/code/app/p@z".into() }],
-                entries: vec![],
-            },
-            open: true,
-        }
-        .sent_by(Origin::User),
-        Action::SetAgents {
-            claude: vec!["'ß".into()],
-            codex: vec![],
-            default: Some("\r\nS,".into()),
-            shows: View::Native,
-        }
-        .sent_by(Origin::User),
-        Action::TaskSetState { id: 1, state: State::Running }.sent_by(Origin::User),
-        Action::TaskLater { id: 1 }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
 #[test]
 fn an_app_read_moves_the_dial() {
     replay(&[
@@ -9375,6 +9498,7 @@ fn a_brief_goes_with_its_tab() {
                     cwd: "/code/app".into(),
                     repo: "/code/app".into(),
                     started: Some(1),
+                    len: None,
                     last_activity: Some(999000),
                     active: true,
                     station: None,
@@ -9391,6 +9515,7 @@ fn a_brief_goes_with_its_tab() {
                     cwd: "/code/app".into(),
                     repo: "/code/app".into(),
                     started: Some(1),
+                    len: None,
                     last_activity: Some(5),
                     active: false,
                     station: None,
@@ -10049,6 +10174,7 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity,
         active,
         station: None,
@@ -10598,13 +10724,15 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
         pane: 2,
         runner: "claude".into(),
         id: "s1".into(),
+        len: None,
         last_activity: Some(1),
         waits_for: Some(WaitsFor::Turn),
         cwd: Some("/code/canvas".into()),
         busy: false,
     };
-    let s2 = Hidden { runner: "claude".into(), id: "s2".into(), since: Some(201_060_000), worked: false };
-    let hidden = vec![Hidden { runner: "claude".into(), id: "s1".into(), since: None, worked: true }, s2.clone()];
+    let s2 = Hidden { runner: "claude".into(), id: "s2".into(), since: Some(201_060_000), worked: false, len: None };
+    let hidden =
+        vec![Hidden { runner: "claude".into(), id: "s1".into(), since: None, worked: true, len: None }, s2.clone()];
     let steps = [
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
@@ -10622,7 +10750,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
     }
     // Today (the owner's "hide doesn't work"): a hide kept from before its time was known starts
     // its least time at this read, written with the other one.
-    let s1 = Hidden { runner: "claude".into(), id: "s1".into(), since: Some(1_000_000), worked: true };
+    let s1 = Hidden { runner: "claude".into(), id: "s1".into(), since: Some(1_000_000), worked: true, len: None };
     assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: vec![s1, s2] }]);
 }
 
@@ -10846,6 +10974,27 @@ fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
         Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
         Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
         Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 13700 of the long run (main 3cb3d6d6): a paste of an image the box already held, refused
+/// while the quit question had the keys, dropped its file.
+#[test]
+fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "".into() }.sent_by(Origin::Socket),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+        Action::QuitAsked {
+            running: vec![
+                Running { pane: 5, program: Some("\u{200b}".into()), background: false },
+                Running { pane: 2, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::System),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

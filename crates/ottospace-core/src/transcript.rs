@@ -713,7 +713,7 @@ impl Transcript {
     /// When its `Mood::Sent` ends, while its turn runs: for the shell to look again then.
     pub fn sent_until(&self) -> Option<u64> {
         let at = self.activity.messaged_at()?;
-        (self.activity.pulse(&self.is()) == Pulse::Running).then_some(at + SENT_MS)
+        (self.activity.pulse(&self.is()) == Pulse::Running).then_some(at.saturating_add(SENT_MS))
     }
 
     /// The share of its context window used and its level, when known (`activity::context_used`).

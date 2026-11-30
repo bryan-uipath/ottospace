@@ -48,10 +48,13 @@ pub enum Feature {
     CityBehind,
     CityWallNames,
     CityKinds,
+    WebPanes,
+    CityGoto,
+    Dictation,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 19] = [
+pub const ALL: [Feature; 22] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -71,6 +74,9 @@ pub const ALL: [Feature; 19] = [
     Feature::CityBehind,
     Feature::CityWallNames,
     Feature::CityKinds,
+    Feature::WebPanes,
+    Feature::CityGoto,
+    Feature::Dictation,
 ];
 
 /// Flags whose feature is stable now: a setting of one is ignored, with a warning.
@@ -99,6 +105,9 @@ impl Feature {
             Feature::CityBehind => "city_behind",
             Feature::CityWallNames => "city_wall_names",
             Feature::CityKinds => "city_kinds",
+            Feature::WebPanes => "web_panes",
+            Feature::CityGoto => "city_goto",
+            Feature::Dictation => "dictation",
         }
     }
 
@@ -122,7 +131,10 @@ impl Feature {
             | Feature::Review
             | Feature::CityBehind
             | Feature::CityWallNames
-            | Feature::CityKinds => Stage::Experimental,
+            | Feature::CityKinds
+            | Feature::WebPanes
+            | Feature::CityGoto
+            | Feature::Dictation => Stage::Experimental,
         }
     }
 
@@ -153,6 +165,9 @@ impl Feature {
             Feature::CityBehind => "Code city behind panes",
             Feature::CityWallNames => "Names drawn in the city",
             Feature::CityKinds => "Roofs by kind of file",
+            Feature::WebPanes => "Web pages in a pane",
+            Feature::CityGoto => "Go-to lights the city",
+            Feature::Dictation => "Dictation",
         }
     }
 
@@ -164,6 +179,7 @@ impl Feature {
             Feature::MultiMonitor => Some("⌘⇧O"),
             Feature::Decisions => Some("⌘J"),
             Feature::ZoomOut => Some("⌘⇧\\"),
+            Feature::Dictation => Some("Right ⌥"),
             _ => None,
         }
     }
@@ -212,6 +228,15 @@ impl Feature {
             Feature::CityKinds => {
                 "A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city)"
             }
+            Feature::WebPanes => {
+                "A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature)"
+            }
+            Feature::CityGoto => {
+                "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
+            }
+            Feature::Dictation => {
+                "Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac"
+            }
         }
     }
 
@@ -241,6 +266,9 @@ impl Feature {
             Feature::CityBehind => "feature off: city_behind",
             Feature::CityWallNames => "feature off: city_wall_names",
             Feature::CityKinds => "feature off: city_kinds",
+            Feature::WebPanes => "feature off: web_panes",
+            Feature::CityGoto => "feature off: city_goto",
+            Feature::Dictation => "feature off: dictation",
         }
     }
 }
@@ -377,7 +405,10 @@ mod tests {
                 Feature::Review,
                 Feature::CityBehind,
                 Feature::CityWallNames,
-                Feature::CityKinds
+                Feature::CityKinds,
+                Feature::WebPanes,
+                Feature::CityGoto,
+                Feature::Dictation
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -399,10 +430,13 @@ mod tests {
                 .with(Feature::Review, true)
                 .with(Feature::CityBehind, true)
                 .with(Feature::CityWallNames, true)
-                .with(Feature::CityKinds, true),
+                .with(Feature::CityKinds, true)
+                .with(Feature::WebPanes, true)
+                .with(Feature::CityGoto, true)
+                .with(Feature::Dictation, true),
             Features::all()
         );
-        let list = " city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -521,7 +555,10 @@ mod tests {
                     ("review", false),
                     ("city_behind", false),
                     ("city_wall_names", false),
-                    ("city_kinds", false)
+                    ("city_kinds", false),
+                    ("web_panes", false),
+                    ("city_goto", false),
+                    ("dictation", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -546,7 +583,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());

@@ -191,11 +191,14 @@ export type Feature =
   | "city_behind"
   | "city_wall_names"
   | "city_kinds"
+  | "city_goto"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
   | "zoom_out"
-  | "decision_sources";
+  | "decision_sources"
+  | "web_panes"
+  | "dictation";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -299,7 +302,9 @@ export type PaneKind =
   /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
   | { type: "review"; root: string }
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
-  | { type: "decision" };
+  | { type: "decision" }
+  /** A web page (the `web_panes` flag), read-only. Never its URL. */
+  | { type: "web" };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -1378,6 +1383,12 @@ export interface GoToRow {
   name: string | null;
   detail: string | null;
   file: string | null;
+  /** A file's chars the query matched (indices, ascending); null for a place. */
+  hits: number[] | null;
+  /** A file's kind (`code`, `test`, `docs`, `config`, `data`), its swatch's colour; null: none, or a place. */
+  kind: string | null;
+  /** The heading drawn over a file with nothing typed: `recent`, `files`; null: none. */
+  heading: string | null;
 }
 
 /** A terminal a quit would end something in. */
@@ -1417,8 +1428,6 @@ export interface Confirm {
   unlist: string | null;
   /** Not the quit question: "Close this workspace?" for this temporary one, whose terminals in `running` end once its Undo runs out. Only the user answers it. */
   close: number | null;
-  /** Not the quit question: "Stop "<title>" and put it away?" for this task (id, title), whose turn runs: Later. Only the user answers it. */
-  later: [TaskId, string] | null;
   /** Not the quit question: "Close <title>? It has unsaved changes" for this owned app pane. Only the user answers it. */
   edited: PaneId | null;
   /** Not the quit question: "Delete this worktree?" for the linked one at this path. ⌘↵ deletes, ↵ alone does nothing; Esc or any other key keeps it. Only the user answers it. */
@@ -1436,21 +1445,21 @@ export interface Unsent {
 }
 
 /**
- * The open conversation's Later and Done (none while a turn runs: the composer's Stop), and whether the quiet "Got what you
- * needed? ✓ Done · Later" shows under its last reply (`offered`), with where each was drawn.
+ * The open conversation's Snooze (while its agent runs) and ✓ Done, and whether the quiet "Got what you
+ * needed? Snooze · ✓ Done" shows under its last reply (`offered`), with where each was drawn.
  * Only the user's click or key acts on them.
  */
 export interface Finish {
-  later: boolean;
   done: boolean;
+  snooze: boolean;
   offered: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
-    later: Rect | null;
     done: Rect | null;
+    snooze: Rect | null;
     offer_done: Rect | null;
-    offer_later: Rect | null;
+    offer_snooze: Rect | null;
   };
 }
 
@@ -1651,6 +1660,12 @@ export interface Model {
   features: Feature[];
   /** The transcript on, or null. Times only: never what was heard. Only the user starts or stops one. */
   listen: Listen | null;
+  /** The dictation on (the `dictation` flag), or null. Never its words: they are the user's once
+   * inserted, as typed. Only the user starts or stops one. */
+  dictation: Dictation | null;
+  /** The command card over a terminal after words kept at its shell prompt: its pane and stage
+   * (the risk of the command it proposes), never its words or command. */
+  dictate_card: DictateCard | null;
   /** Today's finished transcripts (`transcripts_dir`), newest first: file name, start, length;
    * never their text. `open`: the one the user opened read-only in the drawer, or null. */
   transcripts: { today: PastTranscript[]; open: string | null };
@@ -1809,6 +1824,24 @@ export interface PastTranscript {
   started_ms: number;
   /** To the minute. */
   length_ms: number;
+}
+
+export interface DictateCard {
+  pane: number;
+  /** The question, translating, the proposed command's risk (`read`, `change`, `delete`), a red one's
+   * second ↵ (`confirm`), or no command (`failed`). */
+  stage: "ask" | "translating" | "read" | "change" | "delete" | "confirm" | "failed";
+}
+
+export interface Dictation {
+  /** Where the words go: the new-task box, or the reply of a conversation on show. */
+  target: "compose" | { reply: Subject } | { terminal: number };
+  /** Right Option held, hands-free after a tap or the mic button, or closing (its last words to come). */
+  press: "held" | "hands_free" | "closing";
+  /** When it started, ms (the key's clock). */
+  started_ms: number;
+  /** Started with ⇧: into a terminal as said, never translated. */
+  as_said: boolean;
 }
 
 export interface Listen {
@@ -2085,6 +2118,15 @@ export interface CityDrawn {
   glimmer: CityGlimmer | null;
   /** Drawn behind its tab's panes (`city_behind`): each pane that lets it show, at its opacity. Null: in front. */
   behind: CityBehind[] | null;
+  /** ⌘P's matches lit (`city_goto`): null with none lit. */
+  goto: CityGoto | null;
+}
+
+/** The boxes lit (a closed folder stands for its files), each lit building's beam `[x0, y0, x1, y1]`, and the highlighted one's: never a path. */
+export interface CityGoto {
+  lit: number;
+  beams: [number, number, number, number][];
+  selected: [number, number, number, number] | null;
 }
 
 export interface CityBehind {
@@ -2521,6 +2563,8 @@ export interface Snapshot {
    * `listen-menu`, `listen-view`,
    * `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`). Else null. */
   listen_rects: Record<string, Rect> | null;
+  /** Test runs only: where dictation's parts were drawn (`mic`, `strip`, `cancel`, `keep`, `ring`, `status`); never the words. */
+  dictate_rects: Record<string, Rect> | null;
   /** Test runs only: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`, while it shows) were drawn. Else null. */
   offer_rects: Record<string, Rect> | null;
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn

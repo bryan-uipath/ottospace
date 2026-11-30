@@ -593,6 +593,16 @@ pub enum Request {
     ModifierFlags {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
+    /// For tests (`test_refusal`): Right Option alone, down or up, as the user's (dictation's
+    /// key), at `at` ms (default now: a tap's two are given theirs), `shift` held as it went
+    /// down (as said). Refused outside a test run: only the user opens their microphone.
+    OptionKey {
+        down: bool,
+        #[serde(default)]
+        at: Option<u64>,
+        #[serde(default)]
+        shift: bool,
+    },
     /// For tests (`test_refusal`): the displays changed, as macOS says when one is plugged in or
     /// taken away (a test cannot unplug one). The shell kicks GPUI to draw again, as it then
     /// does (`stall`). Never for an agent: it makes the window draw by paths of its own.
@@ -894,6 +904,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::ModifierFlags { .. } => {
             Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
         }
+        Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
         Request::DisplayChange => {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
@@ -1196,6 +1207,10 @@ mod tests {
         let taps = parse(r#"{"cmd":"modifier_flags","changes":[{"at":0,"cmd":true},{"at":80,"cmd":false}]}"#);
         assert!(test_refusal(&taps, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&taps, true), None);
+        // Nor dictation's key: it would open the user's microphone.
+        let option = parse(r#"{"cmd":"option_key","down":true}"#);
+        assert!(test_refusal(&option, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&option, true), None);
         // Nor the inspector: only the user opens it, on a window they host.
         let tree =
             r#"{"root":{"role":"AXWindow"},"count":1,"truncated":{"depth":false,"nodes":false,"timeout":false}}"#;

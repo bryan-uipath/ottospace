@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Builds ottospace with web panes (`--features web`) and lays out <target dir>/web/ottospace.app:
+# the app, Chromium's framework and its five helper apps, as CEF needs them, signed ad hoc.
+# A dev build; `--release` a release one (`scripts/package.sh --web`).
+# Needs CMake and Ninja (`brew install cmake ninja`). CEF 156's binaries: CEF_PATH, or downloaded
+# once (~135 MB, checked) into ~/.cache/ottospace/cef-156.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# The archive cef 156.7.0 builds against, as `export-cef-dir` lays it out: Release's files at the top.
+name="cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_macosarm64_minimal"
+sha1="7d1d513c779db3829f69a35567f3fd8e641ed5a9"
+if [ -z "${CEF_PATH:-}" ]; then
+  [ "$(uname -m)" = arm64 ] || { echo "web-bundle: no CEF download for $(uname -m): set CEF_PATH" >&2; exit 1; }
+  CEF_PATH="$HOME/.cache/ottospace/cef-156"
+  if [ ! -d "$CEF_PATH/Chromium Embedded Framework.framework" ]; then
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    echo "Downloading CEF 156 into $CEF_PATH" >&2
+    curl -fL --proto =https -o "$tmp/cef.tar.bz2" "https://cef-builds.spotifycdn.com/${name//+/%2B}.tar.bz2"
+    echo "$sha1  $tmp/cef.tar.bz2" | shasum -a 1 -c - >/dev/null
+    tar -xjf "$tmp/cef.tar.bz2" -C "$tmp"
+    mv "$tmp/$name/Release/"* "$tmp/$name/"
+    rmdir "$tmp/$name/Release"
+    printf '{"type":"minimal","name":"%s.tar.bz2","sha1":"%s"}\n' "$name" "$sha1" >"$tmp/$name/archive.json"
+    mkdir -p "$(dirname "$CEF_PATH")"
+    rm -rf "$CEF_PATH"
+    mv "$tmp/$name" "$CEF_PATH"
+  fi
+fi
+export CEF_PATH
+
+profile=debug
+[ "${1:-}" = --release ] && profile=release
+cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --features web --bin ottospace \
+  --bin ottospace-web-helper
+# Where cargo built: CARGO_TARGET_DIR or cargo config can move it out of ./target.
+target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)"
+app="$target/web/ottospace.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+
+# An Info.plist: $1 the executable, $2 1 for a helper (no Dock icon).
+plist() {
+  cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>$1</string>
+  <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace.web</string>
+  <key>CFBundleName</key><string>ottospace</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSUIElement</key><$([ "$2" = 1 ] && echo true || echo false)/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict></plist>
+PLIST
+}
+
+cp "$target/$profile/ottospace" "$app/Contents/MacOS/"
+plist ottospace 0 >"$app/Contents/Info.plist"
+cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
+for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
+  helper="$app/Contents/Frameworks/ottospace Helper$kind.app"
+  mkdir -p "$helper/Contents/MacOS"
+  cp "$target/$profile/ottospace-web-helper" "$helper/Contents/MacOS/ottospace Helper$kind"
+  plist "ottospace Helper$kind" 1 >"$helper/Contents/Info.plist"
+  codesign --force --sign - "$helper"
+done
+# Ad hoc, inside out: a copied or downloaded bundle then verifies (osi checks it).
+codesign --force --sign - "$app/Contents/Frameworks/Chromium Embedded Framework.framework"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+echo "$app"

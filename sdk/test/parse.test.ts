@@ -57,6 +57,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       agents: [],
       features: [],
       listen: null,
+      dictation: null,
+      dictate_card: null,
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see", task: 2 } }, default: "act", menu: null, ahead: { "4": { level: "see" } } },
       slots: {},
@@ -160,6 +162,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       agents: [{ task: 1, rect: [618, 0, 22, 22], cone: true, fan: [0, 1], hovered: false, pulsing: false, subagents: 0, station: "files", caption: null, followed: false, effect: null, context: null, context_level: null, mood: null, subs: [] }],
       glimmer: { flash: 0, sweep: 0, found: 0 },
       behind: [{ pane: 1, opacity: 0.85 }],
+      goto: { lit: 1, beams: [[628, 45, 629, 9]], selected: [628, 45, 629, 9] },
     },
     typing: {
       running: false,
@@ -176,6 +179,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     key_reference: null,
     listen_lines: null,
     listen_rects: null,
+    dictate_rects: null,
     offer_rects: null,
     clip_lights: null,
     heading_rects: null,
@@ -320,11 +324,11 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       line: null,
       note: null,
       finish: {
-        later: true,
         done: true,
+        snooze: true,
         offered: false,
-        tip: "The task is finished (⌘↵)",
-        rects: { later: [0, 0, 40, 20], done: [44, 0, 50, 20], offer_done: null, offer_later: null },
+        tip: "I'm done: stop the agent, finish the task (⌘↵)",
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -359,6 +363,14 @@ test("the field of each owner parses: the Apps section's filter too", () => {
     assert.equal(snapshot({ ...replyWith(null), field: field(owner) }).field?.of, owner);
   }
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
+});
+
+test("a web pane parses, and its flag: never a URL", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "dictation"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
+  assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {

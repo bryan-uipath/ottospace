@@ -111,7 +111,7 @@ impl Model {
         let Some(palette) = &self.palette else { return };
         let Some(goto) = &palette.goto else { return };
         let chosen = match &goto.drill {
-            Some(drill) => goto.rows.get(at).map(|file| (drill.row.clone(), Some(file.clone()))),
+            Some(drill) => goto.rows.get(at).map(|file| (drill.row.clone(), Some(file.path.clone()))),
             None => goto.place_matches(palette.query.text()).get(at).map(|(_, row)| ((*row).clone(), None)),
         };
         let Some((row, file)) = chosen else { return };

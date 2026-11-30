@@ -77,6 +77,13 @@ pub enum Kind {
     /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
     /// Never made from an action's kind: only `DecisionsOpen`.
     Decision,
+    /// A web page, read-only (`web_panes`), drawn by Chromium in a build with the shell's `web`
+    /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
+    /// never in the state (it may carry a token): `{"type":"web"}`.
+    Web {
+        #[serde(skip_serializing)]
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -184,8 +191,6 @@ pub struct Confirm {
     /// Not the quit question: "Close this workspace?" for this temporary one, whose terminals
     /// in `running` would end once its Undo runs out.
     pub close: Option<WorkbookId>,
-    /// Not the quit question: "Stop "<title>" and put it away?" for this task, whose turn runs.
-    pub later: Option<(TaskId, String)>,
     /// Not the quit question: "Close <title>? It has unsaved changes" for this owned app pane.
     pub edited: Option<PaneId>,
     /// Not the quit question: "Delete the worktree of <branch>?" for the linked one at this path.
@@ -213,17 +218,6 @@ impl Confirm {
         }
     }
 
-    /// What a key does to "Stop "<task>" and put it away?": ↵ alone stops it (no Q, no ⌘Q: it is
-    /// no quit); Esc, or any other key of the user's, keeps it running. A client's other key: `None`.
-    pub fn answer_later(key: &str, mods: Mods, origin: Origin) -> Option<Action> {
-        match (key, origin) {
-            ("enter", _) if mods == Mods::default() => Some(Action::QuitConfirm),
-            ("escape", _) if mods == Mods::default() => Some(Action::QuitCancel),
-            (_, Origin::User) => Some(Action::QuitCancel),
-            _ => None,
-        }
-    }
-
     /// What a key does to "Delete this worktree?": it cannot be undone, so the user's ⌘↵ deletes
     /// and ↵ alone does nothing (a ↵ meant for a terminal never deletes a folder); Esc, or any other
     /// key of theirs, keeps it. A client's: `None`, refused (`repos::DELETE_USERS`).
@@ -242,7 +236,6 @@ impl Confirm {
     pub fn answers(&self) -> [Answer; 2] {
         let (no, yes) = match () {
             _ if self.dismiss.is_some() => ("Cancel", "Stop and dismiss"),
-            _ if self.later.is_some() => ("Keep running", "Stop, resume later"),
             _ if self.edited.is_some() => ("Cancel", "Close"),
             _ if self.unlist.is_some() => ("Cancel", "Unlist"),
             _ if self.close.is_some() => ("Cancel", "Close workspace"),
@@ -263,9 +256,6 @@ impl Confirm {
     pub fn title(&self) -> String {
         if self.dismiss.is_some() {
             return "Stop its agent and dismiss?".into();
-        }
-        if let Some((_, title)) = &self.later {
-            return format!("Stop \"{title}\" and put it away?");
         }
         if self.unlist.is_some() {
             return "Unlist this repository?".into();
@@ -1037,9 +1027,11 @@ pub enum Action {
     PrOpen {
         path: String,
     },
-    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser.
+    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser,
+    /// or with `web_panes` beside `pane`, the terminal clicked.
     LinkOpen {
         url: String,
+        pane: Option<PaneId>,
     },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
@@ -2261,15 +2253,15 @@ pub enum Action {
     TaskStop {
         id: Subject,
     },
-    /// ✓ Done in a task's conversation header, ⌘↵ in it, or its offer under the last reply: the
-    /// task is done, its agent stopped, it leaves the rail; the toast's Undo brings it back.
-    /// Not while a turn runs: Cancel (`TalkInterrupt`) is in its place. Only the user's.
+    /// ✓ Done in a task's conversation header (mid-turn too), ⌘↵ in it while it idles, or its offer
+    /// under the last reply: the task is done, its agent stopped, it leaves the rail; the toast's
+    /// Undo brings it back. Only the user's.
     TaskDone {
         id: TaskId,
     },
-    /// Later in the header, × on its rail item, ⌘W in the drawer: its agent stops, the task is on
-    /// hold in Tasks, off the rail, to be resumed. Asks first while a turn runs. Only the user's.
-    TaskLater {
+    /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
+    /// back on the rail at the next thing that needs the user. Only the user's.
+    TaskAwait {
         id: TaskId,
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
@@ -2527,6 +2519,59 @@ pub enum Action {
     ListenOpenPast {
         name: Option<String>,
     },
+    /// Right Option, alone, down or up (`dictation`): down starts one in the box with the keyboard,
+    /// or stops a hands-free one; up after `dictation::HOLD_MS` stops and keeps, sooner goes
+    /// hands-free. `id` and `at` are the shell's.
+    DictateKey {
+        down: bool,
+        id: String,
+        at: u64,
+        /// ⇧ held as it went down: into a terminal, as said, never translated.
+        shift: bool,
+    },
+    /// The box's mic button, or its ✓: starts one hands-free, else stops and keeps.
+    DictateToggle {
+        id: String,
+        at: u64,
+    },
+    /// Esc, or another key while Right Option is down: stops, keeping nothing.
+    DictateCancel,
+    /// The shell's: words heard for `id`. `settled` join those before; `volatile` is the guess after.
+    DictateHeard {
+        id: String,
+        settled: String,
+        volatile: String,
+    },
+    /// The shell's: it stopped `id` (silence, the window's focus, a failure); the words are kept.
+    DictateEnded {
+        id: String,
+        why: crate::dictation::Ended,
+    },
+    /// The shell's: the mic of `id` closed and its last words came: a kept one is inserted now.
+    DictateClosed {
+        id: String,
+    },
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
+    /// whether they may go to the translator (`dictation::route`).
+    DictateCard {
+        pane: PaneId,
+        words: String,
+        ask: bool,
+    },
+    /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
+    /// drop the command, type as said after a failure.
+    DictateCardKey {
+        enter: bool,
+    },
+    /// Another key typed into the card's terminal, or a program came in front of its shell: the
+    /// card goes, inserting nothing.
+    DictateCardDrop,
+    /// The shell's: the translator's answer for card `card` over `pane`, or why there is none.
+    DictateTranslated {
+        pane: PaneId,
+        card: u64,
+        answer: Result<String, String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -2708,7 +2753,7 @@ impl Action {
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
     /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes.
+    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
             Action::Split { kind, .. }
@@ -2718,7 +2763,7 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision))
+        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. }))
     }
 
     /// Whether it would put a file in a pane by a path the viewer does not open (`viewer::sound`).
@@ -3132,7 +3177,7 @@ impl Action {
             | Action::SessionRead { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
@@ -3297,7 +3342,18 @@ impl Action {
             | Action::ZoomEnter { .. }
             | Action::ZoomCamera { .. }
             | Action::ZoomPlace { .. }
-            | Action::ZoomTidy => false,
+            | Action::ZoomTidy
+            // Words go into the box that already has the keyboard.
+            | Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. } => false,
         }
     }
 
@@ -3383,6 +3439,16 @@ impl Action {
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. } => Some(Feature::Transcripts),
+            Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -3683,7 +3749,7 @@ impl Action {
             | Action::SessionMissing { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
@@ -4032,6 +4098,38 @@ pub enum Effect {
     Seal {
         task: TaskId,
     },
+    /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
+    /// the flag ended may still be closing: the shell closes it first.
+    MicOpen {
+        id: String,
+    },
+    /// Close it: its last words, then `DictateClosed`.
+    MicClose {
+        id: String,
+    },
+    /// Kept words for terminal `pane`, as said: a paste, never a ↵. How they are typed is
+    /// `dictation::typed_for`, by what runs there.
+    DictateType {
+        pane: PaneId,
+        words: String,
+        /// Said with ⇧, or typed after the card: never to the translator.
+        as_said: bool,
+    },
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    Translate {
+        pane: PaneId,
+        card: u64,
+        words: String,
+    },
+    /// A command the user took from the card, into `pane` as a paste: never with a ↵.
+    TypeCommand {
+        pane: PaneId,
+        text: String,
+    },
+    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    SaveTranslate {
+        on: bool,
+    },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
         id: String,
@@ -4365,6 +4463,7 @@ pub mod canvas;
 pub mod chat;
 pub mod city;
 mod clone;
+mod dictate;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -4756,6 +4855,12 @@ pub struct Model {
     /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
     #[serde(skip)]
     left: (Vec<(String, String)>, Option<u64>),
+    /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
+    #[serde(skip)]
+    pub(crate) resume_left: Vec<crate::tasks::TaskId>,
+    /// Those whose session is being read (`resume_agents`): resumed only if the read finds it idle.
+    #[serde(skip)]
+    resume_reads: Vec<crate::tasks::TaskId>,
     /// The title of each session conversation opened this run, as it was when opened.
     #[serde(skip)]
     talk_titles: Vec<(String, String, String)>,
@@ -4868,6 +4973,14 @@ pub struct Model {
     editor_note: Option<(String, u64)>,
     /// The transcript on, if one is. In the state: its status and times, never its text.
     pub listen: Listening,
+    /// The dictation on, if one is (`dictation`). In the state: its target, gesture and start,
+    /// never its words.
+    pub dictation: Option<crate::dictation::On>,
+    /// The command card over a terminal, if one is: its pane and stage, never its words or command.
+    pub dictate_card: Option<crate::dictation::Card>,
+    /// The next card's id: an answer for one gone never lands on a newer one.
+    #[serde(skip)]
+    pub dictate_cards: u64,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
@@ -5049,6 +5162,8 @@ impl Default for Model {
             read_sessions: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
+            resume_left: Vec::new(),
+            resume_reads: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
@@ -5107,6 +5222,9 @@ impl Default for Model {
             editing: None,
             editor_note: None,
             listen: Listening::default(),
+            dictation: None,
+            dictate_card: None,
+            dictate_cards: 0,
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
             slots: Default::default(),
@@ -5264,6 +5382,21 @@ impl Model {
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+            // What was heard, and that the mic closed, only the shell says.
+            Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateTranslated { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::dictation::SHELLS_ALONE)
+            }
+            // Only the user opens their microphone, ends what they are saying, or takes a command.
+            Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
             // A notice is said to the user: no client takes it off the bar.
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
@@ -5591,8 +5724,8 @@ impl Model {
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
-            // Done, Later and its Undo are the user's; so is the answer to "Stop it and put it away?".
-            Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+            // Done, Snooze and Done's Undo are the user's.
+            Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
@@ -5607,11 +5740,6 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.delete.is_some()) =>
             {
                 Some(repos::DELETE_USERS)
-            }
-            Action::QuitConfirm | Action::QuitCancel
-                if self.confirm.as_ref().is_some_and(|confirm| confirm.later.is_some()) =>
-            {
-                Some(finish::USERS_ALONE)
             }
             // "Stop its agent and dismiss?" is the user's to answer yes to.
             Action::QuitConfirm | Action::QuitCancel
@@ -6039,6 +6167,7 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let out_from = self.out_from();
+        let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6105,8 +6234,11 @@ impl Model {
         self.keep_path_rows();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
-        // A line anyone but the user changed is theirs until it is empty or gone.
-        let changed = origin != Origin::User && self.compose_line() != line.as_ref();
+        // Last: a step above may have closed its box or conversation.
+        self.settle_dictation(&mut effects);
+        // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
+        // are the user's own.
+        let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         effects
     }
@@ -6466,8 +6598,6 @@ impl Model {
     fn settle_confirm(&mut self) {
         // A pane that closed is not asked about; with none left there is no question. Never a
         // quit: the user has not answered.
-        let later_works =
-            self.confirm.as_ref().and_then(|c| c.later.as_ref()).is_some_and(|(id, _)| self.works(&Subject::Task(*id)));
         // The quit question's agents and drafts, as they are now.
         let rows = self.confirm.as_ref().is_some_and(Confirm::quits).then(|| (self.quit_agents(), self.unsent()));
         let deletable = self.confirm.as_ref().and_then(|c| c.delete.as_deref()).is_some_and(|p| self.deletable(p));
@@ -6477,8 +6607,6 @@ impl Model {
             // "Stop its agent and dismiss?" goes when that agent stopped some other way.
             let asks = match confirm.dismiss {
                 Some(id) => self.agent_runs(&Subject::Task(id)),
-                // "Stop it and put it away?" goes once its turn is over: Later then needs no question.
-                None if confirm.later.is_some() => later_works,
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
                 None if let Some(pane) = confirm.edited => self.edited.contains(&pane),
                 // "Unlist this repository?" goes once it is not listed.
@@ -6566,11 +6694,16 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            Action::LinkOpen { url } => {
-                if let Some(crate::links::Target::Web(url)) = crate::links::target(&url, None) {
-                    effects.push(Effect::OpenWeb { url });
+            // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
+            Action::LinkOpen { url, pane } => match crate::links::target(&url, None) {
+                Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
+                    // A pane on show only: one of another tab would switch tabs.
+                    let beside = pane.filter(|pane| self.shown_panes().contains(pane));
+                    self.open(Kind::Web { url }, Axis::Right, beside, effects);
                 }
-            }
+                Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
+                _ => {}
+            },
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -6660,6 +6793,7 @@ impl Model {
                     self.note_cards(effects);
                 }
                 self.left.1.get_or_insert(now);
+                self.resume_agents(effects);
                 self.tasks.tick(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
@@ -7265,7 +7399,8 @@ impl Model {
                     if self.by_user && self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == shown) {
                         self.act(Action::TalkToggle, effects);
                     }
-                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false });
+                    let len = self.listed(&runner, &id).and_then(|s| s.len);
+                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false, len });
                     self.hidden = sessions::hidden_kept(std::mem::take(&mut self.hidden));
                     if cards {
                         effects.push(Effect::SaveHiddenSessions { hidden: self.hidden.clone() });
@@ -7926,13 +8061,6 @@ impl Model {
                 self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
                 self.row_move(id, moved, |tasks| tasks.dismiss(id));
             }
-            // Yes to "Stop it and put it away?".
-            Action::QuitConfirm
-                if let Some((id, _)) = self.confirm.as_ref().and_then(|confirm| confirm.later.clone()) =>
-            {
-                self.confirm = None;
-                self.later_confirmed(id, effects);
-            }
             // Yes to "Close <title>?": the pane closes, and its window with it.
             Action::QuitConfirm if let Some(pane) = self.confirm.as_ref().and_then(|confirm| confirm.edited) => {
                 self.confirm = None;
@@ -8259,7 +8387,7 @@ impl Model {
             }
             Action::LocalDay { day } => self.local_day = day,
             action @ (Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             Action::TalkStart => {
@@ -8395,7 +8523,13 @@ impl Model {
                 self.awaiting.retain(|subject| !answered.contains(subject));
                 // What this read found counts, whatever an older listing since said.
                 let busy = self.read_sessions[0].2.as_ref().is_some_and(|found| self.in_use(found));
-                for subject in answered.into_iter().filter(|_| !busy) {
+                // A resume by itself goes on only on proof: the read found the session, and idle.
+                let idle = self.read_sessions[0].2.as_ref().is_some_and(|found| !self.in_use(found));
+                let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
+                let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
+                self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
+                let auto = auto.into_iter().filter(|_| idle);
+                for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
                         self.starting.push((subject.clone(), None));
@@ -8406,6 +8540,7 @@ impl Model {
             Action::TaskStop { id } => {
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
+                self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
@@ -8538,6 +8673,16 @@ impl Model {
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
+            action @ (Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -8623,6 +8768,20 @@ impl Model {
     /// True if the conversation's agent runs in the drawer, or is about to.
     pub fn agent_runs(&self, subject: &Subject) -> bool {
         self.agents.contains(subject) || self.starting.iter().any(|(id, _)| id == subject)
+    }
+
+    /// The live tasks whose agent runs in the drawer, or is about to (also a restored one not
+    /// resumed yet): kept in the layout file.
+    pub(crate) fn running_tasks(&self) -> Vec<crate::tasks::TaskId> {
+        // Not one the user stopped that has not exited yet.
+        let starting = self.starting.iter().map(|(subject, _)| subject);
+        let subjects = self.agents.iter().chain(starting).chain(&self.awaiting).filter(|s| !self.ending.contains(s));
+        let left = self.resume_left.iter().chain(&self.resume_reads).copied();
+        let tasks = subjects.filter_map(Subject::task).chain(left);
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        tasks
     }
 
     /// True if its agent runs, or is to once its session is read: the conversation keeps the keyboard.
@@ -8826,6 +8985,23 @@ impl Model {
                 self.tasks.set_state(id, State::NeedsYou);
             }
             self.tasks.followed(id, State::NeedsYou);
+        }
+    }
+
+    /// The agents that ran when ottospace last quit, gone on with once `left` knows when this run
+    /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Only a
+    /// runner that records a live holder (`Disk::held`): else a terminal's `codex resume` of it
+    /// could not be told from none, and two programs would write one session.
+    fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
+        for task in std::mem::take(&mut self.resume_left) {
+            let subject = Subject::Task(task);
+            let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
+            if !RunnerId::named(&runner).is_some_and(|runner| runner.spec().disk.held) {
+                continue;
+            }
+            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+            self.resume_reads.push(task);
+            effects.push(Effect::ReadSession { runner, id });
         }
     }
 
@@ -9297,7 +9473,8 @@ impl Model {
                 | Kind::File { .. }
                 | Kind::Explorer { .. }
                 | Kind::Review { .. }
-                | Kind::Decision => {}
+                | Kind::Decision
+                | Kind::Web { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -10722,11 +10899,27 @@ impl Model {
             // Work seen since the hide: its record busy, or its file written after it. Idle (a turn
             // just ended), a dialog, or a read that misses it are no work.
             let (needs, last) = self.needs_now(&runner, &id);
-            let busy = self.in_panes.iter().any(|p| (&p.runner, &p.id) == (&runner, &id) && p.busy)
-                || self.listed(&runner, &id).is_some_and(|s| s.held && s.active);
-            let wrote = last.is_some_and(|last| last > since);
+            // Its length, where known (listed, or in one of our panes), tells a write from a touch,
+            // also after a restart, where a touched file's time reads as new: a write changed it
+            // after the hide. Growth before the hide only moves the length kept.
+            let pane = self.in_panes.iter().find(|p| (&p.runner, &p.id) == (&runner, &id));
+            let len = self.listed(&runner, &id).and_then(|s| s.len).or(pane.and_then(|p| p.len));
+            let after = last.is_some_and(|last| last > since);
+            let (wrote, same) = match (self.hidden[at].len, len) {
+                (Some(was), Some(now)) => (now != was && after, now == was),
+                // Kept but not read now: wait for a read that has it.
+                (Some(_), None) => (false, true),
+                (None, _) => (after, false),
+            };
+            // A runner's busy record, or a listing's recent time unless the length says it is a touch.
+            let busy =
+                pane.is_some_and(|p| p.busy) || self.listed(&runner, &id).is_some_and(|s| s.held && s.active && !same);
             if self.hidden_runs(&runner, &id) && !self.hidden[at].worked && needs.is_none() && (busy || wrote) {
                 self.hidden[at].worked = true;
+                changed = true;
+            }
+            if !wrote && len.is_some() && self.hidden[at].len != len {
+                self.hidden[at].len = len;
                 changed = true;
             }
         }
@@ -11337,6 +11530,7 @@ impl Model {
             Kind::Review { .. } => Some("a review list"),
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
             Kind::Decision => Some("a Decisions card"),
+            Kind::Web { .. } => Some("a web page"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -12469,7 +12663,7 @@ mod tests {
         Action::SessionRead { .. },
         Action::TaskStop { .. },
         Action::TaskDone { .. },
-        Action::TaskLater { .. },
+        Action::TaskAwait { .. },
         Action::DoneUndo,
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
@@ -12587,6 +12781,16 @@ mod tests {
         Action::ListenPicker { .. },
         Action::ListenPast { .. },
         Action::ListenOpenPast { .. },
+        Action::DictateKey { .. },
+        Action::DictateToggle { .. },
+        Action::DictateCancel,
+        Action::DictateHeard { .. },
+        Action::DictateEnded { .. },
+        Action::DictateClosed { .. },
+        Action::DictateCard { .. },
+        Action::DictateCardKey { .. },
+        Action::DictateCardDrop,
+        Action::DictateTranslated { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -12716,7 +12920,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
-            Action::LinkOpen { url: text() },
+            Action::LinkOpen { url: text(), pane: None },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -12934,7 +13138,7 @@ mod tests {
             Action::SessionRead { runner: "claude".into(), id: String::new(), found: None },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
-            Action::TaskLater { id: 1 },
+            Action::TaskAwait { id: 1 },
             Action::DoneUndo,
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None },
@@ -13057,6 +13261,16 @@ mod tests {
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
+            Action::DictateKey { down: true, id: text(), at: 0, shift: false },
+            Action::DictateToggle { id: text(), at: 0 },
+            Action::DictateCancel,
+            Action::DictateHeard { id: text(), settled: text(), volatile: text() },
+            Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
+            Action::DictateClosed { id: text() },
+            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCardKey { enter: true },
+            Action::DictateCardDrop,
+            Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -13286,7 +13500,7 @@ mod tests {
         let Some(palette) = &m.palette else { return Vec::new() };
         let Some(goto) = &palette.goto else { return Vec::new() };
         match &goto.drill {
-            Some(_) => goto.rows.clone(),
+            Some(_) => goto.rows.iter().map(|row| row.path.clone()).collect(),
             None => goto.place_matches(palette.query.text()).into_iter().map(|(_, row)| row.name.clone()).collect(),
         }
     }
@@ -13668,6 +13882,19 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::DictateKey { .. }
+                    | Action::DictateToggle { .. }
+                    | Action::DictateCancel
+                    | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
+                    Action::DictateHeard { .. }
+                    | Action::DictateEnded { .. }
+                    | Action::DictateClosed { .. }
+                    | Action::DictateCard { .. }
+                    | Action::DictateTranslated { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::dictation::SHELLS_ALONE)
+                    }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -13733,7 +13960,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -15223,7 +15450,9 @@ mod tests {
         join(&mut m, "second");
         join(&mut m, "third");
         m.update(Action::TalkFront { task: 2 });
-        let layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        let mut layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        // Stopped before the quit: none resumes by itself, each by the user's ↵.
+        layout.drawer.running.clear();
         let ids = [(1, IDLE), (2, HELD), (3, BUSY)];
         let kept = |task: &Task| {
             let id = ids.iter().find(|(id, _)| *id == task.id).map(|(_, session)| *session).unwrap();
@@ -17970,6 +18199,7 @@ mod tests {
             cwd,
             repo,
             started,
+            len: None,
             last_activity,
             active,
             station,
@@ -18913,6 +19143,7 @@ mod tests {
             pane,
             runner: runner.into(),
             id: id.into(),
+            len: None,
             last_activity: Some(now - ago),
             waits_for,
             cwd: None,
@@ -18970,6 +19201,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19001,7 +19233,7 @@ mod tests {
     /// A session in a pane of ours, last written `ago` before `now`.
     fn in_pane(pane: PaneId, runner: &str, id: &str, last: u64, waits_for: Option<WaitsFor>) -> sessions::InPane {
         let (runner, id, cwd) = (runner.into(), id.into(), Some("/code/app/crates".into()));
-        sessions::InPane { pane, runner, id, last_activity: Some(last), waits_for, cwd, busy: false }
+        sessions::InPane { pane, runner, id, len: None, last_activity: Some(last), waits_for, cwd, busy: false }
     }
 
     /// The cards as (id, state).
@@ -19277,7 +19509,13 @@ mod tests {
         assert_eq!(m.needs_you(), 1);
         // Hidden: gone from the list in that step, counted nowhere, kept on disk. A client may hide too.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "c".into() }.sent_by(Origin::Socket));
-        let kept = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: false }];
+        let kept = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: false,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: kept.clone() }]);
         assert_eq!((m.needs_you(), m.session_cards().len()), (0, 0));
         assert_eq!(m.hidden_live(), [("claude".to_string(), "c".to_string())], "the section's \"1 hidden\"");
@@ -19292,7 +19530,13 @@ mod tests {
         assert_eq!(again.needs_you(), 0);
         // Answered, it works (a new turn begins), and asks again at once: within the least time, hidden.
         let effects = read(&mut m, works(now + 3_000));
-        let worked = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: true }];
+        let worked = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: true,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: worked }]);
         read(&mut m, waits(now + 4_000));
         assert_eq!(m.needs_you(), 0, "never back within MIN_HIDE_MS");
@@ -19334,6 +19578,58 @@ mod tests {
         // The user's hide of a session no longer read: said, not silently nothing.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "gone".into() });
         assert!(matches!(&effects[..], [Effect::Notice { text }] if text.contains("no longer listed")), "{effects:?}");
+    }
+
+    #[test]
+    fn a_hidden_session_touched_while_closed_stays_hidden_and_one_written_comes_back() {
+        // Held outside our panes, quiet: its turn. Hidden with its file's length.
+        let now = 100 * sessions::QUIET_MS;
+        // As the shell lists it: `active` while its file's time is recent.
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let active = m.now.saturating_sub(last) <= 30_000;
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", active, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        let mut m = cards_model(now);
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        assert_eq!(m.hidden[0].len, Some(100));
+        // A new run, the hide read from its file; the file's time new (touched meanwhile, read as
+        // at work), later quiet. In one of our panes, read there before any listing.
+        let later = now + sessions::MIN_HIDE_MS + 1;
+        for (pane, len, back) in [(false, 100, false), (true, 100, false), (false, 101, true), (true, 101, true)] {
+            let mut m2 = cards_model(later);
+            m2.update(Action::SetHiddenSessions { hidden: m.hidden.clone() });
+            if pane {
+                let at = sessions::InPane { len: Some(len), ..in_pane(1, "claude", "h", later - 1_000, None) };
+                m2.update(Action::SessionsInPanes { found: vec![at] }.sent_by(Origin::System));
+            }
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden.first().map(|h| h.worked), Some(back), "length {len}, pane {pane}");
+            let quiet = later + sessions::QUIET_MS;
+            m2.update(Action::Tick { now: quiet }.sent_by(Origin::System));
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden_live().is_empty(), back, "length {len}, pane {pane}: back {back}");
+        }
+    }
+
+    #[test]
+    fn a_hide_on_a_stale_listing_does_not_count_the_write_before_it() {
+        // Listed at 100 bytes; it writes (101) and goes quiet before a listing sees it; then hidden.
+        let now = 100 * sessions::QUIET_MS;
+        let mut m = cards_model(now);
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", false, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        // The next listing has the write, from before the hide: no work, the length kept moves.
+        read(&mut m, 101, now - 1_000);
+        assert_eq!((m.hidden[0].worked, m.hidden[0].len), (false, Some(101)));
+        m.update(Action::Tick { now: now + sessions::MIN_HIDE_MS + 1 }.sent_by(Origin::System));
+        read(&mut m, 101, now - 1_000);
+        assert_eq!(m.hidden_live().len(), 1, "still hidden");
     }
 
     #[test]
@@ -19476,6 +19772,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "a".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19510,6 +19807,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for: Some(sessions::WaitsFor::Permission),
             cwd: None,
@@ -20438,7 +20736,9 @@ mod tests {
     #[test]
     fn only_the_users_click_opens_a_terminals_link_and_only_a_web_page() {
         let mut m = Model::default();
-        let open = |url: &str| Action::LinkOpen { url: url.into() };
+        // Without `web_panes`: in the browser.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
         for origin in [Origin::Socket, Origin::System] {
@@ -20448,6 +20748,49 @@ mod tests {
         for url in ["file:///etc/passwd", "mailto:a@example.com", "myapp://x", "javascript:alert(1)"] {
             assert_eq!(m.update(open(url)), [], "{url}");
         }
+    }
+
+    #[test]
+    fn with_web_panes_a_link_opens_in_a_pane_beside_and_only_a_web_page() {
+        let mut m = Model::default();
+        let from = m.focused;
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        assert!(
+            !m.update(open("https://example.com/a")).contains(&Effect::OpenWeb { url: "https://example.com/a".into() })
+        );
+        let pane = m.focused.filter(|pane| Some(*pane) != from).and_then(|id| m.pane(id)).map(|p| p.kind.clone());
+        assert_eq!(pane, Some(Kind::Web { url: "https://example.com/a".into() }));
+        for url in ["file:///etc/passwd", "javascript:alert(1)"] {
+            m.update(open(url));
+        }
+        assert_eq!(webs(&m), 1);
+        // Only the user's click opens one: no action's kind makes a web pane.
+        let split = Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into() } };
+        m.update(split.sent_by(Origin::Socket));
+        assert_eq!(webs(&m), 1);
+        // Off, the browser opens it, as before.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
+        assert_eq!(m.update(open("https://example.com/c")), [Effect::OpenWeb { url: "https://example.com/c".into() }]);
+        assert_eq!(webs(&m), 1);
+        // Its URL is never in the state: a link may carry a token.
+        let json = serde_json::to_string(&m.panes).unwrap_or_default();
+        assert!(json.contains(r#"{"type":"web"}"#) && !json.contains("example.com"), "{json}");
+    }
+
+    #[test]
+    fn a_link_opens_beside_the_terminal_clicked_not_the_focused_pane() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let terminal = m.panes.iter().find(|p| p.kind == Kind::Terminal).map(|p| p.id);
+        let empty = m.panes.iter().find(|p| p.kind == Kind::Empty).map(|p| p.id);
+        assert!(terminal.is_some() && empty.is_some(), "{:?}", m.panes);
+        m.focused = empty;
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: terminal });
+        // The focused empty pane stays empty: the page splits from the terminal.
+        assert_eq!(m.pane(empty.unwrap_or_default()).map(|p| p.kind.clone()), Some(Kind::Empty));
+        assert_eq!(m.panes.len(), 3);
     }
 
     #[test]
@@ -21157,7 +21500,6 @@ mod tests {
         let asked = [
             (Confirm::default(), "Cancel", "Quit"),
             (Confirm { dismiss: Some(1), ..Confirm::default() }, "Cancel", "Stop and dismiss"),
-            (Confirm { later: Some((1, "fix".into())), ..Confirm::default() }, "Keep running", "Stop, resume later"),
             (Confirm { edited: Some(1), ..Confirm::default() }, "Cancel", "Close"),
             (Confirm { unlist: Some("/code/app".into()), ..Confirm::default() }, "Cancel", "Unlist"),
             (Confirm { close: Some(1), ..Confirm::default() }, "Cancel", "Close workspace"),
@@ -21526,6 +21868,19 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::DictateKey { .. }
+                    | Action::DictateToggle { .. }
+                    | Action::DictateCancel
+                    | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
+                    Action::DictateHeard { .. }
+                    | Action::DictateEnded { .. }
+                    | Action::DictateClosed { .. }
+                    | Action::DictateCard { .. }
+                    | Action::DictateTranslated { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::dictation::SHELLS_ALONE)
+                    }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -21591,7 +21946,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
