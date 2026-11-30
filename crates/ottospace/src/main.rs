@@ -6827,12 +6827,13 @@ impl Workspace {
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
         let listed = self.model.sidebar == Some(Section::Repos);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
-        let dir = talk.and_then(|subject| self.agent_dir(&subject));
-        let chat = dir.as_deref().and_then(|dir| self.model.checkout_at(dir));
-        let open = listed || chat.is_some();
-        let wanted = |repo: &&Repo| listed || repo.checkouts().iter().any(|c| Some(c.path.as_str()) == chat);
+        let chat = talk.and_then(|subject| self.chat_checkout(&subject));
+        let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
+        let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
+        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
-        self.prs.ask(open, repos, now_ms());
+        let chat = chat.map(String::from);
+        self.prs.ask(listed, chat.as_deref(), repos, now_ms());
         let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
         for prs::Read { repo, result } in reads {
             match result {
@@ -7661,7 +7662,7 @@ impl Workspace {
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
     /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header.
-    pub(crate) fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
         let (summary, card) = (pr.summary(), pr.card());

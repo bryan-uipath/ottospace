@@ -695,7 +695,7 @@ impl Workspace {
 
     /// The folder `subject`'s agent runs in: its process's; not running, where the core would
     /// start it (a session gone on with: where it started), else the task's, else the home folder.
-    pub(crate) fn agent_dir(&self, subject: &Subject) -> Option<String> {
+    fn agent_dir(&self, subject: &Subject) -> Option<String> {
         let ran = self.drawer.native.get(subject).and_then(|native| native.cwd.clone());
         let ran = ran.or_else(|| self.drawer.agents.get(subject).and_then(|agent| agent.cwd.clone()));
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
@@ -729,11 +729,18 @@ impl Workspace {
         (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)))
     }
 
+    /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
+    /// into), else its folder's. Its pull request is the header's.
+    pub(crate) fn chat_checkout(&self, subject: &Subject) -> Option<String> {
+        let task = subject.task().and_then(|id| self.model.task_worktree(id)).map(String::from);
+        task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
+    }
+
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),
     /// quiet; the folder gives way first, each part whole on hover. Then its checkout's pull request.
     fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dir = self.agent_dir(subject)?;
-        let pr = self.model.checkout_at(&dir).and_then(|checkout| self.pr_marker("talk-pr", checkout, cx));
+        let pr = self.chat_checkout(subject).and_then(|checkout| self.pr_marker("talk-pr", &checkout, cx));
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
         let tip: gpui::SharedString = place.full.clone().into();
