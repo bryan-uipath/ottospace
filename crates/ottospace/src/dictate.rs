@@ -1,11 +1,11 @@
 //! Dictation in the shell (`ottospace_core::dictation`): Right Option's changes and Esc become
 //! actions; the mic's open and close are carried out. The decisions are the core's. In a test run
 //! the words are a fixture (`OTTOSPACE_DICTATE_FIXTURE`, read only under `OTTOSPACE_E2E`),
-//! replayed as heard; a test run never opens the mic. Outside one there is no mic yet: a start
-//! ends at once, and the status bar says so.
+//! replayed as heard; a test run never opens the mic. Outside one, the mic and Apple's
+//! recogniser (`dictate_live.rs`).
 
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use std::collections::BTreeMap;
 
@@ -16,12 +16,29 @@ use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
 use serde::Deserialize;
 
+use crate::dictate_live::{Closing, LiveMic};
+use crate::listen_meter::{self, Meter};
 use crate::{Mark, Workspace, mark, ui};
 
 /// What the shell says when a start finds no words to hear: a test run names no fixture.
 const NO_FIXTURE: &str = "no microphone in a test run";
-/// Outside a test run, until the mic comes in its own slice.
-const NO_MIC: &str = "dictation hears nothing yet: the microphone comes next";
+/// Hands-free, no sound this long: it stops, the words kept.
+const SILENCE: Duration = Duration::from_secs(8);
+
+/// The real mic of a dictation, from its open to the recogniser's last word.
+pub(crate) enum Sound {
+    /// Being opened, off the main thread.
+    Starting(String),
+    Open(LiveMic),
+    Closing(Closing),
+}
+
+/// What the strip shows of the real mic: since when, its level, the last sound. Draw-only.
+pub(crate) struct Ears {
+    since: Instant,
+    meter: Meter,
+    sound: Instant,
+}
 
 /// A fixture line, heard `after_ms` after the one before it (or the mic's open):
 /// `{"after_ms":200,"settled":"fix the","volatile":"bug"}`.
@@ -112,28 +129,115 @@ impl Workspace {
                     self.dictate_feed = Some(Feed { id: id.clone(), lines });
                     self.dictate_replay(id.clone(), window, cx);
                 }
+                None if std::env::var_os("OTTOSPACE_E2E").is_none() => self.dictate_open(id.clone(), window, cx),
                 failed => {
-                    let why = match failed {
-                        Some(Err(why)) => why,
-                        _ if std::env::var_os("OTTOSPACE_E2E").is_some() => NO_FIXTURE.into(),
-                        _ => NO_MIC.into(),
-                    };
-                    self.error = Some(why);
+                    self.error = Some(failed.and_then(Result::err).unwrap_or_else(|| NO_FIXTURE.into()));
                     // Its `MicClose` brings the close.
                     self.dictate_later(Action::DictateEnded { id: id.clone(), why: Ended::Failed }, window, cx);
                 }
             },
-            // The last words come at once, then the close.
             Effect::MicClose { id } => {
-                let feed = self.dictate_feed.take_if(|feed| feed.id == *id);
-                for said in feed.into_iter().flat_map(|feed| feed.lines) {
-                    let heard = Action::DictateHeard { id: id.clone(), settled: said.settled, volatile: said.volatile };
-                    self.dictate_later(heard, window, cx);
+                // A fixture's last words come at once, then the close.
+                if let Some(feed) = self.dictate_feed.take_if(|feed| feed.id == *id) {
+                    for said in feed.lines {
+                        let (settled, volatile) = (said.settled, said.volatile);
+                        self.dictate_later(Action::DictateHeard { id: id.clone(), settled, volatile }, window, cx);
+                    }
                 }
-                self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                match self.dictate_sound.take() {
+                    // Still opening: its end closes it (`dictate_opened`).
+                    Some(Sound::Starting(starting)) if starting == *id => {
+                        self.dictate_sound = Some(Sound::Starting(starting))
+                    }
+                    // The recogniser's last words, then the close (`dictate_take`).
+                    Some(Sound::Open(live)) if live.id == *id => {
+                        self.dictate_sound = Some(Sound::Closing(live.close(cx)))
+                    }
+                    other => {
+                        self.dictate_sound = other;
+                        self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                    }
+                }
             }
             _ => {}
         }
+    }
+
+    /// Opens the mic for dictation `id`, off the main thread (the permission's question waits).
+    fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.dictate_sound = Some(Sound::Starting(id.clone()));
+        self.dictate_ears = Some(Ears { since: now, meter: Meter::new(now), sound: now });
+        cx.spawn_in(window, async move |this, cx| {
+            let opening = id.clone();
+            let opened = cx.background_executor().spawn(async move { LiveMic::open(opening) }).await;
+            let _ = this.update_in(cx, |this, window, cx| this.dictate_opened(id, opened, window, cx));
+        })
+        .detach();
+    }
+
+    /// The mic for `id` opened, or why not. Kept only while its dictation still listens.
+    fn dictate_opened(&mut self, id: String, opened: Result<LiveMic, String>, window: &Window, cx: &mut Context<Self>) {
+        if !matches!(&self.dictate_sound, Some(Sound::Starting(starting)) if *starting == id) {
+            return;
+        }
+        let on = self.model.dictation.as_ref().filter(|on| on.id == id);
+        let listening = on.is_some_and(|on| on.press != Press::Closing);
+        self.dictate_sound = None;
+        match opened {
+            Ok(live) if listening => self.dictate_sound = Some(Sound::Open(live)),
+            // Closed while it opened: what it heard meanwhile, then the close.
+            Ok(live) => self.dictate_sound = Some(Sound::Closing(live.close(cx))),
+            Err(why) => {
+                self.error = Some(why);
+                self.dictate_ears = None;
+                let next = match listening {
+                    true => Action::DictateEnded { id, why: Ended::Failed },
+                    false => Action::DictateClosed { id },
+                };
+                self.dispatch(next, Origin::System, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// What the mic and recogniser gave since the last look, on the loop's wake: the words to the
+    /// core, the level to the strip, the end. Hands-free, `SILENCE` with no sound stops it.
+    pub(crate) fn dictate_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (id, taken) = match &self.dictate_sound {
+            Some(Sound::Open(live)) => (live.id.clone(), live.take()),
+            Some(Sound::Closing(closing)) => (closing.id.clone(), closing.take()),
+            _ => return,
+        };
+        let now = Instant::now();
+        if let Some(ears) = &mut self.dictate_ears {
+            if let Some(level) = taken.level {
+                ears.meter.level(level, now);
+                if level >= listen_meter::SOUND {
+                    ears.sound = now;
+                }
+            }
+            if !taken.said.is_empty() {
+                ears.sound = now;
+            }
+        }
+        for (settled, volatile) in taken.said {
+            self.dispatch(Action::DictateHeard { id: id.clone(), settled, volatile }, Origin::System, window, cx);
+        }
+        let open = matches!(self.dictate_sound, Some(Sound::Open(_)));
+        let quiet = self.dictate_ears.as_ref().is_some_and(|ears| now.saturating_duration_since(ears.sound) >= SILENCE);
+        let hands_free = self.model.dictation.as_ref().is_some_and(|on| on.id == id && on.press == Press::HandsFree);
+        if taken.finished && !open {
+            self.dictate_sound = None;
+            self.dictate_ears = None;
+            self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
+        } else if open && (taken.failed.is_some() || taken.finished) {
+            self.error = Some(taken.failed.unwrap_or_else(|| "the recogniser stopped".into()));
+            self.dispatch(Action::DictateEnded { id, why: Ended::Failed }, Origin::System, window, cx);
+        } else if open && quiet && hands_free {
+            self.dispatch(Action::DictateEnded { id, why: Ended::Silence }, Origin::System, window, cx);
+        }
+        cx.notify();
     }
 
     /// `action` as the shell's, after the effects of this step: never inside a dispatch.
@@ -236,6 +340,23 @@ impl Workspace {
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
         let label = label.child(if closing { "Finishing" } else { "Listening" });
+        // The real mic's time and level: the meter is what says it hears you. Bars, never moving on their own.
+        let ears = self.dictate_ears.as_ref().filter(|_| !closing).map(|ears| {
+            let now = Instant::now();
+            let secs = now.saturating_duration_since(ears.since).as_secs();
+            let time = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!(
+                "{}:{:02}",
+                secs / 60,
+                secs % 60
+            ));
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(time)
+                .child(crate::listen::bars(ears.meter.shown(now)))
+        });
         let words = div()
             .flex_1()
             .min_w_0()
@@ -266,6 +387,7 @@ impl Workspace {
                 .child(mark(&self.marks, Mark::DictateStrip))
                 .child(dot)
                 .child(label)
+                .children(ears)
                 .child(words)
                 .children(cancel)
                 .children(keep),
