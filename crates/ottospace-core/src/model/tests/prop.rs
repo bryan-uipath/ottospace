@@ -1283,6 +1283,14 @@ const MAKERS: &[Make] = &[
     |g| Action::InspectorFilter { on: g.rng.coin() },
     |_| Action::ToggleKeys,
     |_| Action::CloseKeys,
+    |g| {
+        let n = g.rng.below(4);
+        let pictures = (0..n).map(|i| format!("/repo/shot-{i}.png")).collect();
+        Action::QuickLookOpen { pictures, at: g.rng.below(4) }
+    },
+    |g| Action::QuickLookStep { delta: g.delta() },
+    |_| Action::QuickLookClose,
+    |_| Action::QuickLookPane,
     |g| Action::KeyUsed { binding: g.rng.pick(crate::key_use::ALL), at: g.key_time() },
     |_| Action::ResetKeyUse,
     |_| Action::KeysKnown,
@@ -2532,6 +2540,7 @@ const WAYS_OUT: &[Action] = &[
     Action::CloneClose { cancel: false },
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
+    Action::QuickLookClose,
     Action::LeaveVisual,
     Action::CloseCompose,
     Action::LeaveSneak,

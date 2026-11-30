@@ -905,6 +905,19 @@ pub enum Action {
     /// Show or hide the key reference.
     ToggleKeys,
     CloseKeys,
+    /// The user's click on a chat's picture: that message's pictures (checked by the shell), the
+    /// one clicked on show over the window (`quick_look`). The user's alone.
+    QuickLookOpen {
+        pictures: Vec<String>,
+        at: usize,
+    },
+    /// The next (positive) or an earlier picture of its message; it stops at either end.
+    QuickLookStep {
+        delta: i32,
+    },
+    QuickLookClose,
+    /// The picture on show in a viewer beside the focused pane; the overlay goes.
+    QuickLookPane,
     /// A key the user pressed ran `binding`, at `at` (ms): one more use of it. No input to a
     /// mode or a view. Only the user's own keys count, never the palette or a menu.
     KeyUsed {
@@ -2879,6 +2892,7 @@ impl Action {
             | Action::OpenCompose { .. }
             | Action::QuickOpen { .. }
             | Action::ToggleKeys
+            | Action::QuickLookOpen { .. }
             | Action::ToggleVisual
             | Action::ToggleAxOverlay
             | Action::ZoomOut
@@ -2971,6 +2985,9 @@ impl Action {
             | Action::InspectorMove { .. }
             | Action::InspectorFilter { on: false }
             | Action::CloseKeys
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane
             | Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
@@ -3539,6 +3556,10 @@ impl Action {
             | Action::InspectorFilter { .. }
             | Action::ToggleKeys
             | Action::CloseKeys
+            | Action::QuickLookOpen { .. }
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane
             | Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
@@ -4419,6 +4440,7 @@ pub mod overlay;
 mod pick;
 pub mod pickers;
 pub mod quick;
+pub mod quick_look;
 pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
@@ -4713,6 +4735,8 @@ pub struct Model {
     pub clip: Option<Clip>,
     /// The key reference overlay is showing.
     pub keys: bool,
+    /// A chat's picture over the window, while it shows.
+    pub quick_look: Option<quick_look::QuickLook>,
     /// How much the user uses each key. Never in the snapshot: it describes the user's habits.
     #[serde(skip)]
     pub key_use: KeyUse,
@@ -5070,6 +5094,7 @@ impl Default for Model {
             keys_known_open: false,
             visual: None,
             ax_overlay: false,
+            quick_look: None,
             sneak: None,
             marks: Marks::default(),
             workbooks: Workbooks::default(),
@@ -5791,6 +5816,8 @@ impl Model {
             // A capture hands over a pane's picture and its text: no client's request, key or
             // label asks for one. Sneak mode and the quit question say their own reason first.
             Action::CaptureStart { .. } if self.confirm.is_none() => Some(capture::USERS_ALONE),
+            // A picture over the window is the user's ask: no client covers their work with one.
+            Action::QuickLookOpen { .. } if self.confirm.is_none() => Some(quick_look::USERS_ALONE),
             // Its brief says the ask, the notes and the drawings are the user's: so they are.
             action if self.capture.is_some() && self.drafts(action) => Some(capture::DRAFT_USERS),
             action if self.confirm.is_some() && action.takes_keyboard() => Some(CONFIRM_UP),
@@ -5905,6 +5932,10 @@ impl Model {
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
             return Some("the key reference is open");
+        }
+        // A picture over the window covers the panes the same way.
+        if self.quick_look.is_some() && (for_panes || picker) {
+            return Some(quick_look::OPEN);
         }
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
@@ -6331,7 +6362,7 @@ impl Model {
         // The capture key is the user's "now": what lies over the workspace gives way to it.
         // (Visual mode ends after the picture is asked for: see `capture_start`.)
         if user && matches!(action, Action::CaptureStart { .. }) {
-            (self.keys, self.picker, self.palette) = (false, None, None);
+            (self.keys, self.picker, self.palette, self.quick_look) = (false, None, None, None);
         }
         let action = self.capture_route(action);
         // From the new task in the drawer, focus moves on, as the box waits pane actions.
@@ -7803,6 +7834,10 @@ impl Model {
                 }
             }
             Action::CloseKeys => self.keys = false,
+            Action::QuickLookOpen { .. }
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane => self.quick_look(action, effects),
             // Only while there is something known to show.
             Action::KeysKnown => {
                 let known = self.key_use.uses().any(|(binding, _)| self.key_use.known(binding, self.now));
@@ -12287,6 +12322,10 @@ mod tests {
         Action::InspectorFilter { .. },
         Action::ToggleKeys,
         Action::CloseKeys,
+        Action::QuickLookOpen { .. },
+        Action::QuickLookStep { .. },
+        Action::QuickLookClose,
+        Action::QuickLookPane,
         Action::KeyUsed { .. },
         Action::ResetKeyUse,
         Action::RestoreKeyUse { .. },
@@ -12746,6 +12785,10 @@ mod tests {
             Action::InspectorFilter { on: true },
             Action::ToggleKeys,
             Action::CloseKeys,
+            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0 },
+            Action::QuickLookStep { delta: 1 },
+            Action::QuickLookClose,
+            Action::QuickLookPane,
             Action::KeyUsed { binding: Binding::Copy, at: 1 },
             Action::ResetKeyUse,
             Action::RestoreKeyUse { uses: KeyUse::default() },
