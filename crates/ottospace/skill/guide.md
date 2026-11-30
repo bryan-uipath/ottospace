@@ -831,7 +831,7 @@ ottospace ctl "{\"cmd\":\"task_brief\",\"id\":$OTTOSPACE_TASK}"
 state. Without `id` it is the task of the agent asking, if ottospace started it; else the task
 of the tab `tab` (`$OTTOSPACE_TAB`), else the task of the tab on show, else the task in the
 drawer. An agent whose process has ended is refused ("no running agent's"): the user starts it
-again. It fails with "has no materials" for a task nothing was captured for. `brief` holds:
+again. It fails with "has no materials" for a task nothing was captured for. For a bug report it fails with "is a bug report: read <path>": read that `brief.md`. `brief` holds:
 
 - `ask`: the user's own words: `title`, `priority`, `project`, `repo`, `agent`, `paths`, `skills`.
   `title_generated` true: nobody typed the title (the task was filed from captures alone); it

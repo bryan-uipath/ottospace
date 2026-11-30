@@ -18983,6 +18983,14 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
         assert!(std::fs::read(dir.join("report.png")).unwrap().starts_with(b"\x89PNG"));
     }
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
+    // Brief in its conversation's header shows the report; `task_brief` names its file.
+    let id = task["id"].clone();
+    otto.user_click(at(otto.control("talk:talk-brief"), 0.5, 0.5));
+    let shown = otto.call(json!({"cmd": "state"}));
+    assert_eq!((&shown["state"]["brief"], &shown["capture"]["brief"]["task"]), (&id, &id), "{}", shown["capture"]);
+    let reply = otto.raw(&json!({"cmd": "task_brief", "id": id}).to_string());
+    let said = reply["error"].as_str().unwrap_or_default();
+    assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
 }
 
 /// A city's first picture rises (or, where a frame of the rise is too slow, fades in) over the
