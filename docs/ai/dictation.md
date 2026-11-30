@@ -16,14 +16,17 @@ always translated; a spoken "send" is held off. Not built.
 3. **Always shown while on.** The target's red ring, the live strip, the status bar's line (§2).
 4. **Release inserts, never sends.** ↵ is the user's. Nothing dictation inserts in a terminal runs
    until the user presses ↵.
-5. **The words are never in the state.** `dictation: { status, target, ms }` only.
+5. **The words are never in the state while heard.** `dictation: { status, target, ms }` only.
+   The words heard are drawn over the box, never put in its field, until they are kept. Once
+   inserted they are the user's text, as typed (a field's text, a terminal's lines).
 6. **A translated command is untrusted text.** Shown and inserted, never run by ottospace.
 
 ## 1. The key
 
-**Right Option** (⌥ right of the space bar, key code 61), held alone. `double_cmd` already
-listens to modifier changes for ⌘⌘; this listens the same way for right ⌥ down and up with no
-other key between.
+**Right Option** (⌥ right of the space bar, key code 61), held alone. Read by a local
+`flagsChanged` monitor in ottospace's window, by key code: ⌘⌘'s monitor (`ottospace-mac`'s
+`modifiers.rs`) is global, for other apps, and folds both Options and ⇧ into one `others`, so it
+cannot tell right ⌥ alone.
 
 | Gesture | Means |
 |---|---|
@@ -31,7 +34,7 @@ other key between.
 | Tap (under 300 ms) | Hands-free: a second tap, or ↵, stops and inserts |
 | ⇧ held as it starts | As said: no translation (§4) |
 | Esc | Stop, insert nothing |
-| Another key while held | Not dictation: ⌥ chords and ⌥-typed characters work as before |
+| Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. If the hold had passed 300 ms, the mic was open for that while: the ring showed it |
 
 A setting, `dictate_key` (`"right_option"`, `"off"`), for keyboards without one in reach. Each box
 also has a mic button that does the same by mouse. Rejected: 🌐 fn (macOS claims it for emoji,
@@ -44,9 +47,12 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 - **The target's ring** in `theme::RECORDING` while the mic is open.
 - **The live strip** in the box, where the mic button was: a pulsing dot, the time, a level meter,
   esc and ✓. The meter is what says it hears you.
-- **Words as they come**: unsure ones dim and italic, settled ones plain. In a box they go into
-  the field. In a terminal they go into a chip floating over the pane, never into the pty: what a
-  shell is sent cannot be taken back.
+- **Words as they come**: unsure ones dim and italic, settled ones plain. In a box they are drawn
+  at the cursor, over the field, not in it: a selection stays until they are kept, and Esc leaves
+  the field as it was. In a terminal they go into a chip floating over the pane, never into the
+  pty: what a shell is sent cannot be taken back.
+- **The target closing ends it**, keeping nothing: the box closed (a new box is a new target),
+  the conversation shown changed, the pane closed.
 - **The status bar**: `● Listening · terminal 2`, so it shows when the chip is out of sight.
 - No menu bar item of our own: macOS's orange microphone dot is there, and dictation lasts
   seconds.
@@ -77,8 +83,8 @@ Read in the SDK's `Speech.swiftinterface` (Xcode SDK 27.2), not yet run:
 | Vocabulary | `contextualStrings` | Initial prompt | None |
 | Our indicator, targets, terminal | Yes | Yes | No |
 
-The engine sits behind a small trait (open, feed, words out). whisper.cpp is added only if
-slice 3's measured misses say so, its model downloaded by the user, not by ottospace.
+whisper.cpp is added only if slice 3's measured misses say so, its model downloaded by the
+user, not by ottospace; a trait between engines comes with it, not before.
 
 ## 4. In a terminal
 
@@ -86,9 +92,18 @@ Chosen by what runs in the pane, with ⇧ as the one way out:
 
 | Pane | Without ⇧ | With ⇧ |
 |---|---|---|
-| A shell at its prompt | Translated: a command card | As said, through the spoken-symbol table |
+| A shell at its prompt (positive evidence, below) | Translated: a command card | As said, through the spoken-symbol table |
 | `claude` or `codex` (a session's runner) | Prose: one bracketed paste | Same |
-| Anything else running | Prose: one bracketed paste | Same |
+| Anything else running | The chip keeps the words: ↵ on it pastes them | Same |
+
+- **At its prompt** needs positive evidence: the shell's prompt marks (OSC 133) say a prompt is
+  drawn and no command runs. The shell in front (`front_pid` is none) is not enough: a shell in
+  `read -s` is in front too, reading a secret. Without marks, the chip offers Translate as an
+  explicit choice. Checked again when the card's ↵ inserts.
+- **A paste only into a program that asked for brackets** (`?2004h`): without them a line break is
+  a ↵ (`clip.rs`, `a_multi_line_paste_without_brackets_goes_as_typed`), and a modal program (Vim in
+  Normal mode) takes letters as commands. Line breaks and control characters are taken out of
+  dictated words and of every card.
 
 The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" `-p`, "pipe" `|`,
 "slash" `/`, "tilde" `~`, "dot" `.`, "quote … end quote" `"…"`, and so on.
@@ -97,14 +112,18 @@ The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" 
 
 - What was heard, the one command, a one-line why, and a risk badge: green reads only, amber
   changes files, red deletes or pushes.
-- ↵ inserts it at the prompt; ⌥↵ inserts it and leaves it for editing; Esc drops it.
-- A red command is inserted with a leading space and a trailing `# ⚠`, so a stray ↵ runs nothing.
+- ↵ inserts it at the prompt, where it can be edited; Esc drops it.
+- A red command is inserted commented out (`# git push --force`): a stray ↵ runs nothing until the
+  user takes the `#` off.
 - Something already a command comes back as it was.
-- The first card says once what leaves the Mac: the words, the folder's path, the shell and the
-  OS, to the user's own agent CLI. Not the scrollback.
+- Before the first translation, never after: a one-time question says what leaves the Mac (the
+  words, the folder's path, the shell and the OS, to the user's own agent CLI; not the
+  scrollback) and asks to go on. Declined, the shell prompt takes words as said.
 
-**The translator**: one non-interactive call of an agent CLI through `ottospace-agents`, a fixed
-argv, its model passed with the runner's `model_flag` (`RunnerSpec`), never a match on its name.
+**The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with its
+tools off: it answers in text and can run nothing. A runner whose wire cannot turn tools off does
+not translate. The model goes to the runner's wire, which encodes it as that runner takes it
+(Claude Code's `--model`; Codex's `thread/start`, `codex.rs`), never a match on its name.
 
 ```json
 "dictation": {
@@ -126,21 +145,26 @@ task's checkout's.
 ## 6. Model
 
 ```
-Action::DictateStart { target: Target, how: Hold | Tap, literal: bool, at }   // User only
-Action::DictateHeard { words, settled }                                      // System
-Action::DictateEnd   { keep: bool }                // release, tap, ↵, Esc, silence, focus lost
+Action::DictateKey { down, id, at }       // User: Right ⌥ alone; the core tells hold from tap
+Action::DictateToggle { id, at }          // User: the mic button, ✓
+Action::DictateCancel                     // User: Esc, another key while held
+Action::DictateHeard { id, settled, volatile }  // System
+Action::DictateEnded { id, why }          // System: silence, focus lost, failed; words kept
+Action::DictateClosed { id }              // System: the mic of `id` closed, its last words came
 Action::CommandProposed { id, command, why, risk } // System: the translator's answer
 
 Effect::MicOpen { id, locale, context: Vec<String> }
 Effect::MicClose { id }
-Effect::Insert { target, text }                    // a field's text, or a bracketed paste
+Effect::Insert { target, text }                    // a bracketed paste into a terminal
 Effect::Translate { id, words, cwd, shell }
 
-enum Target { NewTask, Reply(TaskId), Terminal(PaneId) }
+enum Target { Compose, Reply(Subject), Terminal(PaneId) }
 ```
 
-- One at a time; a start while one is on is refused.
-- The target pane closing ends it, keeping nothing.
+- One at a time; a key while one is closing does nothing.
+- Every result names its dictation: a kept one is inserted only at its own `DictateClosed`, so
+  the last words of one never land in the next.
+- The target closing ends it, keeping nothing.
 - Its feature flag, `dictation`, names each action in `Action::feature`; makers in the property
   test's `MAKERS`; a refusal test for every origin but `User`.
 
@@ -148,8 +172,8 @@ enum Target { NewTask, Reply(TaskId), Terminal(PaneId) }
 
 - Core: the state machine, the refusals, the spoken-symbol table, the card's keys.
 - E2E: `OTTOSPACE_DICTATE_FIXTURE` (read only under `OTTOSPACE_E2E`): timed words, as
-  `OTTOSPACE_LISTEN_FIXTURE`. A test run never opens the mic. The key by `modifier_flags`, as
-  ⌘⌘'s test does. `OTTOSPACE_TRANSLATE` stands for the translator: a stand-in program with a fixed
+  `OTTOSPACE_LISTEN_FIXTURE`. A test run never opens the mic. The key by a request that carries
+  its key code, down or up, ⇧, and keys between: `modifier_flags` folds them. `OTTOSPACE_TRANSLATE` stands for the translator: a stand-in program with a fixed
   answer, as `OTTOSPACE_GH` stands for `gh`; a test run that names none translates nothing.
 
 ## Slices
@@ -164,7 +188,8 @@ enum Target { NewTask, Reply(TaskId), Terminal(PaneId) }
 2. **Terminal, as said**: the chip, bracketed paste, prose under an agent, ⇧, the spoken-symbol
    table.
 3. **Vocabulary**: `contextualStrings`; misses on 30 phrases the owner says, before and after.
-4. **The command card**: the translator, `dictation.translate_*`, the risk badge, ↵ / ⌥↵ / Esc.
+4. **The command card**: the one-time question, the translator with tools off,
+   `dictation.translate_*`, prompt marks, the risk badge, ↵ / Esc.
 5. **whisper.cpp**, only if slice 3's numbers say so.
 
 ## Later
