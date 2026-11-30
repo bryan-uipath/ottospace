@@ -22,7 +22,8 @@ impl Workspace {
             out.push(later.on_click(cx.listener(move |this, _, window, cx| this.later(id, window, cx))));
         }
         if buttons.done {
-            let done = self.talk_action("talk-done", "✓ Done", self.model.done_tip(id)).text_color(rgb(DONE));
+            let done =
+                self.talk_action_bare("talk-done", "✓ Done").tooltip(Self::done_tip(id, cx)).text_color(rgb(DONE));
             out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
         }
         out
@@ -42,14 +43,26 @@ impl Workspace {
                 .child(self.controls.mark(format!("talk:{name}")))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let tip: gpui::SharedString = self.model.done_tip(id).into();
         let done = link("offer-done", "✓ Done", DONE)
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+            .tooltip(Self::done_tip(id, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)));
         let later = link("offer-later", "Later", theme::MUTED)
             .on_click(cx.listener(move |this, _, window, cx| this.later(id, window, cx)));
         let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
         Some(line.child("Got what you needed?").child(done).child("·").child(later))
+    }
+
+    /// Done's tip, made as it shows: where each terminal is now first, so it never says a
+    /// worktree is kept for a terminal that left it (Done tells them again too).
+    fn done_tip(id: TaskId, cx: &Context<Self>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+        let this = cx.entity().downgrade();
+        move |_, cx| {
+            let tip = this.update(cx, |this, _| {
+                this.tell_terminals();
+                this.model.done_tip(id)
+            });
+            AnyView::from(cx.new(|_| Tooltip(tip.unwrap_or_default().into())))
+        }
     }
 
     /// The dim × on a rail item's hover: Later for that task. In `group`, the item's own.

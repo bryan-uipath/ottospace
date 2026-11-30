@@ -86,8 +86,7 @@ impl Model {
         let checkout = self.checkout_at(dir);
         let repo = self.repos.iter().find(|repo| checkout.is_some_and(|at| paths(repo).any(|path| path == at)));
         let tree = repo.and_then(|repo| repo.worktrees.iter().find(|tree| Some(tree.path.as_str()) == checkout));
-        let worktree =
-            tree.map(|tree| Checkout { name: tree.branch.as_deref().unwrap_or(&tree.name), path: &tree.path });
+        let worktree = tree.map(|tree| Checkout { name: tree.label(), path: &tree.path });
         let repo = repo.map(|repo| Checkout { name: &repo.name, path: &repo.path });
         crate::talk::where_of(dir, home, repo, worktree)
     }
@@ -328,7 +327,7 @@ impl Model {
     fn checkout_title(&self, path: &str) -> Option<String> {
         self.repos.iter().find_map(|repo| {
             let worktree = repo.worktrees.iter().find(|worktree| worktree.path == path);
-            let named = worktree.map(|worktree| worktree.branch.clone().unwrap_or_else(|| worktree.name.clone()));
+            let named = worktree.map(|worktree| worktree.label().to_string());
             named.or((repo.path == path).then(|| repo.name.clone()))
         })
     }

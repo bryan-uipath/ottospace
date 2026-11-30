@@ -6,7 +6,7 @@
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
-{"until":"drawer.finish.done","is":true}
+{"until":"drawer.finish.offered","is":true}
 {"settle":800}
 {"hover":"talk:talk-done"}
 {"settle":1500}

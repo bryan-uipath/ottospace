@@ -643,12 +643,7 @@ impl Workspace {
     }
 
     /// An action of the header's controls row: the secondary button, one style for all.
-    pub(crate) fn talk_action(
-        &self,
-        name: &'static str,
-        label: &str,
-        tip: impl Into<gpui::SharedString>,
-    ) -> Stateful<Div> {
+    pub(crate) fn talk_action(&self, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
         self.marked("talk", name, ui::Button::Secondary(label.to_string().into()), tip)
     }
 
@@ -658,17 +653,19 @@ impl Workspace {
     }
 
     /// A button of `kind`, its control `<of>:<name>`, its tip on hover.
-    fn marked(
-        &self,
-        of: &str,
-        name: &'static str,
-        kind: ui::Button,
-        tip: impl Into<gpui::SharedString>,
-    ) -> Stateful<Div> {
-        let tip = tip.into();
+    fn marked(&self, of: &str, name: &'static str, kind: ui::Button, tip: &'static str) -> Stateful<Div> {
+        self.bare(of, name, kind).tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+    }
+
+    /// `talk_action` with no tip: its caller gives one (one tooltip an element).
+    pub(crate) fn talk_action_bare(&self, name: &'static str, label: &str) -> Stateful<Div> {
+        self.bare("talk", name, ui::Button::Secondary(label.to_string().into()))
+    }
+
+    /// `marked` with no tip.
+    fn bare(&self, of: &str, name: &'static str, kind: ui::Button) -> Stateful<Div> {
         ui::button(name, kind, ui::State::Rest)
             .child(self.controls.mark(format!("{of}:{name}")))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             // The press must not reach the drawer, which takes the keyboard on a press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }

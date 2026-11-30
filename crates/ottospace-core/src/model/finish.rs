@@ -21,6 +21,31 @@ pub const TURN_RUNS: &str = "its turn runs: Stop it first";
 /// Why Done kept the task's own worktree, when it was not git that said.
 pub const KEPT_TERMINAL: &str = "Kept the worktree: a terminal is in it";
 pub const KEPT_TASK: &str = "Kept the worktree: another task works in it";
+
+/// Why Done keeps the task's own worktree, before git is asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kept {
+    Task,
+    Terminal,
+}
+
+impl Kept {
+    /// The Done line's words, after Done.
+    fn said(self) -> &'static str {
+        match self {
+            Kept::Task => KEPT_TASK,
+            Kept::Terminal => KEPT_TERMINAL,
+        }
+    }
+
+    /// Done's tip's reason, before it: "Keeps worktree fix-login: <reason>".
+    fn reason(self) -> &'static str {
+        match self {
+            Kept::Task => "another task works in it",
+            Kept::Terminal => "a terminal is in it",
+        }
+    }
+}
 /// Why a client's word on the day is refused.
 pub const DAY_SHELLS: &str = "only ottospace says when the day began";
 /// Why a client's report of a worktree removed is refused.
@@ -42,11 +67,6 @@ pub struct Finishing {
     pub(crate) fell_back: Vec<(TaskId, Vec<crate::workbook::WorkbookId>)>,
     /// Done tasks opened again whose worktree git adds back: their session goes on once it is.
     pub(crate) resume: Vec<TaskId>,
-}
-
-/// A worktree as Repos names it: its branch, else its folder's name.
-fn worktree_name(tree: &crate::repos::Worktree) -> &str {
-    tree.branch.as_deref().unwrap_or(&tree.name)
 }
 
 /// "Done · <task>" on the toast, with Undo, until `until` (ms since 1970).
@@ -294,7 +314,7 @@ impl Model {
     fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
         let (made, kept) = self.done_worktree(id)?;
         if let Some(why) = kept {
-            return Some(why.into());
+            return Some(why.said().into());
         }
         // The user's delete of it is at git already.
         if self.deleting.iter().any(|d| d.path == made.path) {
@@ -307,7 +327,7 @@ impl Model {
 
     /// The task's own worktree Done would remove, still listed on its branch, and why Done would
     /// keep it instead: another task works there, or a terminal is in it. `None`: none to remove.
-    fn done_worktree(&self, id: TaskId) -> Option<(crate::tasks::Made, Option<&'static str>)> {
+    fn done_worktree(&self, id: TaskId) -> Option<(crate::tasks::Made, Option<Kept>)> {
         let made = self.tasks.get(id)?.made.clone().filter(|made| !made.removed)?;
         self.own_worktree(&made)?;
         // Listed, on its own branch: one the user made in its place since, or switched, is not its.
@@ -319,9 +339,9 @@ impl Model {
         let working = |t: &&crate::tasks::Task| t.id != id && !t.dismissed && t.state != State::Done;
         let others = self.tasks.list.iter().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
         let kept = if others {
-            Some(KEPT_TASK)
+            Some(Kept::Task)
         } else if self.terminal_in(&made.path) {
-            Some(KEPT_TERMINAL)
+            Some(Kept::Terminal)
         } else {
             None
         };
@@ -334,19 +354,22 @@ impl Model {
         let tip = "The task is finished (⌘↵)";
         if let Some((made, kept)) = self.done_worktree(id) {
             return match kept {
-                // "Kept the worktree: a terminal is in it" → "Keeps worktree fix-login: a terminal is in it".
-                Some(why) => {
-                    format!("{tip} · Keeps worktree {}: {}", made.branch, why.trim_start_matches("Kept the worktree: "))
-                }
+                Some(why) => format!("{tip} · Keeps worktree {}: {}", made.branch, why.reason()),
                 None => format!("{tip} · Removes worktree {}, unless it has changes", made.branch),
             };
         }
-        // A worktree it works in and did not make: named, never touched.
-        let linked = self.task_worktree(id).and_then(|path| self.linked_worktree(path));
-        match linked {
-            Some((_, tree)) => format!("{tip} · Keeps worktree {}: the task did not make it", worktree_name(tree)),
-            None => tip.into(),
+        // Git still makes it: Done removes it once made (`late_worktree`).
+        if let Some(making) = self.making.iter().find(|making| making.task == id && !making.bug) {
+            return format!("{tip} · Removes worktree {} once made, unless it has changes", making.branch);
         }
+        // A worktree it works in, never touched: one it made, changed since (its branch switched,
+        // the worktrees folder moved), or one it did not make.
+        let Some((_, tree)) = self.task_worktree(id).and_then(|path| self.linked_worktree(path)) else {
+            return tip.into();
+        };
+        let made = self.tasks.get(id).and_then(|t| t.made.as_ref()).is_some_and(|m| !m.removed && m.path == tree.path);
+        let why = if made { "no longer as the task made it" } else { "the task did not make it" };
+        format!("{tip} · Keeps worktree {}: {why}", tree.label())
     }
 
     /// What git did with Done's removal: gone (the list is read again; a workspace whose default
@@ -860,6 +883,35 @@ mod tests {
             task.repo = Some(WORKTREE.into());
         }
         assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree fix-login: the task did not make it"));
+    }
+
+    /// Done's tip while git still makes the worktree says Done removes it once made; once its
+    /// branch is switched, Done keeps it, and the tip says the task made it, changed since.
+    #[test]
+    fn dones_tip_while_git_makes_it_and_after_its_branch_is_switched() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: app(&[]) });
+        let dirs = crate::repos::RepoDirs { worktrees: Some(ROOT.into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        m.update(Action::ComposeEnter);
+        let tip = "The task is finished (⌘↵)";
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login once made, unless it has changes"));
+        let made = Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            asked: WORKTREE.into(),
+            fresh: true,
+            repos: app(&[WORKTREE]),
+        };
+        m.update(made.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login, unless it has changes"));
+        let mut switched = app(&[WORKTREE]);
+        switched[0].worktrees[0].branch = Some("login-v2".into());
+        m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it"));
+        assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
     /// A task with no worktree of its own (its repository's checkout): Done touches nothing on disk.
