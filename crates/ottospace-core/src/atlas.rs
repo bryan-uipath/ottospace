@@ -40,6 +40,8 @@ pub struct Node {
     /// Its levels' colours, the base first (drawn only, as `height`). The code city's: a file's
     /// commits (`strata`).
     pub strata: Vec<u32>,
+    /// Drawn small (`city_draw`): a group's ground squeezed (`squeeze`), it and all in it muted.
+    pub quiet: bool,
     /// In the order they are laid out: one that keeps old things before new ones keeps them
     /// in place.
     pub children: Vec<Node>,
@@ -57,6 +59,8 @@ pub struct Place {
     pub group: bool,
     pub height: Option<f32>,
     pub strata: Vec<u32>,
+    /// In a folder drawn small (`Node::quiet`).
+    pub quiet: bool,
 }
 
 /// Every node but the root, a group before what is in it.
@@ -90,13 +94,40 @@ fn step(sum: u64) -> u64 {
 }
 
 /// `round`: groups are rounded up a step. Without it (a test's baseline) a group weighs
-/// exactly its children.
-fn weigh(node: &Node, round: bool) -> u64 {
+/// exactly its children. `inside`: in a quiet folder, already squeezed once (`squeeze`).
+fn weigh(node: &Node, round: bool, inside: bool) -> u64 {
     if node.children.is_empty() {
         return node.footprint.clamp(1, MOST);
     }
-    let sum = node.children.iter().map(|child| weigh(child, round)).fold(0, u64::saturating_add);
-    if round { step(sum) } else { sum }
+    let sum = node.children.iter().map(|child| weigh(child, round, inside || node.quiet)).fold(0, u64::saturating_add);
+    let sum = if round { step(sum) } else { sum };
+    if node.quiet && !inside { squeeze(sum) } else { sum }
+}
+
+/// A folder drawn small weighs a quarter of its own weight (at least 1): 40,000 lines weigh
+/// 10,000. Its children share that ground as before.
+fn squeeze(sum: u64) -> u64 {
+    (sum / 4).max(sum.min(1))
+}
+
+/// `root` with each folder `small` names (its path, `a/b`) and all under it drawn small: its
+/// ground squeezed, its files as low as one with no commits, muted (`Place::quiet`).
+pub fn quieted(mut root: Node, small: &dyn Fn(&str) -> bool) -> Node {
+    fn quiet(node: &mut Node) {
+        node.quiet = true;
+        if node.children.is_empty() {
+            node.strata.clear();
+            node.height = Some(crate::scene::height(node.strata.len() as u32));
+        }
+        node.children.iter_mut().for_each(quiet);
+    }
+    fn walk(node: &mut Node, small: &dyn Fn(&str) -> bool) {
+        for child in node.children.iter_mut().filter(|child| !child.children.is_empty()) {
+            if small(&child.id) { quiet(child) } else { walk(child, small) }
+        }
+    }
+    walk(&mut root, small);
+    root
 }
 
 /// Edges, so two parts of a cut share one number and no gap opens between them.
@@ -141,8 +172,8 @@ impl Layout {
         if children.len() == 1 && *end >= to {
             let group = !first.children.is_empty();
             let (id, label) = (first.id.clone(), first.label.clone());
-            let (height, strata) = (first.height, first.strata.clone());
-            self.atlas.places.push(Place { id, label, depth, rect: area.rect(), group, height, strata });
+            let (height, strata, quiet) = (first.height, first.strata.clone(), first.quiet);
+            self.atlas.places.push(Place { id, label, depth, rect: area.rect(), group, height, strata, quiet });
             return self.group(first, area, depth + 1);
         }
         let middle = from + (to - from) / 2;
@@ -164,7 +195,7 @@ impl Layout {
         // Wider than a weight, so a shift drops nothing: the cuts stay whole numbers.
         let (mut end, mut sum) = (0u128, 0u64);
         let ends = node.children.iter().map(|child| {
-            let weight = weigh(child, self.round);
+            let weight = weigh(child, self.round, node.quiet);
             (end, sum) = (end + (u128::from(weight) << HALVINGS), sum.saturating_add(weight));
             (child, end)
         });
@@ -343,6 +374,39 @@ mod tests {
         let city = city(&[("archives/run.har", 40_000), ("src/main.rs", 2_000)]);
         let area = |id| rect_of(&city, id).w * rect_of(&city, id).h;
         assert!(area("src") > area("archives"), "{} vs {}", area("src"), area("archives"));
+    }
+
+    #[test]
+    fn a_folder_drawn_small_takes_less_ground_and_its_files_are_low_and_quiet() {
+        // archives outweighs src by lines; drawn small it gets the smaller lot.
+        let of = files(&[("archives/a.md", 3_000), ("archives/b.md", 3_000), ("src/main.rs", 2_000)]);
+        let history = crate::strata::History {
+            files: [("archives/a.md".to_string(), vec![crate::strata::Level { change: None, at: 0 }])].into(),
+            span: (0, 1),
+        };
+        let plain = atlas(&repo_with(&of, &history));
+        let small = atlas(&quieted(repo_with(&of, &history), &|id| id == "archives"));
+        let area = |a: &Atlas, id| rect_of(a, id).w * rect_of(a, id).h;
+        assert!(area(&plain, "archives") > area(&plain, "src"));
+        assert!(area(&small, "archives") < area(&small, "src"), "{small:?}");
+        let place = |a: &Atlas, id: &str| a.places.iter().find(|p| p.id == id).cloned().expect(id);
+        let a = place(&small, "archives/a.md");
+        assert!(a.quiet && place(&small, "archives").quiet && !place(&small, "src/main.rs").quiet);
+        assert_eq!((a.strata.len(), a.height), (0, Some(crate::scene::height(0))));
+        assert_eq!(place(&plain, "archives/a.md").strata.len(), 1);
+        // Squeezed once, not again a folder deeper: a quarter of its weight.
+        let deep = files(&[("archives/x/y/a.md", 8_000), ("src/main.rs", 2_000)]);
+        let deep = atlas(&quieted(repo(&deep), &|id| id == "archives"));
+        assert!((area(&deep, "archives") / area(&deep, "src") - 1.).abs() < 0.15, "{deep:?}");
+        // Inside it, its files share its ground as before: a and b alike.
+        assert!((area(&small, "archives/a.md") * 2. - area(&small, "archives")).abs() < 1e-6);
+        assert_eq!((squeeze(40_000), squeeze(3), squeeze(0)), (10_000, 1, 0));
+        // Squeezed after its rounding: 33 lines weigh 40 plain, 10 small.
+        let tiny = quieted(repo(&files(&[("a/x.rs", 32), ("a/y.rs", 1)])), &|id| id == "a");
+        assert_eq!(
+            (weigh(&tiny.children[0], true, false), weigh(&repo(&files(&[("a/x.rs", 33)])), true, false)),
+            (10, 40)
+        );
     }
 
     #[test]
@@ -561,7 +625,7 @@ mod tests {
         /// Each group's weight by id ("" is the root).
         fn weights(node: &Node, into: &mut BTreeMap<String, u64>) {
             if !node.children.is_empty() {
-                into.insert(node.id.clone(), weigh(node, true));
+                into.insert(node.id.clone(), weigh(node, true, false));
                 node.children.iter().for_each(|child| weights(child, into));
             }
         }
@@ -648,10 +712,10 @@ mod tests {
 
         /// Each child's area is its weight's share of its group's.
         fn shares(node: &Node, rect: Rect, plan: &Atlas) -> Result<(), String> {
-            let whole = weigh(node, true) as f32;
+            let whole = weigh(node, true, false) as f32;
             for child in &node.children {
                 let at = rect_of(plan, &child.id);
-                let (is, should) = (at.w * at.h, rect.w * rect.h * weigh(child, true) as f32 / whole);
+                let (is, should) = (at.w * at.h, rect.w * rect.h * weigh(child, true, false) as f32 / whole);
                 if (is - should).abs() > should * 1e-3 + 1e-9 {
                     return Err(format!("{} covers {is}, its weight says {should}", child.id));
                 }
