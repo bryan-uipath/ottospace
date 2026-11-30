@@ -4855,6 +4855,9 @@ pub struct Model {
     /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
     #[serde(skip)]
     left: (Vec<(String, String)>, Option<u64>),
+    /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
+    #[serde(skip)]
+    pub(crate) resume_left: Vec<crate::tasks::TaskId>,
     /// The title of each session conversation opened this run, as it was when opened.
     #[serde(skip)]
     talk_titles: Vec<(String, String, String)>,
@@ -5156,6 +5159,7 @@ impl Default for Model {
             read_sessions: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
+            resume_left: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
@@ -6785,6 +6789,7 @@ impl Model {
                     self.note_cards(effects);
                 }
                 self.left.1.get_or_insert(now);
+                self.resume_agents(effects);
                 self.tasks.tick(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
@@ -8753,6 +8758,17 @@ impl Model {
         self.agents.contains(subject) || self.starting.iter().any(|(id, _)| id == subject)
     }
 
+    /// The live tasks whose agent runs in the drawer, or is about to (also a restored one not
+    /// resumed yet): kept in the layout file.
+    pub(crate) fn running_tasks(&self) -> Vec<crate::tasks::TaskId> {
+        let subjects = self.agents.iter().chain(self.starting.iter().map(|(subject, _)| subject)).chain(&self.awaiting);
+        let tasks = subjects.filter_map(Subject::task).chain(self.resume_left.iter().copied());
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        tasks
+    }
+
     /// True if its agent runs, or is to once its session is read: the conversation keeps the keyboard.
     pub fn talk_live(&self, subject: &Subject) -> bool {
         self.agent_runs(subject) || self.awaiting.contains(subject)
@@ -8954,6 +8970,18 @@ impl Model {
                 self.tasks.set_state(id, State::NeedsYou);
             }
             self.tasks.followed(id, State::NeedsYou);
+        }
+    }
+
+    /// The agents that ran when ottospace last quit, gone on with once `left` knows when this run
+    /// began. Each session is read first: `SessionRead` resumes it only if nothing else has it.
+    fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
+        for task in std::mem::take(&mut self.resume_left) {
+            let subject = Subject::Task(task);
+            let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
+            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+            self.awaiting.push(subject);
+            effects.push(Effect::ReadSession { runner, id });
         }
     }
 
@@ -15378,7 +15406,9 @@ mod tests {
         join(&mut m, "second");
         join(&mut m, "third");
         m.update(Action::TalkFront { task: 2 });
-        let layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        let mut layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        // Stopped before the quit: none resumes by itself, each by the user's ↵.
+        layout.drawer.running.clear();
         let ids = [(1, IDLE), (2, HELD), (3, BUSY)];
         let kept = |task: &Task| {
             let id = ids.iter().find(|(id, _)| *id == task.id).map(|(_, session)| *session).unwrap();
