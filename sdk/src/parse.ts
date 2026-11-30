@@ -1893,7 +1893,7 @@ function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
   throw wrong(at, "a feature", value);
 }
 

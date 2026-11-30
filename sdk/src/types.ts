@@ -197,7 +197,8 @@ export type Feature =
   | "terminal_tasks"
   | "zoom_out"
   | "decision_sources"
-  | "web_panes";
+  | "web_panes"
+  | "dictation";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */

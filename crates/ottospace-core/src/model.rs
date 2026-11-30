@@ -2536,6 +2536,36 @@ pub enum Action {
     ListenOpenPast {
         name: Option<String>,
     },
+    /// Right Option, alone, down or up (`dictation`): down starts one in the box with the keyboard,
+    /// or stops a hands-free one; up after `dictation::HOLD_MS` stops and keeps, sooner goes
+    /// hands-free. `id` and `at` are the shell's.
+    DictateKey {
+        down: bool,
+        id: String,
+        at: u64,
+    },
+    /// The box's mic button, or its ✓: starts one hands-free, else stops and keeps.
+    DictateToggle {
+        id: String,
+        at: u64,
+    },
+    /// Esc, or another key while Right Option is down: stops, keeping nothing.
+    DictateCancel,
+    /// The shell's: words heard for `id`. `settled` join those before; `volatile` is the guess after.
+    DictateHeard {
+        id: String,
+        settled: String,
+        volatile: String,
+    },
+    /// The shell's: it stopped `id` (silence, the window's focus, a failure); the words are kept.
+    DictateEnded {
+        id: String,
+        why: crate::dictation::Ended,
+    },
+    /// The shell's: the mic of `id` closed and its last words came: a kept one is inserted now.
+    DictateClosed {
+        id: String,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -3306,7 +3336,14 @@ impl Action {
             | Action::ZoomEnter { .. }
             | Action::ZoomCamera { .. }
             | Action::ZoomPlace { .. }
-            | Action::ZoomTidy => false,
+            | Action::ZoomTidy
+            // Words go into the box that already has the keyboard.
+            | Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. } => false,
         }
     }
 
@@ -3392,6 +3429,12 @@ impl Action {
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. } => Some(Feature::Transcripts),
+            Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. } => Some(Feature::Dictation),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -4041,6 +4084,15 @@ pub enum Effect {
     Seal {
         task: TaskId,
     },
+    /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
+    /// the flag ended may still be closing: the shell closes it first.
+    MicOpen {
+        id: String,
+    },
+    /// Close it: its last words, then `DictateClosed`.
+    MicClose {
+        id: String,
+    },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
         id: String,
@@ -4374,6 +4426,7 @@ pub mod canvas;
 pub mod chat;
 pub mod city;
 mod clone;
+mod dictate;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -4877,6 +4930,9 @@ pub struct Model {
     editor_note: Option<(String, u64)>,
     /// The transcript on, if one is. In the state: its status and times, never its text.
     pub listen: Listening,
+    /// The dictation on, if one is (`dictation`). Not in the state yet: the shell's slice adds it.
+    #[serde(skip)]
+    pub dictation: Option<crate::dictation::On>,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
@@ -5116,6 +5172,7 @@ impl Default for Model {
             editing: None,
             editor_note: None,
             listen: Listening::default(),
+            dictation: None,
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
             slots: Default::default(),
@@ -5273,6 +5330,16 @@ impl Model {
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+            // What was heard, and that the mic closed, only the shell says.
+            Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::dictation::SHELLS_ALONE)
+            }
+            // Only the user opens their microphone, or ends what they are saying.
+            Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                Some(crate::dictation::USERS_ALONE)
+            }
             // A notice is said to the user: no client takes it off the bar.
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
@@ -6048,6 +6115,7 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let out_from = self.out_from();
+        let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6114,8 +6182,11 @@ impl Model {
         self.keep_path_rows();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
-        // A line anyone but the user changed is theirs until it is empty or gone.
-        let changed = origin != Origin::User && self.compose_line() != line.as_ref();
+        // Last: a step above may have closed its box or conversation.
+        self.settle_dictation(&mut effects);
+        // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
+        // are the user's own.
+        let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         effects
     }
@@ -8552,6 +8623,12 @@ impl Model {
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
+            action @ (Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }) => self.dictate_act(action, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -12595,6 +12672,12 @@ mod tests {
         Action::ListenPicker { .. },
         Action::ListenPast { .. },
         Action::ListenOpenPast { .. },
+        Action::DictateKey { .. },
+        Action::DictateToggle { .. },
+        Action::DictateCancel,
+        Action::DictateHeard { .. },
+        Action::DictateEnded { .. },
+        Action::DictateClosed { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13065,6 +13148,12 @@ mod tests {
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
+            Action::DictateKey { down: true, id: text(), at: 0 },
+            Action::DictateToggle { id: text(), at: 0 },
+            Action::DictateCancel,
+            Action::DictateHeard { id: text(), settled: text(), volatile: text() },
+            Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
+            Action::DictateClosed { id: text() },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -13676,6 +13765,14 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                        Some(crate::dictation::USERS_ALONE)
+                    }
+                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::dictation::SHELLS_ALONE)
+                    }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -21579,6 +21676,14 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                        Some(crate::dictation::USERS_ALONE)
+                    }
+                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::dictation::SHELLS_ALONE)
+                    }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
