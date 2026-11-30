@@ -5,6 +5,7 @@
 use gpui::{Context, Div, Keymap, Keystroke, Modifiers, SharedString, Stateful, Window, div, prelude::*, px, rgb};
 use ottospace_core::commands::Command;
 use ottospace_core::empty::{self, Hint};
+use ottospace_core::model::city::At;
 use ottospace_core::{Action, Axis, Kind, PaneId, Picker, theme};
 
 use crate::{Workspace, commands, key_use, ui};
@@ -44,13 +45,15 @@ impl Workspace {
     /// from those drawn. ⇧ while typing beside an empty tab draws nothing.
     pub(crate) fn modifiers_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Only while an empty place is on show: the main window's tab, or one folded out.
-        if self.model.empty_places().is_empty() {
+        let places = self.model.empty_places();
+        if places.is_empty() {
             return;
         }
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
-        // ⌘⇧X's caps only where its row is drawn (a place with a checkout): else ⇧ alone would redraw.
-        let explorer = self.model.empty_places().into_iter().any(|at| self.model.empty_folder(at).is_some());
+        // ⌘⇧X's caps only where its row is drawn (a checkout, not a tab out's own): else ⇧ alone would redraw.
+        let drawn = |at: At| !matches!(at, At::Tab(tab) if self.model.is_out(tab));
+        let explorer = places.into_iter().any(|at| drawn(at) && self.model.empty_folder(at).is_some());
         let shown = empty::ALL.iter().filter(|hint| explorer || **hint != Hint::Explorer);
         let strokes: Vec<_> = shown.map(|hint| stroke(&keymap, hint.command())).collect();
         let lit =
@@ -111,7 +114,11 @@ impl Workspace {
                     if let Some(pane) = pane {
                         this.dispatch(Action::Focus { pane }, this.input, window, cx);
                     }
-                    let open = Action::ExplorerOpen { root: None, axis: Axis::Right };
+                    // The checkout of the place drawn: a pane-less row is the main window's tab's.
+                    let main = this.model.tabs.get(this.model.main_at()).map(|tab| At::Tab(tab.id));
+                    let at = pane.map(At::Pane).or(main);
+                    let root = at.and_then(|at| this.model.empty_folder(at)).map(String::from);
+                    let open = Action::ExplorerOpen { root, axis: Axis::Right };
                     this.dispatch(open, this.input, window, cx);
                 })),
                 // ⌘N's box: in a workspace ↵ starts the task there, on Home in a space of its own.
