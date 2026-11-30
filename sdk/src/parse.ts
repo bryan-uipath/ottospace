@@ -27,6 +27,8 @@ import type {
   Feature,
   FileKind,
   Finish,
+  DictateCard,
+  Dictation,
   Listen,
   ListenLine,
   Slot,
@@ -112,6 +114,7 @@ import type {
   CityAgent,
   CitySub,
   CityBehind,
+  CityGoto,
   CityGlimmer,
   CitySpin,
   CitySpun,
@@ -560,6 +563,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "explorer") return { type: "explorer", root: str(o.root, `${at}.root`) };
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
+  if (o.type === "web") return { type: "web" };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -1889,9 +1893,9 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds") return value;
+  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -1984,6 +1988,9 @@ function goToRow(value: unknown, at: string): GoToRow {
     name: orNull(str)(o.name, `${at}.name`),
     detail: orNull(str)(o.detail, `${at}.detail`),
     file: orNull(str)(o.file, `${at}.file`),
+    hits: orNull(list(num))(o.hits, `${at}.hits`),
+    kind: orNull(str)(o.kind, `${at}.kind`),
+    heading: orNull(str)(o.heading, `${at}.heading`),
   };
 }
 
@@ -2021,7 +2028,6 @@ function confirm(value: unknown, at: string): Confirm {
     dismiss: orNull(num)(o.dismiss, `${at}.dismiss`),
     unlist: orNull(str)(o.unlist, `${at}.unlist`),
     close: orNull(num)(o.close, `${at}.close`),
-    later: orNull(later)(o.later, `${at}.later`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
     agents: list(str)(o.agents, `${at}.agents`),
@@ -2047,25 +2053,20 @@ function made(value: unknown, at: string): { repo: string; branch: string; path:
   };
 }
 
-function later(value: unknown, at: string): [number, string] {
-  if (!Array.isArray(value) || value.length !== 2) throw wrong(at, "[id, title]", value);
-  return [num(value[0], `${at}[0]`), str(value[1], `${at}[1]`)];
-}
-
 function finish(value: unknown, at: string): Finish {
   const o = fields(value, at);
   const r = fields(o.rects, `${at}.rects`);
   const at2 = `${at}.rects`;
   return {
-    later: bool(o.later, `${at}.later`),
     done: bool(o.done, `${at}.done`),
+    snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
-      later: orNull(rect)(r.later, `${at2}.later`),
       done: orNull(rect)(r.done, `${at2}.done`),
+      snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_later: orNull(rect)(r.offer_later, `${at2}.offer_later`),
+      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
     },
   };
 }
@@ -2282,6 +2283,8 @@ function model(value: unknown, at: string): Model {
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
     listen: orNull(listen)(o.listen, `${at}.listen`),
+    dictation: orNull(dictation)(o.dictation, `${at}.dictation`),
+    dictate_card: orNull(dictateCard)(o.dictate_card, `${at}.dictate_card`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     slots: map(slot)(o.slots, `${at}.slots`),
@@ -2414,6 +2417,29 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
     };
   };
   return { today: list(past)(o.today, `${at}.today`), open: orNull(str)(o.open, `${at}.open`) };
+}
+
+function dictation(value: unknown, at: string): Dictation {
+  const o = fields(value, at);
+  const into = o.target === "compose" ? undefined : fields(o.target, `${at}.target`);
+  const target =
+    into === undefined
+      ? ("compose" as const)
+      : "terminal" in into
+        ? { terminal: num(into.terminal, `${at}.target.terminal`) }
+        : { reply: subject(into.reply, `${at}.target.reply`) };
+  return {
+    target,
+    press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
+    started_ms: num(o.started_ms, `${at}.started_ms`),
+    as_said: bool(o.as_said, `${at}.as_said`),
+  };
+}
+
+function dictateCard(value: unknown, at: string): DictateCard {
+  const o = fields(value, at);
+  const stages = ["ask", "translating", "read", "change", "delete", "confirm", "failed"] as const;
+  return { pane: num(o.pane, `${at}.pane`), stage: oneOf(stages, "a card's stage")(o.stage, `${at}.stage`) };
 }
 
 function listen(value: unknown, at: string): Listen {
@@ -2651,7 +2677,13 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
     agents: list(cityAgent)(o.agents, `${at}.agents`),
     glimmer: orNull(cityGlimmer)(o.glimmer, `${at}.glimmer`),
     behind: orNull(list(cityBehind))(o.behind, `${at}.behind`),
+    goto: orNull(cityGoto)(o.goto, `${at}.goto`),
   };
+}
+
+function cityGoto(value: unknown, at: string): CityGoto {
+  const o = fields(value, at);
+  return { lit: num(o.lit, `${at}.lit`), beams: list(segment)(o.beams, `${at}.beams`), selected: orNull(segment)(o.selected, `${at}.selected`) };
 }
 
 function cityBehind(value: unknown, at: string): CityBehind {
@@ -2984,6 +3016,7 @@ export function snapshot(value: unknown): Snapshot {
     key_reference: orNull(keyReference)(o.key_reference, "key_reference"),
     listen_lines: orNull(list(listenLine))(o.listen_lines, "listen_lines"),
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
+    dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     clip_lights: orNull((value, at) => {

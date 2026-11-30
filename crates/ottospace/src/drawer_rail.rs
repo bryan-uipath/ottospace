@@ -8,7 +8,6 @@ use ottospace_core::listen::Status;
 use ottospace_core::model::Owner;
 use ottospace_core::model::rail::{RailItem, RailSection};
 use ottospace_core::model::zones::RailFocus;
-use ottospace_core::talk::Subject;
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace, rect, ui};
@@ -218,21 +217,12 @@ impl Workspace {
         keyed: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        // A task's dim × on hover: Later.
         let group = control(item);
-        let later = match item {
-            RailItem::Task { id } if self.model.finish(&Subject::Task(id)).is_some_and(|b| b.later) => {
-                Some(self.rail_later(id, &group, cx))
-            }
-            RailItem::Task { .. } => None,
-            RailItem::Transcript => None,
-        };
         let id = ElementId::Name(control(item).into());
         ui::rail_cell(id, ui::Side::Right, selected.then_some(theme::PRIMARY), ui::State::focus(keyed))
             .group(group)
             .child(face)
             .child(self.controls.mark(control(item)))
-            .children(later)
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_click(item, window, cx)))
     }
@@ -261,9 +251,6 @@ impl Workspace {
         match name {
             "new" => self.new_task(window, cx),
             "transcript" => self.rail_click(RailItem::Transcript, window, cx),
-            later if let Some(id) = later.strip_prefix("later:").and_then(|id| id.parse().ok()) => {
-                self.later(id, window, cx)
-            }
             id => {
                 if let Ok(id) = id.parse() {
                     self.rail_click(RailItem::Task { id }, window, cx);

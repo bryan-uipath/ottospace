@@ -92,6 +92,9 @@ mod conversation;
 mod decisions;
 mod dial;
 mod dialog;
+mod dictate;
+mod dictate_card;
+mod dictate_live;
 mod divider;
 mod drawer_rail;
 mod editor;
@@ -159,6 +162,7 @@ mod typing;
 mod ui;
 mod viewer;
 mod viewer_picture;
+mod web;
 mod week_focus;
 mod words;
 mod workbook;
@@ -574,6 +578,7 @@ impl AssetSource for Assets {
             "icons/codicons/chevron-down.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-down.svg")),
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
+            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -826,6 +831,12 @@ enum Mark {
     OfferWords(PaneId),
     OfferTip,
     OfferThumb(u32),
+    /// Dictation (`dictate.rs`): its target's ring, the strip in the box, the status bar's line.
+    DictateRing,
+    DictateStrip,
+    StatusDictation,
+    /// The command card over a terminal.
+    DictateCard,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1044,6 +1055,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
+    /// Each web pane's page (`web`), Chromium started on the first.
+    web: web::Pages,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1215,6 +1228,8 @@ struct Workspace {
     sneak_spent: bool,
     /// The key that left the overview is still down: its repeats are typed nowhere.
     zoom_spent: bool,
+    /// The key that worked the command card is held: its repeats go nowhere.
+    dictate_card_spent: bool,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
     /// Scrolls held for an app pane the wheel entered, and counts.
@@ -1426,6 +1441,11 @@ struct Workspace {
     timeline: calendar::Timeline,
     /// What a transcript's streams hear: in a test run, its fixture being replayed.
     listen_feed: Option<listen::Feed>,
+    /// What a dictation's mic hears: in a test run, its fixture being replayed.
+    dictate_feed: Option<dictate::Feed>,
+    /// The real mic, outside a test run, and what the strip shows of it.
+    dictate_sound: Option<dictate::Sound>,
+    dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
@@ -1722,6 +1742,12 @@ impl Workspace {
                     if !changes.is_empty() {
                         this.modifier_changes(changes, window, cx);
                     }
+                    let presses = ottospace_mac::right_option::take();
+                    // The main window's keys only: a tab out's box is not dictated into yet.
+                    if window.is_window_active() {
+                        this.dictate_presses(presses, window, cx);
+                    }
+                    this.dictate_take(window, cx);
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
                     let here = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
@@ -1883,6 +1909,9 @@ impl Workspace {
         window.focus(&focus);
         // The user went back to the main window: the keyboard goes there from a tab out's.
         cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.dictate_focus_lost(window, cx);
+            }
             let main = this.model.tabs.get(this.model.main_at()).map(|tab| tab.id);
             if let Some(tab) = main.filter(|_| window.is_window_active() && this.model.main_at() != this.model.active) {
                 this.dispatch(Action::KeyWindow { tab }, Origin::User, window, cx);
@@ -1940,6 +1969,7 @@ impl Workspace {
             hosted: HashMap::new(),
             terminals: HashMap::new(),
             viewers: HashMap::new(),
+            web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
             retired_pictures: Vec::new(),
@@ -2030,6 +2060,7 @@ impl Workspace {
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
+            dictate_card_spent: false,
             sneak_reads: sneak_apps::Reads::default(),
             wheel: app_wheel::Wheel::default(),
             input: Origin::User,
@@ -2141,6 +2172,9 @@ impl Workspace {
             ax_overlay: None,
             timeline: calendar::Timeline::start(),
             listen_feed: None,
+            dictate_feed: None,
+            dictate_sound: None,
+            dictate_ears: None,
             looks: agent_mode::Looks::default(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
@@ -2158,6 +2192,26 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
+        // Chromium's work for web panes on this thread, ~120 times a second while it runs. It
+        // starts with the app, when the flag is on (`web::Pages::start`).
+        if this.model.features.on(Feature::WebPanes) {
+            this.web.start();
+        }
+        if this.web.running() {
+            cx.spawn(async move |this, cx| {
+                while this
+                    .update(cx, |this, cx| {
+                        if this.web.pump() {
+                            cx.notify()
+                        }
+                    })
+                    .is_ok()
+                {
+                    cx.background_executor().timer(Duration::from_millis(8)).await;
+                }
+            })
+            .detach();
+        }
         this.tell_app_settings();
         this.refresh_apps();
         this.offer_installed(cx);
@@ -2605,6 +2659,14 @@ impl Workspace {
                 | Effect::ListenPauseStreams { .. }
                 | Effect::ListenResumeStreams { .. }
                 | Effect::ListenClose { .. } => self.listen_effect(effect, window, cx),
+                Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
+                    self.dictate_effect(effect, window, cx)
+                }
+                Effect::Translate { pane, card, words } => {
+                    self.dictate_translate(*pane, *card, words.clone(), window, cx)
+                }
+                Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
+                Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -3916,6 +3978,11 @@ impl Workspace {
                     self.modifier_changes(changes, window, cx);
                     None
                 }
+                // A test run only: Right Option alone, as the user's.
+                Request::OptionKey { down, at, shift } => {
+                    self.dictate_key(down, at.unwrap_or_else(now_ms), shift, window, cx);
+                    None
+                }
                 Request::Pinch { x, y, magnification, by } => {
                     let origin = by.map_or(Origin::Socket, |control::By::User| Origin::User);
                     self.pinch(point(px(x), px(y)), magnification, origin, window, cx);
@@ -4899,6 +4966,9 @@ impl Workspace {
             // what was heard never reaches a client.
             "listen_lines": self.listen_lines(),
             "listen_rects": self.listen_rects(),
+            // Where dictation's mic, strip, ring and status line were drawn; never the words.
+            // Null outside a test run.
+            "dictate_rects": self.dictate_rects(),
             // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`): sneak
             // mode does not label them while the line has the keyboard. Null outside a test run.
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
@@ -5605,6 +5675,24 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
+        // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
+        // never reaches the box or the shell under them.
+        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        if self.dictate_card_spent && event.is_held {
+            return cx.stop_propagation();
+        }
+        self.dictate_card_spent = false;
+        // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
+        if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
+            self.dictate_card_spent = key.key == "enter";
+            return cx.stop_propagation();
+        }
+        if key.key == "escape" && self.dictate_escape(window, cx) {
+            return cx.stop_propagation();
+        }
+        if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
+            return cx.stop_propagation();
+        }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
         if self.model.bug.is_some() {
             return self.bug_key(event, window, cx);
@@ -5840,7 +5928,7 @@ impl Workspace {
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            self.dispatch(Action::LinkOpen { url: link.url }, self.input, window, cx);
+            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id) }, self.input, window, cx);
             return;
         }
         // ⌘-click on a text file's path: the viewer beside, reused for the next one.
@@ -6968,6 +7056,10 @@ impl Workspace {
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
+            Kind::Web { url } => {
+                url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
+            }
         }
     }
 
@@ -7869,6 +7961,7 @@ impl Workspace {
             Kind::Explorer { .. } => "Explorer".into(),
             Kind::Review { .. } => "Review".into(),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            Kind::Web { .. } => "Web".into(),
         };
         // A marked pane says so, with its letter: ⌘B gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
@@ -8039,6 +8132,8 @@ impl Workspace {
             self.explorer_body(id, root, cx)
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
+        } else if let Kind::Web { url } = &pane.kind {
+            self.web.body(id, url)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -8153,6 +8248,9 @@ impl Workspace {
                 .children(flash)
                 .children(target)
                 .child(scrollbar)
+                .children(self.dictate_ring(dictate::Spot::Pane(id)))
+                .children(self.dictate_chip(id, cx))
+                .children(self.dictate_card_view(id))
                 .into_any_element()
         } else {
             match pane.kind {
@@ -8953,7 +9051,8 @@ impl Workspace {
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
         let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
-        let kept = [back.as_deref(), clip.as_deref(), pending.as_deref()];
+        let listening = self.dictate_status_text();
+        let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
@@ -9005,6 +9104,7 @@ impl Workspace {
                         AnyView::from(cx.new(|_| Tooltip(version_line(env!("CARGO_PKG_VERSION"), commit, date).into())))
                     })
                     .child(cut_text(hint))
+                    .children(self.dictate_status())
                     // A count or `g` typed in the viewer, waiting for its move (`10j`).
                     .children(pending.map(|typed| div().flex_none().text_color(rgb(theme::TEXT)).child(typed)))
                     .children(back.map(|text| {
@@ -9896,9 +9996,9 @@ impl Workspace {
                 true => drop(this.dispatch(Action::ZoomOut, this.input, window, cx)),
                 false => cx.propagate(),
             }))
-            // ⌘W: the focused pane closes; with the keyboard in the drawer, Later on its task.
+            // ⌘W: the focused pane closes.
             .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
-                this.dispatch(this.model.close_key(), this.input, window, cx);
+                this.dispatch(Action::Close { pane: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
                 this.dispatch(Action::FocusDir { dir: Dir::Left }, this.input, window, cx);
@@ -9949,6 +10049,13 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         terminal::frame_begun();
+        // A web pane closed: its page closes too; one not on show is hidden.
+        let shown = self.model.shown_panes();
+        let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
+            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id))),
+            _ => None,
+        });
+        self.web.sync(webs.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -10005,6 +10112,10 @@ impl Render for Workspace {
                     | Mark::OfferTip
                     | Mark::CentredBox
                     | Mark::OfferThumb(_)
+                    | Mark::DictateRing
+                    | Mark::DictateStrip
+                    | Mark::StatusDictation
+                    | Mark::DictateCard
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));
@@ -10462,6 +10573,10 @@ fn main() {
             if let Err(err) = ottospace_mac::magnify::listen() {
                 eprintln!("pinch is off: {err}");
             }
+            // Right Option alone, in ottospace's own windows: dictation's key.
+            if let Err(err) = ottospace_mac::right_option::listen() {
+                eprintln!("dictation's key is off: {err}");
+            }
             // Caps Lock as the return key, if the user's settings ask: else a leftover goes.
             let on = config::get().settings.return_caps_lock == Some(true);
             let f = RETURN_KEY.get().filter(|_| on).and_then(|key| key.trim_start_matches('F').parse().ok());
@@ -10547,7 +10662,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 26] = [
+        const TESTS_ONLY: [&str; 27] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -10566,6 +10681,7 @@ mod tests {
             "zoom_press",
             "pinch",
             "modifier_flags",
+            "option_key",
             "window_width",
             "display_change",
             "ui_gallery",

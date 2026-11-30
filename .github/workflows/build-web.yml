@@ -1,0 +1,78 @@
+name: Build web
+
+# The build with web panes (Chromium inside, `scripts/package.sh --web`): a workflow artifact,
+# never published. Its own workflow: its result never holds up or fails `build.yml`'s, which osi
+# reads. On pushes to main and on pull requests with the label pr-build-web.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+
+permissions: {}
+
+# As build.yml: a newer push to a pull request cancels its older build; a run that builds
+# nothing gets a group of its own.
+concurrency:
+  group: build-web-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'pr-build-web') || (github.event.action == 'labeled' && github.event.label.name != 'pr-build-web')) && format('-skip-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  web:
+    if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'pr-build-web') && (github.event.action != 'labeled' || github.event.label.name == 'pr-build-web'))
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      # CMake and Ninja build CEF's C++ wrapper.
+      - name: CMake and Ninja
+        run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # CEF's binaries, as scripts/web-bundle downloads them: keyed by its archive's checksum.
+      - name: CEF cache key
+        id: cef
+        run: echo "key=cef-$(sed -n 's/^sha1="\(.*\)"$/\1/p' scripts/web-bundle)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cef-cache
+        with:
+          path: ~/.cache/ottospace/cef-156
+          key: ${{ steps.cef.outputs.key }}
+      - name: Package
+        env:
+          OTTOSPACE_COMMIT: ${{ env.COMMIT }}
+        run: scripts/package.sh --web dist
+      # Only main writes the cache.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.cef-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ottospace/cef-156
+          key: ${{ steps.cef.outputs.key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ottospace-aarch64-apple-darwin-web
+          path: dist/
+          if-no-files-found: error
+          # ~170 MB each: kept briefly.
+          retention-days: 5
+          # The zip is compressed already.
+          compression-level: 0

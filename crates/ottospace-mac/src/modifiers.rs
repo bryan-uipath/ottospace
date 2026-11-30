@@ -38,7 +38,12 @@ pub fn listen() -> Result<(), String> {
 
 /// The changes seen since the last call, oldest first.
 pub fn take() -> Vec<Flags> {
-    CHANGES.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default()
+    drain(&CHANGES)
+}
+
+/// What a monitor's queue holds, which it leaves empty.
+pub(crate) fn drain<T>(queue: &Mutex<Vec<T>>) -> Vec<T> {
+    queue.lock().map(|mut held| std::mem::take(&mut *held)).unwrap_or_default()
 }
 
 /// `stamp`: the event's own time (seconds since boot), so a late delivery keeps its timing.

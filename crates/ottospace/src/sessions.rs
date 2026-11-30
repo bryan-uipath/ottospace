@@ -122,7 +122,7 @@ impl Poller {
             // listing did not find is not looked for again until the Tasks section is opened.
             let mut sought: HashSet<Key> = HashSet::new();
             // When each adopted session's file had last changed, at the last slow round.
-            let mut last: HashMap<Key, u64> = HashMap::new();
+            let mut last: HashMap<Key, (u64, u64)> = HashMap::new();
             // How far each task's session was read for its work, and what it added up to.
             let mut tallies: HashMap<Key, (tally::Reader, Clock, Vec<u64>)> = HashMap::new();
             // Ends when the window is gone.
@@ -265,16 +265,18 @@ impl Poller {
     }
 }
 
-/// When the file of each of `keys` last changed, for those whose file is known and still there.
+/// When the file of each of `keys` last grew, for those whose file is known and still there.
 /// One `stat` each: no directory is listed and no file is opened. A session is at work if its
-/// file changed lately, or changed since the round before (`last`): a write just after one
-/// round, then a long silent command, is still work at the next.
-fn seen(keys: &[Key], files: &HashMap<Key, PathBuf>, last: &mut HashMap<Key, u64>, now: u64) -> Vec<Seen> {
+/// file grew lately, or since the round before (`last`: length, when it grew): a write just after
+/// one round, then a long silent command, is still work at the next. A touch is no work.
+fn seen(keys: &[Key], files: &HashMap<Key, PathBuf>, last: &mut HashMap<Key, (u64, u64)>, now: u64) -> Vec<Seen> {
     last.retain(|key, _| keys.contains(key));
     let mut changed = |key: &Key| {
-        let modified = std::fs::metadata(files.get(key)?).ok()?.modified().ok()?;
-        let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
-        let advanced = last.insert(key.clone(), at).is_some_and(|before| at > before);
+        let meta = std::fs::metadata(files.get(key)?).ok()?;
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        let before = last.get(key).copied();
+        let at = before.filter(|(len, _)| *len == meta.len()).map_or(modified, |(_, grew)| grew);
+        let advanced = last.insert(key.clone(), (meta.len(), at)).is_some_and(|(_, grew)| at > grew);
         let (runner, id) = key.clone();
         Some(Seen { runner, id, last_activity: at, active: recent(at, now) || advanced })
     };
@@ -573,6 +575,7 @@ fn advance(runner: &dyn SessionReader, session: &SessionRef, follow: &mut Follow
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::*;
@@ -597,8 +600,10 @@ mod tests {
         let ms = |time: SystemTime| time.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
         let (now_time, minute) = (SystemTime::now(), Duration::from_secs(60));
         let now = ms(now_time);
+        // A write: one more byte, its time `ago`.
         let changed = |ago: Duration| {
-            let handle = std::fs::File::options().write(true).open(&file).unwrap();
+            let mut handle = std::fs::File::options().append(true).open(&file).unwrap();
+            handle.write_all(b"\n").unwrap();
             handle.set_modified(now_time - ago).unwrap();
         };
         let key: Key = ("claude".into(), "s1".into());
@@ -621,6 +626,10 @@ mod tests {
         let after = look(&all);
         assert_eq!((after[0].active, now - after[0].last_activity), (true, 120_000));
         assert!(!look(&all)[0].active, "and not again at the next look");
+        // Touched with nothing written (Claude Code does, to an idle session): no work.
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(now_time).unwrap();
+        let touched = look(&all);
+        assert_eq!((touched[0].active, now - touched[0].last_activity), (false, 120_000));
     }
 
     /// The owner's case: a `claude` in another terminal, its own file quiet for minutes while its
