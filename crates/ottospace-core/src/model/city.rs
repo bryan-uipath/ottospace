@@ -525,11 +525,18 @@ impl Model {
         goto.drill.as_ref()?.row.folder.as_deref()
     }
 
-    /// Whether go-to lists the files of a checkout whose city is on show: then nothing dims it.
+    /// Whether go-to lists the files of a checkout whose city is on show in the main window (the
+    /// palette's; a tab out's is lit, but not under it): then nothing dims it.
     pub fn goto_over_city(&self) -> bool {
         let Some(folder) = self.goto_folder() else { return false };
+        let main = self.tabs.get(self.main_at()).map(|tab| tab.id);
+        let in_main = |at: &At| match at {
+            At::Tab(id) => Some(*id) == main,
+            At::Pane(pane) => self.tab_of(*pane) == main,
+        };
         let behind = self.behind_tab().map(At::Tab);
-        (self.empty_places().into_iter().chain(behind)).any(|at| self.empty_folder(at) == Some(folder))
+        let places = self.empty_places().into_iter().filter(in_main).chain(behind);
+        places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
     }
 
     /// Go-to's matches in `dir`'s files, if it lists them and something is typed.
@@ -2164,5 +2171,41 @@ src/main.rs:9:loop
         assert_eq!((lit.len(), lit.first().copied()), (GOTO_LIT, Some("f000.rs")));
         m.update(Action::PaletteMove { delta: GOTO_LIT as i32 + 5 });
         assert_eq!(city(&m).and_then(|c| c.goto.selected), Some("f055.rs"));
+    }
+
+    /// A tab out's city lights go-to's matches, but the main window's palette over a terminal
+    /// is dimmed: that city is not under it (review).
+    #[test]
+    fn go_to_dims_the_main_window_when_the_city_it_lights_is_in_a_tab_out() {
+        use crate::edit::Edit;
+        let mut m = listed();
+        let display = |uid: &str, x| crate::model::displays::Display {
+            uid: uid.into(),
+            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
+            scale: 2.,
+        };
+        let two = vec![display("left", 0.), display("right", 1728.)];
+        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        let out = m.tabs[m.active].id;
+        m.update(Action::TabOut { tab: None });
+        let stand_in = m.tabs[m.main_at()].id;
+        assert_ne!(stand_in, out);
+        m.update(Action::KeyWindow { tab: stand_in });
+        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
+        m.update(Action::PaletteGoTo);
+        m.update(Action::GoToBack);
+        // "app" ties with app-fix: Tab goes into the highlighted one, app's.
+        m.update(Action::FieldEdit { edit: Edit::Insert("app".into()) });
+        m.update(Action::GoToDrill);
+        assert_eq!(m.goto_folder(), Some("/code/app"));
+        let paths = ["src/main.rs"].map(String::from).to_vec();
+        m.update(
+            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
+        );
+        m.update(Action::FieldEdit { edit: Edit::Insert("main".into()) });
+        let lit = m.city_at(At::Tab(out)).map(|c| c.goto.files.len());
+        assert_eq!((lit, m.goto_over_city()), (Some(1), false));
     }
 }
