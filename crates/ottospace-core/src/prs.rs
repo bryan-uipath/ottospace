@@ -25,8 +25,8 @@ pub enum Setting {
     Off,
 }
 
-/// One open pull request, as `gh pr list --json …` writes it. A field gh leaves out or sets to
-/// null is empty; one it adds is ignored.
+/// One pull request, as `gh pr list --json …` writes it: an open one, or a closed one (`state`).
+/// A field gh leaves out or sets to null is empty; one it adds is ignored.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pr {
@@ -45,6 +45,8 @@ pub struct Pr {
     pub head_repository: Option<Named>,
     pub is_cross_repository: bool,
     pub head_ref_oid: Option<String>,
+    /// `MERGED` or `CLOSED` for one from the closed list; none from the open list.
+    pub state: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -308,6 +310,15 @@ pub struct Branch {
 }
 
 impl Pr {
+    /// Open: from the open list (gh's `OPEN`, or no state).
+    pub fn open(&self) -> bool {
+        self.state.as_deref().is_none_or(|state| state == "OPEN")
+    }
+
+    pub fn merged(&self) -> bool {
+        self.state.as_deref() == Some("MERGED")
+    }
+
     /// `owner/name` of the repository its branch is in, lower case.
     fn head_slug(&self) -> Option<String> {
         let owner = self.head_repository_owner.as_ref().map(|o| o.login.as_str()).filter(|o| !o.is_empty())?;
@@ -320,13 +331,13 @@ impl Pr {
 /// the branch pushes to (a branch with no remote of its own: only a pull request from `origin`
 /// itself, not a fork's). Two such: the one whose head is the checkout's commit; else none.
 /// A fork's pull request of the same branch name is never a checkout's.
-pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
+pub fn pick<'a>(prs: impl IntoIterator<Item = &'a Pr>, branch: &Branch) -> Option<&'a Pr> {
     let slug = branch.slug.as_deref()?;
     let ours = |pr: &&Pr| {
         let from = pr.head_slug().is_some_and(|head| head == slug);
         pr.head_ref_name.as_deref() == Some(branch.name.as_str()) && from && (branch.tracked || !pr.is_cross_repository)
     };
-    let candidates: Vec<&Pr> = prs.iter().filter(ours).collect();
+    let candidates: Vec<&Pr> = prs.into_iter().filter(ours).collect();
     match candidates[..] {
         [one] => Some(one),
         _ => {

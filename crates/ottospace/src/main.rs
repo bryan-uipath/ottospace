@@ -7489,12 +7489,17 @@ impl Workspace {
             let finished = (done && pr.is_none()).then(|| row_meta("done"));
             let tip = match (checkout.default, done) {
                 (true, _) => format!("{} · the repository's own folder", checkout.path),
-                (false, true) => format!("{} · its tasks are done: right-click for Delete worktree…", checkout.path),
+                (false, true) => format!("{} · its tasks are done, nothing left to merge", checkout.path),
                 (false, false) => checkout.path.clone(),
+            };
+            // Done with: × in the dot's place asks to delete it (the question, as the menu's).
+            let lead = match done {
+                true => self.repo_delete(&checkout.path, cx).into_any_element(),
+                false => self.activity_dot(dot).into_any_element(),
             };
             sidebar_row(("repo", index), selected)
                 .group("repo-row")
-                .child(self.activity_dot(dot))
+                .child(lead)
                 .child(cut_text(checkout.branch).flex_1())
                 .children(default)
                 .children(finished)
@@ -7654,6 +7659,31 @@ impl Workspace {
 
     /// A checkout's dot: grey while idle, the task's colour (or a session's) while at work, the
     /// needs-you colour; a commit's pulse is a ring that widens and fades from it.
+    /// × in a done worktree's dot's place: Delete worktree…'s question, as the user's.
+    fn repo_delete(&self, path: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (control, path) = (format!("repo-delete:{path}"), path.to_string());
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .flex_none()
+            .w(px(8.))
+            .flex()
+            .justify_center()
+            .text_size(px(12.))
+            .text_color(rgb(theme::MUTED))
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .cursor_pointer()
+            .child("×")
+            .child(self.controls.mark(control))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Delete worktree…: its tasks are done".into()))))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                // Where each shell is now: a worktree a terminal is in is not deleted.
+                this.tell_terminals();
+                this.dispatch(Action::WorktreeDelete { path: path.clone() }, this.input, window, cx);
+            }))
+    }
+
     fn activity_dot(&self, dot: ottospace_core::model::repo_dots::Dot) -> Div {
         use ottospace_core::model::repo_dots::Activity;
         let colour = match (dot.activity, dot.task.and_then(|id| self.model.tasks.get(id))) {

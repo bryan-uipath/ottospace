@@ -446,13 +446,24 @@ impl Model {
         self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
     }
 
-    /// A listed linked worktree whose tasks are all done or dismissed, nothing in it now: Repos
-    /// marks it `done`, for the user's Delete worktree…. One no task worked in is never marked:
-    /// it may be the user's own (e.g. `~/code/app-web`).
+    /// A worktree the new-task box made for a task, ready to delete: each task it was made for
+    /// done or dismissed, its agent stopped; its branch's pull request merged, or none ever (an
+    /// open one, or one closed unmerged, keeps it); nothing in it now, no session working there,
+    /// not being removed (`deletable`). Repos draws × in its dot's place. One the box did not
+    /// make (the user's own, an outside session's) is never marked.
     pub fn worktree_done(&self, path: &str) -> bool {
-        let made = |t: &crate::tasks::Task| t.made.as_ref().is_some_and(|m| !m.removed && m.path == path);
-        let worked = self.tasks.list.iter().any(|t| made(t) || self.task_worktree(t.id) == Some(path));
-        worked && self.linked_worktree(path).is_some() && self.worktree_busy(path).is_none()
+        if !self.deletable(path) {
+            return false;
+        }
+        let made = |t: &&crate::tasks::Task| t.made.as_ref().is_some_and(|m| !m.removed && m.path == path);
+        let owners: Vec<&crate::tasks::Task> = self.tasks.list.iter().filter(made).collect();
+        let finished = |t: &&crate::tasks::Task| {
+            (t.state == crate::tasks::State::Done || t.dismissed) && !self.agent_runs(&crate::talk::Subject::Task(t.id))
+        };
+        let merged =
+            self.checkout_pr(path).is_none() && self.checkout_closed_pr(path).is_none_or(crate::prs::Pr::merged);
+        let idle = self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle;
+        !owners.is_empty() && owners.iter().all(finished) && merged && idle
     }
 
     /// The user may be asked to delete it: a listed linked worktree, nothing in it, not being

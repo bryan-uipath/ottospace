@@ -154,5 +154,23 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     if !said.ok {
         return Err("gh could not list pull requests");
     }
-    Ok((prs::parse(&said.out).map_err(|_| "gh's answer does not read")?, branches))
+    let mut found = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
+    // The closed ones too (merged or not): whether a done task's worktree has nothing left to
+    // merge (`worktree_done`). Unread, none: the open ones still count.
+    let mut closed = command(gh);
+    closed.current_dir(&job.repo).args([
+        "pr",
+        "list",
+        "--state",
+        "closed",
+        "--limit",
+        "100",
+        "--json",
+        "number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository",
+    ]);
+    let said = crate::child::run(closed, TIMEOUT, prs::MAX_BYTES as u64 + 1).ok().filter(|said| said.ok);
+    found.extend(
+        said.and_then(|said| prs::parse(&said.out).ok()).unwrap_or_default().into_iter().filter(|pr| !pr.open()),
+    );
+    Ok((found, branches))
 }

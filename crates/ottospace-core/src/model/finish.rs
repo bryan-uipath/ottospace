@@ -940,6 +940,47 @@ mod tests {
         assert!(!m.worktree_done(WORKTREE));
     }
 
+    /// A done task's worktree waits on its pull request: an open one, or one closed unmerged,
+    /// keeps it unmarked; merged, it is marked. Recreated after Done removed it: not the box's.
+    #[test]
+    fn a_done_worktree_waits_on_its_pull_request_and_a_recreated_one_is_never_marked() {
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        removed(&mut m, Some("Kept the worktree: 3 uncommitted changes"));
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        assert!(m.worktree_done(WORKTREE), "no pull request ever");
+        let pr = |state: Option<&str>| crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("fix-login".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            state: state.map(String::from),
+            ..Default::default()
+        };
+        let branch = crate::prs::Branch {
+            path: WORKTREE.into(),
+            name: "fix-login".into(),
+            slug: Some("o/app".into()),
+            tracked: false,
+            oid: None,
+        };
+        let set = |m: &mut Model, prs: Vec<crate::prs::Pr>| {
+            let branches = vec![branch.clone()];
+            m.update(Action::SetPrs { repo: "/code/app".into(), prs, branches }.sent_by(Origin::System));
+        };
+        set(&mut m, vec![pr(None)]);
+        assert!(!m.worktree_done(WORKTREE), "its pull request is open");
+        set(&mut m, vec![pr(Some("CLOSED"))]);
+        assert!(!m.worktree_done(WORKTREE), "closed unmerged");
+        set(&mut m, vec![pr(Some("MERGED"))]);
+        assert!(m.worktree_done(WORKTREE), "merged");
+        // Removed, then made again at its path by the user's +: the task's record says removed.
+        if let Some(made) = m.tasks.list.iter_mut().find(|t| t.id == 1).and_then(|t| t.made.as_mut()) {
+            made.removed = true;
+        }
+        assert!(!m.worktree_done(WORKTREE));
+    }
+
     /// A task with no worktree of its own (its repository's checkout): Done touches nothing on disk.
     #[test]
     fn done_never_removes_a_checkout_the_task_did_not_make() {

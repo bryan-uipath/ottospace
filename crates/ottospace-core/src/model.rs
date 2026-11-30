@@ -11625,10 +11625,21 @@ impl Model {
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
     pub fn checkout_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
+        self.checkout_pick(path, true)
+    }
+
+    /// The closed pull request of a checkout's branch (merged or not), as `checkout_pr` picks.
+    pub fn checkout_closed_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
+        self.checkout_pick(path, false)
+    }
+
+    /// The open (`open`) or closed pull request of the checkout's branch.
+    fn checkout_pick(&self, path: &str, open: bool) -> Option<&crate::prs::Pr> {
         // The branch read with the pull requests must be the one listed now: none after a switch.
         let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
         let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+        let branch = branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?;
+        crate::prs::pick(prs.iter().filter(|pr| pr.open() == open), branch)
     }
 
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
