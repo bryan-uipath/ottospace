@@ -547,8 +547,8 @@ impl Model {
         let Some(goto) = palette.goto.as_ref().filter(|_| !palette.query.text().is_empty()) else {
             return GotoLit::default();
         };
-        let files = goto.rows.iter().take(GOTO_LIT).map(String::as_str).collect();
-        GotoLit { files, selected: goto.rows.get(palette.selected).map(String::as_str) }
+        let files = goto.rows.iter().take(GOTO_LIT).map(|row| row.path.as_str()).collect();
+        GotoLit { files, selected: goto.rows.get(palette.selected).map(|row| row.path.as_str()) }
     }
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a

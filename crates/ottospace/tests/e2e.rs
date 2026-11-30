@@ -11270,7 +11270,7 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     assert_eq!(reply["mode"], "palette");
     assert_eq!(
         reply["goto_rows"][0],
-        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null})
+        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null, "hits": null, "kind": null, "heading": null})
     );
     otto.user_key("enter");
     let landed = |o: &Otto| {
@@ -11301,6 +11301,9 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         reply["goto_rows"].as_array().map(|rows| rows.iter().map(|row| row["file"].clone()).collect()),
         Some(vec![json!("src/login.rs")])
     );
+    // Its name's letters lit, its kind's swatch; no heading while typed.
+    let row = &reply["goto_rows"][0];
+    assert_eq!((&row["hits"], &row["kind"], &row["heading"]), (&json!([4, 5, 6, 7, 8]), &json!("code"), &Value::Null));
     otto.user_key("enter");
     let path = fix.join("src/login.rs").to_string_lossy().into_owned();
     let viewer = |o: &Otto| {
@@ -11308,6 +11311,15 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         s["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": path})).then_some(())
     };
     otto.wait_for("the file in a viewer", viewer);
+    // ⌘P again, nothing typed: the file just opened under `recent`, the others under `files`.
+    otto.user_key("cmd-p");
+    let headed = |o: &Otto| {
+        let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
+        (rows[0]["heading"] == "recent").then_some(rows)
+    };
+    let rows = otto.wait_for("the recent file headed", headed);
+    assert_eq!((&rows[0]["file"], &rows[1]["heading"]), (&json!("src/login.rs"), &json!("files")));
+    otto.user_key("escape");
 
     // `>`: the commands, as ⌘⇧P lists them; ↵ runs one.
     let reply = otto.user_key("cmd-p > t e r m space b e l");
