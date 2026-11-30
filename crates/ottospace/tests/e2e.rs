@@ -8999,8 +8999,17 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let home = user_folder("box-sneak", &json!({"repos": repos_in(&root.join("repos"))}).to_string());
-    let env =
-        [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    // A made-up PNG for ⌘V: its signature and a header that says 64 by 64, then bytes of no picture.
+    let png = root.join("made-up.png");
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
+    std::fs::write(&png, [&header[..], &[7u8; 64]].concat()).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_CLIPBOARD_IMAGE", png.to_str().unwrap()),
+    ];
     let otto = Otto::launch_with("box-sneak", &env);
     otto.call(json!({"cmd": "section", "section": "repos"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
@@ -9020,6 +9029,12 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     let typed = otto.user_key("e s");
     assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("Fixes")), "{typed}");
 
+    // A pasted image's ×: two letters, and the image goes, as its click.
+    assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert_eq!(labels["compose-image:0"].len(), 2, "{labels:?}");
+    assert_eq!(otto.user_key(&letters(&labels["compose-image:0"]))["compose_images"], 0);
+
     // Start's label with a picker's list open: as its click, the list closes, its row not taken, and the task is made.
     let listed = otto.user_key("tab tab tab");
     assert!(!listed["compose_picker"].is_null(), "{}", listed["compose_picker"]);
@@ -9028,6 +9043,15 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     let titles: Vec<&Value> =
         started["state"]["tasks"]["list"].as_array().unwrap().iter().map(|t| &t["title"]).collect();
     assert_eq!((&started["compose_host"], titles), (&Value::Null, vec![&json!("Fixes")]), "{started}");
+
+    // The tags' sheet: a cap's label types its mark, as its click; the priority's example has none.
+    otto.user_key("cmd-n");
+    assert!(!otto.user_key("cmd-/")["compose_hint"].is_null());
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert!(!labels.contains_key("compose:tag:p1"), "{labels:?}");
+    let tagged = otto.user_key(&letters(&labels["compose:tag:#"]));
+    assert_eq!((&tagged["mode"], &tagged["field"]["text"]), (&json!("compose"), &json!("#")), "{tagged}");
+
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
@@ -9892,6 +9916,26 @@ fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
     calm.user_key("cmd-n escape");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(frames(&calm), 0, "no frames under Reduce Motion");
+}
+
+/// Sneak over the quick note (`overlay_panels`): the × of its pill of what is in front, in two
+/// letters, leaves it out, as its click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn sneak_over_the_quick_note_leaves_a_pill_out() {
+    let home = user_folder("quick-sneak", "{}");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0], OVERLAYS[1]];
+    let otto = Otto::launch_with("quick-sneak", &env);
+    overlay_panes(&otto);
+    let has_front =
+        |reply: &Value| reply["quick_pills"].as_array().is_some_and(|pills| pills.contains(&json!("front")));
+    assert!(has_front(&otto.user_key("cmd-shift-n")));
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert_eq!(labels["pill:front"].len(), 2, "{labels:?}");
+    let left = otto.user_key(&letters(&labels["pill:front"]));
+    assert!(!has_front(&left) && left["mode"] == "compose", "{}", left["quick_pills"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// ⌘⇧N (`overlay_panels`): the quick note box, centred, with a pill for the meeting on now and
