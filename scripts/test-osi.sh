@@ -550,7 +550,7 @@ check "and the command ottospace-web" [ -x "$bin/ottospace-web" ]
 check "which runs the app's binary in place" grep -qF "exec '$web_app/Contents/MacOS/ottospace' \"\$@\"" "$bin/ottospace-web"
 check "ottospace-web runs" "$bin/ottospace-web"
 check "says how to start it" says "Start it: ottospace-web"
-check "from build-web.yml's runs of main" grep -qF -- "--workflow build-web.yml --branch main --event push" "$FAKE_GH_DIR/log"
+check "from build-web.yml's runs of main" grep -qE -- "--workflow build-web.yml .*--branch main --event push" "$FAKE_GH_DIR/log"
 check "its own artifact" grep -qF -- "-n ottospace-$target-web" "$FAKE_GH_DIR/log"
 check "the ottospace command is left alone" [ "$("$bin/ottospace")" = "$before" ]
 check "recorded as web" grep -qxF "commit=$(commit 1)" "$state/web"
@@ -567,13 +567,22 @@ check "pr --web with no build: asked for with the label pr-build-web" grep -qxF 
 publish_web "$(commit 7)" W7 "$(commit 7)"
 run "$osi" install pr 77 --web
 check "pr --web installs the pull request's web build" web_is W7
-check "from build-web.yml" grep -qF -- "--workflow build-web.yml --commit $(commit 7)" "$FAKE_GH_DIR/log"
+check "from build-web.yml" grep -qE -- "--workflow build-web.yml .*--commit $(commit 7)" "$FAKE_GH_DIR/log"
 publish_web "$(commit 8)" W8 "$(commit 9)"
 make_pr 78 "$(commit 8)" bryan-uipath/ottospace false bryan-uipath
 touch "$FAKE_GH_DIR/label-78"
 run "$osi" install pr 78 --web
 check "a web build of another commit: refused" says "not the pull request's head"
 check "and the app is left as it was" web_is W7
+make_pr 79 "$(commit 6)" someone/fork true someone
+run "$osi" install pr 79 --web
+check "a fork's web build: the retry it names keeps --web" says "osi install pr 79 --web --allow-fork"
+run env OSI_APP_DIR="$work/other-apps" "$osi" install main --web
+check "the record names other places: not osi's here" says "osi did not install it"
+mkdir -p "$work/other-apps/ottospace Web.app"
+run env OSI_APP_DIR="$work/other-apps" "$osi" install main --web
+check "an ottospace Web.app elsewhere is not replaced" [ ! -e "$work/other-apps/ottospace Web.app/Contents" ]
+rm -rf "$work/other-apps"
 rm -f "$FAKE_GH_DIR/edits"
 
 echo "# uninstall"

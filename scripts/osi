@@ -276,7 +276,7 @@ run_query() {
   else
     set -- --branch main --event push "$@"
   fi
-  gh_run run list -R "github.com/$repo" --workflow "$workflow" "$@" \
+  gh_run run list -R "github.com/$repo" --workflow "$workflow" \
     --limit 20 --json databaseId,status,conclusion "$@" \
     --jq '[.[] | select(.conclusion != "skipped")][0] // empty | [(.databaseId | tostring), .status, (if (.conclusion // "") == "" then "none" else .conclusion end)] | @tsv' \
     >"$tmp/run" 2>/dev/null
@@ -410,7 +410,7 @@ pr_download() {
     say "Its build is code that nobody with write access to $repo pushed. Installed, it runs"
     say "with your terminal's permissions, which include Accessibility and Screen Recording."
     [ "$allow_fork" = 1 ] ||
-      die "refusing to install a build from a fork. Read the diff first; then: osi install pr $1 --allow-fork"
+      die "refusing to install a build from a fork. Read the diff first; then: osi install pr $1${again:-} --allow-fork"
     printf 'Type the first 7 characters of the head commit to install it: '
     read -r typed || typed=""
     [ "$typed" = "$(printf '%.7s' "$pr_sha")" ] || die "that is not the head commit. Nothing was changed."
@@ -712,6 +712,18 @@ install_build() {
   if [ "$channel" != pr ]; then update_self "$tmp/bin/osi"; fi
 }
 
+# Where the web build goes: web_app, web_cmd.
+web_places() {
+  web_app="$app_dir/ottospace Web.app"
+  web_cmd="$bin_dir/ottospace-web"
+}
+
+# True when osi's record of the web build names these very places.
+web_owned() {
+  [ -f "$state_dir/web" ] && [ "$(get path "$state_dir/web")" = "$web_app" ] &&
+    [ "$(get command "$state_dir/web")" = "$web_cmd" ]
+}
+
 # Installs the web build of channel $1 (main, pr) with ref $2 (a pull request number) as its own
 # app, `ottospace Web.app`, and the command `ottospace-web` that starts it. Chromium sits inside
 # the app, beside the binary, so the app is the build; the command runs the binary in place. The
@@ -719,10 +731,10 @@ install_build() {
 install_web() {
   channel="$1"
   ref="$2"
-  web_app="$app_dir/ottospace Web.app"
-  web_cmd="$bin_dir/ottospace-web"
-  # Never replace what osi has no record of.
-  if [ ! -f "$state_dir/web" ] && [ "$force" != 1 ]; then
+  web_places
+  again=" --web"
+  # Never replace what osi has no record of, here.
+  if ! web_owned && [ "$force" != 1 ]; then
     for path in "$web_app" "$web_cmd"; do
       if [ -e "$path" ] || [ -L "$path" ]; then die "$path exists and osi did not install it. Remove it, or run again with --force."; fi
     done
@@ -1109,13 +1121,17 @@ cmd_uninstall() {
   [ -f "$state_dir/current" ] || [ -f "$state_dir/web" ] || die "nothing is installed by osi"
   was_running=0
   if is_running; then was_running=1; fi
-  if [ -f "$state_dir/web" ]; then
-    for path in "$(get path "$state_dir/web")" "$(get command "$state_dir/web")"; do
-      if [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; }; then
-        rm -rf "$path"
-        say "Removed $path"
-      fi
-    done
+  # Only the places osi would install to, and only when its record names them.
+  web_places
+  if web_owned; then
+    if [ -d "$web_app" ] && [ ! -L "$web_app" ]; then
+      rm -rf "$web_app"
+      say "Removed $web_app"
+    fi
+    if [ -f "$web_cmd" ] || [ -L "$web_cmd" ]; then
+      rm -f "$web_cmd"
+      say "Removed $web_cmd"
+    fi
   fi
   if [ -f "$state_dir/current" ]; then
     rm -f "$cmd"
