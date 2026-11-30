@@ -3701,6 +3701,13 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::Settings => {
+                    let text = config::settings_text().unwrap_or_default();
+                    let mut seen = ottospace_core::settings::for_clients(&text);
+                    seen["ok"] = true.into();
+                    let _ = reply.send(seen.to_string());
+                    continue;
+                }
                 Request::Note { task } => {
                     let _ = reply.send(self.serve_note(task));
                     continue;

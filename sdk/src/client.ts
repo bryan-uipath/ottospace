@@ -19,6 +19,7 @@ import {
   inboxReply,
   markReply,
   marksReply,
+  settingsReply,
   refusal,
   snapshot,
   taskBriefReply,
@@ -69,6 +70,7 @@ import type {
   MarkRenameArgs,
   MarkReply,
   MarksReply,
+  SettingsReply,
   RecordReply,
   AudioProbeReply,
   TraceReply,
@@ -742,6 +744,10 @@ export class Client {
    */
   async focusSet(args: FocusSetArgs): Promise<FocusSetReply> {
     return focusSetReply(await this.send({ cmd: "focus_set", ...args }));
+  }
+  /** The user's `settings.json` now, private keys only named. Read-only: only the user changes it. */
+  async settings(): Promise<SettingsReply> {
+    return settingsReply(await this.send({ cmd: "settings" }));
   }
   /** The marks, in the user's order. */
   async marks(): Promise<MarksReply> {

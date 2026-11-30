@@ -139,6 +139,7 @@ import type {
   MarkInput,
   MarkReply,
   MarksReply,
+  SettingsReply,
   RecordReply,
   ProbeBuffer,
   AudioProbeReply,
@@ -3264,6 +3265,16 @@ function scrollbar(value: unknown, at: string): Scrollbar {
 export function taskNewReply(value: unknown): TaskNewReply {
   const opened = fields(value, "reply").opened;
   return { ...taskReply(value), ...(opened === undefined ? {} : { opened: bool(opened, "opened") }) };
+}
+
+export function settingsReply(value: unknown): SettingsReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    values: fields(o.values, "values"),
+    withheld: list(str)(o.withheld, "withheld"),
+    wrong: list(str)(o.wrong, "wrong"),
+  };
 }
 
 export function marksReply(value: unknown): MarksReply {
