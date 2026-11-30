@@ -14317,7 +14317,7 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
 }
 
 /// Quick Look: a reply's two pictures are thumbnails. The user's click shows one over the window,
-/// → ← step and stop at the ends, Esc closes; Open in Pane puts it in a viewer and the overlay
+/// → ← step and stop at the ends, Esc closes; ↵ (Open in Pane) puts it in a viewer and the overlay
 /// goes; a client's click opens none, and the state never names a picture.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -14354,14 +14354,15 @@ fn a_replys_picture_shows_over_the_window_on_the_users_click_and_opens_in_a_pane
     let shown = otto.user_click(at(pictures[0].1, 0.5, 0.5));
     assert_eq!(look(&shown), json!({"at": 0, "of": 2}));
     assert!(!shown.to_string().contains("a.png"), "no picture's name in the state");
-    otto.control("quick-look:picture");
+    // Sneak mode's labels would sit under it: refused while it shows.
+    assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
     assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}));
     assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}), "it stops at the last");
     assert_eq!(look(&otto.user_key("left")), json!({"at": 0, "of": 2}));
     assert!(look(&otto.user_key("escape")).is_null());
-    // The second, then Open in Pane: a viewer of it beside, the overlay gone.
+    // The second, then ↵ (Open in Pane): a viewer of it beside, the overlay gone.
     otto.user_click(at(pictures[1].1, 0.5, 0.5));
-    let opened = otto.user_click(at(otto.control("quick-look:pane"), 0.5, 0.5));
+    let opened = otto.user_key("enter");
     assert!(look(&opened).is_null());
     otto.wait_for("its viewer", |o| {
         let s = o.call(json!({"cmd": "state"}));

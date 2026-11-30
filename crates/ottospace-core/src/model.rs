@@ -5304,7 +5304,7 @@ impl Model {
     /// mode, sneak mode or the quit question has the keyboard.
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
-        let boxed = boxed || self.palette.is_some() || self.clone.is_some();
+        let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         // The Apps section's filter is a text field with the keyboard, as the picker's is.
         let filtering = self.app_lists.filtering;
@@ -5934,7 +5934,7 @@ impl Model {
             return Some("the key reference is open");
         }
         // A picture over the window covers the panes the same way.
-        if self.quick_look.is_some() && (for_panes || picker) {
+        if self.quick_look.is_some() && !named_close && (for_panes || picker) {
             return Some(quick_look::OPEN);
         }
         if self.visual.is_some() && !named_close && (for_panes || picker) {
@@ -6362,7 +6362,7 @@ impl Model {
         // The capture key is the user's "now": what lies over the workspace gives way to it.
         // (Visual mode ends after the picture is asked for: see `capture_start`.)
         if user && matches!(action, Action::CaptureStart { .. }) {
-            (self.keys, self.picker, self.palette, self.quick_look) = (false, None, None, None);
+            self.clear_overlays();
         }
         let action = self.capture_route(action);
         // From the new task in the drawer, focus moves on, as the box waits pane actions.
@@ -7829,7 +7829,7 @@ impl Model {
                     // It opens with what is known folded, in place of the box's tags.
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
-                    (self.picker, self.palette) = (None, None);
+                    (self.picker, self.palette, self.quick_look) = (None, None, None);
                     self.leave(effects);
                 }
             }
@@ -7871,7 +7871,10 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk) && !self.keys {
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk)
+                    && !self.keys
+                    && self.quick_look.is_none()
+                {
                     // An app pane in focus: its elements get labels once read, beside these.
                     let app =
                         self.focused.and_then(|id| self.pane(id)).is_some_and(|p| matches!(p.kind, Kind::App { .. }));

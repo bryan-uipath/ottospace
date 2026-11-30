@@ -27,7 +27,7 @@ impl Model {
             return;
         }
         // What lies over the workspace gives way; a live app is parked, under the report.
-        (self.keys, self.picker, self.palette) = (false, None, None);
+        self.clear_overlays();
         self.leave(effects);
         let kind = |id: PaneId| {
             let word = match &self.pane(id)?.kind {

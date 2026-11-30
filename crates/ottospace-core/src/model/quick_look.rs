@@ -37,12 +37,17 @@ impl QuickLook {
 }
 
 impl Model {
+    /// What lies over the workspace gives way: the key reference, the picker, the palette, a picture.
+    pub(super) fn clear_overlays(&mut self) {
+        (self.keys, self.picker, self.palette, self.quick_look) = (false, None, None, None);
+    }
+
     pub(super) fn quick_look(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             // One that names no picture opens none.
             Action::QuickLookOpen { pictures, at } if at < pictures.len() => {
                 // One overlay at a time; a live app's window would cover it.
-                (self.keys, self.picker, self.palette) = (false, None, None);
+                self.clear_overlays();
                 self.quick_look = Some(QuickLook { pictures, at });
                 self.leave(effects);
             }
@@ -123,6 +128,26 @@ mod tests {
         assert_eq!(m.waits(&split), Some(OPEN));
         m.update(Action::QuickLookClose);
         assert_eq!(m.waits(&split), None);
+    }
+
+    #[test]
+    fn nothing_opens_hidden_under_it_and_a_shell_that_exited_still_closes() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        look(&mut m, 1, 0);
+        // The palette and sneak mode would sit under the picture, with no key reaching them.
+        assert!(m.waits(&Action::PaletteOpen).is_some());
+        m.update(Action::SneakEnter { targets: Vec::new() });
+        assert!(m.sneak.is_none());
+        // A shell's exit is no step of the user's: its pane goes.
+        let panes = m.panes.len();
+        let shell = m.panes.last().map(|pane| pane.id);
+        m.update(Action::Close { pane: shell }.sent_by(Origin::System));
+        assert_eq!(m.panes.len(), panes - 1);
+        // The key reference takes its place.
+        m.update(Action::ToggleKeys);
+        assert!(m.keys && m.quick_look.is_none());
     }
 
     #[test]

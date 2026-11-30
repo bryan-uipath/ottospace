@@ -5679,7 +5679,8 @@ impl Workspace {
             if let Some(action) = action {
                 self.dispatch(action, self.input, window, cx);
             }
-            if plain || key.key == "escape" {
+            // Only ⌘ shortcuts pass: a ⌃C never reaches the terminal under the picture.
+            if !key.modifiers.platform || key.key == "escape" {
                 cx.stop_propagation();
                 return;
             }
