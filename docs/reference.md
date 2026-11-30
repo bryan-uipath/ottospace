@@ -338,7 +338,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
    next thing that needs you: its turn ends, it asks a question, or it exits. ↵ or a click on its
-   row in Tasks brings it back sooner. Done (also ⌘↵ in the conversation) makes the task done and
+   row in Tasks brings it back sooner. Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc Esc) stops only the turn. The
    drawer folds into its rail and the task leaves the rail, its workspace stays on the top row.
    In about 0.8 s, no sound: the drawer

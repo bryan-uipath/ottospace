@@ -11,7 +11,7 @@ gone: it did not say how long, or whether it comes back.
   since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
   background review), it waits for the next turn. Not kept in `layout.json`: after a restart it is
   on the rail. Its row in Tasks brings it back sooner.
-- **✓ Done** (header, ⌘↵ in the conversation, the offer under the last reply): the task is
+- **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn), the offer under the last reply): the task is
   `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
   folds into its rail, the task leaves the rail. Its workspace stays on the top row. The notice
   bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
@@ -57,7 +57,7 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   in `layout.json` (`drawer.away`) until the user opens the task again (a click, ↵ or ⌘J on
   it: `talk_to` revives it), Undo, a state reported since, or the task goes.
 - What its stopping agent reports last moves a task put away nowhere (`chat_state`).
-- `Model::finish(subject)`: the header's buttons. `done_offered`, `close_key` (⌘W), `done_key` (⌘↵).
+- `Model::finish(subject)`: the header's buttons. `done_offered`, `done_key` (⌘↵).
 - `Effect::Seal`: the user's Done in the drawer on that task (the core says it plays). Where each
   part is at `t` ms is `seal::frame(t, calm)` (pure, tested): seal 0–250 ms (ring overshoots
   and settles, tick draws, four sparks to 400 ms), fold 250–550 (into the rail), land 550–800
