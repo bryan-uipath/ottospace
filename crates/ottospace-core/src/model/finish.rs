@@ -739,7 +739,8 @@ mod tests {
         // ⌘N in the workspace: the box is in it, its folder the repository, a new worktree offered.
         m.update(Action::OpenCompose { text: "write docs".into() });
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"), "the repository, by name");
-        assert!(m.compose_worktree().is_some_and(|choice| !choice.new && choice.repo == "app"));
+        assert!(m.compose_worktree().is_some_and(|choice| choice.new && choice.repo == "app"));
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!((m.task_space(2), m.front(&of)), (of.clone(), Some(2)));
         assert_eq!(m.tasks.get(2).and_then(|t| t.dir().cloned()).as_deref(), Some("/code/app"));

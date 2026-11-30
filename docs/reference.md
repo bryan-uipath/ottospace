@@ -212,7 +212,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): its workspace's checkout (the default), or a new worktree |
+| ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
 - **The dropdown** opens when the cursor is in a tag: up to 8 names for it, with what each is
@@ -243,14 +243,14 @@ a click that would put it aside waits too.
   inside the home folder as `~/..`, a space with a backslash before it.
 - **A new worktree.** When the task would work in a listed checkout (the workspace's default
   worktree, the checkout of the task in front, or the line's `>repo`), not in a folder you took,
-  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `this checkout`
-  (the default) or `new worktree`; ⌥⌘N switches. With `new worktree`, the line above says
-  "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in the
-  workspace at once and asks git for a new branch from the repository's HEAD, named for the
+  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `new worktree`
+  (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
+  "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in a new
+  workspace at once, named for the branch, after the one on show and selected (the one you were
+  in stays as it was), and asks git for a new branch from the repository's HEAD, named for the
   task's first words (lowercase, `-` between, `-2` after a name a listed checkout has), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
-  starts there once it is made. A workspace of that one task takes it as its default; with
-  other tasks there, only this task works there. A name a local or remote branch has already:
+  starts there once it is made, the workspace's default with it. A name a local or remote branch has already:
   nothing is made, a toast says so, and the task waits unstarted in the checkout (its
   Start starts it there). Only your choice and your ↵: a socket client's key, click or ↵
   makes no worktree.
