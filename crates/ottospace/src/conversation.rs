@@ -2473,10 +2473,14 @@ impl Workspace {
             return div();
         }
         // The foot: the hint, and "btw" at its end.
-        let foot = (!hint.is_empty() || btw.is_some()).then(|| {
-            let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
-            div().flex().items_center().gap_2().child(hint).children(btw)
-        });
+        // While dictating into it, the strip in its place.
+        let foot = match self.dictate_strip(true, cx) {
+            Some(strip) => Some(div().h(px(32.)).flex().child(strip)),
+            None => (!hint.is_empty() || btw.is_some()).then(|| {
+                let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
+                div().flex().items_center().gap_2().child(hint).children(btw)
+            }),
+        };
         let takes_drops = field.is_some();
         div()
             .flex_none()
@@ -2510,7 +2514,17 @@ impl Workspace {
                     .flex()
                     .items_end()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().text_sm().children(field).children(editing))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .children(field)
+                            .children(editing)
+                            .children(self.dictate_ring(true)),
+                    )
+                    .children(self.dictate_mic(true, cx))
                     .children(button.map(|button| button.flex_none())),
             )
             .children(foot)

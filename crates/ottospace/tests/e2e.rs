@@ -21741,3 +21741,42 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
     drop(otto);
     let _ = std::fs::remove_file(&fixture);
 }
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
+    let fixture = support::temp(&format!("ottospace-e2e-dictate-mic-fixture-{}", std::process::id()));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
+    let otto = Otto::launch_with("dictate-mic", &env);
+    assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
+    otto.user_key("f i x");
+    let rest = otto.drawn();
+    assert!(rest["dictate_rects"]["ring"].is_null() && rest["dictate_rects"]["status"].is_null(), "{rest}");
+
+    // The mic: hands-free, the box ringed, the strip in its bottom row, the status bar's line; no mic meanwhile.
+    otto.user_click(centre(&rest["dictate_rects"]["mic"]));
+    let on = otto.wait_for("the strip", |otto| Some(otto.drawn()).filter(|s| !s["dictate_rects"]["keep"].is_null()));
+    assert_eq!(on["dictation"]["press"], "hands_free", "{}", on["dictation"]);
+    let parts = &on["dictate_rects"];
+    for part in ["ring", "strip", "cancel", "status"] {
+        assert!(!parts[part].is_null(), "no {part}: {parts}");
+    }
+    assert!(parts["mic"].is_null(), "{parts}");
+    let (ring, edge) = (rect(&parts["ring"]), rect(&on["compose_rects"]["compose-edge"]));
+    assert!(ring[0] <= edge[0] && ring[1] < edge[1] && ring[0] + ring[2] >= edge[0] + edge[2], "{ring:?} {edge:?}");
+    assert!(!on.to_string().contains("made-up"), "the words reached the state while heard");
+
+    // ✓ keeps: the words go into the line, and the ring, strip and line go.
+    otto.user_click(centre(&parts["keep"]));
+    let line = otto.wait_for("the kept words", |otto| {
+        let state = otto.drawn();
+        state["dictation"].is_null().then(|| state)
+    });
+    assert_eq!(line["compose"], "fix made-up words");
+    let parts = &line["dictate_rects"];
+    assert!(parts["ring"].is_null() && parts["strip"].is_null() && parts["status"].is_null(), "{parts}");
+    assert!(!parts["mic"].is_null(), "{parts}");
+    drop(otto);
+    let _ = std::fs::remove_file(&fixture);
+}

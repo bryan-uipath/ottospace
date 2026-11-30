@@ -3006,6 +3006,7 @@ export function snapshot(value: unknown): Snapshot {
     key_reference: orNull(keyReference)(o.key_reference, "key_reference"),
     listen_lines: orNull(list(listenLine))(o.listen_lines, "listen_lines"),
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
+    dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     clip_lights: orNull((value, at) => {

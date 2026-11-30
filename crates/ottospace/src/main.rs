@@ -576,6 +576,7 @@ impl AssetSource for Assets {
             "icons/codicons/chevron-down.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-down.svg")),
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
+            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -828,6 +829,10 @@ enum Mark {
     OfferWords(PaneId),
     OfferTip,
     OfferThumb(u32),
+    /// Dictation (`dictate.rs`): its target's ring, the strip in the box, the status bar's line.
+    DictateRing,
+    DictateStrip,
+    StatusDictation,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -4941,6 +4946,9 @@ impl Workspace {
             // what was heard never reaches a client.
             "listen_lines": self.listen_lines(),
             "listen_rects": self.listen_rects(),
+            // Where dictation's mic, strip, ring and status line were drawn; never the words.
+            // Null outside a test run.
+            "dictate_rects": self.dictate_rects(),
             // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`): sneak
             // mode does not label them while the line has the keyboard. Null outside a test run.
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
@@ -9058,6 +9066,7 @@ impl Workspace {
                         AnyView::from(cx.new(|_| Tooltip(version_line(env!("CARGO_PKG_VERSION"), commit, date).into())))
                     })
                     .child(cut_text(hint))
+                    .children(self.dictate_status())
                     // A count or `g` typed in the viewer, waiting for its move (`10j`).
                     .children(pending.map(|typed| div().flex_none().text_color(rgb(theme::TEXT)).child(typed)))
                     .children(back.map(|text| {
@@ -10065,6 +10074,9 @@ impl Render for Workspace {
                     | Mark::OfferTip
                     | Mark::CentredBox
                     | Mark::OfferThumb(_)
+                    | Mark::DictateRing
+                    | Mark::DictateStrip
+                    | Mark::StatusDictation
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));

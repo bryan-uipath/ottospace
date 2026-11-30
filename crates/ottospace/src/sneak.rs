@@ -308,6 +308,7 @@ impl Workspace {
             || self.click_offer(kind, name, window, cx)
             || self.click_slot(kind, name, window, cx)
             || self.click_drawer_rail(kind, name, window, cx)
+            || self.click_dictate(kind, window, cx)
         {
             return;
         }

@@ -10,7 +10,7 @@ use crate::features::Feature;
 impl Model {
     /// The box that would take the words now: the one with the keyboard. A question card's
     /// "Other…" is not a reply.
-    fn dictate_target(&self) -> Option<Target> {
+    pub fn dictate_target(&self) -> Option<Target> {
         match self.field()?.0 {
             "compose" => Some(Target::Compose),
             "talk" => self
