@@ -15499,7 +15499,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 8, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 9, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.
@@ -21860,6 +21860,8 @@ fn a_proposed_setting_is_written_only_by_the_users_enter() {
         |key: &str, value: Value| json!({"cmd": "settings_propose", "key": key, "value": value, "why": "made-up"});
     let error = |request: Value| otto.raw(&request.to_string())["error"].as_str().unwrap_or_default().to_string();
     assert!(error(propose("calendar_email", json!("made-up@example.com"))).contains("user's alone"));
+    assert!(error(propose("agent_mode", json!("act"))).contains("user's alone"));
+    assert!(otto.call(json!({"cmd": "settings"}))["proposable"].as_array().unwrap().contains(&json!("tasks_view")));
     assert!(error(propose("tasks_view", json!("sideways"))).starts_with("tasks_view:"));
     let file = || std::fs::read_to_string(home.join("settings.json")).unwrap();
     let before = file();

@@ -78,10 +78,10 @@ const TOOLS: [Tool; 9] = [
     Tool {
         name: "settings_propose",
         about: "Proposes one setting to the user: a card in Decisions, written only when they apply it. \
-            Not the keys `settings` withholds. Say why in a line.",
+            Only a key `settings` lists in `proposable`. Say why in a line.",
         cmd: Some("settings_propose"),
         args: &[
-            ("key", "string", "a top-level key of settings.json", true),
+            ("key", "string", "a top-level key of settings.json, one of `settings`' `proposable`", true),
             (
                 "value",
                 "any",

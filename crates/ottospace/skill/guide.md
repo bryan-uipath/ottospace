@@ -604,7 +604,9 @@ is wrong in it, one line a key, as the user's toast says it. What each key means
 is the MCP `guide` topic `settings` (`docs/reference.md`, Settings). Only the user changes the
 file.
 
-To change one, propose it (the `decision_sources` flag): a card in Decisions shows the key, its
+`proposable`: the keys you may propose (how things look and group; never one that turns a
+feature on, grants agent mode, or names a folder, an app or a command). To change one, propose it
+(the `decision_sources` flag): a card in Decisions shows the key, its
 value now and yours, and your reason; nothing is written until the user applies it (↵).
 
 ```sh
@@ -613,8 +615,9 @@ ottospace ctl '{"cmd":"settings_propose","key":"opacity","value":0.8,"why":"the 
 
 `value` is the key's whole new value, as the file holds it (for `features`, every flag you want
 kept). It replies `{"ok":true,"status":"pending","revision":1}`, or `same` (the file says it
-already). One waits at a time: a newer proposal takes its place. Refused: a withheld key, a key
-or value the file would not take (the reply says which, as the toast would), more than six an
+already). One waits at a time: a newer proposal takes its place. Refused: a key not in
+`proposable`, a value over 400 characters or with characters that do not show (bidi, zero-width),
+a value the file would not take (the reply says which, as the toast would), more than six an
 hour. You cannot apply, decline or see the user's answer: read `settings` again later.
 
 Filing a decision for the user (the `decision_sources` flag): a question you need them to

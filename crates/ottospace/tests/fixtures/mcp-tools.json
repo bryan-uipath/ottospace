@@ -147,13 +147,13 @@
     },
     {
       "name": "settings_propose",
-      "description": "Proposes one setting to the user: a card in Decisions, written only when they apply it. Not the keys `settings` withholds. Say why in a line.",
+      "description": "Proposes one setting to the user: a card in Decisions, written only when they apply it. Only a key `settings` lists in `proposable`. Say why in a line.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "key": {
             "type": "string",
-            "description": "a top-level key of settings.json"
+            "description": "a top-level key of settings.json, one of `settings`' `proposable`"
           },
           "value": {
             "description": "its whole new value, as the file would hold it: 0.8, \"project\", {\"marks\": true}"

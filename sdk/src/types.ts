@@ -2828,6 +2828,8 @@ export interface SettingsReply {
   values: Record<string, unknown>;
   withheld: string[];
   wrong: string[];
+  /** The keys `settingsPropose` may name. */
+  proposable: string[];
 }
 
 /** What a settings proposal came to: a card waiting (its revision), or what the file says already. */

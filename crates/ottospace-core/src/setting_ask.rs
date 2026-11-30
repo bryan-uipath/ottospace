@@ -9,6 +9,31 @@ use crate::focus::PROPOSALS_PER_HOUR;
 
 /// The longest `why` kept, in characters.
 pub const MAX_WHY: usize = 160;
+/// The longest value proposed, as JSON text: the card shows it whole.
+pub const MAX_VALUE: usize = 400;
+
+/// The keys an agent may propose: how things look and group. Never one that grants, starts or
+/// points somewhere (`features`, `agent_mode`, `capture`, a folder, `repos`, `apps`, `windows`,
+/// `developer`, the runners' commands and models, keys): an agent's reason could talk the user into it.
+pub const PROPOSABLE: [&str; 17] = [
+    "terminal",
+    "opacity",
+    "tasks_view",
+    "sessions_range",
+    "session_quiet_minutes",
+    "conversation_view",
+    "workbook_scrollback_lines",
+    "suggest_dock_apps",
+    "wheel_to_apps",
+    "calendar_workday",
+    "calendar_refresh_minutes",
+    "calendar_notify",
+    "calendar_notify_for",
+    "calendar_hide_free",
+    "calendar_colors",
+    "city_folder_colors",
+    "city_exclude",
+];
 
 /// A proposal waiting for the user. `value` is JSON text, as it would be written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -42,13 +67,18 @@ pub struct SettingAsks {
     revisions: u32,
 }
 
-/// Why `key` set to `value` is refused, or `None`: a private key (`settings::WITHHELD`), or a key
-/// or value the file would not take (`Settings::read`'s line). `value` is JSON text.
+/// Why `key` set to `value` is refused, or `None`: a key not in `PROPOSABLE`, a value the card
+/// would not show as written (too long, or characters that do not show: bidi, zero-width), or a
+/// key or value the file would not take (`Settings::read`'s line). `value` is JSON text.
 pub fn wrong(key: &str, value: &str) -> Option<String> {
-    if crate::settings::WITHHELD.contains(&key) {
-        return Some(format!("{key} is the user's alone: no proposal sets it"));
+    if !PROPOSABLE.contains(&key) {
+        return Some(format!("{} is the user's alone: no proposal sets it", crate::capture::plain(key, 64)));
     }
     let Ok(value) = serde_json::from_str::<serde_json::Value>(value) else { return Some("value: JSON".into()) };
+    let shown = value.to_string();
+    if shown.chars().count() > MAX_VALUE || crate::capture::plain(&shown, MAX_VALUE) != shown {
+        return Some(format!("value: at most {MAX_VALUE} characters, each one that shows"));
+    }
     let one = serde_json::json!({ key: value }).to_string();
     crate::settings::Settings::read(&one).1.into_iter().next()
 }
@@ -126,9 +156,14 @@ mod tests {
     fn a_private_key_a_wrong_value_and_a_flood_are_refused() {
         let mut asks = SettingAsks::default();
         assert!(asks.refusal("calendar_ics", "\"https://x\"", 0).is_some_and(|why| why.contains("user's alone")));
-        assert!(asks.refusal("nope", "1", 0).is_some_and(|why| why.starts_with("nope:")));
+        for key in ["nope", "features", "agent_mode", "developer", "repos", "windows", "capture"] {
+            assert!(asks.refusal(key, "1", 0).is_some_and(|why| why.contains("user's alone")), "{key}");
+        }
+        assert!(asks.refusal("calendar_workday", "\"09:00\u{202e}-17:00\"", 0).is_some(), "bidi");
+        assert!(asks.refusal("calendar_workday", "\"09:00\u{200b}-17:00\"", 0).is_some(), "zero-width");
+        let long = serde_json::json!({ "x".repeat(500): "teal" }).to_string();
+        assert!(asks.refusal("city_folder_colors", &long, 0).is_some_and(|why| why.contains("400")));
         assert!(asks.refusal("opacity", "\"high\"", 0).is_some_and(|why| why.starts_with("opacity:")));
-        assert!(asks.refusal("features", r#"{"no_such_flag": true}"#, 0).is_some());
         assert_eq!(asks.refusal("opacity", "0.8", 0), None);
         for at in 0..10 {
             asks.attempt(at);

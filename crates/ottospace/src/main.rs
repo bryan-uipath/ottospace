@@ -3735,6 +3735,7 @@ impl Workspace {
                     let text = config::settings_text().unwrap_or_default();
                     let mut seen = ottospace_core::settings::for_clients(&text);
                     seen["ok"] = true.into();
+                    seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
                     let _ = reply.send(seen.to_string());
                     continue;
                 }

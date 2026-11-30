@@ -3277,6 +3277,7 @@ export function settingsReply(value: unknown): SettingsReply {
     values: fields(o.values, "values"),
     withheld: list(str)(o.withheld, "withheld"),
     wrong: list(str)(o.wrong, "wrong"),
+    proposable: list(str)(o.proposable, "proposable"),
   };
 }
 
