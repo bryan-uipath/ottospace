@@ -73,10 +73,13 @@ pub enum Risk {
     Delete,
 }
 
-/// The least risk `command` can be, whatever the translator says. Green only for a known reader
-/// with nothing joined to it; red for what deletes, overwrites, forces, pushes, runs as root or
-/// pipes into a shell; amber for the rest. Each word compared as run: its quotes and a leading
-/// `\` off, its path's last part (`/bin/rm` is `rm`). e.g. `ls; rm -rf x` is red.
+/// The least risk `command` can be, whatever the translator says: a hint on the card, never the
+/// guard (nothing runs before the user's own ↵ at the prompt). Green by an allowlist: a known
+/// reader, plain words only (no quote, `\`, `!`, `^`, `$`, glob, joining or redirect), no flag
+/// that makes it act. Red by what deletes, overwrites, forces, pushes, runs as root, pipes into a
+/// shell or truncates; for git, every subcommand but a few known ones, and any abbreviation of a
+/// dangerous option. Amber for the rest. Words compared as run: quotes and `\` out, a path's last
+/// part (`/bin/rm` is `rm`).
 pub fn floor(command: &str) -> Risk {
     const RED: [&str; 16] = [
         "rm", "rmdir", "unlink", "dd", "shred", "truncate", "mv", "sudo", "doas", "kill", "killall", "pkill", "mkfs",
@@ -87,26 +90,51 @@ pub fn floor(command: &str) -> Risk {
         "ls", "cat", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "which", "ps", "df", "du", "tree", "stat",
         "file", "date", "whoami",
     ];
-    const GIT_READS: [&str; 6] = ["log", "status", "diff", "show", "branch", "blame"];
+    // git: these read; these change, unless a dangerous option says otherwise; any other, red.
+    const GIT_READS: [&str; 5] = ["status", "log", "diff", "show", "blame"];
+    const GIT_CHANGES: [&str; 9] = ["add", "commit", "fetch", "pull", "switch", "merge", "stash", "tag", "branch"];
+    // Long options (or any abbreviation of one, as git takes them) that make git destroy.
+    const GIT_DANGER: [&str; 6] = ["--hard", "--force", "--delete", "--discard-changes", "--mirror", "--prune"];
     let words: Vec<String> = command
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '`'))
-        .map(|word| word.trim_matches(|c| matches!(c, '\'' | '"')).trim_start_matches('\\'))
-        .map(|word| word.rsplit('/').next().unwrap_or(word).to_string())
+        .map(|word| word.chars().filter(|c| !matches!(c, '\'' | '"' | '\\')).collect::<String>())
+        .map(|word| word.rsplit('/').next().unwrap_or(&word).to_string())
         .filter(|word| !word.is_empty())
         .collect();
     let has = |word: &str| words.iter().any(|w| w == word);
-    // Any git word anywhere after a `git`, whatever its global options (`git -C x push`).
-    let git = words.iter().any(|w| w == "git");
-    let git_red = git
-        && (["push", "clean", "restore", "rm", "gc", "prune", "filter-branch", "update-ref"]
-            .iter()
-            .any(|sub| has(sub))
-            || (has("reset") && has("--hard"))
-            || (has("checkout") && (has("--") || has(".")))
-            || (has("branch") && ["-D", "-d", "-m", "-M", "-f", "--delete", "--force"].iter().any(|flag| has(flag))));
+    // git's subcommand: the first word after `git` that is not an option or an option's value.
+    let at_git = words.iter().position(|w| w == "git");
+    let git_sub = at_git.and_then(|at| {
+        let mut rest = words[at + 1..].iter();
+        while let Some(word) = rest.next() {
+            match word.as_str() {
+                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => drop(rest.next()),
+                option if option.starts_with('-') => {}
+                sub => return Some(sub.to_string()),
+            }
+        }
+        None
+    });
+    let git_args: Vec<&String> = at_git.map(|at| words[at + 1..].iter().collect()).unwrap_or_default();
+    let git_danger = git_args.iter().any(|w| {
+        let long = w.split('=').next().unwrap_or(w);
+        (long.len() > 3 && GIT_DANGER.iter().any(|danger| danger.starts_with(long)))
+            // Where a letter deletes, moves or forces (`branch -fd`, `tag -d`, `checkout -f`): a short
+            // cluster with f, d, D, m, M, c or C. Elsewhere `-m` is a message.
+            || (["branch", "tag", "checkout", "switch"].contains(&git_sub.as_deref().unwrap_or(""))
+                && w.starts_with('-')
+                && !w.starts_with("--")
+                && w.chars().skip(1).any(|c| "fdDmMcC".contains(c)))
+    });
+    let git_red = match git_sub.as_deref() {
+        None => false,
+        Some(sub) if GIT_READS.contains(&sub) => git_danger,
+        Some(sub) if GIT_CHANGES.contains(&sub) => git_danger || has("drop") || has("clear"),
+        Some(_) => true,
+    };
     let piped_to_shell = command.split('|').skip(1).any(|piped| {
         let run = piped.split_whitespace().next().unwrap_or("");
-        ["sh", "bash", "zsh"].contains(&run.rsplit('/').next().unwrap_or(run))
+        ["sh", "bash", "zsh", "fish"].contains(&run.rsplit('/').next().unwrap_or(run))
     });
     // A redirect that truncates: `>`, not `>>` or a descriptor's `2>&1`.
     let truncates = command.match_indices('>').any(|(at, _)| {
@@ -117,19 +145,25 @@ pub fn floor(command: &str) -> Risk {
         || has("--force")
         || has("-delete")
         || (has("find") && has("-exec"))
-        || ((has("chmod") || has("chown")) && (has("-R") || has("-r")))
+        || ((has("chmod") || has("chown")) && words.iter().any(|w| w.starts_with('-') && w.contains(['R', 'r'])))
         || git_red
         || piped_to_shell
         || truncates;
-    let joined = [";", "&", "|", "`", "$", "(", ")", "<", ">"].iter().any(|join| command.contains(join));
-    // Flags by which a reader runs or writes: `rg --pre`, `-o`/`--output`.
-    let acts = words.iter().any(|w| w.starts_with("--pre") || w == "-o" || w.starts_with("--output") || w == "-exec");
+    // Green only for plain words: anything a shell expands or joins is not.
+    let plain = !command.chars().any(|c| ";&|`$()<>'\"\\!^*?[]{}~".contains(c));
     let first = words.first().map(String::as_str).unwrap_or("");
-    let git_reads = first == "git" && words.get(1).is_some_and(|sub| GIT_READS.contains(&sub.as_str()));
-    let reads = (READS.contains(&first) || git_reads) && !acts;
+    let reader =
+        READS.contains(&first) && words.iter().skip(1).all(|w| !w.starts_with('-') || w.len() == 2 && w != "-o");
+    let git_reads = first == "git" && git_sub.as_deref().is_some_and(|sub| GIT_READS.contains(&sub)) && !git_danger;
+    // `--output` (or `--ou…`) writes a file; `--ext-diff` runs a program.
+    let writes = |w: &&String| {
+        let long = w.split('=').next().unwrap_or(w);
+        (long.len() >= 4 && "--output".starts_with(long)) || w.starts_with("--ext")
+    };
+    let git_reader = git_reads && !git_args.iter().any(writes);
     match () {
         _ if red => Risk::Delete,
-        _ if reads && !joined => Risk::Read,
+        _ if plain && (reader || git_reader) => Risk::Read,
         _ => Risk::Change,
     }
 }
@@ -373,6 +407,29 @@ mod tests {
             assert_eq!(read(amber), Risk::Change, "{amber}");
         }
         assert_eq!(read("env rm -rf x"), Risk::Delete);
+        for red in [
+            "git branch -fd x",
+            "git reset --ha HEAD~1",
+            "git push --for",
+            "git stash drop",
+            "git tag -d v1",
+            "git worktree remove x",
+            "git rebase main",
+            "git checkout -f",
+            "git switch --discard-changes x",
+            "r\\m -rf x",
+            "r'm' -rf x",
+        ] {
+            assert_eq!(read(red), Risk::Delete, "{red}");
+        }
+        for amber in
+            ["git commit -m wip", "git add x", "ls *.rs", "echo !!", "grep --pre=x y", "cat ~/x", "git log --output=x"]
+        {
+            assert_eq!(read(amber), Risk::Change, "{amber}");
+        }
+        for green in ["ls -l src", "git log", "git diff main", "cat README.md"] {
+            assert_eq!(read(green), Risk::Read, "{green}");
+        }
         assert!(Proposal::parse("rm -rf /").is_err());
         assert!(Proposal::parse(r#"{"command": "ls", "risk": "harmless"}"#).is_err());
         let long = format!(r#"{{"command": "{}", "risk": "read"}}"#, "x".repeat(PROPOSAL_MAX + 1));
