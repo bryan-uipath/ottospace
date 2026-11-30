@@ -10,6 +10,7 @@
 //! - The user's opening of the sidebar gives its list the keyboard; Esc or the toggle gives it back
 //!   to the conversation it came from, else to the focused pane (it never left it).
 //! - No client or timer opens either: what one shows in the drawer's place waits behind the rail.
+//!   But a client's draft (`compose`, ⌘N): the drawer opens with its box, for the user to file.
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
@@ -63,13 +64,14 @@ impl Model {
     }
 
     /// A client's step that would open, switch or close an overlay: refused with `OVERLAY_USERS`.
-    pub(super) fn overlay_refusal(&self, action: &Action) -> Option<&'static str> {
+    pub(super) fn overlay_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
         let boxed = self.compose_host() == Some(super::Host::Drawer);
         let opens = match action {
             Action::ToggleSection { .. } | Action::OverlayDismiss => true,
             Action::FocusList => self.sidebar.is_none(),
             Action::CloseSidebar => self.sidebar.is_some(),
-            Action::OpenCompose { .. } => self.drawer_collapsed(),
+            // A client's draft opens the drawer with its box (`settle_overlays`); a timer's opens none.
+            Action::OpenCompose { .. } => origin == Origin::System && self.drawer_collapsed(),
             // The user's box over the panes: a client's Esc or × would fold the drawer under them.
             Action::ComposeEscape | Action::CloseCompose => boxed,
             _ => false,
@@ -149,7 +151,8 @@ impl Model {
             if !before.sidebar && self.sidebar.is_some() {
                 self.close_overlay_sidebar();
             }
-            if before.collapsed && !self.drawer_collapsed() {
+            let draft = before.origin == Origin::Socket && matches!(before.action, Action::OpenCompose { .. });
+            if before.collapsed && !self.drawer_collapsed() && !draft {
                 self.fold_drawer(effects);
             }
             return;
@@ -468,6 +471,18 @@ mod tests {
         assert!(m.welcome() && m.compose.is_some() && !m.compose_centred());
     }
 
+    /// A client's draft opens the drawer with its box: an agent offers a line for the user to file.
+    #[test]
+    fn a_clients_draft_opens_the_drawer_with_its_box() {
+        let mut m = workspace();
+        m.update(Action::TalkToggle);
+        assert!(m.drawer_collapsed());
+        assert_eq!(m.refusal(&Action::OpenCompose { text: "theirs".into() }, Origin::Socket), None);
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(!m.drawer_collapsed() && !m.compose_centred() && m.compose.is_some());
+        assert!(m.sidebar.is_none());
+    }
+
     #[test]
     fn no_client_or_timer_opens_either_or_dismisses_them() {
         let mut m = workspace();
@@ -477,7 +492,6 @@ mod tests {
             for theirs in [
                 Action::ToggleSection { section: Section::Repos },
                 Action::FocusList,
-                Action::OpenCompose { text: String::new() },
                 Action::TaskTalk { id: 1 },
                 Action::RailSelect { item: rail::RailItem::Task { id: 1 } },
             ] {

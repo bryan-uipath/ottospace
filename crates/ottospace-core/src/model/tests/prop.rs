@@ -4661,8 +4661,9 @@ impl Run {
         let closed_to = m.talk.clone().filter(|talk| !talk.open && clicked);
         let written = m.compose_line().is_some_and(|line| !line.is_empty());
         let composing_before = m.composing() && written && !m.compose_theirs && origin != Origin::User;
-        // The drawer the user collapsed: no client opens the new-task box in it.
-        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User;
+        // The drawer the user collapsed: no client opens the new-task box in it, but by its draft.
+        let draft = origin == Origin::Socket && matches!(action, Action::OpenCompose { .. });
+        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User && !draft;
         let pin_before =
             m.compose_to.clone().filter(|_| m.compose.is_some() && m.capture.is_none() && origin != Origin::User);
         let agents_before = (m.agents.clone(), m.starting.clone());
@@ -4798,7 +4799,12 @@ impl Run {
         // No client or timer opens an overlay over the user's work.
         if origin != Origin::User {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
-            ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+            // But a client's draft: the drawer opens with its box.
+            let draft = origin == Origin::Socket && matches!(action, Action::OpenCompose { .. });
+            ensure!(
+                !collapsed_was || m.drawer_collapsed() || draft,
+                "{action:?} from {origin:?} opened the drawer overlay"
+            );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.

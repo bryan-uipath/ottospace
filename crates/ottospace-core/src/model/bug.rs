@@ -195,9 +195,8 @@ mod tests {
         // A client's keys do not type in a comment, nor take the keyboard from it.
         m.update(Action::BugWhole);
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
-        // The drawer is the user's to open first: an overlay.
         let open = Action::OpenCompose { text: "x".into() };
-        assert_eq!(m.refusal(&open, Origin::Socket), Some(crate::model::overlay::OVERLAY_USERS));
+        assert_eq!(m.refusal(&open, Origin::Socket), Some("a bug report is open"));
         m.update(Action::FieldEdit { edit: Edit::Insert("the tabs flicker".into()) });
         assert_eq!(m.field().map(|(of, f)| (of, f.text())), Some(("bug", "the tabs flicker")));
         // The user's own pane keys wait behind it: the picture is of the window as it was.

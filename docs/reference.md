@@ -1479,9 +1479,10 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
   `compose_centred` says it.
 - ⌘⇧N's quick note is that box with its pills (see ⌘⇧N in [Keys](#keys)). The state's
   `quick_pills` lists them by kind.
-- Only you open or dismiss one: a client's `section`, ⌘⇧L, ⌘⌃E, ⌘N, a new task or a needs-you
+- Only you open or dismiss one: a client's `section`, ⌘⇧L, ⌘⌃E, a new task or a needs-you
   change opens neither (what it puts in the drawer waits behind the rail), and its dismissal is
-  refused ("only the user opens or dismisses a side overlay").
+  refused ("only the user opens or dismisses a side overlay"). But a client's draft (`compose`,
+  its ⌘N): the drawer opens with the box, for you to file or close.
 - An app you are in: its window is above ottospace and may cover part of an open overlay. The
   part that shows takes clicks; opening the sidebar takes the keyboard back and parks the app.
 - Each slides out of its rail and, closed, back into it (none under Reduce Motion). Sliding back
