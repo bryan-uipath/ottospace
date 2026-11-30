@@ -1,0 +1,19 @@
+# Go-to over the code city (`city_goto`): ⌘P on code-city's small repository (`app`; city-goto/
+# is a link to code-city/), "login" typed (two lit, the highlighted brighter), then "mod" and ↓
+# (three lit, the highlight moved). Before: the base has no `city_goto`; run this with `code_city`
+# alone on it (`--bin`), never `--compare` with the flag.
+{"env":{"OTTOSPACE_FEATURES":"code_city,city_goto"}}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"until":"city.picture","timeout_ms":30000}
+{"settle":800}
+{"cmd":"key","keys":"cmd-p","as":"user"}
+{"until":"goto_rows.0.file","exists":true}
+{"cmd":"key","keys":"l o g i n","as":"user"}
+{"settle":300}
+{"shot":"login"}
+{"cmd":"key","keys":"backspace backspace backspace backspace backspace m o d down","as":"user"}
+{"settle":300}
+{"shot":"mod-down"}

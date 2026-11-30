@@ -388,7 +388,7 @@ impl Workspace {
             _ => "No command matches",
         };
         let panel = self.list_panel(panel, header, "palette", rows, empty);
-        palette_box(panel, cx).into_any_element()
+        palette_box(panel, crate::ui::dialog::DIM, cx).into_any_element()
     }
 
     /// Go to: the places (each with its kind's icon, its name and a muted detail), or the files
@@ -446,13 +446,15 @@ impl Workspace {
             .child(div().text_xs().text_color(rgb(theme::COMMAND)).child(title))
             .child(self.render_field(hint, cx));
         let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
-        palette_box(self.list_panel(panel, header, "palette", rows, empty), cx)
+        // Over a city it lights (`city_goto`): no dim, so its matches show.
+        let dim = if self.model.goto_over_city() { 0. } else { crate::ui::dialog::DIM };
+        palette_box(self.list_panel(panel, header, "palette", rows, empty), dim, cx)
     }
 }
 
-/// The palette's box near the top, over the dimmed workspace. A click outside closes it.
-fn palette_box(panel: gpui::Div, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
-    dialog::backdrop("palette-backdrop", crate::ui::dialog::DIM, Action::ClosePalette, cx)
+/// The palette's box near the top, over the workspace dimmed by `dim`. A click outside closes it.
+fn palette_box(panel: gpui::Div, dim: f32, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+    dialog::backdrop("palette-backdrop", dim, Action::ClosePalette, cx)
         .pt(px(72.))
         .px_4()
         .flex()

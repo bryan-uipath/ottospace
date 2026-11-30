@@ -701,6 +701,9 @@ struct Place {
     lit_beams: Vec<[f32; 4]>,
     /// A review list's cursor's beam as drawn (foot and end), if any.
     cursor_beam: Option<[f32; 4]>,
+    /// Go-to's lit matches' beams as drawn (`city_goto`), and its highlighted one's.
+    goto_beams: Vec<[f32; 4]>,
+    goto_selected: Option<[f32; 4]>,
     /// When it was first laid out; how long after that its first picture painted (ms); whether
     /// it painted without one first (its lattice waited); since when its first picture fades in.
     since: Option<Instant>,
@@ -1416,6 +1419,9 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
+            "goto": place.filter(|place| !place.goto_beams.is_empty()).map(|place| {
+                serde_json::json!({ "beams": place.goto_beams, "selected": place.goto_selected })
+            }),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
                 changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam))
             }),
@@ -1679,6 +1685,8 @@ impl Workspace {
             changes
         };
         let cursor = city.cursor.map(String::from);
+        let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
+        let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
         let glimpses = std::mem::take(&mut city.glimpses);
         let floating: Vec<Floating> = (city.agents.iter())
@@ -1951,8 +1959,9 @@ impl Workspace {
             move |_, drawn: Shared, window, cx| {
                 let hints = if behind { Bounds::default() } else { home.borrow().hints_at(floor) };
                 let cursor = cursor.as_deref();
+                let goto = (&goto[..], goto_selected.as_deref());
                 with_asked_camera(&drawn, floor, || {
-                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, window, cx)
+                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, window, cx)
                 })
             },
         );
@@ -2802,6 +2811,7 @@ fn paint(
     floating: &[Floating],
     glimpses: &[Glimpse],
     cursor: Option<&str>,
+    goto: (&[String], Option<&str>),
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -2991,6 +3001,7 @@ fn paint(
             cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
         }
     }
+    let (goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     let (icons, gliding, pulsing, stationing) = agents(made, floating, &was, bounds, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
@@ -3043,6 +3054,7 @@ fn paint(
     if let Some(place) = drawn.places.get_mut(&floor) {
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
+        (place.goto_beams, place.goto_selected) = (goto_beams, goto_selected);
         (place.fade, place.first_ms) = (fade, first_ms);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
     }
@@ -3147,15 +3159,6 @@ fn glance(g: &mut Glimmer, made: &Made, glimpses: &[Glimpse], bounds: Bounds<Pix
         let [a, b, c, d] = corners.map(|p| camera.project(p).map(at));
         Some([a?, b?, c?, d?])
     };
-    let fill_face = |face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window| {
-        let mut path = PathBuilder::fill();
-        path.move_to(face[0]);
-        for corner in &face[1..] {
-            path.line_to(*corner);
-        }
-        path.close();
-        crate::dial::stroke(window, path, colour);
-    };
     // A found file's light: full, then fading over its last 40%.
     let fading = |t: f32| 1. - ((t - 0.6) / 0.4).clamp(0., 1.);
     let to_window = |p: [f32; 3]| camera.project(p).map(at);
@@ -3196,6 +3199,72 @@ fn glance(g: &mut Glimmer, made: &Made, glimpses: &[Glimpse], bounds: Bounds<Pix
         }
     }
     !g.effects.is_empty()
+}
+
+/// A box's top face (window points), filled.
+fn fill_face(face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window) {
+    let mut path = PathBuilder::fill();
+    path.move_to(face[0]);
+    for corner in &face[1..] {
+        path.line_to(*corner);
+    }
+    path.close();
+    crate::dial::stroke(window, path, colour);
+}
+
+/// Go-to's matches (`city_goto`): a found file's light (its top filled, its beam), steady while
+/// ⌘P lists them, in the palette's colour; the highlighted one brighter. Their beams as drawn.
+fn goto_lights(
+    made: &Made,
+    (files, selected): (&[String], Option<&str>),
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) -> (Vec<[f32; 4]>, Option<[f32; 4]>) {
+    let (mut beams, mut chosen) = (Vec::new(), None);
+    let Some(camera) = made.scene.camera.filter(|_| !files.is_empty()) else { return (beams, chosen) };
+    // One pass over the places, not one a file: a file that shares a folder's name has `/` after its id.
+    let wanted: HashSet<&str> = files.iter().map(String::as_str).chain(selected).collect();
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    for (i, place) in made.plan.places.iter().enumerate() {
+        let id = place.id.strip_suffix('/').unwrap_or(&place.id);
+        if wanted.contains(id) {
+            at.entry(id).or_insert(i);
+        }
+    }
+    let boxes: HashMap<usize, usize> =
+        (made.scene.blocks.iter().enumerate()).filter_map(|(i, b)| Some((b.place?, i))).collect();
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let to_window = |(x, y): (f32, f32)| bounds.origin + point(px(x * w), px(y * h));
+    let colour = Hsla::from(rgb(theme::COMMAND));
+    let selected = selected.and_then(|id| at.get(id)).and_then(|p| boxes.get(p)).and_then(|i| shown_for(made, *i));
+    let mut drawn: Vec<usize> = (files.iter().filter_map(|id| at.get(id.as_str())))
+        .filter_map(|p| shown_for(made, *boxes.get(p)?))
+        .chain(selected)
+        .collect();
+    drawn.sort_unstable();
+    drawn.dedup();
+    for i in drawn {
+        let bright = Some(i) == selected;
+        if let Some(face) = made.scene.outline(i).map(|corners| corners.map(to_window)) {
+            fill_face(&face, colour.opacity(if bright { 0.75 } else { 0.45 }), window);
+        }
+        // Buildings only: a closed folder standing for one has no beam.
+        let building = matches!(made.scene.blocks[i].kind, Kind::Building | Kind::Lit(_));
+        let Some((foot, end)) = made.scene.beam(i).filter(|_| building) else { continue };
+        let (Some(foot), Some(end)) = (camera.project(foot).map(to_window), camera.project(end).map(to_window)) else {
+            continue;
+        };
+        let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default()) else { continue };
+        let beam = [foot.x, foot.y, end.x, end.y].map(f32::from);
+        if bright {
+            paint_beam(window, foot, end, colour, 1.5, 3., true);
+            chosen = Some(beam);
+        } else {
+            paint_beam(window, foot, end, colour.opacity(0.85), 1., 2., false);
+        }
+        beams.push(beam);
+    }
+    (beams, chosen)
 }
 
 /// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.

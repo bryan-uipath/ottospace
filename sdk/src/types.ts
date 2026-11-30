@@ -191,6 +191,7 @@ export type Feature =
   | "city_behind"
   | "city_wall_names"
   | "city_kinds"
+  | "city_goto"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -2084,6 +2085,14 @@ export interface CityDrawn {
   glimmer: CityGlimmer | null;
   /** Drawn behind its tab's panes (`city_behind`): each pane that lets it show, at its opacity. Null: in front. */
   behind: CityBehind[] | null;
+  /** ⌘P's matches lit (`city_goto`): null with none lit. */
+  goto: CityGoto | null;
+}
+
+/** Each lit building's beam `[x0, y0, x1, y1]`, and the highlighted one's: never a path. */
+export interface CityGoto {
+  beams: [number, number, number, number][];
+  selected: [number, number, number, number] | null;
 }
 
 export interface CityBehind {

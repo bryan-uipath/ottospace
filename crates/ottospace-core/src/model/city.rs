@@ -97,7 +97,19 @@ pub struct City<'a> {
     pub changes: &'a [crate::review::File],
     /// The file a review list of its checkout on its tab has its cursor on: its beam.
     pub cursor: Option<&'a str>,
+    /// Go-to's matches in its checkout (`city_goto`), by path from its top: lit while ⌘P lists them.
+    pub goto: GotoLit<'a>,
 }
+
+/// The files go-to lights, best first (`GOTO_LIT` at most), and its highlighted row's, brighter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GotoLit<'a> {
+    pub files: Vec<&'a str>,
+    pub selected: Option<&'a str>,
+}
+
+/// The most of go-to's matches a city lights: the rest are too far down the list to matter.
+pub const GOTO_LIT: usize = 50;
 
 /// A read or a search of an agent, as the city's places: `scope` the files or folders it covers
 /// (a search's empty scope: the whole checkout), `found` the files a search's result names. Its
@@ -502,7 +514,34 @@ impl Model {
             })
             .collect();
         let (changes, cursor) = self.city_changes(at, dir);
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor })
+        let goto = self.goto_lit(dir);
+        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, goto })
+    }
+
+    /// The checkout whose files go-to lists, with `city_goto`: its city is lit and not dimmed.
+    pub fn goto_folder(&self) -> Option<&str> {
+        let on = self.features.on(Feature::CityGoto) && self.features.on(Feature::CodeCity);
+        let goto = self.palette.as_ref()?.goto.as_ref().filter(|_| on)?;
+        goto.drill.as_ref()?.row.folder.as_deref()
+    }
+
+    /// Whether go-to lists the files of a checkout whose city is on show: then nothing dims it.
+    pub fn goto_over_city(&self) -> bool {
+        let Some(folder) = self.goto_folder() else { return false };
+        let behind = self.behind_tab().map(At::Tab);
+        (self.empty_places().into_iter().chain(behind)).any(|at| self.empty_folder(at) == Some(folder))
+    }
+
+    /// Go-to's matches in `dir`'s files, if it lists them and something is typed.
+    fn goto_lit(&self, dir: &str) -> GotoLit<'_> {
+        let Some(palette) = self.palette.as_ref().filter(|_| self.goto_folder() == Some(dir)) else {
+            return GotoLit::default();
+        };
+        let Some(goto) = palette.goto.as_ref().filter(|_| !palette.query.text().is_empty()) else {
+            return GotoLit::default();
+        };
+        let files = goto.rows.iter().take(GOTO_LIT).map(String::as_str).collect();
+        GotoLit { files, selected: goto.rows.get(palette.selected).map(String::as_str) }
     }
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a
@@ -2061,5 +2100,69 @@ src/main.rs:9:loop
         diff(&mut m, at, "Cargo.lock", Origin::User);
         let review = m.review(list).cloned().unwrap_or_default();
         assert!(review.open && review.selected_at(&review.rows()).is_some(), "{review:?}");
+    }
+
+    /// ⌘P over a checkout's city (`city_goto`): its best matches lit, the highlighted one brighter,
+    /// as the query and the highlight change, and nothing dims it; nothing typed, another
+    /// checkout's files, closed, or the flag off: none lit, dimmed as before.
+    #[test]
+    fn go_to_lights_its_matches_in_the_city_on_show() {
+        use crate::edit::{Edit, Motion};
+        let mut m = listed();
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        let goto = |m: &Model| {
+            let lit = city(m).map(|c| c.goto).unwrap_or_default();
+            (lit.files.iter().map(|f| f.to_string()).collect::<Vec<_>>(), lit.selected.map(String::from))
+        };
+        let typed = |m: &mut Model, text: &str| {
+            m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
+            m.update(Action::FieldEdit { edit: Edit::Insert(text.into()) });
+        };
+        assert_eq!(m.update(Action::PaletteGoTo), [Effect::ListFiles { folder: "/code/app".into() }]);
+        let paths = ["src/main.rs", "src/model.rs", "README.md"].map(String::from).to_vec();
+        m.update(
+            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
+        );
+        assert!(m.goto_over_city(), "not dimmed");
+        assert_eq!(goto(&m), (Vec::<String>::new(), None), "nothing typed");
+        typed(&mut m, "src");
+        assert_eq!(goto(&m), (vec!["src/main.rs".into(), "src/model.rs".into()], Some("src/main.rs".into())));
+        m.update(Action::PaletteMove { delta: 1 });
+        assert_eq!(goto(&m).1.as_deref(), Some("src/model.rs"));
+        typed(&mut m, "read");
+        assert_eq!(goto(&m), (vec!["README.md".into()], Some("README.md".into())));
+        // Another checkout's files: this city lights none, and is dimmed.
+        m.update(Action::GoToBack);
+        typed(&mut m, "web/");
+        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
+        // Closed: none.
+        m.update(Action::ClosePalette);
+        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
+        // The flag off: none, dimmed.
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::CityGoto, false) }.sent_by(Origin::System),
+        );
+        m.update(Action::PaletteGoTo);
+        typed(&mut m, "ma");
+        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
+    }
+
+    /// At most `GOTO_LIT` of go-to's matches are lit, the best; the highlight lights below them too.
+    #[test]
+    fn go_to_lights_at_most_its_best_fifty() {
+        let mut m = listed();
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        m.update(Action::PaletteGoTo);
+        let paths: Vec<String> = (0..GOTO_LIT * 2).map(|n| format!("f{n:03}.rs")).collect();
+        m.update(
+            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
+        );
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("f".into()) });
+        let lit = city(&m).map(|c| c.goto.files.clone()).unwrap_or_default();
+        assert_eq!((lit.len(), lit.first().copied()), (GOTO_LIT, Some("f000.rs")));
+        m.update(Action::PaletteMove { delta: GOTO_LIT as i32 + 5 });
+        assert_eq!(city(&m).and_then(|c| c.goto.selected), Some("f055.rs"));
     }
 }

@@ -49,10 +49,11 @@ pub enum Feature {
     CityWallNames,
     CityKinds,
     WebPanes,
+    CityGoto,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 20] = [
+pub const ALL: [Feature; 21] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -73,6 +74,7 @@ pub const ALL: [Feature; 20] = [
     Feature::CityWallNames,
     Feature::CityKinds,
     Feature::WebPanes,
+    Feature::CityGoto,
 ];
 
 /// Flags whose feature is stable now: a setting of one is ignored, with a warning.
@@ -102,6 +104,7 @@ impl Feature {
             Feature::CityWallNames => "city_wall_names",
             Feature::CityKinds => "city_kinds",
             Feature::WebPanes => "web_panes",
+            Feature::CityGoto => "city_goto",
         }
     }
 
@@ -126,7 +129,8 @@ impl Feature {
             | Feature::CityBehind
             | Feature::CityWallNames
             | Feature::CityKinds
-            | Feature::WebPanes => Stage::Experimental,
+            | Feature::WebPanes
+            | Feature::CityGoto => Stage::Experimental,
         }
     }
 
@@ -158,6 +162,7 @@ impl Feature {
             Feature::CityWallNames => "Names drawn in the city",
             Feature::CityKinds => "Roofs by kind of file",
             Feature::WebPanes => "Web pages in a pane",
+            Feature::CityGoto => "Go-to lights the city",
         }
     }
 
@@ -220,6 +225,9 @@ impl Feature {
             Feature::WebPanes => {
                 "A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature)"
             }
+            Feature::CityGoto => {
+                "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
+            }
         }
     }
 
@@ -250,6 +258,7 @@ impl Feature {
             Feature::CityWallNames => "feature off: city_wall_names",
             Feature::CityKinds => "feature off: city_kinds",
             Feature::WebPanes => "feature off: web_panes",
+            Feature::CityGoto => "feature off: city_goto",
         }
     }
 }
@@ -387,7 +396,8 @@ mod tests {
                 Feature::CityBehind,
                 Feature::CityWallNames,
                 Feature::CityKinds,
-                Feature::WebPanes
+                Feature::WebPanes,
+                Feature::CityGoto
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -410,10 +420,11 @@ mod tests {
                 .with(Feature::CityBehind, true)
                 .with(Feature::CityWallNames, true)
                 .with(Feature::CityKinds, true)
-                .with(Feature::WebPanes, true),
+                .with(Feature::WebPanes, true)
+                .with(Feature::CityGoto, true),
             Features::all()
         );
-        let list = " web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -533,7 +544,8 @@ mod tests {
                     ("city_behind", false),
                     ("city_wall_names", false),
                     ("city_kinds", false),
-                    ("web_panes", false)
+                    ("web_panes", false),
+                    ("city_goto", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -558,7 +570,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
