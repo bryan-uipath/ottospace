@@ -9014,7 +9014,8 @@ impl Workspace {
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
         let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
-        let kept = [back.as_deref(), clip.as_deref(), pending.as_deref()];
+        let listening = self.dictate_status_text();
+        let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;

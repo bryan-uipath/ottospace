@@ -2469,20 +2469,29 @@ impl Workspace {
         let btw = self.btw_button(subject, cx);
         // A card waits and no turn to stop: nothing to write and nothing to say, so no empty strip.
         let queued = !self.model.queue_of(subject).is_empty();
-        if field.is_none() && editing.is_none() && hint.is_empty() && button.is_none() && btw.is_none() && !queued {
+        if field.is_none()
+            && editing.is_none()
+            && hint.is_empty()
+            && button.is_none()
+            && btw.is_none()
+            && !queued
+            && self.model.dictation.is_none()
+        {
             return div();
         }
         // The foot: the hint, and "btw" at its end.
-        // While dictating into it, the strip in its place.
-        let foot = match self.dictate_strip(true, cx) {
-            Some(strip) => Some(div().h(px(32.)).flex().child(strip)),
-            None => (!hint.is_empty() || btw.is_some()).then(|| {
-                let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
-                div().flex().items_center().gap_2().child(hint).children(btw)
-            }),
-        };
+        let foot = (!hint.is_empty() || btw.is_some()).then(|| {
+            let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
+            div().flex().items_center().gap_2().child(hint).children(btw)
+        });
+        // While dictating into it, the strip floats above the composer: nothing in it moves.
+        let strip = self.dictate_strip(true, cx).map(|strip| {
+            let float = div().absolute().left_3().right_3().top(px(-40.)).h(px(36.)).flex().rounded_md();
+            float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
+        });
         let takes_drops = field.is_some();
         div()
+            .relative()
             .flex_none()
             .px_3()
             .py_2()
@@ -2528,6 +2537,7 @@ impl Workspace {
                     .children(button.map(|button| button.flex_none())),
             )
             .children(foot)
+            .children(strip)
     }
 
     /// The messages queued while the agent works, above the composer: each on one line, with Send

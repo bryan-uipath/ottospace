@@ -21780,3 +21780,49 @@ fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     drop(otto);
     let _ = std::fs::remove_file(&fixture);
 }
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictating_a_reply_moves_nothing_in_its_composer_and_keeps_the_words_in_its_draft() {
+    let words = support::temp(&format!("ottospace-e2e-dictate-reply-fixture-{}", std::process::id()));
+    std::fs::write(&words, DICTATE_FIXTURE).unwrap();
+    let fixtures = [("turn1.jsonl", recorded("real-2.1.325-turn.jsonl"))];
+    let extra = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", words.to_str().unwrap())];
+    let (root, _record, env) = native_setup("dictate-reply", &fixtures, &extra);
+    let otto = launch_env("dictate-reply", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    otto.start_task(1);
+    otto.wait_for("the reply", |o| {
+        let chat = chat(o);
+        (chat["transcript"]["turn"].is_null() && chat["replies"].as_array()?.len() == 1).then_some(())
+    });
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("f i x");
+    let rest = otto.wait_for("the reply's mic", |o| Some(o.drawn()).filter(|s| !s["dictate_rects"]["mic"].is_null()));
+
+    // The mic: the strip floats over the composer, the ring round the field; the mic stays where it was.
+    otto.user_click(centre(&rest["dictate_rects"]["mic"]));
+    let on = otto.wait_for("the strip", |o| Some(o.drawn()).filter(|s| !s["dictate_rects"]["keep"].is_null()));
+    assert!(!on["state"]["dictation"]["target"]["reply"].is_null(), "{}", on["state"]["dictation"]);
+    let parts = &on["dictate_rects"];
+    assert_eq!(parts["mic"], rest["dictate_rects"]["mic"], "the composer moved");
+    assert!(!parts["ring"].is_null() && !parts["status"].is_null(), "{parts}");
+    let (strip, ring) = (rect(&parts["strip"]), rect(&parts["ring"]));
+    assert!(strip[1] + strip[3] <= ring[1], "the strip is not above the field: {strip:?} {ring:?}");
+    assert!(!on.to_string().contains("made-up"), "the words reached the state while heard");
+
+    // ✓ keeps: the words go into the draft.
+    otto.user_click(centre(&parts["keep"]));
+    let kept = otto.wait_for("the kept words", |o| {
+        let state = o.drawn();
+        state["state"]["dictation"].is_null().then_some(state)
+    });
+    assert_eq!(chat(&otto)["draft_chars"], "fix made-up words".len());
+    assert!(kept["dictate_rects"]["strip"].is_null(), "{}", kept["dictate_rects"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&words);
+}

@@ -178,12 +178,15 @@ impl Workspace {
         self.model.dictation.as_ref().filter(|on| matches!(on.target, Target::Reply(_)) == reply)
     }
 
-    /// The box's mic: starts hands-free, as a tap of Right ⌥. Only on the box that would take the
-    /// words (the one with the keyboard), and not while one is on.
+    /// The box's mic: starts hands-free, as a tap of Right ⌥, on the box that would take the words
+    /// (the one with the keyboard); pressed while it takes them, and a click keeps them.
     pub(crate) fn dictate_mic(&self, reply: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let here = matches!(self.model.dictate_target()?, Target::Reply(_)) == reply;
-        (here && self.model.dictation.is_none() && self.model.features.on(Feature::Dictation)).then(|| {
-            ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), ui::State::Rest)
+        let on = self.dictating(reply).is_some();
+        let starts = self.model.dictation.is_none()
+            && self.model.dictate_target().is_some_and(|target| matches!(target, Target::Reply(_)) == reply);
+        let state = if on { ui::State::Pressed } else { ui::State::Rest };
+        ((on || starts) && self.model.features.on(Feature::Dictation)).then(|| {
+            ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
                 .child(self.controls.mark("dictate-mic"))
                 .tooltip(tip("Dictate · Right ⌥"))
                 // On the press, and no further: the field keeps the keyboard.
@@ -216,7 +219,8 @@ impl Workspace {
     /// The box's red ring while its mic is open: over its border, so nothing moves.
     pub(crate) fn dictate_ring(&self, reply: bool) -> Option<Div> {
         self.dictating(reply).filter(|on| on.press != Press::Closing).map(|_| {
-            let edge = px(-1.);
+            // The reply's field has no border or padding of its own: room round its text.
+            let edge = px(if reply { -4. } else { -1. });
             let line = div().absolute().inset_0().rounded(px(crate::dialog::INNER_RADIUS)).border_2();
             // Noted outside its line: the ring's whole box.
             let ring = div().absolute().top(edge).left(edge).right(edge).bottom(edge);
@@ -252,8 +256,10 @@ impl Workspace {
                 }),
             )
         };
-        let cancel = press("dictate-cancel", ui::Button::Ghost(ui::Face::Label("esc".into())), "Drop the words · esc");
-        let keep = press("dictate-keep", ui::Button::Secondary("✓".into()), "Keep the words · Right ⌥");
+        let cancel = (!closing)
+            .then(|| press("dictate-cancel", ui::Button::Ghost(ui::Face::Label("esc".into())), "Drop the words · esc"));
+        let keep =
+            (!closing).then(|| press("dictate-keep", ui::Button::Secondary("✓".into()), "Keep the words · Right ⌥"));
         let strip = div().relative().flex_1().min_w_0().h_full().flex().items_center().gap_2().px_2();
         Some(
             strip
@@ -261,18 +267,21 @@ impl Workspace {
                 .child(dot)
                 .child(label)
                 .child(words)
-                .children((!closing).then_some(cancel))
-                .children((!closing).then_some(keep)),
+                .children(cancel)
+                .children(keep),
         )
     }
 
     /// The status bar's `● Listening · new task`, while the mic is open: seen with the box out of sight.
     pub(crate) fn dictate_status(&self) -> Option<Div> {
+        let line = div().relative().flex_none().text_color(rgb(theme::RECORDING));
+        Some(line.child(mark(&self.marks, Mark::StatusDictation)).child(self.dictate_status_text()?))
+    }
+
+    /// The status bar's line as text, for its width too.
+    pub(crate) fn dictate_status_text(&self) -> Option<String> {
         let on = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing)?;
-        let into = if matches!(on.target, Target::Reply(_)) { "reply" } else { "new task" };
-        let dot = div().size(px(6.)).rounded_full().bg(rgb(theme::RECORDING));
-        let line = div().relative().flex_none().flex().items_center().gap_1().text_color(rgb(theme::RECORDING));
-        Some(line.child(mark(&self.marks, Mark::StatusDictation)).child(dot).child(format!("Listening · {into}")))
+        Some(format!("● Listening · {}", if matches!(on.target, Target::Reply(_)) { "reply" } else { "new task" }))
     }
 
     /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,
