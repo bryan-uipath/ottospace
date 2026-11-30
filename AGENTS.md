@@ -506,6 +506,19 @@ Design note: `docs/ai/attention/plan.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
   shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+- **An agent merges its own pull request once it is validated**, without asking: it marks the draft
+  ready and squash-merges when all four hold, on its latest commit:
+  1. Its local `scripts/e2e-for --run --ci-size` summary is green and pasted in the body (run again
+     after `main` is merged in).
+  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
+     body pastes that job's own test run locally instead.
+  4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
+     calls) listed in the body.
+
+  Only a pull request the agent opened for the user; never another author's, never a force-push or
+  a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  left open) waits for them.
 
 ## Install scripts
 
