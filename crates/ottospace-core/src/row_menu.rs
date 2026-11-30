@@ -551,7 +551,10 @@ mod tests {
         assert_eq!((m.row_menu(), names(&m), m.workbooks.offered()), (None, vec![], Some(Change::Deleted)));
         m.update(Action::WorkbookUndo);
         assert_eq!(names(&m), ["dri"]);
-        // A click on an item takes it by its place; a place there is not closes the menu.
+        // A click on an item takes it by its place; a place there is not closes the menu. The
+        // sidebar, closed as the keys left it for the name, opened again.
+        assert_eq!(m.sidebar, None);
+        m.update(Action::ToggleSection { section: Section::Workbook });
         m.update(open(row.clone(), false));
         m.update(Action::RowMenuChoose { index: Some(7) });
         assert_eq!((m.row_menu(), names(&m)), (None, vec!["dri"]));
@@ -745,6 +748,9 @@ mod tests {
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::WorkbookKeep { workbook: 2 });
         m.update(Action::WorkbookFold { workbook: 1 });
+        // The new workspace on show closed the sidebar: the user opens it again.
+        assert_eq!(m.sidebar, None);
+        m.update(Action::ToggleSection { section: Section::Workbook });
         m.update(open(ListRow::Workbook(2), true));
         assert_eq!(m.row_menu_action(None), Some(Action::WorkbookEdit { workbook: 2, tab: None }));
         assert_eq!(m.row_menu_action(Some(1)), Some(Action::WorkbookRemove { workbook: 2, tab: None }));
@@ -758,8 +764,9 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::WorkbookNew { uid: UID.into() });
         m.update(Action::SpaceSelect { index: 1 });
-        m.update(Action::ToggleSection { section: Section::Workbook });
         m.update(Action::ToggleVisual);
+        // The sidebar open beside it, as before overlays (a toggle now closes it or takes no keys).
+        m.sidebar = Some(Section::Workbook);
         assert!(m.visual.is_some());
         m.update(open(ListRow::Workbook(1), true));
         let rename = m.row_menu_action(None);

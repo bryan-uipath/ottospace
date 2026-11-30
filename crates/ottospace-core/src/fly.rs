@@ -1,4 +1,4 @@
-//! The centred new-task box leaving (`overlay_panels`, the canvas "NewTaskFly"): on ↵ it grows into
+//! The centred new-task box leaving (the canvas "NewTaskFly"): on ↵ it grows into
 //! the drawer as the task's pane; closed any other way it fades. Where it is `t` ms after: pure, the
 //! shell keeps the clock and draws a ghost over a model that has already moved on. Under Reduce
 //! Motion (`calm`) nothing plays: the drawer is there at once.

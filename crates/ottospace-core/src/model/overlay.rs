@@ -1,4 +1,4 @@
-//! Overlay panels (`overlay_panels`, an experiment): the open sidebar and the open drawer float
+//! Overlay panels: the open sidebar and the open drawer float
 //! over the panes instead of taking width from them. The panes are laid out as if both were
 //! collapsed into their rails, so opening either moves and resizes nothing, hosted windows
 //! included. Each is ephemeral: only the user opens one, and it closes after use.
@@ -13,7 +13,6 @@
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
-use crate::features::Feature;
 
 /// Why a client's opening of a side overlay, or its dismissal, is refused.
 pub const OVERLAY_USERS: &str = "only the user opens or dismisses a side overlay";
@@ -57,25 +56,10 @@ pub(super) struct Before {
 }
 
 impl Model {
-    /// The sidebar and the drawer are overlays (`overlay_panels`).
-    pub fn overlays(&self) -> bool {
-        self.features.on(Feature::OverlayPanels)
-    }
-
     /// The drawer is pulled out over the panes, an edge of them left showing: the user's choice,
-    /// kept for every task (`layout.json`'s `drawer.wide`), and only as an overlay.
+    /// kept for every task (`layout.json`'s `drawer.wide`).
     pub fn talk_pulled(&self) -> bool {
-        self.talk_wide && self.overlays()
-    }
-
-    /// The open sidebar takes its width from the panes: open, and no overlay.
-    pub fn sidebar_takes_room(&self) -> bool {
-        self.sidebar.is_some() && !self.overlays()
-    }
-
-    /// The open drawer takes its width from the panes: something in its place, and no overlay.
-    pub fn drawer_takes_room(&self) -> bool {
-        !self.drawer_collapsed() && !self.overlays()
+        self.talk_wide
     }
 
     /// A client's step that would open, switch or close an overlay: refused with `OVERLAY_USERS`.
@@ -90,23 +74,20 @@ impl Model {
             Action::ComposeEscape | Action::CloseCompose => boxed,
             _ => false,
         };
-        (self.overlays() && opens).then_some(OVERLAY_USERS)
+        opens.then_some(OVERLAY_USERS)
     }
 
-    /// The view an overlay rule compares the step with. None with the flag off: nothing to compare.
-    pub(super) fn overlay_before(&self, sent: &Envelope) -> Option<Before> {
-        if !self.overlays() {
-            return None;
-        }
+    /// The view an overlay rule compares the step with.
+    pub(super) fn overlay_before(&self, sent: &Envelope) -> Before {
         let view = (self.tabs[self.main_at()].id, self.shown_space().clone(), self.focused);
-        Some(Before {
+        Before {
             origin: sent.origin,
             action: sent.action.clone(),
             sidebar: self.sidebar.is_some(),
             collapsed: self.drawer_collapsed(),
             target: self.focus_target(),
             view,
-        })
+        }
     }
 
     /// A popup over everything (a row's menu, the palette, the picker, the quit question, the key
@@ -130,7 +111,7 @@ impl Model {
     pub(super) fn fold_drawer(&mut self, effects: &mut Vec<Effect>) {
         // Nor while the user's editor writes the open box's line (⌃G): its save would find no box.
         // Nor the box's own ✎ draft: its captures would be lost with a line put aside.
-        if self.drawer_collapsed() || self.capture.is_some() || (self.overlays() && self.edits_compose()) {
+        if self.drawer_collapsed() || self.capture.is_some() || self.edits_compose() {
             return;
         }
         // Folded: no Esc in the sidebar hands the keyboard back to it.
@@ -161,12 +142,8 @@ impl Model {
         self.settle_app_filter();
     }
 
-    /// After a step, with the flag on: what opened or closed an overlay by the rules above.
-    pub(super) fn settle_overlays(&mut self, before: Option<Before>, effects: &mut Vec<Effect>) {
-        let Some(before) = before.filter(|_| self.overlays()) else {
-            self.overlay_back = false;
-            return;
-        };
+    /// After a step: what opened or closed an overlay by the rules above.
+    pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
         if before.origin != Origin::User {
             // A client's or a timer's step opens neither: what it put in the drawer waits behind the rail.
             if !before.sidebar && self.sidebar.is_some() {
@@ -246,7 +223,6 @@ impl Model {
 #[cfg(test)]
 mod pulled {
     use super::*;
-    use crate::features::Features;
 
     /// Pulled out, the drawer covers the panes but an edge; never narrower than it was; only as
     /// an overlay; only the user's; kept for every task.
@@ -255,9 +231,6 @@ mod pulled {
         assert_eq!(pulled_width(1400., 56., 420.), 1400. - 56. - PULLED_EDGE);
         assert_eq!(pulled_width(500., 56., 420.), 420., "a narrow window: as it was");
         let mut m = Model::default();
-        m.update(Action::TalkWide);
-        assert!(!m.talk_pulled(), "no overlay: nothing to pull out over");
-        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         assert_eq!(m.refusal(&Action::TalkWide, Origin::Socket), Some(WIDE_USERS));
         m.update(Action::TalkWide);
         assert!(m.talk_pulled());
@@ -270,21 +243,19 @@ mod pulled {
 mod tests {
     use super::*;
     use crate::Axis;
-    use crate::features::Features;
     use crate::layout::Dir;
     use crate::model::{Kind, Section};
 
-    /// Two terminals and a task with its conversation in the drawer, the flag on or off.
-    fn workspace(on: bool) -> Model {
+    /// Two terminals and a task with its conversation in the drawer.
+    fn workspace() -> Model {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Focus { pane: 1 });
         m.update(Action::OpenCompose { text: "one".into() });
         m.update(Action::ComposeSubmit { open: true });
-        m.update(Action::TalkKeys { on: false });
-        let features = Features::all().with(Feature::OverlayPanels, on);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        // The keys to the pane, the drawer left open: the user's TalkKeys would fold it.
+        m.talk_keys(false, &mut Vec::new());
         assert_eq!((m.drawer_collapsed(), m.focus_target()), (false, Target::Pane(1)));
         m
     }
@@ -308,31 +279,8 @@ mod tests {
     }
 
     #[test]
-    fn with_the_flag_on_neither_takes_room_and_off_both_do() {
-        for on in [false, true] {
-            let mut m = workspace(on);
-            m.update(Action::ToggleSection { section: Section::Repos });
-            assert!(m.sidebar.is_some() && !m.drawer_collapsed(), "flag {on}");
-            assert_eq!((m.sidebar_takes_room(), m.drawer_takes_room()), (!on, !on), "flag {on}");
-        }
-    }
-
-    /// Off: today's sidebar, which keeps the keyboard where it was and stays open after a click on a pane.
-    #[test]
-    fn with_the_flag_off_nothing_changes() {
-        let mut m = workspace(false);
-        m.update(Action::ToggleSection { section: Section::Repos });
-        assert_eq!((m.list, m.sidebar), (None, Some(Section::Repos)));
-        m.update(Action::Focus { pane: 2 });
-        assert_eq!(m.sidebar, Some(Section::Repos));
-        assert!(m.refusal(&Action::ToggleSection { section: Section::Tasks }, Origin::Socket).is_none());
-        m.update(Action::OverlayDismiss);
-        assert!(m.sidebar.is_some() && !m.drawer_collapsed(), "the dismissal is the flag's");
-    }
-
-    #[test]
     fn the_users_opening_gives_the_list_the_keyboard_and_esc_or_the_toggle_closes_it() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         for close in [Action::LeaveList, Action::ToggleSection { section: Section::Repos }, Action::CloseSidebar] {
             m.update(Action::ToggleSection { section: Section::Repos });
             assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Repos)), "{close:?}");
@@ -348,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_click_outside_or_a_move_from_it_closes_the_sidebar() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         let open = |m: &mut Model| {
             m.update(Action::ToggleSection { section: Section::Tasks });
             assert!(m.sidebar.is_some());
@@ -381,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_drawer_folds_on_a_click_outside_or_the_keys_leaving_it_and_esc_stays_the_agents() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         assert!(!m.drawer_collapsed());
         m.update(Action::OverlayDismiss);
         assert!(m.drawer_collapsed());
@@ -403,7 +351,7 @@ mod tests {
 
     #[test]
     fn both_open_at_once_and_the_sidebar_gives_the_keyboard_back_to_the_conversation() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         m.update(Action::TalkKeys { on: true });
         assert_eq!(m.focus_target(), Target::Drawer);
         m.update(Action::ToggleSection { section: Section::Repos });
@@ -427,7 +375,7 @@ mod tests {
     /// The box sent while its editor (⌃G) still runs: the editor writes no box, and keeps no drawer open.
     #[test]
     fn an_editor_on_a_sent_box_lets_the_drawer_fold() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         m.update(Action::OpenCompose { text: "two".into() });
         m.update(Action::EditorOpen);
         // On the open box: a click outside leaves it under the editor.
@@ -446,7 +394,7 @@ mod tests {
     #[test]
     fn the_apps_filter_goes_with_the_sidebar() {
         for close in [Action::OverlayDismiss, Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right }] {
-            let mut m = workspace(true);
+            let mut m = workspace();
             m.update(Action::ToggleSection { section: Section::Apps });
             m.update(Action::AppsFilter { on: true });
             assert!(m.app_lists.filtering, "{close:?}");
@@ -458,7 +406,7 @@ mod tests {
     /// `g` typed in a viewer, then the sidebar opened: its list has the keyboard, the count goes.
     #[test]
     fn a_viewers_count_goes_with_the_keyboard_to_the_sidebar() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         let at = None;
         m.update(Action::OpenFile { path: "/w/main.rs".into(), axis: Axis::Right, beside: None, reuse: false, at });
         m.update(Action::ViewerKey { key: "g".into() });
@@ -473,7 +421,7 @@ mod tests {
     /// box, one reopened with ⌘⇧R, one with nothing open, and the flag off: in the drawer, as before.
     #[test]
     fn the_users_box_is_centred_and_its_enter_leaves_the_drawer_on_the_task() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         m.update(Action::TalkToggle);
         m.update(Action::OpenCompose { text: "two".into() });
         assert!(m.compose_centred() && m.compose_host() == Some(super::super::Host::Drawer));
@@ -510,24 +458,19 @@ mod tests {
         assert!(m.compose.is_some() && !m.compose_centred() && !m.drawer_collapsed());
         m.update(Action::ComposeEscape);
         // A client's box, where the drawer is open: in the drawer.
-        let mut m = workspace(true);
+        let mut m = workspace();
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         assert!(m.compose.is_some() && !m.compose_centred());
         m.update(Action::ComposeEscape);
-        // The flag off: in the drawer.
-        let mut m = workspace(false);
-        m.update(Action::OpenCompose { text: "two".into() });
-        assert!(m.compose.is_some() && !m.compose_centred());
         // Nothing open at all: the box is the drawer's own.
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         m.update(Action::OpenCompose { text: String::new() });
         assert!(m.welcome() && m.compose.is_some() && !m.compose_centred());
     }
 
     #[test]
     fn no_client_or_timer_opens_either_or_dismisses_them() {
-        let mut m = workspace(true);
+        let mut m = workspace();
         m.update(Action::TalkToggle);
         assert!(m.drawer_collapsed());
         for origin in [Origin::Socket, Origin::System] {

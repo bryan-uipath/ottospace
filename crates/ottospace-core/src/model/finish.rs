@@ -625,8 +625,8 @@ mod tests {
         let mut m = idle();
         m.update(Action::TaskLater { id: 1 });
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
-        m.update(Action::FocusList);
         let at = m.list_rows().iter().position(|row| *row == crate::model::ListRow::Task(1));
         m.list = at;
         m.update(Action::ListChoose { axis: crate::Axis::Right });

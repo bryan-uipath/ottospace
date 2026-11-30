@@ -72,7 +72,6 @@ macro_rules! commands {
                     (Command::ZoomOut, _) => Some(Feature::ZoomOut),
                     (Command::Decisions, _) => Some(Feature::Decisions),
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
-                    (Command::QuickNote | Command::DrawerWide, _) => Some(Feature::OverlayPanels),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
                     (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {

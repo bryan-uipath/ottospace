@@ -1178,7 +1178,7 @@ fn a_repository_is_added_by_the_user_kept_in_their_order_and_an_old_folder_is_on
     let add = |otto: &Otto, path: &str| otto.call(json!({"cmd": "repo_add", "path": path}));
 
     // Opt-in: nothing is listed, and the section offers to add one.
-    let reply = otto.call(json!({"cmd": "section", "section": "repos"}));
+    let reply = otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     assert_eq!((names(&reply), &reply["state"]["repo_dirs"]["dirs"]), (vec![], &json!([])));
     otto.control("repos-empty:add");
     // Not a repository, even a folder that holds two: said on a toast, nothing written.
@@ -1213,7 +1213,7 @@ fn a_repository_is_added_by_the_user_kept_in_their_order_and_an_old_folder_is_on
     // A restart lists them in the same order.
     drop(otto);
     let otto = launch();
-    assert_eq!(names(&otto.call(json!({"cmd": "section", "section": "repos"}))), ["zed", "web"]);
+    assert_eq!(names(&otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))), ["zed", "web"]);
 
     // The trash shows on the name under the pointer. A client's label does nothing with it; the
     // user's takes the entry off, and nothing on disk.
@@ -1238,7 +1238,7 @@ fn a_repository_is_added_by_the_user_kept_in_their_order_and_an_old_folder_is_on
     )
     .unwrap();
     let otto = launch();
-    let reply = otto.call(json!({"cmd": "section", "section": "repos"}));
+    let reply = otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     assert_eq!(names(&reply), ["api", "app", "zed"]);
     let drawn = otto.drawn();
     let bar = drawn["repos_bar"].as_array().unwrap().clone();
@@ -1278,7 +1278,7 @@ fn a_names_box_ends_where_its_text_does_however_long() {
     }
     let otto = Otto::launch_with("cut-gap", &[("OTTOSPACE_REPOS", &root.to_string_lossy())]);
     otto.call(json!({"cmd": "repos"}));
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let drawn = |o: &Otto| {
         let bar = o.call(json!({"cmd": "state"}))["repos_bar"].clone();
         let cut = |n: usize| bar[n]["name_cut"].clone();
@@ -1310,7 +1310,7 @@ fn a_long_repos_list_keeps_each_name_over_its_checkouts() {
 
     let otto = Otto::launch_with("repos-list", &[("OTTOSPACE_REPOS", &root.to_string_lossy())]);
     otto.call(json!({"cmd": "repos"}));
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let drawn =
         |o: &Otto| Some(o.call(json!({"cmd": "state"}))).filter(|reply| !reply["repos_bar"][39]["header"].is_null());
     let reply = otto.wait_for("the Repos list to be drawn", drawn);
@@ -1343,7 +1343,7 @@ fn a_long_repos_list_keeps_each_name_over_its_checkouts() {
     let reply = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert_eq!(reply["state"]["panes"][0]["cwd"], at("zoom"));
     // With the bar closed nothing of it is drawn.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let shut =
         |o: &Otto| Some(o.call(json!({"cmd": "state"}))).filter(|reply| reply["repos_bar"][0]["header"].is_null());
     let reply = otto.wait_for("the Repos list to go", shut);
@@ -1661,7 +1661,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
             ("GIT_CONFIG_NOSYSTEM", "1"),
         ],
     );
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let with_pr = |o: &Otto| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null());
     let state = otto.wait_for("the pull request", with_pr);
     // The user's right click on the row: Review changes.
@@ -1752,7 +1752,7 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
         "worktree-menu",
         &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
     );
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let drawn = |o: &Otto| Some(o.drawn()).filter(|s| s["repos_bar"][0]["rows"][2]["row"].is_array());
     otto.wait_for("the worktrees' rows", drawn);
     let row = |s: &Value, path: &Path| {
@@ -1879,7 +1879,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     );
     let worktree =
         |name: &str| home.canonicalize().unwrap().join("worktrees/app").join(name).to_string_lossy().into_owned();
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let drawn = |o: &Otto| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["header"].is_null());
     let state = otto.wait_for("the Repos list", drawn);
     assert_eq!((&state["repos_bar"][0]["name"], &state["repos_bar"][0]["folded"]), (&json!("app"), &json!(false)));
@@ -2038,7 +2038,7 @@ fn a_checkouts_dot_pulses_once_on_a_commit_and_lights_while_a_session_works_ther
         let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(name, &env);
-        otto.call(json!({"cmd": "section", "section": "repos"}));
+        otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
         otto.wait_for("the Repos rows", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][1]["row"].is_null()));
         // The heads' first read only records them: about a second, then none pulsed.
         std::thread::sleep(Duration::from_millis(1500));
@@ -2118,7 +2118,7 @@ fn a_spaces_item_on_the_top_row_lights_while_work_goes_on_in_it() {
         let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(name, &env);
-        otto.call(json!({"cmd": "section", "section": "repos"}));
+        otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
         let rows = otto
             .wait_for("the Repos rows", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][1]["row"].is_null()));
         let made = otto.user_click(at(rect(&rows["repos_bar"][0]["rows"][1]["row"]), 0.3, 0.5));
@@ -2200,7 +2200,7 @@ fn clone_run(name: &str) -> (Otto, PathBuf, PathBuf) {
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];
     let otto = Otto::launch_with(name, &env);
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     (otto, root, home)
 }
 
@@ -2362,7 +2362,7 @@ fn a_folded_repositorys_name_has_a_dot_while_a_checkout_works_or_needs_you() {
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
     let otto = Otto::launch_with("repo-folded-dot", &env);
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let state =
         otto.wait_for("the Repos rows", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][1]["row"].is_null()));
     let fold = |o: &Otto| drop(o.user_click(at(rect(&o.drawn()["repos_bar"][0]["header"]), 0.25, 0.5)));
@@ -2466,13 +2466,13 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     // A chat open on a task in a worktree reads its repository's too: its header marks the
     // pull request, and only the user's click opens it.
     otto.call(json!({"cmd": "task_new", "line": "review >app-ready"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let mark = format!("talk-pr:{}", dir("app-ready"));
     let frame = otto.wait_for("the chat's pull request", |o| o.control_opt(&mark));
     assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
     assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let marked = |o: &Otto| {
         let s = o.drawn();
         let rows = s["repos_bar"][0]["rows"].as_array()?.clone();
@@ -2595,7 +2595,7 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
     let section = |heading: &str, ids: &[u64]| (heading.to_string(), ids.len() as u64, ids.to_vec());
 
     // No task: the section says how to add one.
-    let reply = otto.call(json!({"cmd": "section", "section": "tasks"}));
+    let reply = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     assert_eq!((&reply["tasks_bar"]["empty"], bar(&reply).len()), (&json!(true), 0));
     otto.call(json!({"cmd": "task_add", "title": "ask", "state": "needs_you"}));
     otto.call(json!({"cmd": "task_add", "title": "build", "state": "running"}));
@@ -2684,7 +2684,7 @@ fn a_done_row_offers_clear_and_headings_share_a_middle() {
     for (title, state) in [("open", "running"), ("finished", "done")] {
         otto.call(json!({"cmd": "task_add", "title": title, "priority": 2, "state": state}));
     }
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_group", "heading": "done"}));
     let listed = |reply: &Value| -> Vec<u64> {
         reply["inbox"].as_array().unwrap().iter().map(|row| row["id"].as_u64().unwrap()).collect()
@@ -2729,7 +2729,7 @@ fn list_mode_drives_the_bar_with_the_keyboard() {
     for (title, state) in [("first", "needs_you"), ("second", "needs_you"), ("third", "running")] {
         otto.call(json!({"cmd": "task_add", "title": title, "priority": 2, "state": state}));
     }
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
 
     // ⌘⌃E gives the bar the keyboard, on its first task: the heading above it is row 0.
     let reply = key("cmd-ctrl-e");
@@ -3757,7 +3757,7 @@ fn terminal_sessions_are_listed_with_the_tasks_a_hide_holds_while_they_write_and
     // Hidden: counted nowhere, and it stays hidden while its file keeps changing in the same wait
     // (the owner's "hide doesn't work": it came back at the next read).
     // With Tasks open, reads come every 5 s: each write below is read before the next check.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "session_hide", "runner": "claude", "id": id}));
     assert_eq!(otto.call(json!({"cmd": "state"}))["needs_you"], 0);
     let only_codex = vec![pair("running", "codex", "running")];
@@ -3817,7 +3817,7 @@ fn the_status_bar_counts_agents_at_work_in_a_terminal_and_goes_to_them() {
     let agents = |o: &Otto| o.call(json!({"cmd": "state"}))["status_bar"]["agents"].clone();
     assert_eq!(agents(&otto)["text"], "No agents");
     // Read while Tasks is open: one working, in a terminal (`● 1` when the bar is narrow).
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let one = otto.wait_for("the session at work", |o| Some(agents(o)).filter(|a| a["in_terminal"] == 1));
     assert_eq!((&one["working"], &one["needs_you"]), (&json!(1), &json!(0)));
     assert!(one["text"] == "● 1 working in a terminal" || one["text"] == "● 1", "{one}");
@@ -3883,7 +3883,7 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     // `"sessions": false`: nothing is read, with the section open or not.
     settings(false);
     let off = Otto::launch_with("sessions-off", &env);
-    off.call(json!({"cmd": "section", "section": "tasks"}));
+    off.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     std::thread::sleep(Duration::from_millis(1500));
     let bar = off.call(json!({"cmd": "state"}))["sessions_bar"].clone();
     assert_eq!((&bar["enabled"], &bar["reads"], &bar["count"]), (&json!(false), &json!(0), &json!(0)));
@@ -3899,7 +3899,7 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     assert_eq!(bar["slow_reads"], 0, "no task follows a session: nothing to look at");
     // Open: read at once. The group starts folded: its heading alone, until unfolded. Then 7 days:
     // the active session first, then the idle one of two hours ago.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let folded = otto.wait_for("the sessions to be read", |o| {
         Some(o.call(json!({"cmd": "state"}))).filter(|reply| reply["sessions_bar"]["total"] == 3)
     });
@@ -4008,7 +4008,7 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     // The Tasks section closed, then quiet for four minutes: the task needs you all the same,
     // and the status bar's count with it. Only a look at the adopted sessions' files, after the
     // section closed, can have seen it: no listing was made.
-    let closed = otto.call(json!({"cmd": "section", "section": "tasks"}));
+    let closed = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let reads = closed["sessions_bar"]["reads"].clone();
     let slow = otto.wait_for("a look at the adopted sessions' files", |o| {
         o.call(json!({"cmd": "state"}))["sessions_bar"]["slow_reads"].as_u64().filter(|n| *n >= 1)
@@ -4035,18 +4035,18 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
 
     // What was found is kept only while the section is open: closed, nothing is listed (so
     // nothing reads or adopts a session by what it did a while ago); opened, it is read again.
-    fresh.call(json!({"cmd": "section", "section": "tasks"}));
+    fresh.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let listed = |o: &Otto, count: u64| {
         o.wait_for("the sessions bar", |o| {
             (o.call(json!({"cmd": "state"}))["sessions_bar"]["total"] == count).then_some(())
         })
     };
     listed(&fresh, 1); // the two adopted above are tasks on disk; the old one is left
-    fresh.call(json!({"cmd": "section", "section": "tasks"}));
+    fresh.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     listed(&fresh, 0);
     let refused = fresh.call(json!({"cmd": "session_adopt", "runner": "codex", "id": old}));
     assert_eq!(refused["state"]["tasks"]["list"].as_array().map(Vec::len), Some(2), "not listed: not adopted");
-    fresh.call(json!({"cmd": "section", "section": "tasks"}));
+    fresh.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     listed(&fresh, 1);
     drop(fresh);
 
@@ -4409,14 +4409,14 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     let closed = otto.bounds(&[1])[0];
 
     // The bar takes its width from the pane.
-    assert_eq!(otto.call(json!({"cmd": "section", "section": "tasks"}))["state"]["sidebar"], "tasks");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}))["state"]["sidebar"], "tasks");
     let open =
         otto.wait_for("the pane to move right", |o| Some(o.bounds(&[1])[0]).filter(|b| b[0] > closed[0] + 200.0));
     assert!((closed[2] - open[2] - (open[0] - closed[0])).abs() < 2.0, "{closed:?} {open:?}");
 
     // Another section replaces it; the same section closes it.
-    assert_eq!(otto.call(json!({"cmd": "section", "section": "apps"}))["state"]["sidebar"], "apps");
-    assert_eq!(otto.call(json!({"cmd": "section", "section": "apps"}))["state"]["sidebar"], Value::Null);
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}))["state"]["sidebar"], "apps");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}))["state"]["sidebar"], Value::Null);
     otto.wait_for("the pane to move back", |o| Some(o.bounds(&[1])[0]).filter(|b| (b[0] - closed[0]).abs() < 2.0));
 }
 
@@ -4886,7 +4886,7 @@ fn files_dropped_on_the_new_task_box_and_what_is_pointed_at_go_into_the_line() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The box's pickers (`overlay_panels`, centred): the default agent shows at once, a typed tag fills
+/// The box's pickers (centred): the default agent shows at once, a typed tag fills
 /// its picker, each list is reached by keys alone, and the bottom row (+, the pickers, Start) is
 /// one line, a long name cut, at CI's window and at the default. The quick note has no agent or
 /// repository, and its line says what its ↵ does.
@@ -4895,8 +4895,7 @@ fn files_dropped_on_the_new_task_box_and_what_is_pointed_at_go_into_the_line() {
 fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
     let root = compose_fixture("pickers");
     for size in ["1024x674", "1400x900"] {
-        let env =
-            [("OTTOSPACE_REPOS", root.to_str().unwrap()), OVERLAYS[0], OVERLAYS[1], ("OTTOSPACE_E2E_WINDOW", size)];
+        let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), OVERLAYS[0], ("OTTOSPACE_E2E_WINDOW", size)];
         let otto = Otto::launch_with(&format!("pickers-{size}"), &env);
         overlay_panes(&otto);
         let open = otto.user_key("cmd-n");
@@ -5198,7 +5197,7 @@ fn the_apps_section_lists_pinned_then_dock_then_all_apps_and_a_pin_is_written_to
         rows.as_array().unwrap().iter().map(name).collect()
     };
     // The folder and the Dock are read on another thread.
-    otto.call(json!({"cmd": "section", "section": "apps"}));
+    otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}));
     let reply = otto.wait_for("the apps to be listed", |o| {
         let reply = o.call(json!({"cmd": "state"}));
         (reply["apps_bar"]["all_count"] == 3 && reply["apps_bar"]["not_running"].as_array()?.len() == 4)
@@ -5315,7 +5314,7 @@ fn the_apps_section_lists_pinned_then_dock_then_all_apps_and_a_pin_is_written_to
 
     // The next start reads what was written: pinned in the order pinned, Harbor not suggested.
     let otto = Otto::launch_with("apps-bar-again", &env);
-    otto.call(json!({"cmd": "section", "section": "apps"}));
+    otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}));
     otto.wait_for("the kept pins", |o| {
         let reply = o.call(json!({"cmd": "state"}));
         (names(&reply["apps_bar"]["not_running"]) == ["Sketchpad*", "Quill*", "Skylark*", "Kestrel Mail"]).then_some(())
@@ -5344,7 +5343,7 @@ fn a_settings_file_that_cannot_be_read_is_not_written_and_dock_suggestions_can_b
         ]
     };
     let listed = |otto: &Otto, count: u64| {
-        otto.call(json!({"cmd": "section", "section": "apps"}));
+        otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}));
         otto.wait_for("the apps to be listed", |o| {
             let reply = o.call(json!({"cmd": "state"}));
             let bar = &reply["apps_bar"];
@@ -5772,7 +5771,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "task_add", "title": "review the fix", "state": "needs_you"}));
 
     // The home screen with the Repos bar open: every control drawn has a label, and one each.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let (reply, labels) = sneak(&otto);
     let ids: Vec<&str> = labels.keys().map(String::as_str).collect();
     let row = format!("repo:{repo}");
@@ -5877,9 +5876,9 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "picker_close"}));
 
     // A repository's row opens a terminal there, in a workspace made for it (from Home).
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     assert_eq!(sneak_to(&otto, &row)["state"]["panes"][0]["cwd"], repo);
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
 
     // 1 | 2    and a second tab.
     //   | 3
@@ -5934,7 +5933,7 @@ fn a_two_letter_sneak_label_narrows_then_activates() {
     otto.call(json!({"cmd": "split", "axis": "down", "kind": "empty"}));
     otto.call(json!({"cmd": "new_tab"}));
     otto.call(json!({"cmd": "select_tab", "index": 0}));
-    otto.call(json!({"cmd": "section", "section": "marks"})); // one control: the rail has a fifth icon now
+    otto.call(json!({"cmd": "section", "section": "marks", "as": "user"})); // one control: the rail has a fifth icon now
     otto.bounds(&[1, 2, 3]);
     otto.call(json!({"cmd": "focus", "pane": 1}));
 
@@ -6216,12 +6215,12 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
         (json!({"cmd": "marks"}), "feature off: marks"),
         (json!({"cmd": "mark_add", "pane": 1}), "feature off: marks"),
         (json!({"cmd": "mark_go", "key": "n"}), "feature off: marks"),
-        (json!({"cmd": "section", "section": "marks"}), "feature off: marks"),
-        (json!({"cmd": "section", "section": "apps"}), "feature off: apps_section"),
+        (json!({"cmd": "section", "section": "marks", "as": "user"}), "feature off: marks"),
+        (json!({"cmd": "section", "section": "apps", "as": "user"}), "feature off: apps_section"),
     ] {
         assert_eq!(otto.raw(&request.to_string())["error"], why, "{request}");
     }
-    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos"}))["state"]["sidebar"], "repos");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"], "repos");
     // No rail cell: Repos, Tasks, Workbook.
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
@@ -6246,7 +6245,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     assert_eq!((&on["state"]["features"], mark_names(&on)), (&json!(["marks"]), vec!["notes".to_string()]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["features"], json!({"marks": true}));
-    assert_eq!(otto.call(json!({"cmd": "section", "section": "marks"}))["state"]["sidebar"], "marks");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "marks", "as": "user"}))["state"]["sidebar"], "marks");
     // A client's palette is refused, so no client turns a flag.
     assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
 }
@@ -6426,7 +6425,7 @@ fn marks_are_a_way_back_to_a_pane_and_a_tab_and_are_kept_between_runs() {
 
     // The Marks section lists them. A click on a row goes to the mark: the tab is built again,
     // split as it was, the upper shell in its directory.
-    otto.call(json!({"cmd": "section", "section": "marks"}));
+    otto.call(json!({"cmd": "section", "section": "marks", "as": "user"}));
     let listed = otto.wait_for("the rows to be drawn", |o| Some(o.drawn()).filter(|s| s["marks"][1]["row"].is_array()));
     let built = otto.click(at(rect(&mark_named(&listed, "Tab 1")["row"]), 0.3, 0.5), 1);
     assert_eq!(built["tab_panes"], json!([[1], [2, 3]]), "{}", built["state"]["layout"]);
@@ -6517,7 +6516,7 @@ fn a_marks_wait_for_a_letter_is_the_users_and_a_mark_taken_off_by_mistake_comes_
     let otto = Otto::launch_with("marks-quiet", &[MARKS]);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     // No marks yet.
-    let empty = otto.call(json!({"cmd": "section", "section": "marks"}));
+    let empty = otto.call(json!({"cmd": "section", "section": "marks", "as": "user"}));
     assert_eq!((&empty["marks"], &empty["state"]["sidebar"]), (&json!([]), &json!("marks")));
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "mark_add", "pane": 1, "name": "build", "key": "b"}));
@@ -6712,7 +6711,7 @@ impl Otto {
 fn a_long_list_has_a_scrollbar_that_drags_and_pages() {
     let otto = Otto::launch("scrollbar");
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_add", "title": "task 0"}));
     otto.bounds(&[1]);
     // A list that fits has no bar.
@@ -6765,7 +6764,7 @@ fn fades(reply: &Value, id: &str) -> Value {
 fn a_long_list_fades_where_more_lies_beyond_and_a_short_one_nowhere() {
     let otto = Otto::launch("overflow");
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_add", "title": "task 0"}));
     otto.bounds(&[1]);
     // A list that fits: laid out, no fade.
@@ -6955,7 +6954,7 @@ impl Otto {
     /// it (only the user links a tab to a task). With no stand-in agents its start fails at once.
     fn claim(&self, task: u64) -> Value {
         if self.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
-            self.call(json!({"cmd": "section", "section": "tasks"}));
+            self.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         }
         self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
         self.user_start()
@@ -6981,7 +6980,7 @@ impl Otto {
 
     /// Opens the Tasks section with 60 tasks in it: more than its list shows.
     fn long_task_list(&self) {
-        self.call(json!({"cmd": "section", "section": "tasks"}));
+        self.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         for i in 0..60 {
             self.call(json!({"cmd": "task_add", "title": format!("task {i}")}));
         }
@@ -7024,7 +7023,7 @@ fn names_in(dir: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// The box's ✎ (⌘⇧M, `overlay_panels`): the box tucks away and the pane in use freezes to mark
+/// The box's ✎ (⌘⇧M): the box tucks away and the pane in use freezes to mark
 /// up, the capture key's way, with no bar; ↵ is the box again, centred, its line as typed, the
 /// capture a pill. Esc in a second round attaches nothing. ⇧↵ files the task with its capture.
 /// A client's ⌘⇧M starts none.
@@ -7032,7 +7031,7 @@ fn names_in(dir: &Path) -> Option<Vec<String>> {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_boxs_pen_captures_a_pane_and_comes_back_to_the_box() {
     let home = user_folder("pen", r#"{"repos": []}"#);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0], OVERLAYS[1]];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]];
     let otto = Otto::launch_with("pen", &env);
     let panes = overlay_panes(&otto);
     let pane = pane_ids(&panes)[0];
@@ -7135,7 +7134,7 @@ fn the_wheel_over_a_scrollbar_scrolls_what_is_under_it() {
     assert!(extent(&otto.wheel(at(tasks, 0.5, 0.5), -2.0, false))[1] > tasks[1]);
 }
 
-/// The conversation drawer over the panes (`overlay_panels`), a terminal behind it, a long
+/// The conversation drawer over the panes, a terminal behind it, a long
 /// made-up reply with inline code and a code block wider than the drawer: at its foot a sideways
 /// swipe over the code block slides the block and leaves the transcript on its latest; a vertical
 /// wheel over it scrolls the transcript, not the block; a small turn up over the text leaves the
@@ -7445,7 +7444,7 @@ fn a_key_still_held_after_a_marks_wait_reaches_nothing() {
     otto.call(json!({"cmd": "type", "pane": 1, "text": "\u{15}echo ran-$((40+2))"}));
 
     // A rename from the row's pencil ends with ↵. Held, it does not run what is at the prompt.
-    otto.call(json!({"cmd": "section", "section": "marks"}));
+    otto.call(json!({"cmd": "section", "section": "marks", "as": "user"}));
     let rows = otto.wait_for("the rows to be drawn", |o| Some(o.drawn()).filter(|s| s["marks"][0]["row"].is_array()));
     let pencil = otto.click(at(rect(&mark_named(&rows, "one")["buttons"]["rename"]), 0.5, 0.5), 1);
     assert_eq!(pencil["state"]["mark_input"]["type"], "rename");
@@ -7533,7 +7532,7 @@ fn the_users_click_in_a_marks_name_keeps_the_rename_and_one_outside_ends_it() {
     otto.call(json!({"cmd": "picker"}));
     otto.call(json!({"cmd": "picker_choose", "index": 0}));
     otto.call(json!({"cmd": "mark_add", "pane": 2, "name": "notes"}));
-    otto.call(json!({"cmd": "section", "section": "marks"}));
+    otto.call(json!({"cmd": "section", "section": "marks", "as": "user"}));
     let rows = otto.wait_for("the row to be drawn", |o| Some(o.drawn()).filter(|s| s["marks"][0]["row"].is_array()));
     let pencil = at(rect(&rows["marks"][0]["buttons"]["rename"]), 0.5, 0.5);
     otto.click(pencil, 1);
@@ -8049,7 +8048,7 @@ fn a_deleted_workspace_is_offered_back_on_a_toast_and_nothing_moves() {
         otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     }
     otto.call(json!({"cmd": "select_space", "index": 0}));
-    otto.call(json!({"cmd": "section", "section": "workbook"}));
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     otto.user_key("cmd-ctrl-e");
     otto.user_key("j j");
     let before = bar(false);
@@ -8198,7 +8197,7 @@ fn the_last_tab_closed_asks_and_each_closing_workspace_keeps_its_undo() {
     // A second one closed takes the bar; the first keeps its own Undo.
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     otto.user_key("cmd-ctrl-w");
-    let both = otto.call(json!({"cmd": "section", "section": "workbook"}));
+    let both = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     let closing: Vec<&str> =
         both["workbooks_closing"].as_array().into_iter().flatten().filter_map(|row| row["name"].as_str()).collect();
     assert_eq!((closing, &both["workbook_offer"]), (vec!["Workspace 2", "Workspace 3"], &json!("closed")), "{both}");
@@ -8279,7 +8278,7 @@ fn plus_makes_a_new_empty_temporary_workspace_each_time_back_after_a_restart_whi
         );
         assert_eq!(row(&second).len(), 4, "{second}");
         // The section's + does the same, and so does not save the tab on show.
-        otto.call(json!({"cmd": "section", "section": "workbook"}));
+        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
         let (_, labels) = sneak(&otto);
         let third = otto.user_key(&letters(&labels["bar:add"]));
         assert_eq!(
@@ -8357,7 +8356,7 @@ fn a_workspaces_row_opens_on_a_click_and_its_dots_rename_and_delete() {
         otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     }
     otto.call(json!({"cmd": "select_space", "index": 0}));
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook"}));
+    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     assert_eq!(names(&listed), ["Workspace 2", "Workspace 3"]);
     // At rest no row shows its …; the pointer on a row shows that row's, and no other word.
     let rest = otto.drawn();
@@ -8510,7 +8509,7 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     let home = user_folder("reorder-row", r#"{"repos": []}"#);
     workbook_files_named(&home, &["Arima", "Slack", "Zoom"]);
     let otto = Otto::launch_with("reorder-row", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    otto.call(json!({"cmd": "section", "section": "workbook"}));
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     for row in otto.drawn()["workbooks"].as_array().cloned().unwrap_or_default() {
         otto.user_click(at(rect(&row["row"]), 0.5, 0.5));
     }
@@ -8579,7 +8578,7 @@ fn a_workspaces_row_dragged_above_another_moves_there_and_stays_after_a_restart(
     workbook_files_named(&home, &["Arima", "Slack", "Zoom"]);
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let mut otto = Otto::launch_with("reorder-list-1", &env);
-    otto.call(json!({"cmd": "section", "section": "workbook"}));
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     let before = otto.drawn();
     assert_eq!(workspace_names(&before), ["Arima", "Slack", "Zoom"]);
     let rows = |reply: &Value, n: usize| rect(&reply["workbooks"][n]["row"]);
@@ -8609,7 +8608,7 @@ fn a_workspaces_row_dragged_above_another_moves_there_and_stays_after_a_restart(
     exits(&mut otto);
 
     let otto = Otto::launch_with("reorder-list-2", &env);
-    otto.call(json!({"cmd": "section", "section": "workbook"}));
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     assert_eq!(workspace_names(&otto.drawn()), ["Zoom", "Arima", "Slack"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
@@ -8635,7 +8634,7 @@ fn a_repositorys_name_dragged_above_another_moves_it_there_and_in_the_settings()
         bar.iter().map(|r| r["name"].as_str().unwrap_or_default().to_string()).collect()
     };
     let header = |reply: &Value, n: usize| rect(&reply["repos_bar"][n]["header"]);
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let before = otto.drawn();
     assert_eq!(names(&before), ["alpha", "beta", "gamma"]);
 
@@ -8761,7 +8760,7 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
         });
         otto.user_key("cmd-l");
         otto.user_key("cmd-ctrl-1");
-        otto.call(json!({"cmd": "section", "section": "workbook"}));
+        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
         let at_row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
         assert_eq!(selected(&otto.user_click(at_row)), its);
         otto.call(json!({"cmd": "quit"}));
@@ -8916,7 +8915,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     };
 
     // The worktree's row: a new workspace named for its branch, its default, a terminal there.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let row = format!("repo:{}", path("app-2"));
     let opened = otto.user_click(at(otto.control(&row), 0.5, 0.5));
     assert_eq!(
@@ -8954,7 +8953,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     otto.user_key("> a p p space t w o");
     otto.user_key("enter");
     otto.wait_for("the second agent, in the repository", started(path("app")));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let rows = otto.call(json!({"cmd": "state"}))["tasks_bar"]["sections"].clone();
     let named: Vec<(Value, Value)> = rows
         .as_array()
@@ -8966,7 +8965,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     assert_eq!(named.len(), 2, "{rows}");
     assert!(named.contains(&(json!(1), json!("app-2"))) && named.contains(&(json!(2), json!("app"))), "{named:?}");
     // The repository's row: the workspace that holds a task working there; the default is kept.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_key("cmd-ctrl-1");
     let main = otto.user_click(at(otto.control(&format!("repo:{}", path("app"))), 0.5, 0.5));
     assert_eq!((&space(&main)["of"], &space(&main)["front"]), (&json!({"kind": "task", "id": 1}), &json!(2)));
@@ -9014,7 +9013,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     };
 
     // The repository's workspace, and the box: this checkout by default, the branch it would make.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
     let typed = otto.user_key("F i x space t h e space z o o m");
@@ -9122,12 +9121,12 @@ fn a_task_follows_its_agent_into_a_worktree_it_made_and_never_a_subagents() {
     let task = |reply: &Value| reply["state"]["tasks"]["list"][0].clone();
 
     // The repository's row: its workspace; a task started there works in it.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{}", path("app"))), 0.5, 0.5));
     otto.user_key("cmd-n");
     otto.user_key("o n e");
     otto.user_key("enter");
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     // Its session read (its work is kept): the sub-agent's worktree is listed, and is not the task's.
     let read = otto.wait_for("the session read", |o: &Otto| {
         let state = o.call(json!({"cmd": "repos"}));
@@ -9608,8 +9607,8 @@ fn the_sidebar_collapses_into_the_left_rail_and_opens_on_the_section_open_last()
     assert_eq!(otto.user_click(at(otto.control("rail:repos"), 0.5, 0.5))["state"]["sidebar"], "repos");
 }
 
-/// `overlay_panels` on, and no slide to wait for.
-const OVERLAYS: [(&str, &str); 2] = [("OTTOSPACE_FEATURES", "overlay_panels"), ("OTTOSPACE_REDUCE_MOTION", "1")];
+/// No slide to wait for.
+const OVERLAYS: [(&str, &str); 1] = [("OTTOSPACE_REDUCE_MOTION", "1")];
 
 /// A new workspace of two terminals, the drawer collapsed and the sidebar closed: the drawn state.
 fn overlay_panes(otto: &Otto) -> Value {
@@ -9623,7 +9622,7 @@ fn overlay_panes(otto: &Otto) -> Value {
 }
 
 /// The owner: "the left pane should be an overlay too and not interfere with the window layout".
-/// With `overlay_panels` on, the sidebar (⌘⇧L) and the drawer (⌘N's box) float over the panes
+/// The sidebar (⌘⇧L) and the drawer (⌘N's box) float over the panes
 /// from their rails: every pane keeps its bounds. Off, today's: the panes give them room.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -9666,7 +9665,7 @@ fn overlay_panels_opening_the_sidebar_or_the_drawer_moves_no_pane() {
 }
 
 /// The owner: "a |< button that pulls all the way over, leaving a bit of an edge to show that it is
-/// overlaying". With `overlay_panels`, the drawer's |← pulls it out over the panes to an edge of
+/// overlaying". The drawer's |← pulls it out over the panes to an edge of
 /// them, easing there (frames counted); no pane moves; ⌘⌥R brings it back. Only the user's: a
 /// client's key does nothing.
 #[test]
@@ -9680,7 +9679,7 @@ fn the_drawer_pulls_out_over_the_panes_to_an_edge_and_back() {
     );
     let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01,"modelUsage":{"claude-opus-5-5":{"contextWindow":1000000}}}"#;
     let turn = [init, said, done.to_string()].join("\n");
-    let (root, _, env) = native_setup("drawer-pull", &[("turn1.jsonl", turn)], &[OVERLAYS[0]]);
+    let (root, _, env) = native_setup("drawer-pull", &[("turn1.jsonl", turn)], &[]);
     let otto = launch_env("drawer-pull", &env);
     otto.call(json!({"cmd": "split"}));
     otto.call(
@@ -9786,13 +9785,13 @@ fn overlay_panels_a_click_outside_esc_or_a_row_chosen_dismisses_them() {
     assert!(went["state"]["sidebar"].is_null(), "a row that goes somewhere");
 }
 
-/// The board's NewTaskFly, with `overlay_panels`: ⌘N's box floats centred over the dimmed panes,
+/// The board's NewTaskFly: ⌘N's box floats centred over the dimmed panes,
 /// moving none. ↵ makes the task the drawer's at once and the box grows into it over that; Esc
 /// fades it. Frames only while either plays, none under Reduce Motion. A client's ⌘N opens none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
-    let otto = Otto::launch_with("box-centred", &[OVERLAYS[0]]);
+    let otto = Otto::launch_with("box-centred", &[]);
     let before = overlay_panes(&otto);
     let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["fly_frames"].as_u64().unwrap_or(0);
     let rest = |o: &Otto| {
@@ -9838,7 +9837,7 @@ fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
     assert_eq!(frames(&calm), 0, "no frames under Reduce Motion");
 }
 
-/// ⌘⇧N (`overlay_panels`): the quick note box, centred, with a pill for the meeting on now and
+/// ⌘⇧N: the quick note box, centred, with a pill for the meeting on now and
 /// the workspace in front. The title is drawn, never in the state; ↵ files a task for later that
 /// starts nothing; `note` and the brief give what it was filed with, the title as untrusted data.
 /// ⌘↵ starts one now, in its own space. A client opens none.
@@ -9846,7 +9845,7 @@ fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn quick_note_files_for_later_with_its_pills_and_note_gives_them() {
     let home = calendar_folder("quick-note", &feed(&[("a", "Made-up review", -60, 1_800, "")]), None);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0], OVERLAYS[1]];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]];
     let otto = Otto::launch_with("quick-note", &env);
     calendar_read(&otto);
     overlay_panes(&otto);
@@ -9915,7 +9914,7 @@ fn overlay_panels_a_socket_client_cannot_open_or_dismiss_them() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn overlay_panels_slide_back_into_their_rails_taking_no_click() {
-    let otto = Otto::launch_with("overlay-close", &[OVERLAYS[0]]);
+    let otto = Otto::launch_with("overlay-close", &[]);
     let before = overlay_panes(&otto);
     let panes = pane_ids(&before);
     let width = rect(&before["window"])[2];
@@ -10016,7 +10015,7 @@ fn the_tasks_cell_is_marked_while_a_task_needs_you_whichever_section_is_open() {
         let [x, y, w, h] = [0, 1, 2, 3].map(|i| dot[i].as_f64().expect("dot drawn"));
         x >= cell[0] && y >= cell[1] && x + w <= cell[0] + cell[2] && y + h <= cell[1] + cell[3]
     };
-    let repos = otto.call(json!({"cmd": "section", "section": "repos"}));
+    let repos = otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     assert_eq!(repos["state"]["sidebar"], "repos");
     assert!(inside(&repos["tasks_dot"]), "{} in {cell:?}", repos["tasks_dot"]);
     let closed = otto.user_click(at(otto.control("bar:close"), 0.5, 0.5));
@@ -10052,7 +10051,7 @@ fn a_new_workspace_keeps_what_is_open_in_it_when_closed_and_after_a_restart() {
         let cd = format!("cd '{}' && echo in-$((6*7))\r", work.display());
         otto.call(json!({"cmd": "type", "pane": pane, "text": cd}));
         otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^in-42$", "timeout_ms": 40000}));
-        otto.call(json!({"cmd": "section", "section": "workbook"}));
+        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
         // Kept: a temporary one would close for good.
         let kept = keep_workspace(&otto, 1);
         assert_eq!(space_kept(&kept, 1), json!(true), "{}", kept["spaces"]);
@@ -10160,7 +10159,7 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
     // Another run lists it. A client's click on its row opens nothing; the user's opens a tab
     // of that name with the same splits, each shell in its directory.
     let otto = Otto::launch_with("workbook-2", &env);
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook"}));
+    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     assert_eq!((names(&listed), &listed["workbooks"][0]["open"]), (vec!["dri".to_string()], &json!(false)));
     let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
     let refused = otto.click(row, 1);
@@ -10245,7 +10244,7 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
     }
     let env = [env[0], ("HOME", me.to_str().unwrap())];
     let otto = Otto::launch_with("workbook-3", &env);
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook"}));
+    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     let notice = listed["notice"].as_str().unwrap_or_default();
     assert!(names(&listed) == ["ops"] && notice.contains("workspaces: 2 file(s) could not be read"), "{listed}");
     let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
@@ -10306,7 +10305,7 @@ fn a_runners_command_from_the_settings_starts_its_agent_in_either_view() {
         let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
         let otto = Otto::launch_with(&format!("command-{view}"), &env);
         otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         let path = record.with_extension(view);
         let lines = otto.wait_for("the stand-in's record", |_| std::fs::read_to_string(&path).ok());
@@ -10343,7 +10342,7 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let before = otto.call(json!({"cmd": "state"}));
 
     // The user's click on the row shows it; Start agent starts it in the drawer, with the keyboard.
@@ -10465,7 +10464,7 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     // A workspace (made for the pane) has no conversation: no chip.
-    let workspace = otto.call(json!({"cmd": "section", "section": "tasks"}));
+    let workspace = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     assert_eq!(workspace["agent_chip"], Value::Null, "{workspace}");
     otto.start_task(1);
     let open = otto.wait_for("the agent at work", |o| {
@@ -10582,7 +10581,7 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     // it, selected. The workspaces in one order, by name: "app" first.
     otto.user_key("cmd-l");
     otto.user_key("cmd-ctrl-1");
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let row = format!("repo:{}", app.display());
     let opened = otto.user_click(at(otto.control(&row), 0.5, 0.5));
     let tab = opened["state"]["tabs"][0].clone();
@@ -10618,7 +10617,7 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     let closed = otto.user_key("cmd-ctrl-5");
     assert_eq!((&closed["state"]["talk"]["open"], &closed["state"]["talk"]["task"]), (&json!(false), &json!(2)));
     // A click on a task's row: its space, and the drawer on it.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let clicked = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     assert_eq!((&clicked["state"]["active"], &clicked["state"]["talk"]["task"]), (&json!(2), &json!(1)));
 
@@ -10675,7 +10674,7 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("session-open", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
     // All: sessions hours old are not of "today" just after midnight.
     otto.call(json!({"cmd": "sessions_range", "range": "all"}));
@@ -10784,7 +10783,7 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     otto.wait_for("its process gone", |o| {
         (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(())
     });
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.wait_for("nothing listed", |o| (o.call(json!({"cmd": "state"}))["sessions_bar"]["count"] == 0).then_some(()));
     otto.user_key("cmd-shift-r");
     otto.user_key("cmd-shift-r");
@@ -10824,7 +10823,7 @@ fn a_session_opened_before_the_section_closed_resumes_or_says_why_not() {
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("session-unlisted", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
     otto.call(json!({"cmd": "sessions_range", "range": "all"}));
     otto.wait_for("the session to be read", |o| {
@@ -10837,7 +10836,7 @@ fn a_session_opened_before_the_section_closed_resumes_or_says_why_not() {
     assert_eq!(hidden["sessions_bar"]["count"], 0, "{}", hidden["sessions_bar"]);
 
     // The section closed: nothing listed, and no dead end.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let state = otto.wait_for("nothing listed", |o| {
         let state = o.call(json!({"cmd": "state"}));
         (state["sessions_bar"]["count"] == 0).then_some(state)
@@ -10881,12 +10880,12 @@ fn a_session_opened_before_the_section_closed_resumes_or_says_why_not() {
 fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or_not() {
     let otto = Otto::launch_with("lights", &[BOTH]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    let state = otto.call(json!({"cmd": "section", "section": "tasks"}));
+    let state = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     // Both rects end inside a 1 pt bottom border: the strip is 40 tall, as the top row, the header 40 like a cell.
     let (mut strip, mut header) = (rect(&state["strip"]), rect(&state["bar_header"]));
     (strip[3], header[3]) = (strip[3] + 1.0, header[3] + 1.0);
     assert_eq!((header[1], strip[1] + strip[3]), (40.0, 40.0), "header {header:?} under the strip {strip:?}");
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let clear = |what: &str| {
         let state = otto.call(json!({"cmd": "state"}));
         let drawn = state["tabs"].as_array().unwrap().iter().chain(state["space_rects"].as_array().unwrap());
@@ -10911,11 +10910,11 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
         }
     };
     clear("no section");
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     clear("a section");
     otto.call(json!({"cmd": "compose", "text": "drawer"}));
     clear("the drawer");
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     clear("the drawer, no section");
 }
 
@@ -10976,7 +10975,7 @@ fn a_workbook_keeps_several_tabs_and_opens_them_in_order() {
 
     // Another run: the row opens both tabs in order and selects the first; again, it builds none.
     let otto = Otto::launch_with("workbook-tabs-2", &env);
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook"}));
+    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     assert_eq!((&book(&listed)["summary"], &book(&listed)["open"]), (&json!("2 tabs · 2 terminals"), &json!(false)));
     let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
     let opened = otto.user_click(row);
@@ -11055,7 +11054,7 @@ fn a_workbooks_terminal_comes_back_with_its_lines_and_its_command_typed_not_run(
     // Its sleep ended with that instance.
     let otto = Otto::launch_with("workbook-history-2", &env);
     otto.wait_for("the old sleep to end", |_| (running(SLEEP) == 0).then_some(()));
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook"}));
+    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     assert!(!saved(&listed), "{listed}");
     let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
     let opened = otto.user_click(row);
@@ -11109,7 +11108,7 @@ fn tasks_show_by_state_or_project_with_time_tokens_a_footer_and_a_card() {
         json!({"repos": [home.join("src/app")], "session_dirs": {"claude": [claude]}, "restore_layout": false});
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let otto = Otto::launch_with("progress", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.wait_for("the session to be read", |o| {
         Some(o.call(json!({"cmd": "state"}))).filter(|reply| reply["sessions_bar"]["count"] == 1)
     });
@@ -11529,7 +11528,7 @@ fn the_tab_strip_ends_where_the_panes_end_and_its_buttons_stay_in_view() {
     assert!(otto.call(json!({"cmd": "inspector_fixture", "app": "Fixture", "tree": tree}))["inspector"].is_object());
     fits("the inspector");
     // A section open too: the strip is narrower than the tabs and the buttons.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     fits("the inspector and a section");
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -11595,7 +11594,7 @@ fn tabs_and_layout_come_back_after_quitting_and_no_agent_starts() {
     let second = tree_shape(&otto.call(json!({"cmd": "state"}))["state"]["layout"]);
     // A task whose agent the user started once: it has a session, and its space is selected.
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the agent to start", |_| agent_argv(&bin, "claude"));
     let before = otto.call(json!({"cmd": "state"}));
@@ -12156,7 +12155,7 @@ fn the_calendar_says_it_loads_what_failed_and_tries_again() {
     let curl = home.join("curl");
     let otto =
         Otto::launch_with("calendar-fetch", &[("OTTOSPACE_HOME", dir), ("OTTOSPACE_CURL", curl.to_str().unwrap())]);
-    otto.call(json!({"cmd": "section", "section": "calendar"}));
+    otto.call(json!({"cmd": "section", "section": "calendar", "as": "user"}));
     let calendar = |o: &Otto| o.call(json!({"cmd": "state"}))["calendar"].clone();
     let fetching = |o: &Otto, state: &str, line: &str| {
         o.wait_for(&format!("{state}: {line}"), |o| {
@@ -12603,7 +12602,7 @@ fn the_calendar_section_lists_the_day_and_only_the_user_joins_from_it() {
     let otto = Otto::launch_with("calendar-section", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     calendar_read(&otto);
     assert!(labelled(&otto, "rail:calendar"), "a feed: the Calendar's rail cell");
-    let reply = otto.call(json!({"cmd": "section", "section": "calendar"}));
+    let reply = otto.call(json!({"cmd": "section", "section": "calendar", "as": "user"}));
     assert_eq!(reply["state"]["sidebar"], "calendar");
     // The rows: today's two (one just before midnight, when Planning is tomorrow's).
     let calendar = &reply["calendar"];
@@ -12627,7 +12626,7 @@ fn the_calendar_section_lists_the_day_and_only_the_user_joins_from_it() {
     let otto = Otto::launch("calendar-section-off");
     assert!(!labelled(&otto, "rail:calendar"));
     assert!(labelled(&otto, "rail:tasks"));
-    assert_eq!(otto.call(json!({"cmd": "section", "section": "calendar"}))["state"]["sidebar"], Value::Null);
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "calendar", "as": "user"}))["state"]["sidebar"], Value::Null);
 }
 
 #[test]
@@ -12637,7 +12636,7 @@ fn the_calendar_section_goes_back_and_on_a_day_by_click_or_key_and_the_band_stay
     let otto = Otto::launch_with("calendar-days", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     calendar_read(&otto);
     let calendar = |o: &Otto| o.call(json!({"cmd": "state"}))["calendar"].clone();
-    let opened = otto.call(json!({"cmd": "section", "section": "calendar"}));
+    let opened = otto.call(json!({"cmd": "section", "section": "calendar", "as": "user"}));
     let today = opened["calendar"].clone();
     // Today: every timed entry of the busy day is a row; no Today control.
     assert_eq!((&today["day"], &today["rows"], &today["nav"]["today"]), (&json!(0), &json!(16), &Value::Null));
@@ -12736,7 +12735,7 @@ fn the_calendar_section_draws_the_day_to_scale_with_overlaps_side_by_side_and_no
     let otto =
         Otto::launch_with("calendar-day-view", &[("OTTOSPACE_HOME", dir), ("OTTOSPACE_CURL", curl.to_str().unwrap())]);
     let now = calendar_read(&otto)["updated"].as_f64().unwrap();
-    otto.call(json!({"cmd": "section", "section": "calendar"}));
+    otto.call(json!({"cmd": "section", "section": "calendar", "as": "user"}));
     let view_of = |o: &Otto| o.call(json!({"cmd": "state"}))["calendar"]["day_view"].clone();
     let view = otto.wait_for("the day drawn, now in view", |o| {
         let v = view_of(o);
@@ -12935,7 +12934,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     let otto = Otto::launch_with("native", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let argv = || std::fs::read_to_string(record.join("argv")).unwrap_or_default();
@@ -13103,7 +13102,7 @@ fn a_question_card_sends_the_users_pick() {
     let otto = launch_env("ask-one", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let ask = |o: &Otto| chat(o)["transcript"]["cards"][0]["ask"].clone();
     otto.start_task(1);
@@ -13146,7 +13145,7 @@ fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.start_task(2);
     let asks = |o: &Otto, id: &str| {
@@ -13226,7 +13225,7 @@ fn decisions_put_this_weeks_focus_first() {
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size #atlas >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.start_task(2);
     let asks = |o: &Otto, id: &str| {
@@ -13312,7 +13311,7 @@ fn a_side_question_mid_turn_is_answered_beside_it_and_fills_the_cards_other() {
     let otto = launch_env("btw", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     otto.start_task(1);
@@ -13391,7 +13390,7 @@ fn a_codex_conversation_offers_no_btw() {
     let otto = Otto::launch_with("btw-codex", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("codex in the drawer", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -13418,7 +13417,7 @@ fn a_multi_select_question_sends_picks_and_the_users_words() {
     let otto = launch_env("ask-multi", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "pick sizes >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let ask = |o: &Otto| chat(o)["transcript"]["cards"][0]["ask"].clone();
     otto.start_task(1);
@@ -13462,7 +13461,7 @@ fn several_questions_go_tab_by_tab_to_review_and_send() {
     let otto = launch_env("ask-tabs", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "compare branches >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let ask = |o: &Otto| chat(o)["transcript"]["cards"][0]["ask"].clone();
     let cursor = |o: &Otto| ask(o)["cursor"].clone();
@@ -13522,7 +13521,7 @@ fn a_long_question_folds_its_context_and_keeps_the_cursor_in_view() {
     let otto = launch_env("ask-long", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "migrate >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let ask = |o: &Otto| {
         o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["cards"][0]["ask"].clone()
     };
@@ -13558,7 +13557,7 @@ fn a_question_of_one_long_paragraph_keeps_its_options_and_foot() {
     let otto = launch_env("ask-paragraph", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "read it >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("a question card", |o| {
@@ -13594,7 +13593,7 @@ fn a_waiting_tasks_cards_are_lines_under_its_row() {
     let otto = launch_env("ask-pending", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "compare branches >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let row = |o: &Otto| {
         let sections = state(o)["tasks_bar"]["sections"].clone();
@@ -13752,7 +13751,7 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let otto = launch_env("rows", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     let ended = otto.wait_for("the turn's end", |o| {
@@ -13885,7 +13884,7 @@ fn the_user_selects_and_copies_transcript_text_and_a_client_cannot() {
     let otto = launch_env("chat-select", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.drawn()["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the turn's end", |o| {
@@ -14035,7 +14034,7 @@ fn the_dial_counts_calls_by_station_and_keeps_the_users_collapse() {
     let otto = launch_env("dial", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let dial = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["dial"].clone();
     let spot = |dial: &Value, name: &str| {
         let spots = dial["stations"].as_array().cloned().unwrap_or_default();
@@ -14206,7 +14205,7 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the first reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
@@ -14271,7 +14270,7 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the first reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
@@ -14306,7 +14305,7 @@ fn finish_launch_with(name: &str, extra: &[(&str, &str)]) -> (PathBuf, PathBuf, 
     let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the first reply", |o| (finish(o)["offered"] == true).then_some(()));
     (root, record, otto)
@@ -14390,7 +14389,7 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_done_task_leaves_its_repo_row_and_its_workspaces_item_until_undo() {
     let (root, _record, otto) = finish_launch("done-marks");
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let marked = |o: &Otto| {
         let row = o.controls().into_iter().any(|(id, _)| id.starts_with("repo-terminal:"));
         let state = o.call(json!({"cmd": "state"}));
@@ -14559,7 +14558,7 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     ];
     let otto = Otto::launch_with(name, &env);
     let made = home.canonicalize().unwrap().join("worktrees/app/fix-login").to_string_lossy().into_owned();
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
     otto.user_key("f i x space l o g i n");
@@ -14676,7 +14675,7 @@ fn an_agent_that_ends_before_replying_says_why() {
     let otto = launch_env("silent-end", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     let ended = otto.wait_for("the end", |o| {
@@ -14735,7 +14734,7 @@ fn a_task_agents_pass_finds_its_task_until_it_ends() {
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
     otto.call(json!({"cmd": "task_new", "line": "second >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["2"].clone();
     let file = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
     let reply = |o: &Otto, name: &str| -> Value {
@@ -14800,7 +14799,7 @@ fn a_task_agents_pass_in_its_terminal_finds_its_task_until_it_ends() {
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
     otto.call(json!({"cmd": "task_new", "line": "second >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let file = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
     let reply = |o: &Otto, name: &str| -> Value {
         let text = o.wait_for(name, |_| file(name));
@@ -14844,7 +14843,7 @@ fn a_live_pass_is_hidden_from_every_client() {
         let otto = launch_env(&name, &env);
         otto.call(json!({"cmd": "split"}));
         otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         let file = record.join("pass");
         let pass = otto.wait_for("its pass", |_| {
@@ -14913,7 +14912,7 @@ fn agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_s
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
     otto.call(json!({"cmd": "task_new", "line": "second >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let file = record.join("pass");
     let pass_of = |o: &Otto, task: u64| -> String {
         let _ = std::fs::remove_file(&file);
@@ -15008,7 +15007,7 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     // A terminal of the user's, in a workspace of no task: not the task's to read.
     let theirs = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().expect("a terminal");
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     let pass = otto.wait_for("its pass", |_| {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
@@ -15092,7 +15091,7 @@ fn a_task_agents_wait_ends_when_its_reach_does() {
     let otto = launch_env("wait-reach", &env);
     let theirs = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().expect("the user's terminal");
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     let pass = otto.wait_for("its pass", |_| {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
@@ -15203,7 +15202,7 @@ fn agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes() {
     let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["agent_mode"]["panes"].clone();
     let mut otto = launch_env("agent-kept", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     pass_of(&otto);
     // Mail at the default (Act, not picked), Notes at See by the user's pick (⌘⌃V, ↓, ↵).
     otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
@@ -15252,7 +15251,7 @@ fn agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes() {
     assert_eq!(panes(&again), json!({}));
     let pass = pass_of(&again);
     // Room for the panes' headers: the Tasks section and the chat closed.
-    again.call(json!({"cmd": "section", "section": "tasks"}));
+    again.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     again.user_key("cmd-shift-r");
     let offer = |o: &Otto, pane: u64| o.control_opt(&format!("agent-offer:{pane}"));
     // A client's fill of Notes, the same app: Off, and no offer.
@@ -15291,7 +15290,7 @@ fn a_message_after_the_agent_ended_starts_it_again_and_is_sent() {
     let otto = launch_env("say-hello", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let starts = || std::fs::read_to_string(record.join("starts")).unwrap_or_default().lines().count();
@@ -15327,7 +15326,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     let otto = launch_env("context-dot", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the reply", |o| {
@@ -15389,7 +15388,7 @@ fn stopped_conversation(name: &str) -> (PathBuf, Otto) {
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^up-2$", "timeout_ms": 30000}));
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the reply", |o| {
@@ -15499,7 +15498,7 @@ fn a_message_right_after_stop_resumes_once_and_nothing_says_it_cannot() {
     let otto = launch_env("stop-send", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let starts = || std::fs::read_to_string(record.join("starts")).unwrap_or_default().lines().count();
     let sent = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default().matches("say hello").count();
@@ -15541,7 +15540,7 @@ fn a_task_talked_to_before_a_restart_is_gone_on_with_after_it() {
     let mut otto = launch_env("restart-resume-1", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the reply", |o| {
         let chat = chat(o);
@@ -15604,7 +15603,7 @@ fn a_stopped_agent_resumes_as_one_conversation() {
     let otto = launch_env("stop-resume", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     let argv = || std::fs::read_to_string(record.join("argv")).unwrap_or_default();
     let ids = |o: &Otto| -> Vec<String> { o.controls().into_iter().map(|(id, _)| id).collect() };
@@ -15708,7 +15707,7 @@ fn ctrl_g_edits_the_draft_in_the_users_editor_and_sends_nothing() {
     let otto = launch_env("ctrl-g", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
@@ -15851,7 +15850,7 @@ fn a_click_on_a_tab_switches_with_the_drawer_open() {
     otto.call(json!({"cmd": "new_tab"}));
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.user_key("cmd-l");
     let state = otto.call(json!({"cmd": "state"}));
@@ -15865,7 +15864,7 @@ fn a_click_on_a_tab_switches_with_the_drawer_open() {
     );
     // The Tasks section closed: the top row shows Home and both spaces whole, the second row the
     // workspace's two tabs. Each is clicked near its left edge, where its title is.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let near = |r: [f64; 4]| [r[0], r[1], r[2] * 0.4, r[3]];
     let space = |place: usize| near(rect(&otto.drawn()["space_rects"][place]));
     let tab = |place: usize| near(rect(&otto.drawn()["tabs"][place]));
@@ -15956,7 +15955,7 @@ fn real_cli_native_smoke() {
     };
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "Reply with the single word ok >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     let first = slow("the first reply", &replies(1));
     println!("first: {}", first["transcript"]["entries"]);
@@ -16010,7 +16009,7 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     let home = user_folder("watch", &settings.to_string());
     let otto = Otto::launch_with("watch", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
     otto.call(json!({"cmd": "sessions_range", "range": "all"}));
     otto.wait_for("the session to be listed", |o| {
@@ -16047,7 +16046,7 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The owner's case (`overlay_panels`, `terminal_tasks`): a session another terminal runs, opened
+/// The owner's case (`terminal_tasks`): a session another terminal runs, opened
 /// from its card, shows in the drawer where the user is: no tab. The sidebar closes as the row
 /// opens, yet the session is still read: what lands in its file shows, the status bar still counts it.
 #[test]
@@ -16071,7 +16070,7 @@ fn a_watched_session_opened_from_an_overlay_goes_on_updating_and_counting() {
     let home = user_folder("watch-overlay", &settings.to_string());
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "overlay_panels,terminal_tasks"),
+        ("OTTOSPACE_FEATURES", "terminal_tasks"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
     ];
     let otto = Otto::launch_with("watch-overlay", &env);
@@ -16133,7 +16132,7 @@ fn a_tasks_x_hides_it_and_its_row_brings_it_back() {
         (&before["state"]["panes"], &before["state"]["tabs"])
     );
     // Its row brings it back where it was, selected, its terminal there.
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let back = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     assert_eq!(row(&back), [off.clone(), off.clone(), on.clone(), off.clone()]);
     assert_eq!(back["state"]["layout"], json!({"leaf": 2}));
@@ -16356,7 +16355,7 @@ fn a_click_between_two_cards_reaches_the_pane_under_the_toast() {
     assert_eq!(otto.drawn()["toast"]["cards"].as_array().map(Vec::len), Some(2));
 }
 
-/// The toast keeps clear of the sidebar and the drawer: over the panes as `overlay_panels` floats
+/// The toast keeps clear of the sidebar and the drawer: over the panes as the overlays float
 /// them (in a window narrow enough that the sidebar narrows the card), and beside the drawer that
 /// takes room with the flag off. No pane moves for it.
 #[test]
@@ -16368,7 +16367,7 @@ fn the_toast_keeps_clear_of_the_sidebar_and_the_drawer() {
             Some(o.drawn()).filter(|s| s["toast"]["shown"] == 1.0 && top_card(s)["rect"].is_array())
         })
     };
-    let otto = Otto::launch_with("toast-overlays", &[OVERLAYS[0], OVERLAYS[1], ("OTTOSPACE_E2E_WINDOW", "700x674")]);
+    let otto = Otto::launch_with("toast-overlays", &[OVERLAYS[0], ("OTTOSPACE_E2E_WINDOW", "700x674")]);
     let before = overlay_panes(&otto);
     otto.call(json!({"cmd": "repo_add", "path": long_path()}));
     let alone = toast(&otto);
@@ -19098,7 +19097,7 @@ fn every_empty_place_with_a_folder_draws_its_city() {
         o.wait_for(&format!("a city on {on}"), |o| Some(city(o)).filter(|c| c["on"] == on && !c["picture"].is_null()))
     };
     assert_eq!(city(&otto), Value::Null, "Home: no folder, no city");
-    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     // The worktree's row, then the checkout's: a terminal there; closed, the tab is its city.
     for name in ["app-2", "app"] {
         otto.wait_for("the row", |o| o.control_opt(&format!("repo:{}", path(name))));
@@ -19827,7 +19826,7 @@ fn a_quick_read_holds_its_building_then_lets_go() {
     std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
     let otto = launch_env("city-hold", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
     // Held over the file it read, in one state: its read ended, the shell line running.
@@ -19893,7 +19892,7 @@ fn a_shell_line_beams_down_and_a_network_call_rises_from_the_agent() {
         std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
         let otto = launch_env(name, &env);
         otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let state = |o: &Otto| o.call(json!({"cmd": "state"}));
@@ -19980,7 +19979,7 @@ fn an_agent_shows_a_message_sent_then_thinks_then_talks() {
         std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
         let otto = launch_env(&name, &env);
         otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let mood = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0]["mood"].clone();
@@ -20020,7 +20019,7 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
     std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
     let otto = launch_env("city-sub-icons", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
     otto.wait_for("two sub-agents, each where its call is", |o| {
@@ -20178,7 +20177,7 @@ fn a_terminal_session_floats_on_a_tasks_city_of_its_checkout() {
     std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
     let otto = launch_env("city-term-task", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
     let agents = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"].as_array().cloned();
@@ -20219,7 +20218,7 @@ fn a_task_that_joined_a_space_floats_on_its_city() {
         state(o)["city"]["agents"].as_array().map(|a| a.iter().map(|a| a["task"].clone()).collect::<Vec<_>>())
     };
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
     otto.wait_for("task 1 floats", |o| tasks(o).filter(|t| t.contains(&json!(1))));
@@ -20286,7 +20285,7 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
         std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
         let otto = launch_env(name, &env);
         otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
@@ -20362,7 +20361,7 @@ fn a_read_flashes_and_a_search_sweeps_then_lights_what_it_found() {
         std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
         let otto = launch_env(name, &env);
         otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let state = |o: &Otto| o.call(json!({"cmd": "state"}));
@@ -20420,7 +20419,7 @@ fn an_agents_running_subagents_show_under_its_icon() {
     std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
     let otto = launch_env("city-subagents", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
     let subs = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0]["subagents"].as_u64();
@@ -20458,7 +20457,7 @@ fn running_sub_agents_are_faces_under_the_picture_then_plus_n() {
     let otto = launch_env("faces", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "survey the parser >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let dial = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"]["dial"].clone();
@@ -20510,7 +20509,7 @@ fn a_face_opens_its_sub_agents_own_calls_and_esc_goes_back() {
     let otto = launch_env("drill", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "survey the parser >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     let dial = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["dial"].clone();
     let rows = |o: &Otto| o.controls().iter().filter(|(id, _)| id.starts_with("chat-row:")).count();
@@ -20705,7 +20704,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
         std::fs::write(root.join("fixtures/turn1.jsonl"), format!("{init}\n{call}\n")).unwrap();
         let otto = launch_env(name, &env);
         otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         (root, otto)
@@ -20905,7 +20904,7 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
     // Set, but nothing read before the section opens.
     let bar = otto.call(json!({"cmd": "state"}))["projects_bar"].clone();
     assert_eq!(bar, json!({"on": true, "rows": []}));
-    otto.call(json!({"cmd": "section", "section": "projects"}));
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let rows = otto.wait_for("three projects drawn", |o| {
         let rows = o.call(json!({"cmd": "state"}))["projects_bar"]["rows"].as_array()?.clone();
         (rows.len() == 3 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
@@ -20926,7 +20925,7 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
 
     // No folder of its own: no settings, no section, nothing read.
     let otto = Otto::launch_with("projects-2", &[PROJECTS]);
-    let reply = otto.call(json!({"cmd": "section", "section": "projects"}));
+    let reply = otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let shown = (&reply["projects_bar"], &reply["state"]["sidebar"]);
     assert_eq!(shown, (&json!({"on": false, "rows": []}), &json!(null)));
     drop(otto);
@@ -20957,7 +20956,7 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
         })
     };
     let otto = launch("projects-open-1");
-    otto.call(json!({"cmd": "section", "section": "projects"}));
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let before = rows(&otto);
     let spike = before[2]["modified"].clone();
     // A client's drag places nothing; the user's drag of the oldest to the top places it.
@@ -20985,7 +20984,7 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
 
     // Kept across a restart.
     let otto = launch("projects-open-2");
-    otto.call(json!({"cmd": "section", "section": "projects"}));
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     assert_eq!(rows(&otto)[0]["placed"], true);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);

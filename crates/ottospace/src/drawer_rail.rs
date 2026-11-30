@@ -36,12 +36,8 @@ impl Workspace {
     /// the rail alone. With the width drawn, and the body to draw over the panes as an overlay.
     pub(crate) fn render_right(&self, width: f32, cx: &mut Context<Self>) -> (AnyElement, f32, Option<AnyElement>) {
         let body = self.drawer_body((width - WIDTH).max(0.), cx);
-        // An overlay (`overlay_panels`): the rail alone in its place, the body drawn over the panes.
-        if self.model.overlays() {
-            return (div().flex_none().h_full().flex().child(self.drawer_rail(cx)).into_any_element(), WIDTH, body);
-        }
-        let drawn = if body.is_some() { width } else { WIDTH };
-        (div().flex_none().h_full().flex().children(body).child(self.drawer_rail(cx)).into_any_element(), drawn, None)
+        // The rail alone in its place, the body drawn over the panes.
+        (div().flex_none().h_full().flex().child(self.drawer_rail(cx)).into_any_element(), WIDTH, body)
     }
 
     /// What the core says is in the drawer's place, `inner` wide: none while it is collapsed.
