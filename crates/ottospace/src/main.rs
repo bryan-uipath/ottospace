@@ -658,9 +658,11 @@ const MODE_WORDS: [&str; 5] = ["APP", "LIST", "SELECT", "GO TO", "LETTER"];
 const RESTING_MODE: &str = "NORMAL";
 /// How narrow a space of the top row gets before the row clips, and how wide.
 const MIN_SPACE: f32 = 72.;
-/// What a space wants with its title: past the row's room for that many, the others are badges.
+/// The least the selected space has: its title.
 const TITLED_SPACE: f32 = 150.;
 const MAX_SPACE: f32 = 220.;
+/// Narrower than this, a space not selected has no ×.
+const NARROW_SPACE: f32 = 100.;
 /// Home's item on the top row: a house.
 const HOME_ICON: &str = "icons/home.svg";
 /// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
@@ -8290,16 +8292,34 @@ impl Workspace {
     fn render_spaces(&self, left: f32, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.model.shown_space().clone();
         let shown = self.model.shown_spaces();
-        // Home is its icon alone, always. Short of room, a space not selected is its badge
-        // alone, its title on hover. Shorter still, the badges that do not fit after the selected
-        // one give way to a count: the selected space always shows.
-        let compact = HOME_SPACE + shown.len().saturating_sub(1) as f32 * TITLED_SPACE > room;
-        let tight = compact && room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE;
-        let selected_width = if tight { MIN_SPACE } else { TITLED_SPACE };
+        // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
+        // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
+        // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
+        // to a count: the selected space always shows.
         let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
-        let fits = |n: usize| HOME_SPACE + selected_width + n as f32 * BADGE_SPACE <= room;
-        let badges =
-            if !compact || fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
+        let titled = usize::from(selected != Owner::Home);
+        let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
+        let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
+        let share = if titled == 0 || even >= selected_width {
+            even
+        } else {
+            (room - HOME_SPACE - selected_width) / others.max(1) as f32
+        };
+        let share = share.clamp(BADGE_SPACE, MAX_SPACE).floor();
+        let selected_width = selected_width.max(share);
+        let compact = share < MIN_SPACE;
+        let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
+        let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
+        // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
+        let letters = ottospace_core::talk::monograms(
+            &shown
+                .iter()
+                .map(|space| self.model.space_title(&space.of))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        );
         let mut room_for = badges;
         let mut shown: Vec<(usize, &Space)> = shown
             .into_iter()
@@ -8391,7 +8411,29 @@ impl Workspace {
                     breathing.set(breathing.get() || working && breath.is_some());
                     let dot = self.activity_dot(repo_dots::Dot { activity, task: None, pulse: None });
                     let opacity = breath.filter(|_| working).unwrap_or(1.);
-                    Some(div().flex_none().p(px(3.)).opacity(opacity).child(dot).into_any_element())
+                    let dot = div().flex_none().p(px(3.)).opacity(opacity).child(dot);
+                    // Its icon alone: its letters, a lit dot at their corner (Chrome's favicon, not a blank).
+                    let lead = match small {
+                        false => dot,
+                        true => div()
+                            .relative()
+                            .flex_none()
+                            .w(px(22.))
+                            .h(px(18.))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(theme::BORDER_STRONG))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .when(temporary, |d| d.italic())
+                            .child(letters[place].clone())
+                            .when(activity != repo_dots::Activity::Idle, |d| {
+                                d.child(dot.absolute().top(px(-6.)).right(px(-6.)))
+                            }),
+                    };
+                    Some(lead.into_any_element())
                 }
                 (_, Owner::Session { .. }) if small => {
                     Some(div().child(ottospace_core::talk::monogram(&self.model.space_title(&of))).into_any_element())
@@ -8431,7 +8473,7 @@ impl Workspace {
             });
             // A temporary workspace's …: its menu, Keep (`MenuOf::Space`).
             let dots = match &of {
-                Owner::Workbook { id } if temporary && !small => {
+                Owner::Workbook { id } if temporary && !small && (on || share >= NARROW_SPACE) => {
                     let (id, control) = (*id, format!("space-menu:{id}"));
                     let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Space(id));
                     Some(
@@ -8479,19 +8521,20 @@ impl Workspace {
                 })
                 .relative()
                 .h_full()
-                // The selected space keeps its name; the others give way first.
-                .when(!small, |d| d.min_w(px(MIN_SPACE)).max_w(px(MAX_SPACE)).flex_shrink())
-                .when(on && compact && !small, |d| d.min_w(px(selected_width)))
-                .when(small || temporary, |d| {
+                // Each its share of the row; the selected keeps its name (`selected_width`).
+                .when(of != Owner::Home, |d| d.w(px(if on { selected_width } else { share })))
+                // Its title may be cut: whole on hover.
+                .when(of != Owner::Home, |d| {
                     let tip = tip.clone();
                     d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 })
-                .when(small, |d| d.flex_none())
+                .flex_none()
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
-                // Home's house alone: as much room right as left. After `pr_1`, which would win.
-                .when(of == Owner::Home, |d| d.pr_3())
+                // An icon alone, in the middle; Home's house as much room right as left. After `pr_1`, which would win.
+                .when(small, |d| d.px_0().justify_center())
+                .when(of == Owner::Home, |d| d.px_3())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -8521,7 +8564,8 @@ impl Workspace {
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
                 )
                 .children(dots)
-                .children(hide.filter(|_| !small))
+                // Narrow, only the selected keeps its ×, as Chrome's tabs.
+                .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
                 .child(self.controls.mark(format!("space:{place}")))
                 .children(bar)
                 // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
