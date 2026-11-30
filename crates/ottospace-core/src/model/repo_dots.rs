@@ -189,6 +189,7 @@ mod tests {
             cwd: repo.into(),
             repo: repo.into(),
             started: None,
+            len: None,
             last_activity: None,
             active,
             station: None,

@@ -350,6 +350,14 @@ Design note: `docs/ai/attention/plan.md`.
   mic hears: timed lines (`{"after_ms":50,"settled":"made-up words","volatile":"guess"}`) replayed
   while it is open, the rest at its close. With none, a start fails with "no microphone in a test
   run": never the mic. The state's `dictation` (target, press, start) never carries the words.
+  `dictate_rects` (null outside a test run): where its `mic`, `strip`, `cancel`, `keep`, `ring`,
+  the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
+  stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
+  never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
+  given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
+  (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
+  `claude`.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
@@ -425,7 +433,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build`, `bench`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build`, `build-web`, `bench`, `e2e`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
@@ -437,6 +445,11 @@ Design note: `docs/ai/attention/plan.md`.
   and `scripts/package.sh` (release binary, `.app` zip, `BUILD`, `SHA256SUMS`) uploaded as a workflow
   artifact. On `main` a third job, the only one with a write token, replaces the assets of the
   `main-latest` prerelease and moves its tag. Not a required check.
+- `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
+  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
+  `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days, never
+  published. A workflow of its own, so its result never touches `build.yml`'s, which osi reads.
+  CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;
   and on changes to `scripts/e2e-for`, its table or its test: `scripts/test-e2e-for.sh`.
@@ -499,8 +512,11 @@ Design note: `docs/ai/attention/plan.md`.
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
 - `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`.
-  Change them in `scripts/package.sh`, `build.yml` and `scripts/osi` together.
+  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+  Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
+- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
+  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
+  update and rollback leave it alone, uninstall removes it.
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).
@@ -560,7 +576,8 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
 - `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
-  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. Not shipped yet.
+  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds what
+  `build-web.yml` zips; not in a release.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs

@@ -235,7 +235,7 @@ impl Feature {
                 "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
             }
             Feature::Dictation => {
-                "Hold Right Option and talk: your words go into the new-task box or a reply, heard on this Mac"
+                "Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac"
             }
         }
     }

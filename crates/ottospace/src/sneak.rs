@@ -308,6 +308,7 @@ impl Workspace {
             || self.click_offer(kind, name, window, cx)
             || self.click_slot(kind, name, window, cx)
             || self.click_drawer_rail(kind, name, window, cx)
+            || self.click_dictate(kind, window, cx)
         {
             return;
         }
@@ -377,7 +378,7 @@ impl Workspace {
                 self.click_apps_control(kind, window, cx);
                 None
             }
-            ("repo", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);

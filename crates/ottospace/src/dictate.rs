@@ -1,24 +1,66 @@
 //! Dictation in the shell (`ottospace_core::dictation`): Right Option's changes and Esc become
 //! actions; the mic's open and close are carried out. The decisions are the core's. In a test run
 //! the words are a fixture (`OTTOSPACE_DICTATE_FIXTURE`, read only under `OTTOSPACE_E2E`),
-//! replayed as heard; a test run never opens the mic. Outside one there is no mic yet: a start
-//! ends at once, and the status bar says so.
+//! replayed as heard; a test run never opens the mic. Outside one, the mic and Apple's
+//! recogniser (`dictate_live.rs`).
 
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Window};
-use ottospace_core::dictation::{Ended, Press};
-use ottospace_core::{Action, Effect, Origin};
+use std::collections::BTreeMap;
+
+use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
+use ottospace_core::dictation::{self, Ended, On, Press, Route, Runs, Target};
+use ottospace_core::features::Feature;
+use ottospace_core::model::PaneId;
+use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
 use serde::Deserialize;
 
-use crate::Workspace;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::dictate_live::{self, Closing, LiveMic};
+use crate::listen_meter::{self, Meter};
+use crate::{Mark, Workspace, mark, ui};
 
 /// What the shell says when a start finds no words to hear: a test run names no fixture.
 const NO_FIXTURE: &str = "no microphone in a test run";
-/// Outside a test run, until the mic comes in its own slice.
-const NO_MIC: &str = "dictation hears nothing yet: the microphone comes next";
+/// Hands-free, no sound this long: it stops, the words kept.
+const SILENCE: Duration = Duration::from_secs(8);
+
+/// The real mic of a dictation, from its open to the recogniser's last word.
+pub(crate) enum Sound {
+    /// Being opened, off the main thread; its flag set when it closes meanwhile (the key let go).
+    Starting(String, Arc<AtomicBool>),
+    Open(LiveMic),
+    Closing(Closing),
+}
+
+/// Where dictation is drawn: a box, or a terminal pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Spot {
+    Compose,
+    Reply,
+    Pane(PaneId),
+}
+
+impl Spot {
+    fn holds(self, target: &Target) -> bool {
+        match (self, target) {
+            (Spot::Compose, Target::Compose) | (Spot::Reply, Target::Reply(_)) => true,
+            (Spot::Pane(pane), Target::Terminal(into)) => pane == *into,
+            _ => false,
+        }
+    }
+}
+
+/// What the strip shows of the real mic: since when, its level, the last sound. Draw-only.
+pub(crate) struct Ears {
+    since: Instant,
+    meter: Meter,
+    sound: Instant,
+}
 
 /// A fixture line, heard `after_ms` after the one before it (or the mic's open):
 /// `{"after_ms":200,"settled":"fix the","volatile":"bug"}`.
@@ -50,6 +92,11 @@ fn fixture() -> Option<Result<VecDeque<Said>, String>> {
     }))
 }
 
+/// A control's tooltip.
+fn tip(text: &'static str) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView {
+    move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(text.into())))
+}
+
 /// A dictation's id: its start time and a count, so two in one millisecond differ.
 fn new_id(at: u64) -> String {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -59,17 +106,21 @@ fn new_id(at: u64) -> String {
 impl Workspace {
     /// Right Option alone, down or up: the user's own key (heard only in ottospace's windows), or
     /// a test run's `option_key` standing for it.
-    pub(crate) fn dictate_key(&mut self, down: bool, at: u64, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::DictateKey { down, id: new_id(at), at }, Origin::User, window, cx);
+    pub(crate) fn dictate_key(&mut self, down: bool, at: u64, shift: bool, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
     /// keeping nothing; its key has gone on as pressed.
     pub(crate) fn dictate_presses(&mut self, presses: Vec<Change>, window: &Window, cx: &mut Context<Self>) {
+        // The overview has the keys: no terminal under it is dictated into.
+        if self.model.zoom.is_some() {
+            return;
+        }
         for press in presses {
             match press {
-                Change::Down { at } => self.dictate_key(true, at, window, cx),
-                Change::Up { at } => self.dictate_key(false, at, window, cx),
+                Change::Down { at, shift } => self.dictate_key(true, at, shift, window, cx),
+                Change::Up { at } => self.dictate_key(false, at, false, window, cx),
                 Change::Chord
                     if matches!(self.model.dictation.as_ref().map(|on| on.press), Some(Press::Held { .. })) =>
                 {
@@ -89,6 +140,17 @@ impl Workspace {
         true
     }
 
+    /// ↵ while hands-free (true): keeps the words, as ✓ does; while they close, nothing. Held, ↵ is
+    /// a chord's key and goes on.
+    pub(crate) fn dictate_enter(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        match self.model.dictation.as_ref().map(|on| on.press) {
+            Some(Press::HandsFree) => self.dictate_toggle(window, cx),
+            Some(Press::Closing) => {}
+            _ => return false,
+        }
+        true
+    }
+
     /// ottospace's window lost the keyboard: one listening stops, its words kept.
     pub(crate) fn dictate_focus_lost(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(on) = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing) else { return };
@@ -104,27 +166,188 @@ impl Workspace {
                     self.dictate_feed = Some(Feed { id: id.clone(), lines });
                     self.dictate_replay(id.clone(), window, cx);
                 }
+                None if std::env::var_os("OTTOSPACE_E2E").is_none() => self.dictate_open(id.clone(), window, cx),
                 failed => {
-                    let why = match failed {
-                        Some(Err(why)) => why,
-                        _ if std::env::var_os("OTTOSPACE_E2E").is_some() => NO_FIXTURE.into(),
-                        _ => NO_MIC.into(),
-                    };
-                    self.error = Some(why);
+                    self.error = Some(failed.and_then(Result::err).unwrap_or_else(|| NO_FIXTURE.into()));
                     // Its `MicClose` brings the close.
                     self.dictate_later(Action::DictateEnded { id: id.clone(), why: Ended::Failed }, window, cx);
                 }
             },
-            // The last words come at once, then the close.
+            Effect::DictateType { pane, words, as_said } => self.dictate_type(*pane, words, *as_said, window, cx),
             Effect::MicClose { id } => {
-                let feed = self.dictate_feed.take_if(|feed| feed.id == *id);
-                for said in feed.into_iter().flat_map(|feed| feed.lines) {
-                    let heard = Action::DictateHeard { id: id.clone(), settled: said.settled, volatile: said.volatile };
-                    self.dictate_later(heard, window, cx);
+                // A fixture's last words come at once, then the close.
+                if let Some(feed) = self.dictate_feed.take_if(|feed| feed.id == *id) {
+                    for said in feed.lines {
+                        let (settled, volatile) = (said.settled, said.volatile);
+                        self.dictate_later(Action::DictateHeard { id: id.clone(), settled, volatile }, window, cx);
+                    }
                 }
-                self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                // Still opening: nothing heard from now is kept, and its end closes it (`dictate_opened`).
+                if let Some(Sound::Starting(starting, stop)) = &self.dictate_sound
+                    && starting == id
+                {
+                    stop.store(true, Ordering::Relaxed);
+                    return;
+                }
+                match self.dictate_sound.take() {
+                    // The recogniser's last words, then the close (`dictate_take`).
+                    Some(Sound::Open(live)) if live.id == *id => {
+                        self.dictate_sound = Some(Sound::Closing(live.close(cx)))
+                    }
+                    other => {
+                        self.dictate_sound = other;
+                        self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                    }
+                }
             }
             _ => {}
+        }
+    }
+
+    /// Kept words into terminal `pane`: a shell's command line, or prose to a program
+    /// (`dictation::typed_for`). Only as a bracketed paste: without brackets a program may take
+    /// letters as keys (Vim in Normal mode), so the words stay out and the status bar says so.
+    fn dictate_type(&mut self, pane: PaneId, words: &str, as_said: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(terminal) = self.terminals.get(&pane) else { return };
+        // Its own shell in front: not an editor or a program the pane was started as.
+        let runs = if terminal.is_shell && terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
+        let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate);
+        match dictation::route(runs, as_said, translate) {
+            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs)),
+            route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
+        }
+    }
+
+    /// `text` into `pane` as a bracketed paste, never a ↵; a program that asked for none gets
+    /// nothing, and the status bar says so.
+    pub(crate) fn dictate_paste(&mut self, pane: PaneId, text: &str) {
+        let Some(terminal) = self.terminals.get(&pane) else { return };
+        // Checked once: brackets whatever the program says meanwhile.
+        if terminal.bracketed() {
+            terminal.write(ottospace_core::clip::paste_bytes(text, true));
+        } else {
+            self.error = Some("not typed: the program in this terminal takes no paste".into());
+        }
+    }
+
+    /// Opens the mic for dictation `id`, off the main thread (the permission's question waits).
+    fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.dictate_sound = Some(Sound::Starting(id.clone(), stop.clone()));
+        // Right ⌥ held over a terminal may be Meta's (⌥B): the mic opens once it is a hold or a tap,
+        // never for a chord, which stops it first.
+        let wait = self
+            .model
+            .dictation
+            .as_ref()
+            .is_some_and(|on| matches!(on.target, Target::Terminal(_)) && matches!(on.press, Press::Held { .. }));
+        cx.spawn_in(window, async move |this, cx| {
+            if wait {
+                cx.background_executor().timer(Duration::from_millis(dictation::HOLD_MS)).await;
+            }
+            let opening = id.clone();
+            let opened = cx.background_executor().spawn(async move { LiveMic::open(opening, stop) }).await;
+            let _ = this.update_in(cx, |this, window, cx| this.dictate_opened(id, opened, window, cx));
+        })
+        .detach();
+    }
+
+    /// The mic for `id` opened, or why not. Kept only while its dictation still listens.
+    fn dictate_opened(&mut self, id: String, opened: Result<LiveMic, String>, window: &Window, cx: &mut Context<Self>) {
+        // Let go of already (the flag turned off): closed, nothing waits for it.
+        if !matches!(&self.dictate_sound, Some(Sound::Starting(starting, _)) if *starting == id) {
+            if let Ok(live) = opened {
+                drop(live.close(cx));
+            }
+            return;
+        }
+        let on = self.model.dictation.as_ref().filter(|on| on.id == id);
+        let listening = on.is_some_and(|on| on.press != Press::Closing);
+        self.dictate_sound = None;
+        match opened {
+            // The clock and the silence count from here: not the permission's question.
+            Ok(live) if listening => {
+                let now = Instant::now();
+                self.dictate_ears = Some(Ears { since: now, meter: Meter::new(now), sound: now });
+                self.dictate_sound = Some(Sound::Open(live));
+            }
+            // Closed while it opened: what it heard before, then the close.
+            Ok(live) => self.dictate_sound = Some(Sound::Closing(live.close(cx))),
+            Err(why) => {
+                if why != dictate_live::STOPPED {
+                    self.error = Some(why);
+                }
+                self.dictate_ears = None;
+                let next = match listening {
+                    true => Action::DictateEnded { id, why: Ended::Failed },
+                    false => Action::DictateClosed { id },
+                };
+                self.dispatch(next, Origin::System, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// What the mic and recogniser gave since the last look, on the loop's wake: the words to the
+    /// core, the level to the strip, the end. Hands-free, `SILENCE` with no sound stops it.
+    pub(crate) fn dictate_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (id, taken) = match &self.dictate_sound {
+            Some(Sound::Open(live)) => (live.id.clone(), live.take()),
+            Some(Sound::Closing(closing)) => (closing.id.clone(), closing.take()),
+            _ => return,
+        };
+        let news = taken.level.is_some() || !taken.said.is_empty() || taken.failed.is_some() || taken.finished;
+        let now = Instant::now();
+        if let Some(ears) = &mut self.dictate_ears {
+            if let Some(level) = taken.level {
+                ears.meter.level(level, now);
+                if level >= listen_meter::SOUND {
+                    ears.sound = now;
+                }
+            }
+            if !taken.said.is_empty() {
+                ears.sound = now;
+            }
+        }
+        for (settled, volatile) in taken.said {
+            self.dispatch(Action::DictateHeard { id: id.clone(), settled, volatile }, Origin::System, window, cx);
+        }
+        let open = matches!(self.dictate_sound, Some(Sound::Open(_)));
+        let quiet = self.dictate_ears.as_ref().is_some_and(|ears| now.saturating_duration_since(ears.sound) >= SILENCE);
+        let hands_free = self.model.dictation.as_ref().is_some_and(|on| on.id == id && on.press == Press::HandsFree);
+        if taken.finished && !open {
+            self.dictate_sound = None;
+            self.dictate_ears = None;
+            self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
+        } else if open && (taken.failed.is_some() || taken.finished) {
+            self.error = Some(taken.failed.unwrap_or_else(|| "the recogniser stopped".into()));
+            // Its one `Finished` came already: closed here, so the core's `MicClose` closes at once.
+            if taken.finished
+                && let Some(Sound::Open(live)) = self.dictate_sound.take()
+            {
+                drop(live.close(cx));
+            }
+            self.dispatch(Action::DictateEnded { id, why: Ended::Failed }, Origin::System, window, cx);
+        } else if open && quiet && hands_free {
+            self.dispatch(Action::DictateEnded { id, why: Ended::Silence }, Origin::System, window, cx);
+        }
+        if news {
+            cx.notify();
+        }
+    }
+
+    /// The flag turned off (`SetFeatures`, no window): the core let go of the dictation; its mic
+    /// closes, nothing waits for its words.
+    pub(crate) fn dictate_flag_off(&mut self, effects: &[Effect], cx: &gpui::App) {
+        for effect in effects {
+            let Effect::MicClose { id } = effect else { continue };
+            self.dictate_feed.take_if(|feed| feed.id == *id);
+            match self.dictate_sound.take() {
+                Some(Sound::Open(live)) => drop(live.close(cx)),
+                Some(Sound::Starting(_, stop)) => stop.store(true, Ordering::Relaxed),
+                _ => {}
+            }
+            self.dictate_ears = None;
         }
     }
 
@@ -163,5 +386,169 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// The dictation into `spot`, if on.
+    fn dictating(&self, spot: Spot) -> Option<&On> {
+        self.model.dictation.as_ref().filter(|on| spot.holds(&on.target))
+    }
+
+    /// The box's mic: starts hands-free, as a tap of Right ⌥, on the box that would take the words
+    /// (the one with the keyboard); pressed while it takes them, and a click keeps them.
+    pub(crate) fn dictate_mic(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let on = self.dictating(spot).is_some();
+        let starts =
+            self.model.dictation.is_none() && self.model.dictate_target().is_some_and(|target| spot.holds(&target));
+        let state = if on { ui::State::Pressed } else { ui::State::Rest };
+        ((on || starts) && self.model.features.on(Feature::Dictation)).then(|| {
+            ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
+                .child(self.controls.mark("dictate-mic"))
+                .tooltip(tip("Dictate · Right ⌥"))
+                // On the press, and no further: the field keeps the keyboard.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dictate_toggle(window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        })
+    }
+
+    /// The mic, ✓ and their sneak labels: start or keep.
+    pub(crate) fn dictate_toggle(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let at = crate::now_ms();
+        self.dispatch(Action::DictateToggle { id: new_id(at), at }, self.input, window, cx);
+    }
+
+    /// A sneak label on the mic, esc or ✓, as its click.
+    pub(crate) fn click_dictate(&mut self, kind: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        match kind {
+            "dictate-mic" | "dictate-keep" => self.dictate_toggle(window, cx),
+            "dictate-cancel" => drop(self.dispatch(Action::DictateCancel, self.input, window, cx)),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The box's or pane's red ring while its mic is open: over its border, so nothing moves.
+    pub(crate) fn dictate_ring(&self, spot: Spot) -> Option<Div> {
+        self.dictating(spot).filter(|on| on.press != Press::Closing).map(|_| {
+            // The reply's field has no border or padding of its own: room round its text.
+            let edge = px(match spot {
+                Spot::Reply => -4.,
+                Spot::Compose => -1.,
+                Spot::Pane(_) => 0.,
+            });
+            let line = div().absolute().inset_0().rounded(px(crate::dialog::INNER_RADIUS)).border_2();
+            // Noted outside its line: the ring's whole box.
+            let ring = div().absolute().top(edge).left(edge).right(edge).bottom(edge);
+            ring.child(line.border_color(rgb(theme::RECORDING))).child(mark(&self.marks, Mark::DictateRing))
+        })
+    }
+
+    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
+    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
+    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(spot)?;
+        let closing = on.press == Press::Closing;
+        let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
+        let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
+        let label = label.child(if closing { "Finishing" } else { "Listening" });
+        // The real mic's time and level: the meter is what says it hears you. Bars, never moving on their own.
+        let ears = self.dictate_ears.as_ref().filter(|_| !closing).map(|ears| {
+            let now = Instant::now();
+            let secs = now.saturating_duration_since(ears.since).as_secs();
+            let time = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!(
+                "{}:{:02}",
+                secs / 60,
+                secs % 60
+            ));
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(time)
+                .child(crate::listen::bars(ears.meter.shown(now)))
+        });
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .justify_end()
+            .gap_1()
+            .whitespace_nowrap()
+            .text_sm()
+            .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
+            .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
+        let press = |id: &'static str, kind: ui::Button, tip: &'static str| {
+            ui::button(id, kind, ui::State::Rest).child(self.controls.mark(id)).tooltip(self::tip(tip)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.click_dictate(id, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+        };
+        let cancel = (!closing)
+            .then(|| press("dictate-cancel", ui::Button::Ghost(ui::Face::Label("esc".into())), "Drop the words · esc"));
+        let keep =
+            (!closing).then(|| press("dictate-keep", ui::Button::Secondary("✓".into()), "Keep the words · Right ⌥"));
+        let strip = div().relative().flex_1().min_w_0().h_full().flex().items_center().gap_2().px_2();
+        Some(
+            strip
+                .child(mark(&self.marks, Mark::DictateStrip))
+                .child(dot)
+                .child(label)
+                .children(ears)
+                .child(words)
+                .children(cancel)
+                .children(keep),
+        )
+    }
+
+    /// The chip floating over a terminal pane's foot while dictating into it: the strip, the
+    /// words never in the pty until kept (what a shell is sent cannot be taken back).
+    pub(crate) fn dictate_chip(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let strip = self.dictate_strip(Spot::Pane(pane), cx)?;
+        let chip = div().id("dictate-chip").absolute().left_3().right_3().bottom_3().h(px(36.)).flex().rounded_md();
+        Some(chip.occlude().bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip))
+    }
+
+    /// The status bar's `● Listening · new task`, while the mic is open: seen with the box out of sight.
+    pub(crate) fn dictate_status(&self) -> Option<Div> {
+        let line = div().relative().flex_none().text_color(rgb(theme::RECORDING));
+        Some(line.child(mark(&self.marks, Mark::StatusDictation)).child(self.dictate_status_text()?))
+    }
+
+    /// The status bar's line as text, for its width too.
+    pub(crate) fn dictate_status_text(&self) -> Option<String> {
+        let on = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing)?;
+        let into = match on.target {
+            Target::Compose => "new task",
+            Target::Reply(_) => "reply",
+            Target::Terminal(_) => "terminal",
+        };
+        Some(format!("● Listening · {into}"))
+    }
+
+    /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,
+    /// the status bar's line. Never the words. Null outside a test run.
+    pub(crate) fn dictate_rects(&self) -> Option<BTreeMap<&'static str, [f32; 4]>> {
+        std::env::var_os("OTTOSPACE_E2E")?;
+        let marks = self.marks.borrow();
+        let marked = [
+            ("ring", Mark::DictateRing),
+            ("strip", Mark::DictateStrip),
+            ("status", Mark::StatusDictation),
+            ("card", Mark::DictateCard),
+        ];
+        let marked = marked.into_iter().filter_map(|(name, at)| Some((name, crate::rect(*marks.get(&at)?))));
+        let controls = [("mic", "dictate-mic"), ("cancel", "dictate-cancel"), ("keep", "dictate-keep")];
+        let controls =
+            controls.into_iter().filter_map(|(name, id)| Some((name, crate::rect(self.controls.bounds(id)?))));
+        Some(marked.chain(controls).collect())
     }
 }

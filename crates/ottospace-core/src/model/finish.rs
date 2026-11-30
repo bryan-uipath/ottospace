@@ -18,6 +18,31 @@ pub const NEW_TASK_USERS: &str = "only the user takes New task here";
 /// Why Done kept the task's own worktree, when it was not git that said.
 pub const KEPT_TERMINAL: &str = "Kept the worktree: a terminal is in it";
 pub const KEPT_TASK: &str = "Kept the worktree: another task works in it";
+
+/// Why Done keeps the task's own worktree, before git is asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kept {
+    Task,
+    Terminal,
+}
+
+impl Kept {
+    /// The Done line's words, after Done.
+    fn said(self) -> &'static str {
+        match self {
+            Kept::Task => KEPT_TASK,
+            Kept::Terminal => KEPT_TERMINAL,
+        }
+    }
+
+    /// Done's tip's reason, before it: "Keeps worktree fix-login: <reason>".
+    fn reason(self) -> &'static str {
+        match self {
+            Kept::Task => "another task works in it",
+            Kept::Terminal => "a terminal is in it",
+        }
+    }
+}
 /// Why a client's word on the day is refused.
 pub const DAY_SHELLS: &str = "only ottospace says when the day began";
 /// Why a client's report of a worktree removed is refused.
@@ -325,6 +350,22 @@ impl Model {
     /// it, which keeps it. The repository's own checkout and a worktree it did not make are never
     /// touched. `Some`: why it was kept.
     fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
+        let (made, kept) = self.done_worktree(id)?;
+        if let Some(why) = kept {
+            return Some(why.said().into());
+        }
+        // The user's delete of it is at git already.
+        if self.deleting.iter().any(|d| d.path == made.path) {
+            return None;
+        }
+        self.finish.removing.push((id, made.path.clone()));
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path });
+        None
+    }
+
+    /// The task's own worktree Done would remove, still listed on its branch, and why Done would
+    /// keep it instead: another task works there, or a terminal is in it. `None`: none to remove.
+    fn done_worktree(&self, id: TaskId) -> Option<(crate::tasks::Made, Option<Kept>)> {
         let made = self.tasks.get(id)?.made.clone().filter(|made| !made.removed)?;
         self.own_worktree(&made)?;
         // Listed, on its own branch: one the user made in its place since, or switched, is not its.
@@ -335,19 +376,38 @@ impl Model {
         let inside = |dir: &str| crate::sessions::below(dir, &made.path);
         let working = |t: &&crate::tasks::Task| t.id != id && !t.dismissed && t.state != State::Done;
         let others = self.tasks.list.iter().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
-        if others {
-            return Some(KEPT_TASK.into());
+        let kept = if others {
+            Some(Kept::Task)
+        } else if self.terminal_in(&made.path) {
+            Some(Kept::Terminal)
+        } else {
+            None
+        };
+        Some((made, kept))
+    }
+
+    /// Done's tip: what Done does, and with the task's worktree, before the user presses it.
+    /// e.g. "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes".
+    pub fn done_tip(&self, id: TaskId) -> String {
+        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        if let Some((made, kept)) = self.done_worktree(id) {
+            return match kept {
+                Some(why) => format!("{tip} · Keeps worktree {}: {}", made.branch, why.reason()),
+                None => format!("{tip} · Removes worktree {}, unless it has changes", made.branch),
+            };
         }
-        if self.terminal_in(&made.path) {
-            return Some(KEPT_TERMINAL.into());
+        // Git still makes it: Done removes it once made (`late_worktree`).
+        if let Some(making) = self.making.iter().find(|making| making.task == id && !making.bug) {
+            return format!("{tip} · Removes worktree {} once made, unless it has changes", making.branch);
         }
-        // The user's delete of it is at git already.
-        if self.deleting.iter().any(|d| d.path == made.path) {
-            return None;
-        }
-        self.finish.removing.push((id, made.path.clone()));
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path });
-        None
+        // A worktree it works in, never touched: one it made, changed since (its branch switched,
+        // the worktrees folder moved), or one it did not make.
+        let Some((_, tree)) = self.task_worktree(id).and_then(|path| self.linked_worktree(path)) else {
+            return tip.into();
+        };
+        let made = self.tasks.get(id).and_then(|t| t.made.as_ref()).is_some_and(|m| !m.removed && m.path == tree.path);
+        let why = if made { "no longer as the task made it" } else { "the task did not make it" };
+        format!("{tip} · Keeps worktree {}: {why}", tree.label())
     }
 
     /// What git did with Done's removal: gone (the list is read again; a workspace whose default
@@ -852,6 +912,60 @@ mod tests {
         assert_eq!(m.done_notice().map(|n| n.text), Some(format!("Done · fix login · {KEPT_TERMINAL}")));
         // An answer nobody asked for changes nothing.
         assert_eq!(removed(&mut m, None), []);
+    }
+
+    /// Done's tip says what Done will do with the task's worktree: removes its own, keeps it while
+    /// a terminal is in it, and names one it works in and did not make.
+    #[test]
+    fn dones_tip_names_the_worktree_and_what_done_does_with_it() {
+        let mut m = in_its_worktree();
+        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login, unless it has changes"));
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let cwd = Some(format!("{WORKTREE}/src"));
+        let terminals = vec![crate::model::TerminalInfo { pane, cwd, program: None, shell: None }];
+        m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree fix-login: a terminal is in it"));
+        // Gone from the list: nothing to say of it.
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), tip);
+        // A worktree it works in that it did not make: named, kept.
+        let mut m = idle();
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
+        if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == 1) {
+            task.repo = Some(WORKTREE.into());
+        }
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree fix-login: the task did not make it"));
+    }
+
+    /// Done's tip while git still makes the worktree says Done removes it once made; once its
+    /// branch is switched, Done keeps it, and the tip says the task made it, changed since.
+    #[test]
+    fn dones_tip_while_git_makes_it_and_after_its_branch_is_switched() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: app(&[]) });
+        let dirs = crate::repos::RepoDirs { worktrees: Some(ROOT.into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        m.update(Action::ComposeEnter);
+        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login once made, unless it has changes"));
+        let made = Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            asked: WORKTREE.into(),
+            fresh: true,
+            repos: app(&[WORKTREE]),
+        };
+        m.update(made.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login, unless it has changes"));
+        let mut switched = app(&[WORKTREE]);
+        switched[0].worktrees[0].branch = Some("login-v2".into());
+        m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it"));
+        assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
     /// A task with no worktree of its own (its repository's checkout): Done touches nothing on disk.

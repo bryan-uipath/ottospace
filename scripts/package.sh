@@ -4,13 +4,22 @@
 #   ottospace-<target>.app.zip  ottospace.app
 #   BUILD                       version, commit and commit date, one key=value per line
 #   SHA256SUMS                  checksums of the three files above
+# `--web` instead: ottospace-<target>-web.app.zip (`scripts/web-bundle --release`: web panes,
+# Chromium inside), BUILD and SHA256SUMS.
 # `scripts/osi` reads these names: change them in both places.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-out="${1:-dist}"
+web=0 out=dist
+for arg in "$@"; do
+  case "$arg" in
+    --web) web=1 ;;
+    -*) echo "package: unknown option $arg" >&2; exit 1 ;;
+    *) out="$arg" ;;
+  esac
+done
 target_triple="aarch64-apple-darwin"
 
 # CI passes the commit in: a pull request build checks out a detached commit.
@@ -22,7 +31,7 @@ date="${OTTOSPACE_BUILD_DATE:-$(TZ=UTC git show -s --format=%cd --date=format-lo
 export OTTOSPACE_COMMIT="${commit:0:12}"
 export OTTOSPACE_BUILD_DATE="$date"
 
-scripts/bundle.sh
+if [ $web = 1 ]; then app="$(scripts/web-bundle --release | tail -n 1)"; else scripts/bundle.sh; fi
 
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
@@ -38,11 +47,19 @@ esac
 
 mkdir -p "$out"
 name="ottospace-$target_triple"
-tar -czf "$out/$name.tar.gz" -C "$target/release" ottospace -C "$root/scripts" osi
+# One kind of package to a folder: the other kind's files would sit there unchecked.
+rm -f "$out/$name.tar.gz" "$out/$name.app.zip" "$out/$name-web.app.zip"
 # ditto keeps the bundle layout and its signature intact.
-ditto -c -k --keepParent "$target/release/bundle/ottospace.app" "$out/$name.app.zip"
+if [ $web = 1 ]; then
+  files=("$name-web.app.zip")
+  ditto -c -k --keepParent "$app" "$out/$name-web.app.zip"
+else
+  files=("$name.tar.gz" "$name.app.zip")
+  tar -czf "$out/$name.tar.gz" -C "$target/release" ottospace -C "$root/scripts" osi
+  ditto -c -k --keepParent "$target/release/bundle/ottospace.app" "$out/$name.app.zip"
+fi
 printf 'version=%s\ncommit=%s\ndate=%s\ntarget=%s\n' "$version" "$commit" "$date" "$target_triple" > "$out/BUILD"
-(cd "$out" && shasum -a 256 "$name.tar.gz" "$name.app.zip" BUILD > SHA256SUMS)
+(cd "$out" && shasum -a 256 "${files[@]}" BUILD > SHA256SUMS)
 
 cat "$out/BUILD" "$out/SHA256SUMS"
 ls -l "$out"

@@ -93,6 +93,8 @@ mod decisions;
 mod dial;
 mod dialog;
 mod dictate;
+mod dictate_card;
+mod dictate_live;
 mod divider;
 mod drawer_rail;
 mod editor;
@@ -576,6 +578,7 @@ impl AssetSource for Assets {
             "icons/codicons/chevron-down.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-down.svg")),
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
+            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -591,6 +594,7 @@ impl AssetSource for Assets {
             "icons/fold-in.svg" => Some(include_bytes!("../assets/icons/fold-in.svg")),
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
+            "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -828,6 +832,12 @@ enum Mark {
     OfferWords(PaneId),
     OfferTip,
     OfferThumb(u32),
+    /// Dictation (`dictate.rs`): its target's ring, the strip in the box, the status bar's line.
+    DictateRing,
+    DictateStrip,
+    StatusDictation,
+    /// The command card over a terminal.
+    DictateCard,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1219,6 +1229,8 @@ struct Workspace {
     sneak_spent: bool,
     /// The key that left the overview is still down: its repeats are typed nowhere.
     zoom_spent: bool,
+    /// The key that worked the command card is held: its repeats go nowhere.
+    dictate_card_spent: bool,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
     /// Scrolls held for an app pane the wheel entered, and counts.
@@ -1432,6 +1444,9 @@ struct Workspace {
     listen_feed: Option<listen::Feed>,
     /// What a dictation's mic hears: in a test run, its fixture being replayed.
     dictate_feed: Option<dictate::Feed>,
+    /// The real mic, outside a test run, and what the strip shows of it.
+    dictate_sound: Option<dictate::Sound>,
+    dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
@@ -1733,6 +1748,7 @@ impl Workspace {
                     if window.is_window_active() {
                         this.dictate_presses(presses, window, cx);
                     }
+                    this.dictate_take(window, cx);
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
                     let here = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
@@ -2045,6 +2061,7 @@ impl Workspace {
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
+            dictate_card_spent: false,
             sneak_reads: sneak_apps::Reads::default(),
             wheel: app_wheel::Wheel::default(),
             input: Origin::User,
@@ -2157,6 +2174,8 @@ impl Workspace {
             timeline: calendar::Timeline::start(),
             listen_feed: None,
             dictate_feed: None,
+            dictate_sound: None,
+            dictate_ears: None,
             looks: agent_mode::Looks::default(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
@@ -2641,7 +2660,14 @@ impl Workspace {
                 | Effect::ListenPauseStreams { .. }
                 | Effect::ListenResumeStreams { .. }
                 | Effect::ListenClose { .. } => self.listen_effect(effect, window, cx),
-                Effect::MicOpen { .. } | Effect::MicClose { .. } => self.dictate_effect(effect, window, cx),
+                Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
+                    self.dictate_effect(effect, window, cx)
+                }
+                Effect::Translate { pane, card, words } => {
+                    self.dictate_translate(*pane, *card, words.clone(), window, cx)
+                }
+                Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
+                Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -3954,8 +3980,8 @@ impl Workspace {
                     None
                 }
                 // A test run only: Right Option alone, as the user's.
-                Request::OptionKey { down, at } => {
-                    self.dictate_key(down, at.unwrap_or_else(now_ms), window, cx);
+                Request::OptionKey { down, at, shift } => {
+                    self.dictate_key(down, at.unwrap_or_else(now_ms), shift, window, cx);
                     None
                 }
                 Request::Pinch { x, y, magnification, by } => {
@@ -4941,6 +4967,9 @@ impl Workspace {
             // what was heard never reaches a client.
             "listen_lines": self.listen_lines(),
             "listen_rects": self.listen_rects(),
+            // Where dictation's mic, strip, ring and status line were drawn; never the words.
+            // Null outside a test run.
+            "dictate_rects": self.dictate_rects(),
             // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`): sneak
             // mode does not label them while the line has the keyboard. Null outside a test run.
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
@@ -5647,8 +5676,22 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
-        // While dictating, Esc drops the words and goes no further.
+        // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
+        // never reaches the box or the shell under them.
+        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        if self.dictate_card_spent && event.is_held {
+            return cx.stop_propagation();
+        }
+        self.dictate_card_spent = false;
+        // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
+        if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
+            self.dictate_card_spent = key.key == "enter";
+            return cx.stop_propagation();
+        }
         if key.key == "escape" && self.dictate_escape(window, cx) {
+            return cx.stop_propagation();
+        }
+        if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
@@ -7794,8 +7837,8 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; under the pointer, + (a worktree) and
-    /// the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
+    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         n: usize,
@@ -7821,6 +7864,16 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
+        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        let go = {
+            let path = path.clone();
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
+                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+            };
+            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
+        };
         // Folded: one dot for its checkouts, none while all are idle.
         let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
         // Its name drags it to another place: one the settings name as itself.
@@ -7837,8 +7890,10 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
                 words::words("repo-name", selected)
+                    .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()
@@ -8206,6 +8261,9 @@ impl Workspace {
                 .children(flash)
                 .children(target)
                 .child(scrollbar)
+                .children(self.dictate_ring(dictate::Spot::Pane(id)))
+                .children(self.dictate_chip(id, cx))
+                .children(self.dictate_card_view(id))
                 .into_any_element()
         } else {
             match pane.kind {
@@ -9006,7 +9064,8 @@ impl Workspace {
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
         let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
-        let kept = [back.as_deref(), clip.as_deref(), pending.as_deref()];
+        let listening = self.dictate_status_text();
+        let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
@@ -9058,6 +9117,7 @@ impl Workspace {
                         AnyView::from(cx.new(|_| Tooltip(version_line(env!("CARGO_PKG_VERSION"), commit, date).into())))
                     })
                     .child(cut_text(hint))
+                    .children(self.dictate_status())
                     // A count or `g` typed in the viewer, waiting for its move (`10j`).
                     .children(pending.map(|typed| div().flex_none().text_color(rgb(theme::TEXT)).child(typed)))
                     .children(back.map(|text| {
@@ -10065,6 +10125,10 @@ impl Render for Workspace {
                     | Mark::OfferTip
                     | Mark::CentredBox
                     | Mark::OfferThumb(_)
+                    | Mark::DictateRing
+                    | Mark::DictateStrip
+                    | Mark::StatusDictation
+                    | Mark::DictateCard
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));
