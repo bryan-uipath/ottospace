@@ -14348,6 +14348,65 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     let _ = std::fs::remove_dir_all(&picture);
 }
 
+/// Quick Look: a reply's two pictures are thumbnails. The user's click shows one over the window,
+/// → ← step and stop at the ends, Esc closes; ↵ (Open in Pane) puts it in a viewer and the overlay
+/// goes; a client's click opens none, and the state never names a picture.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_replys_picture_shows_over_the_window_on_the_users_click_and_opens_in_a_pane() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let words = serde_json::to_string("Two looks:\n\n![first](a.png)\n\n![second](b.png)").unwrap();
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":{words}}}]}}}}"#
+    );
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("quick-look", &[("turn1.jsonl", [init, said, done.into()].join("\n"))], &[]);
+    // Made-up PNGs in the repository: a signature and a header that says 64 by 48, no picture.
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 48];
+    let app = root.join("repos/app");
+    for name in ["a.png", "b.png"] {
+        std::fs::write(app.join(name), [&header[..], &[7u8; 64]].concat()).unwrap();
+    }
+    let otto = launch_env("quick-look", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "compare the looks >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    let pictures = otto.wait_for("both thumbnails", |o| {
+        let mut found: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with("chat-picture:")).collect();
+        found.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        (found.len() == 2).then_some(found)
+    });
+    let look = |reply: &Value| reply["state"]["quick_look"].clone();
+    // A client's click shows nothing over the user's work.
+    assert!(look(&otto.click(at(pictures[0].1, 0.5, 0.5), 1)).is_null());
+    let shown = otto.user_click(at(pictures[0].1, 0.5, 0.5));
+    assert_eq!(look(&shown), json!({"at": 0, "of": 2}));
+    assert!(!shown.to_string().contains("a.png"), "no picture's name in the state");
+    // Sneak mode's labels would sit under it: refused while it shows.
+    assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
+    assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}));
+    assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}), "it stops at the last");
+    assert_eq!(look(&otto.user_key("left")), json!({"at": 0, "of": 2}));
+    assert!(look(&otto.user_key("escape")).is_null());
+    // The second, then ↵ (Open in Pane): a viewer of it beside, the overlay gone.
+    otto.user_click(at(pictures[1].1, 0.5, 0.5));
+    let opened = otto.user_key("enter");
+    assert!(look(&opened).is_null());
+    otto.wait_for("its viewer", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let file = |p: &Value| {
+            p["kind"]["type"] == "file" && p["kind"]["path"].as_str().is_some_and(|f| f.ends_with("/app/b.png"))
+        };
+        s["state"]["panes"].as_array()?.iter().any(file).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's first turn over: launched with `finish_fixtures`, its conversation open and idle.
 fn finish_launch(name: &str) -> (PathBuf, PathBuf, Otto) {
     finish_launch_with(name, &[])

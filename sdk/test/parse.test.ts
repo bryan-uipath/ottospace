@@ -45,6 +45,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       reorder: null,
       clip: null,
       keys: false,
+      quick_look: null,
       visual: null,
       ax_overlay: overlay !== null,
       mark_input: null,

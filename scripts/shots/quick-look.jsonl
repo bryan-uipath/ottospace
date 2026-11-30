@@ -1,0 +1,15 @@
+# Quick Look: a reply with two pictures, then the first shown over the window, then the second.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"compare the layouts >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"settle":300}
+{"shot":"thumbnails"}
+{"click":"chat-picture:1:1.1"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"open"}
+{"cmd":"key","keys":"right","as":"user"}
+{"shot":"second"}

@@ -683,7 +683,7 @@ impl Workspace {
                 let drawn = blocks
                     .iter()
                     .enumerate()
-                    .map(|(n, block)| div().max_w(px(796.)).child(self.block(&of, &at, n, block, cx)));
+                    .map(|(n, block)| div().max_w(px(796.)).child(self.block(&of, &at, n, block, &[], cx)));
                 div()
                     .id(ElementId::Name(format!("viewer-md:{id}").into()))
                     .size_full()

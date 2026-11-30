@@ -2272,6 +2272,10 @@ function model(value: unknown, at: string): Model {
     reorder: orNull(reorder)(o.reorder, `${at}.reorder`),
     clip: orNull(clip)(o.clip, `${at}.clip`),
     keys: bool(o.keys, `${at}.keys`),
+    quick_look: orNull((v: unknown, where: string) => {
+      const q = fields(v, where);
+      return { at: num(q.at, `${where}.at`), of: num(q.of, `${where}.of`) };
+    })(o.quick_look, `${at}.quick_look`),
     visual: orNull(num)(o.visual, `${at}.visual`),
     ax_overlay: bool(o.ax_overlay, `${at}.ax_overlay`),
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
