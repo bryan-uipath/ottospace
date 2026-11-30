@@ -436,7 +436,10 @@ impl Model {
             // Of live tasks only, as a restore keeps them: a dismissed task's pick goes with it.
             views: self.saved_views().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
             dials: self.saved_dials().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
-            away: self.finish.away.iter().copied().filter(|task| self.tasks.live(*task).is_some()).collect(),
+            // Not a snoozed one: its agent ends with the app, so it is back on the rail.
+            away: (self.finish.away.iter().copied())
+                .filter(|task| self.tasks.live(*task).is_some() && !self.snoozed(*task))
+                .collect(),
         };
         // Not the Calendar or Projects: a build without it could not read the file back.
         let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects));
@@ -1167,7 +1170,7 @@ mod tests {
         assert!(!back.dial_collapsed(&Subject::Task(1)) && workspace().dial_collapsed(&Subject::Task(1)));
         // And a task the user put away stays off the rail and out of front.
         let mut away = workspace();
-        away.update(Action::TaskLater { id: 1 });
+        away.update(Action::TaskDone { id: 1 });
         let file = parse(&write(&away.layout_file(&[], &[], 0))).unwrap();
         assert_eq!(file.drawer.away, [1]);
         let (back, _) = restored(&away, file, &[], false);
