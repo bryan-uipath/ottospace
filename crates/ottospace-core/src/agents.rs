@@ -454,7 +454,8 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 }
 
 /// The tools `ottospace mcp` serves, all read-only: what a runner lets run unasked.
-pub const MCP_TOOLS: [&str; 7] = ["workspace", "app_read", "app_look", "capture", "wait", "task_brief", "guide"];
+pub const MCP_TOOLS: [&str; 8] =
+    ["workspace", "app_read", "app_look", "capture", "wait", "task_brief", "settings", "guide"];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools. It cannot know the `agent_mode` flag, so it says how to ask for See.

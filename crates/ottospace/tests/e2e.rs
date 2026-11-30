@@ -3268,6 +3268,23 @@ fn user_folder(name: &str, settings: &str) -> PathBuf {
     home
 }
 
+/// `settings` gives a client the file's keys, the private ones only named, and what is wrong.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_client_reads_the_settings_without_their_secrets() {
+    let text = r#"{"restore_layout": false, "opacity": 0.8, "calendar_ics": "https://cal.example/s3cret.ics",
+        "agent_commands": {"claude": "made-up claude"}, "nope": 1}"#;
+    let home = user_folder("settings-read", text);
+    let otto = Otto::launch_with("settings-read", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let reply = otto.call(json!({"cmd": "settings"}));
+    assert_eq!(reply["values"], json!({"restore_layout": false, "opacity": 0.8, "nope": 1}));
+    assert_eq!(reply["withheld"], json!(["calendar_ics", "agent_commands"]));
+    assert!(reply["wrong"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("nope:")), "{reply}");
+    assert!(!reply.to_string().contains("s3cret") && !reply.to_string().contains("made-up claude"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_own_keys_are_counted_and_kept_in_keys_json() {
@@ -15535,7 +15552,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 7, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 8, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.

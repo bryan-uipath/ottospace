@@ -2101,7 +2101,9 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 ### MCP server
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
-`app_read`, `app_look`, `capture`, `wait`, `task_brief` and `guide`, each one socket request on the
+`app_read`, `app_look`, `capture`, `wait`, `task_brief`, `settings` (your `settings.json`, without
+`calendar_ics`, `calendar_email` and `agent_commands`, which it only names) and `guide` (also
+topic `settings`: the [Settings](#settings) table), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

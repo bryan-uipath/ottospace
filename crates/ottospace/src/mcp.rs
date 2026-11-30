@@ -25,7 +25,7 @@ struct Tool {
 
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "a pane id from `workspace`", true);
 
-const TOOLS: [Tool; 7] = [
+const TOOLS: [Tool; 8] = [
     Tool {
         name: "workspace",
         about: "Your task's workspace: its tabs, what each pane holds (an app's name and window title, a \
@@ -69,13 +69,23 @@ const TOOLS: [Tool; 7] = [
         args: &[],
     },
     Tool {
+        name: "settings",
+        about: "The user's settings.json as it is now: its keys (private ones only named, in `withheld`) \
+            and what is wrong in it. What each key means: `guide` topic `settings`. Only the user changes them.",
+        cmd: Some("settings"),
+        args: &[],
+    },
+    Tool {
         name: "guide",
         about: "A part of ottospace's guide: `rules`, `state` (the fields of `ottospace ctl` state), \
-            `requests` or `recipes`.",
+            `requests`, `recipes` or `settings` (every key of settings.json).",
         cmd: None,
-        args: &[("topic", "string", "rules, state, requests or recipes", true)],
+        args: &[("topic", "string", "rules, state, requests, recipes or settings", true)],
     },
 ];
+
+/// The reference's `## Settings`: every key of `settings.json`, its meaning and default.
+const REFERENCE: &str = include_str!("../../../docs/reference.md");
 
 /// The guide's parts, by their `## ` heading.
 const TOPICS: [(&str, &str); 4] =
@@ -236,13 +246,15 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
     Ok(Some(Value::Object(line).to_string()))
 }
 
-/// The guide's part under `## <heading>`, up to the next.
+/// The guide's part under `## <heading>`, up to the next; `settings` the reference's.
 fn guide_part(topic: &str) -> String {
-    let Some((_, heading)) = TOPICS.iter().find(|(name, _)| *name == topic) else {
-        return format!("no topic {topic}: rules, state, requests or recipes");
+    let (text, heading) = match TOPICS.iter().find(|(name, _)| *name == topic) {
+        Some((_, heading)) => (SKILL_GUIDE, *heading),
+        None if topic == "settings" => (REFERENCE, "Settings"),
+        None => return format!("no topic {topic}: rules, state, requests, recipes or settings"),
     };
-    let start = SKILL_GUIDE.find(&format!("\n## {heading}\n")).map_or(0, |at| at + 1);
-    let rest = &SKILL_GUIDE[start..];
+    let start = text.find(&format!("\n## {heading}\n")).map_or(0, |at| at + 1);
+    let rest = &text[start..];
     let end = rest[3..].find("\n## ").map_or(rest.len(), |at| at + 4);
     rest[..end].trim_end().to_string()
 }
@@ -426,6 +438,9 @@ mod tests {
             assert!(SKILL_GUIDE.contains(&format!("\n## {heading}\n")), "the guide has no {heading}");
         }
         assert!(guide_part("rules").starts_with("## Rules") && !guide_part("rules").contains("## State"));
+        let settings = guide_part("settings");
+        assert!(settings.starts_with("## Settings") && settings.contains("`calendar_ics`"), "{settings}");
+        assert!(!settings.contains("## Features"));
         let list = serde_json::to_string_pretty(&json!({ "tools": tools() })).unwrap() + "\n";
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp-tools.json");
         if std::env::var_os("UPDATE_FIXTURE").is_some() {
