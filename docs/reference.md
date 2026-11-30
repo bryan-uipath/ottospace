@@ -1656,7 +1656,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |
 | `web_panes` | Experimental | off | Web pages in a pane: A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature) |
 | `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
-| `dictation` | Experimental | off | Dictation (Right ⌥): Hold Right Option and talk: your words go into the new-task box or a reply, heard on this Mac |
+| `dictation` | Experimental | off | Dictation (Right ⌥): Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac |
 
 - `marks` off: no Marks cell or section, ⌘B, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,

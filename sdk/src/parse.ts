@@ -2418,7 +2418,13 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
 
 function dictation(value: unknown, at: string): Dictation {
   const o = fields(value, at);
-  const target = o.target === "compose" ? ("compose" as const) : { reply: subject(fields(o.target, `${at}.target`).reply, `${at}.target.reply`) };
+  const into = o.target === "compose" ? undefined : fields(o.target, `${at}.target`);
+  const target =
+    into === undefined
+      ? ("compose" as const)
+      : "terminal" in into
+        ? { terminal: num(into.terminal, `${at}.target.terminal`) }
+        : { reply: subject(into.reply, `${at}.target.reply`) };
   return {
     target,
     press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),

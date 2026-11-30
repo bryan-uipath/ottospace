@@ -2485,7 +2485,7 @@ impl Workspace {
             div().flex().items_center().gap_2().child(hint).children(btw)
         });
         // While dictating into it, the strip floats above the composer: nothing in it moves.
-        let strip = self.dictate_strip(true, cx).map(|strip| {
+        let strip = self.dictate_strip(crate::dictate::Spot::Reply, cx).map(|strip| {
             let float = div().absolute().left_3().right_3().top(px(-40.)).h(px(36.)).flex().rounded_md();
             float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
         });
@@ -2531,9 +2531,9 @@ impl Workspace {
                             .text_sm()
                             .children(field)
                             .children(editing)
-                            .children(self.dictate_ring(true)),
+                            .children(self.dictate_ring(crate::dictate::Spot::Reply)),
                     )
-                    .children(self.dictate_mic(true, cx))
+                    .children(self.dictate_mic(crate::dictate::Spot::Reply, cx))
                     .children(button.map(|button| button.flex_none())),
             )
             .children(foot)

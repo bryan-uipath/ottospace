@@ -110,6 +110,12 @@ Chosen by what runs in the pane, with ⇧ as the one way out:
   Normal mode) takes letters as commands. Line breaks and control characters are taken out of
   dictated words and of every card.
 
+As built (slice 2, as said): the pane focused takes the words; while heard they are in a chip
+over its foot and the pane is ringed. Kept, they are pasted only if the program asked for
+brackets, else nothing is typed and the status bar says so. The shell in front (`front_pid` none)
+takes a command line through the spoken-symbol table; any program, prose, one line
+(`dictation::typed_for`). Translation, ⇧ and the OSC 133 evidence come with the command card.
+
 The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" `-p`, "pipe" `|`,
 "slash" `/`, "tilde" `~`, "dot" `.`, "quote … end quote" `"…"`, and so on.
 

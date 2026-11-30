@@ -21762,6 +21762,16 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
         otto.call(json!({"cmd": "state"}))["state"]["dictation"].is_null().then_some(())
     });
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["compose"], "fix made-up words");
+
+    // Hands-free, ↵ keeps the words: it starts no task.
+    otto.call(json!({"cmd": "option_key", "down": true, "at": at + 1_000}));
+    otto.call(json!({"cmd": "option_key", "down": false, "at": at + 1_050}));
+    assert_eq!(otto.user_key("enter")["mode"], "compose", "↵ while dictating went to the box");
+    let line = otto.wait_for("the kept words", |otto| {
+        let state = otto.call(json!({"cmd": "state"}));
+        state["state"]["dictation"].is_null().then(|| state["state"]["compose"].clone())
+    });
+    assert_eq!(line, "fix made-up words made-up words");
     drop(otto);
     let _ = std::fs::remove_file(&fixture);
 }
@@ -21849,4 +21859,46 @@ fn dictating_a_reply_moves_nothing_in_its_composer_and_keeps_the_words_in_its_dr
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_file(&words);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictated_words_go_into_a_terminal_only_as_a_paste_it_asked_for_and_never_with_a_return() {
+    let fixture = support::temp(&format!("ottospace-e2e-dictate-terminal-fixture-{}", std::process::id()));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
+    let otto = Otto::launch_with("dictate-terminal", &env);
+    otto.call(json!({"cmd": "split"}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let lines = |o: &Otto| state(o)["terminals"]["1"]["lines"].clone();
+    let shown = |o: &Otto, line: &str| lines(o).as_array()?.iter().any(|l| l.as_str() == Some(line)).then_some(());
+    let dictate = |o: &Otto| {
+        let down = o.call(json!({"cmd": "option_key", "down": true}));
+        assert_eq!(down["state"]["dictation"]["target"], json!({"terminal": 1}), "{}", down["state"]["dictation"]);
+        std::thread::sleep(Duration::from_millis(400));
+        o.call(json!({"cmd": "option_key", "down": false}));
+        o.wait_for("the dictation's close", |o| state(o)["state"]["dictation"].is_null().then_some(()));
+    };
+
+    // A program that asked for bracketed paste (2004): the words as one paste, no ↵.
+    let script = "stty -echo -icanon min 1 time 5; printf '\\033[?2004h'; echo ready-$((2+1)); \
+                  r=$(dd bs=64 count=1 2>/dev/null); printf '\\033[?2004l'; stty sane; \
+                  echo \"got:$(printf %s \"$r\" | od -An -tx1 | tr -d ' \\n')\"\r";
+    otto.call(json!({"cmd": "type", "text": script}));
+    otto.wait_for("the program to ask", |o| shown(o, "ready-3"));
+    let chip = otto.wait_for("nothing yet", |o| Some(o.drawn()));
+    assert!(chip["dictate_rects"]["strip"].is_null());
+    dictate(&otto);
+    // ESC [ 2 0 0 ~ "made-up words" ESC [ 2 0 1 ~.
+    otto.wait_for("a bracketed paste", |o| shown(o, "got:1b5b3230307e6d6164652d757020776f7264731b5b3230317e"));
+
+    // The test's /bin/sh asks for none: nothing typed, and the status bar says why.
+    otto.call(json!({"cmd": "type", "text": "clear\r"}));
+    otto.wait_for("a clear prompt", |o| (!lines(o).to_string().contains("got:")).then_some(()));
+    dictate(&otto);
+    assert!(!lines(&otto).to_string().contains("made-up"), "{}", lines(&otto));
+    let notice = state(&otto)["notice"].to_string();
+    assert!(notice.contains("takes no paste"), "{notice}");
+    drop(otto);
+    let _ = std::fs::remove_file(&fixture);
 }

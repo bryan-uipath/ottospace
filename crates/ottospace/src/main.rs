@@ -2653,7 +2653,9 @@ impl Workspace {
                 | Effect::ListenPauseStreams { .. }
                 | Effect::ListenResumeStreams { .. }
                 | Effect::ListenClose { .. } => self.listen_effect(effect, window, cx),
-                Effect::MicOpen { .. } | Effect::MicClose { .. } => self.dictate_effect(effect, window, cx),
+                Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
+                    self.dictate_effect(effect, window, cx)
+                }
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -5662,8 +5664,12 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
-        // While dictating, Esc drops the words and goes no further.
+        // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
+        // never reaches the box or the shell under them.
         if key.key == "escape" && self.dictate_escape(window, cx) {
+            return cx.stop_propagation();
+        }
+        if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
@@ -8221,6 +8227,8 @@ impl Workspace {
                 .children(flash)
                 .children(target)
                 .child(scrollbar)
+                .children(self.dictate_ring(dictate::Spot::Pane(id)))
+                .children(self.dictate_chip(id, cx))
                 .into_any_element()
         } else {
             match pane.kind {
