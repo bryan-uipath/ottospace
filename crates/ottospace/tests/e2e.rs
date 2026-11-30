@@ -8940,8 +8940,9 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
 
     // A task started there: its agent in the default worktree.
     otto.user_key("cmd-n");
-    let typed = otto.user_key("o n e");
-    assert_eq!(typed["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · Esc");
+    otto.user_key("o n e");
+    let here = otto.user_key("cmd-alt-n");
+    assert_eq!(here["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · Esc");
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -8952,6 +8953,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     std::fs::remove_file(bin.join("claude.argv")).unwrap();
     otto.user_key("cmd-n");
     otto.user_key("> a p p space t w o");
+    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     otto.wait_for("the second agent, in the repository", started(path("app")));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
@@ -9013,21 +9015,23 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
         spaces.iter().find(|s| s["selected"] == true).cloned().unwrap_or_default()
     };
 
-    // The repository's workspace, and the box: this checkout by default, the branch it would make.
+    // The repository's workspace, and the box: a new worktree by default, the branch it would make.
     otto.call(json!({"cmd": "section", "section": "repos"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
     let typed = otto.user_key("F i x space t h e space z o o m");
-    assert_eq!(typed["compose_worktree"], json!({"new": false, "repo": "app", "branch": "fix-the-zoom"}));
+    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": "fix-the-zoom"}));
     // A client's key changes nothing; the user's does.
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-alt-n"}));
-    assert_eq!(reply["compose_worktree"]["new"], false, "a client chose: {}", reply["compose_worktree"]);
+    assert_eq!(reply["compose_worktree"]["new"], true, "a client chose: {}", reply["compose_worktree"]);
+    assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start · ⌘⇧↵ later · Esc";
     assert_eq!(chosen["compose_status"], said);
+    let was = space(&chosen)["of"].clone();
 
-    // ↵: the worktree is made, the agent starts there, the workspace's default follows it.
+    // ↵: a new workspace, selected; the worktree is made, the agent starts there, its default follows it.
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -9037,6 +9041,9 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
+    let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
+    let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
+    assert!(stays, "the repository's workspace stays as it was: {spaces:?}");
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == "fix-the-zoom"), "{listed:?}");
 
@@ -9044,7 +9051,6 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     std::fs::remove_file(bin.join("claude.argv")).unwrap();
     otto.user_key("cmd-n");
     otto.user_key("d e p l o y");
-    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     let refused = |o: &Otto| {
         let s = o.call(json!({"cmd": "state"}));
@@ -9121,11 +9127,12 @@ fn a_task_follows_its_agent_into_a_worktree_it_made_and_never_a_subagents() {
     };
     let task = |reply: &Value| reply["state"]["tasks"]["list"][0].clone();
 
-    // The repository's row: its workspace; a task started there works in it.
+    // The repository's row: its workspace; a task started there in this checkout works in it.
     otto.call(json!({"cmd": "section", "section": "repos"}));
     otto.user_click(at(otto.control(&format!("repo:{}", path("app"))), 0.5, 0.5));
     otto.user_key("cmd-n");
     otto.user_key("o n e");
+    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     otto.call(json!({"cmd": "section", "section": "tasks"}));
     // Its session read (its work is kept): the sub-agent's worktree is listed, and is not the task's.
@@ -10593,6 +10600,7 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     // tab and terminal.
     otto.user_key("cmd-ctrl-1");
     otto.call(json!({"cmd": "compose", "text": "second >app"}));
+    otto.user_key("cmd-alt-n");
     let second = otto.user_key("enter");
     assert_eq!(
         owners(&second),
@@ -11262,7 +11270,7 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     assert_eq!(reply["mode"], "palette");
     assert_eq!(
         reply["goto_rows"][0],
-        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null})
+        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null, "hits": null, "kind": null, "heading": null})
     );
     otto.user_key("enter");
     let landed = |o: &Otto| {
@@ -11293,6 +11301,9 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         reply["goto_rows"].as_array().map(|rows| rows.iter().map(|row| row["file"].clone()).collect()),
         Some(vec![json!("src/login.rs")])
     );
+    // Its name's letters lit, its kind's swatch; no heading while typed.
+    let row = &reply["goto_rows"][0];
+    assert_eq!((&row["hits"], &row["kind"], &row["heading"]), (&json!([4, 5, 6, 7, 8]), &json!("code"), &Value::Null));
     otto.user_key("enter");
     let path = fix.join("src/login.rs").to_string_lossy().into_owned();
     let viewer = |o: &Otto| {
@@ -11300,6 +11311,15 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         s["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": path})).then_some(())
     };
     otto.wait_for("the file in a viewer", viewer);
+    // ⌘P again, nothing typed: the file just opened under `recent`, the others under `files`.
+    otto.user_key("cmd-p");
+    let headed = |o: &Otto| {
+        let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
+        (rows[0]["heading"] == "recent").then_some(rows)
+    };
+    let rows = otto.wait_for("the recent file headed", headed);
+    assert_eq!((&rows[0]["file"], &rows[1]["heading"]), (&json!("src/login.rs"), &json!("files")));
+    otto.user_key("escape");
 
     // `>`: the commands, as ⌘⇧P lists them; ↵ runs one.
     let reply = otto.user_key("cmd-p > t e r m space b e l");
@@ -14563,7 +14583,6 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
     otto.user_key("f i x space l o g i n");
-    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     otto.wait_for("the first reply, in its worktree", |o| (finish(o)["offered"] == true).then_some(()));
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
@@ -14627,7 +14646,9 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     otto.user_click(at(rect(&bar["new_task"]), 0.5, 0.5));
     let typed = otto.user_key("w r i t e space d o c s");
     assert_eq!(typed["compose_plan"]["dir"], "app", "{}", typed["compose_plan"]);
-    assert_eq!(typed["compose_worktree"]["new"], false, "a new worktree offered, not chosen");
+    assert_eq!(typed["compose_worktree"]["new"], true, "a new worktree, by default");
+    // This checkout: the task joins the workspace's.
+    assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
     otto.user_key("enter");
     let state = otto.call(json!({"cmd": "state"}));
     let tasks = state["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
@@ -18253,12 +18274,8 @@ fn a_cmd_click_on_a_path_in_a_terminal_opens_the_viewer_beside_and_reuses_it() {
     assert_eq!((pane_ids(&reply), view(&reply, 2)["shows"].as_str()), (vec![1, 2], Some("text")));
 }
 
-/// A URL a terminal printed opens on the user's ⌘-click alone: a plain click selects, and a
-/// client's ⌘-click opens nothing. A test run opens no browser; it counts.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
-    let otto = Otto::launch("term-links");
+/// Where pane 1, a terminal that printed `see https://example.com/docs now`, draws its link.
+fn printed_link(otto: &Otto) -> [f64; 2] {
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "type", "pane": 1, "text": "printf 'see https://example.com/docs now\\n'\r"}));
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^see https://example.com/docs now$"}));
@@ -18267,21 +18284,53 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
     let row = lines.iter().position(|l| l.as_str().is_some_and(|l| l.starts_with("see "))).unwrap();
     let bounds = rect(&state["bounds"]["1"]);
     let cell = (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap());
-    let on = [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)];
-    let click = |modifiers: &[&str], user: bool| {
-        let event = |action: &str| {
-            let mut event = json!({"cmd": "mouse", "action": action, "x": on[0], "y": on[1], "modifiers": modifiers});
-            if user {
-                event["as"] = json!("user");
-            }
-            event
-        };
-        otto.call(event("down"));
-        otto.call(event("up"))["counts"]["link_opens"].as_u64()
+    [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)]
+}
+
+/// A click at `on` with `modifiers`, the user's or a client's; the reply to its release.
+fn click_with(otto: &Otto, on: [f64; 2], modifiers: &[&str], user: bool) -> Value {
+    let event = |action: &str| {
+        let mut event = json!({"cmd": "mouse", "action": action, "x": on[0], "y": on[1], "modifiers": modifiers});
+        if user {
+            event["as"] = json!("user");
+        }
+        event
     };
+    otto.call(event("down"));
+    otto.call(event("up"))
+}
+
+/// A URL a terminal printed opens on the user's ⌘-click alone: a plain click selects, and a
+/// client's ⌘-click opens nothing. A test run opens no browser; it counts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
+    let otto = Otto::launch("term-links");
+    let on = printed_link(&otto);
+    let click =
+        |modifiers: &[&str], user: bool| click_with(&otto, on, modifiers, user)["counts"]["link_opens"].as_u64();
     assert_eq!(click(&[], true), Some(0), "a plain click");
     assert_eq!(click(&["cmd"], false), Some(0), "a client's ⌘-click");
     assert_eq!(click(&["cmd"], true), Some(1), "the user's ⌘-click");
+}
+
+/// With `web_panes` the user's ⌘-click on a terminal's link opens it in a web pane beside, not in
+/// the browser; a client's opens nothing. Its URL is not in the state: the title is the host.
+/// A test run starts no browser: the pane says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
+    let otto = Otto::launch_with("web-pane", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    let on = printed_link(&otto);
+    let webs = |reply: &Value| -> Vec<Value> {
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "web").map(|p| p["kind"].clone()).collect()
+    };
+    assert_eq!(webs(&click_with(&otto, on, &["cmd"], false)), Vec::<Value>::new(), "a client's ⌘-click");
+    let reply = click_with(&otto, on, &["cmd"], true);
+    assert_eq!(webs(&reply), [json!({"type": "web"})]);
+    assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(0), "not in the browser");
+    assert_eq!(otto.drawn()["titles"]["2"], "example.com");
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
@@ -19654,6 +19703,46 @@ fn a_citys_roofs_show_each_files_kind() {
     }
 }
 
+/// Go-to over a city (`city_goto`): the user's ⌘P on a checkout's emptied tab lights its query's
+/// matches on their buildings, the highlighted one brighter; ↓ moves that light, Esc ends them.
+/// Nothing typed lights none; the flag off, none either. Never a path in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn go_to_lights_its_matches_in_the_city() {
+    for (name, features) in [("city-goto", "code_city,city_goto"), ("city-goto-off", "code_city")] {
+        let (otto, root, home) = city_shown(name, features);
+        let goto = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["goto"].clone();
+        otto.user_key("cmd-p");
+        otto.wait_for(&format!("{name}: the checkout's files"), |o| {
+            let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
+            rows.as_array().filter(|rows| rows.len() == 4).map(|_| ())
+        });
+        assert!(goto(&otto).is_null(), "{name}: nothing typed lights none");
+        // "rs": src/main.rs and src/lib.rs.
+        let typed = otto.user_key("r s");
+        assert_eq!(typed["goto_rows"].as_array().map(Vec::len), Some(2), "{name}: {}", typed["goto_rows"]);
+        let on = features.contains("city_goto");
+        if !on {
+            assert!(goto(&otto).is_null(), "{name}: the flag off lights none");
+        } else {
+            let lit = otto.wait_for("two lit", |o| {
+                Some(goto(o)).filter(|g| g["lit"] == 2 && g["beams"].as_array().is_some_and(|b| b.len() == 2))
+            });
+            assert!(!lit.to_string().contains("main.rs"), "no path in the state: {lit}");
+            let first = lit["selected"].clone();
+            assert!(lit["beams"].as_array().unwrap().contains(&first), "the highlighted one is lit: {lit}");
+            otto.user_key("down");
+            let moved = goto(&otto);
+            assert!(moved["selected"] != first && moved["beams"].as_array().unwrap().contains(&moved["selected"]));
+            otto.user_key("escape");
+            assert!(goto(&otto).is_null(), "closed: none lit");
+        }
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
 /// The city's names (`city.names`) are placed by `city_labels`: apart, clear of the key hints,
 /// inside the picture, again after a zoom. The user's pointer on a folder's ground outlines its
 /// top face and hangs its label by its near edge or the pointer; on a building, a beam a share of
@@ -20274,6 +20363,7 @@ fn a_task_that_joined_a_space_floats_on_its_city() {
     // The user's ⌘N in front of task 1's space: the task started there joins it.
     assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
     otto.user_key("s e c o n d");
+    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     let joined = state(&otto)["spaces"].as_array().into_iter().flatten().any(|space| {
         space["of"] == json!({"kind": "task", "id": 1})

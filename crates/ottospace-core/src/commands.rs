@@ -334,6 +334,54 @@ pub fn score(query: &[char], text: &str) -> Option<i64> {
     if query.is_empty() { Some(0) } else { best.into_iter().flatten().max() }
 }
 
+/// `text`'s letters lowercased, each with the char of `text` it came from (`İ` lowers to two).
+pub(crate) fn lowered(text: &str) -> (Vec<char>, Vec<usize>) {
+    text.chars().enumerate().flat_map(|(i, c)| c.to_lowercase().map(move |l| (l, i))).unzip()
+}
+
+/// `score`, and the chars of `text` (indices, ascending) its best match takes: to light them.
+/// Its score is `score`'s; slower, so for the rows shown, not every candidate.
+pub(crate) fn hits(query: &[char], text: &str) -> Option<(i64, Vec<usize>)> {
+    let (chars, from) = lowered(text);
+    let starts: Vec<bool> = (0..chars.len()).map(|i| i == 0 || !chars[i - 1].is_alphanumeric()).collect();
+    // As `score`, and `back[q][j]`: where letter `q - 1` was (as `best`'s index) when `q` ends at `j`.
+    let mut best: Vec<Option<i64>> = vec![Some(0); chars.len() + 1];
+    let mut back: Vec<Vec<usize>> = Vec::with_capacity(query.len());
+    for (n, &q) in query.iter().enumerate() {
+        let first = n == 0;
+        let mut next = vec![None; chars.len() + 1];
+        let mut came = vec![0; chars.len() + 1];
+        let (mut before, mut before_at): (Option<i64>, usize) = (if first { Some(0) } else { None }, 0);
+        for j in 0..chars.len() {
+            let adjacent = if first { None } else { best[j] };
+            if chars[j] == q {
+                let word = if starts[j] { 8 } else { 0 };
+                let run = adjacent.map(|s| s + 1 + word + 10);
+                let gap = before.map(|s| s + 1 + word);
+                next[j + 1] = run.max(gap);
+                came[j + 1] = if run > gap { j } else { before_at };
+            }
+            if !first && best[j] >= before {
+                (before, before_at) = (best[j], j);
+            }
+        }
+        best = next;
+        back.push(came);
+    }
+    if query.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let (mut end, score) = best.iter().enumerate().filter_map(|(j, s)| Some((j, (*s)?))).max_by_key(|(_, s)| *s)?;
+    let mut taken = Vec::with_capacity(query.len());
+    for came in back.iter().rev() {
+        taken.push(from[end - 1]);
+        end = came[end];
+    }
+    taken.reverse();
+    taken.dedup();
+    Some((score, taken))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,6 +461,39 @@ mod tests {
         }
         for c in ALL {
             assert_eq!(rank(c.name())[0], *c, "its own name ranks {:?} first", c.name());
+        }
+    }
+
+    #[test]
+    fn hits_are_the_letters_the_best_match_takes() {
+        let at = |query: &str, text: &str| hits(&letters(query), text).map(|(_, taken)| taken);
+        // A word start and a run beat the first letters seen.
+        assert_eq!(at("tr", "Next Tab Terminal Right"), Some(vec![9, 18]));
+        assert_eq!(at("main", "src/domain/main.rs"), Some(vec![11, 12, 13, 14]));
+        assert_eq!(at("", "abc"), Some(vec![]));
+        assert_eq!(at("zz", "abc"), None);
+        // Indices are chars, not bytes, and a letter that lowers to two is one char.
+        assert_eq!(at("éb", "aÉb"), Some(vec![1, 2]));
+        assert_eq!(at("i\u{307}x", "\u{130}x"), Some(vec![0, 1]));
+    }
+
+    /// Random queries and texts: `hits` scores as `score`, and takes the query's letters, in order.
+    #[test]
+    fn hits_score_as_score_does() {
+        let seed = std::env::var("OTTOSPACE_PROP_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7);
+        let mut rng = Rng::new(seed);
+        let letters: Vec<char> = "abab/_.-AÉéßİ x".chars().collect();
+        for _ in 0..5000 {
+            let query: Vec<char> = (0..rng.below(5)).map(|_| rng.pick(&letters)).flat_map(char::to_lowercase).collect();
+            let text: String = (0..rng.below(14)).map(|_| rng.pick(&letters)).collect();
+            let found = hits(&query, &text);
+            assert_eq!(found.as_ref().map(|(s, _)| *s), score(&query, &text), "{query:?} in {text:?}");
+            if let Some((_, taken)) = found {
+                let chars: Vec<char> = text.chars().collect();
+                assert!(taken.windows(2).all(|w| w[0] < w[1]), "{query:?} in {text:?}: {taken:?}");
+                let lit: Vec<char> = taken.iter().flat_map(|i| chars[*i].to_lowercase()).collect();
+                assert!(runs_through(&query, &lit.iter().collect::<String>()), "{query:?} in {text:?}: {taken:?}");
+            }
         }
     }
 }

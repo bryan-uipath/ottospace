@@ -130,7 +130,8 @@ impl Model {
             | Kind::File { .. }
             | Kind::Explorer { .. }
             | Kind::Review { .. }
-            | Kind::Decision => None,
+            | Kind::Decision
+            | Kind::Web { .. } => None,
             Kind::Terminal => Some(Source::Terminal {
                 cwd: read.and_then(|f| f.cwd.clone()).or_else(|| pane.cwd.clone()),
                 program: read.and_then(|f| f.program.clone()),

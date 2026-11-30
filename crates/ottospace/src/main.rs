@@ -159,6 +159,7 @@ mod typing;
 mod ui;
 mod viewer;
 mod viewer_picture;
+mod web;
 mod week_focus;
 mod words;
 mod workbook;
@@ -1044,6 +1045,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
+    /// Each web pane's page (`web`), Chromium started on the first.
+    web: web::Pages,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1940,6 +1943,7 @@ impl Workspace {
             hosted: HashMap::new(),
             terminals: HashMap::new(),
             viewers: HashMap::new(),
+            web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
             retired_pictures: Vec::new(),
@@ -2158,6 +2162,26 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
+        // Chromium's work for web panes on this thread, ~120 times a second while it runs. It
+        // starts with the app, when the flag is on (`web::Pages::start`).
+        if this.model.features.on(Feature::WebPanes) {
+            this.web.start();
+        }
+        if this.web.running() {
+            cx.spawn(async move |this, cx| {
+                while this
+                    .update(cx, |this, cx| {
+                        if this.web.pump() {
+                            cx.notify()
+                        }
+                    })
+                    .is_ok()
+                {
+                    cx.background_executor().timer(Duration::from_millis(8)).await;
+                }
+            })
+            .detach();
+        }
         this.tell_app_settings();
         this.refresh_apps();
         this.offer_installed(cx);
@@ -4728,8 +4752,8 @@ impl Workspace {
             // space on show (`elsewhere`); null while it is closed.
             "compose_target": self.model.compose.as_ref().and_then(|_| self.model.compose_space()).map(|of| serde_json::json!({
                 "space": of,
-                // Null where ↵ makes a new workspace (Home, a session's space).
-                "name": self.model.joins().map(|_| self.model.space_title(&of)),
+                // Null where ↵ makes a new workspace (Home, a session's space, a new worktree).
+                "name": self.model.compose_joined().map(|_| self.model.space_title(&of)),
                 "elsewhere": self.model.compose_elsewhere(),
                 // Where its Switch is drawn, while it is.
                 "switch": marks.get(&Mark::ComposeSwitch).copied().map(rect).filter(|_| self.model.compose_elsewhere()),
@@ -5840,7 +5864,7 @@ impl Workspace {
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            self.dispatch(Action::LinkOpen { url: link.url }, self.input, window, cx);
+            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id) }, self.input, window, cx);
             return;
         }
         // ⌘-click on a text file's path: the viewer beside, reused for the next one.
@@ -6968,6 +6992,10 @@ impl Workspace {
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
+            Kind::Web { url } => {
+                url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
+            }
         }
     }
 
@@ -7869,6 +7897,7 @@ impl Workspace {
             Kind::Explorer { .. } => "Explorer".into(),
             Kind::Review { .. } => "Review".into(),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            Kind::Web { .. } => "Web".into(),
         };
         // A marked pane says so, with its letter: ⌘B gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
@@ -8039,6 +8068,8 @@ impl Workspace {
             self.explorer_body(id, root, cx)
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
+        } else if let Kind::Web { url } = &pane.kind {
+            self.web.body(id, url)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -9949,6 +9980,13 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         terminal::frame_begun();
+        // A web pane closed: its page closes too; one not on show is hidden.
+        let shown = self.model.shown_panes();
+        let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
+            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id))),
+            _ => None,
+        });
+        self.web.sync(webs.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

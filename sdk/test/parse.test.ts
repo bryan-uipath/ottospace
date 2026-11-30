@@ -160,6 +160,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       agents: [{ task: 1, rect: [618, 0, 22, 22], cone: true, fan: [0, 1], hovered: false, pulsing: false, subagents: 0, station: "files", caption: null, followed: false, effect: null, context: null, context_level: null, mood: null, subs: [] }],
       glimmer: { flash: 0, sweep: 0, found: 0 },
       behind: [{ pane: 1, opacity: 0.85 }],
+      goto: { lit: 1, beams: [[628, 45, 629, 9]], selected: [628, 45, 629, 9] },
     },
     typing: {
       running: false,
@@ -358,6 +359,14 @@ test("the field of each owner parses: the Apps section's filter too", () => {
     assert.equal(snapshot({ ...replyWith(null), field: field(owner) }).field?.of, owner);
   }
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
+});
+
+test("a web pane parses, and its flag: never a URL", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
+  assert.deepEqual(parsed.state.features, ["web_panes"]);
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {

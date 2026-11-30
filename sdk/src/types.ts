@@ -191,11 +191,13 @@ export type Feature =
   | "city_behind"
   | "city_wall_names"
   | "city_kinds"
+  | "city_goto"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
   | "zoom_out"
-  | "decision_sources";
+  | "decision_sources"
+  | "web_panes";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -299,7 +301,9 @@ export type PaneKind =
   /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
   | { type: "review"; root: string }
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
-  | { type: "decision" };
+  | { type: "decision" }
+  /** A web page (the `web_panes` flag), read-only. Never its URL. */
+  | { type: "web" };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -1378,6 +1382,12 @@ export interface GoToRow {
   name: string | null;
   detail: string | null;
   file: string | null;
+  /** A file's chars the query matched (indices, ascending); null for a place. */
+  hits: number[] | null;
+  /** A file's kind (`code`, `test`, `docs`, `config`, `data`), its swatch's colour; null: none, or a place. */
+  kind: string | null;
+  /** The heading drawn over a file with nothing typed: `recent`, `files`; null: none. */
+  heading: string | null;
 }
 
 /** A terminal a quit would end something in. */
@@ -2080,6 +2090,15 @@ export interface CityDrawn {
   glimmer: CityGlimmer | null;
   /** Drawn behind its tab's panes (`city_behind`): each pane that lets it show, at its opacity. Null: in front. */
   behind: CityBehind[] | null;
+  /** ⌘P's matches lit (`city_goto`): null with none lit. */
+  goto: CityGoto | null;
+}
+
+/** The boxes lit (a closed folder stands for its files), each lit building's beam `[x0, y0, x1, y1]`, and the highlighted one's: never a path. */
+export interface CityGoto {
+  lit: number;
+  beams: [number, number, number, number][];
+  selected: [number, number, number, number] | null;
 }
 
 export interface CityBehind {

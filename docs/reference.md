@@ -212,7 +212,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): its workspace's checkout (the default), or a new worktree |
+| ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
 - **The dropdown** opens when the cursor is in a tag: up to 8 names for it, with what each is
@@ -243,14 +243,14 @@ a click that would put it aside waits too.
   inside the home folder as `~/..`, a space with a backslash before it.
 - **A new worktree.** When the task would work in a listed checkout (the workspace's default
   worktree, the checkout of the task in front, or the line's `>repo`), not in a folder you took,
-  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `this checkout`
-  (the default) or `new worktree`; ⌥⌘N switches. With `new worktree`, the line above says
-  "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in the
-  workspace at once and asks git for a new branch from the repository's HEAD, named for the
+  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `new worktree`
+  (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
+  "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in a new
+  workspace at once, named for the branch, selected (the one you were in stays as it was; its
+  place on the row is its place in Workspaces), and asks git for a new branch from the repository's HEAD, named for the
   task's first words (lowercase, `-` between, `-2` after a name a listed checkout has), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
-  starts there once it is made. A workspace of that one task takes it as its default; with
-  other tasks there, only this task works there. A name a local or remote branch has already:
+  starts there once it is made, the workspace's default with it. A name a local or remote branch has already:
   nothing is made, a toast says so, and the task waits unstarted in the checkout (its
   Start starts it there). Only your choice and your ↵: a socket client's key, click or ↵
   makes no worktree.
@@ -558,8 +558,11 @@ it: the agent gets no key while it is open, and when it closes the keyboard goes
 Repos click opened it there), else its space's (a task's worktree, a workspace's default), when the
 Repos section lists it. Type to find one: a match in a file's name ranks before one only in its
 folders, a name it starts before one it runs through, letters in a row and at word starts higher,
-then the files you opened recently, then the shorter path. Nothing typed: the recent ones first.
-A query longer than 32 letters is found whole. ↵ opens it in a viewer (in the focused pane if it
+then the files you opened recently, then the shorter path. Nothing typed: the recent ones first,
+under "recently opened", the others then under "files" (no headings while none is recent). A query longer than 32 letters is found whole.
+Each row, as VS Code's quick open: a swatch of its kind's colour (code, test, docs, config, data:
+the code city's roof colours), its name, then its folder muted and cut first; the letters that
+matched in bold. ↵ opens it in a viewer (in the focused pane if it
 is empty, else beside it), ⌘↵ below it.
 Esc closes; ⌫ with nothing typed lists the places. Elsewhere (Home, a space with no listed
 checkout) ⌘P opens on the places.
@@ -1651,6 +1654,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_behind` | Experimental | off | Code city behind panes: A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city) |
 | `city_wall_names` | Experimental | off | Names drawn in the city: The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city) |
 | `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |
+| `web_panes` | Experimental | off | Web pages in a pane: A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature) |
+| `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 
 - `marks` off: no Marks cell or section, ⌘B, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,

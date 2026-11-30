@@ -1349,7 +1349,7 @@ const MAKERS: &[Make] = &[
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
-        Action::LinkOpen { url }
+        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()) }
     },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -3024,6 +3024,13 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
+    // A web pane shows a web page: never a file, a script or another app's link.
+    for pane in &m.panes {
+        if let Kind::Web { url } = &pane.kind {
+            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+    }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
@@ -3094,6 +3101,11 @@ fn check(m: &Model) -> Result<(), String> {
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
+        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        let lit = &city.goto;
+        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
+        ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
     // A pane lets a city show only over its tab's city behind, and never under 0.6; an app pane never.
     for pane in &m.panes {
@@ -4366,7 +4378,9 @@ fn check_state(m: &Model) -> Result<(), String> {
     }
     ensure!(round_trips(&m.repos), "the repositories do not read back as written");
     ensure!(round_trips(&m.found), "the sessions do not read back as written");
-    ensure!(m.panes.iter().all(|pane| round_trips(&pane.kind)), "a pane's kind does not read back as written");
+    // A web pane's URL is never written (it may carry a token), and no request reads one back.
+    let reads_back = |pane: &Pane| matches!(pane.kind, Kind::Web { .. }) || round_trips(&pane.kind);
+    ensure!(m.panes.iter().all(reads_back), "a pane's kind does not read back as written");
     ensure!(round_trips(&(m.sidebar, m.collapsed.clone())), "the bar does not read back as written");
     // Elsewhere: each row once and in range; under All every listed one, unless folded.
     let bar = m.sessions_bar();
@@ -4476,6 +4490,8 @@ impl Run {
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        let webs_before = webs(m);
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -5583,6 +5599,9 @@ impl Run {
             ensure!(self.held.said == *wanted, "{by:?}'s line {now:?} over {stood:?} left {:?}", self.held);
         }
         let user = origin == Origin::User;
+        // A web pane opens by the user's ⌘-click on a link alone.
+        let link = user && matches!(action, Action::LinkOpen { .. });
+        ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
@@ -10835,6 +10854,27 @@ fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
         Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
         Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
         Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 13700 of the long run (main 3cb3d6d6): a paste of an image the box already held, refused
+/// while the quit question had the keys, dropped its file.
+#[test]
+fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "".into() }.sent_by(Origin::Socket),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+        Action::QuitAsked {
+            running: vec![
+                Running { pane: 5, program: Some("\u{200b}".into()), background: false },
+                Running { pane: 2, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::System),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

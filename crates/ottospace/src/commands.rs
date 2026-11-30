@@ -2,13 +2,13 @@
 //! Running one dispatches its menu item's action, so it does what that key or menu item does.
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, Keymap, Keystroke, ParentElement, Styled, Window, actions,
-    div, px, rgb,
+    Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, Keymap, Keystroke,
+    ParentElement, SharedString, Styled, StyledText, Window, actions, div, px, rgb,
 };
 use ottospace_core::calendar::DayStep;
 use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, View};
 use ottospace_core::features::Stage;
-use ottospace_core::goto::{Files, GoTo, Place, PlaceRow};
+use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
 use ottospace_core::{Action, theme};
 
@@ -319,13 +319,17 @@ impl Workspace {
         let palette = self.model.palette.as_ref()?;
         let goto = palette.goto.as_ref().filter(|_| matches!(palette.view(), View::Places | View::Files))?;
         let rows: Vec<serde_json::Value> = match &goto.drill {
-            Some(_) => goto
-                .rows
-                .iter()
-                .map(|file| serde_json::json!({ "place": null, "name": null, "detail": null, "file": file }))
-                .collect(),
+            Some(_) => {
+                let query = palette.query.text();
+                let row = |(at, file): (usize, &FileRow)| {
+                    let kind = ottospace_core::city_kinds::kind(&file.path).map(|kind| kind.name());
+                    let (heading, hits) = (file_heading(&goto.rows, at, query), &file.hits);
+                    serde_json::json!({ "place": null, "name": null, "detail": null, "file": file.path, "hits": hits, "kind": kind, "heading": heading })
+                };
+                goto.rows.iter().enumerate().map(row).collect()
+            }
             None => {
-                let row = |row: &PlaceRow| serde_json::json!({ "place": kind(&row.place).0, "name": row.name, "detail": row.detail, "file": null });
+                let row = |row: &PlaceRow| serde_json::json!({ "place": kind(&row.place).0, "name": row.name, "detail": row.detail, "file": null, "hits": null, "kind": null, "heading": null });
                 goto.place_matches(palette.query.text()).into_iter().map(|(_, r)| row(r)).collect()
             }
         };
@@ -388,7 +392,7 @@ impl Workspace {
             _ => "No command matches",
         };
         let panel = self.list_panel(panel, header, "palette", rows, empty);
-        palette_box(panel, cx).into_any_element()
+        palette_box(panel, crate::ui::dialog::DIM, cx).into_any_element()
     }
 
     /// Go to: the places (each with its kind's icon, its name and a muted detail), or the files
@@ -432,11 +436,13 @@ impl Workspace {
                     Some(Files::Unread(why)) => (*why, drill.row.name.clone()),
                     _ => ("reading files…", drill.row.name.clone()),
                 };
+                let query = palette.query.text();
                 let rows = goto.rows.iter().enumerate().map(|(i, file)| {
-                    dialog::filter_row(("file", i), i == selected)
-                        .child(crate::cut_text(file.clone()).flex_1())
-                        .on_click(choose(i))
-                        .into_any_element()
+                    let row = file_row(dialog::filter_row(("file", i), i == selected), file).on_click(choose(i));
+                    match file_heading(&goto.rows, i, query) {
+                        Some(heading) => div().child(goto_heading(heading)).child(row).into_any_element(),
+                        None => row.into_any_element(),
+                    }
                 });
                 (title, "type a file · ↵ opens · ⌘↵ below · ⌫ places", empty, rows.collect())
             }
@@ -446,13 +452,69 @@ impl Workspace {
             .child(div().text_xs().text_color(rgb(theme::COMMAND)).child(title))
             .child(self.render_field(hint, cx));
         let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
-        palette_box(self.list_panel(panel, header, "palette", rows, empty), cx)
+        // Over a city it lights (`city_goto`): no dim, so its matches show.
+        let dim = if self.model.goto_over_city() { 0. } else { crate::ui::dialog::DIM };
+        palette_box(self.list_panel(panel, header, "palette", rows, empty), dim, cx)
     }
 }
 
-/// The palette's box near the top, over the dimmed workspace. A click outside closes it.
-fn palette_box(panel: gpui::Div, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
-    dialog::backdrop("palette-backdrop", crate::ui::dialog::DIM, Action::ClosePalette, cx)
+/// A file's row, as VS Code's quick open: its kind's swatch (`city_kinds`' colours), its name,
+/// then its folder muted and cut first; the letters the query matched in bold.
+fn file_row(row: gpui::Stateful<gpui::Div>, file: &FileRow) -> gpui::Stateful<gpui::Div> {
+    let kind = ottospace_core::city_kinds::kind(&file.path);
+    let swatch =
+        div().size(px(8.)).flex_none().rounded(px(2.)).bg(rgb(kind.map_or(theme::BORDER_STRONG, |k| k.colour())));
+    let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+    let skip = file.path.chars().count() - name.chars().count();
+    // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
+    let lit = |text: &str, from: usize, colour: Option<u32>| {
+        let style = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            color: colour.map(|c| rgb(c).into()),
+            ..Default::default()
+        };
+        let plain = HighlightStyle { font_weight: Some(FontWeight::NORMAL), ..Default::default() };
+        let mut runs = Vec::new();
+        let mut end = 0;
+        for range in lit_ranges(text, file.hits.iter().filter_map(|at| at.checked_sub(from))) {
+            runs.extend((end < range.start).then(|| (end..range.start, plain)));
+            end = range.end;
+            runs.push((range, style));
+        }
+        runs.extend((end < text.len()).then(|| (end..text.len(), plain)));
+        // One line, as `cut_text`: a newline is one byte, as the space, so the runs stay put.
+        let text = SharedString::from(text.replace('\n', " "));
+        crate::cut_over(text.clone(), StyledText::new(text).with_highlights(runs)).font_weight(FontWeight::BOLD)
+    };
+    let name = lit(name, skip, None).flex_shrink_0().max_w_full();
+    let folder = (!folder.is_empty())
+        .then(|| lit(folder, 0, Some(theme::TEXT)).flex_1().text_xs().text_color(rgb(theme::MUTED)));
+    let words = div().flex_1().min_w_0().flex().items_baseline().gap_2().child(name).children(folder);
+    row.child(swatch).child(words)
+}
+
+/// The byte ranges of `text` over its chars at `hits`, each run of them one range.
+fn lit_ranges(text: &str, hits: impl Iterator<Item = usize>) -> Vec<std::ops::Range<usize>> {
+    let hits: std::collections::BTreeSet<usize> = hits.collect();
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (_, (byte, c)) in text.char_indices().enumerate().filter(|(at, _)| hits.contains(at)) {
+        match ranges.last_mut() {
+            Some(last) if last.end == byte => last.end = byte + c.len_utf8(),
+            _ => ranges.push(byte..byte + c.len_utf8()),
+        }
+    }
+    ranges
+}
+
+/// A heading over go-to's files with nothing typed: `recent` (VS Code's "recently opened"), `files`.
+fn goto_heading(heading: &'static str) -> gpui::Div {
+    let words = if heading == "recent" { "recently opened" } else { "files" };
+    div().h(px(24.)).px_3().flex().items_end().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(words)
+}
+
+/// The palette's box near the top, over the workspace dimmed by `dim`. A click outside closes it.
+fn palette_box(panel: gpui::Div, dim: f32, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+    dialog::backdrop("palette-backdrop", dim, Action::ClosePalette, cx)
         .pt(px(72.))
         .px_4()
         .flex()

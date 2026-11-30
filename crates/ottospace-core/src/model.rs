@@ -77,6 +77,13 @@ pub enum Kind {
     /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
     /// Never made from an action's kind: only `DecisionsOpen`.
     Decision,
+    /// A web page, read-only (`web_panes`), drawn by Chromium in a build with the shell's `web`
+    /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
+    /// never in the state (it may carry a token): `{"type":"web"}`.
+    Web {
+        #[serde(skip_serializing)]
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1037,9 +1044,11 @@ pub enum Action {
     PrOpen {
         path: String,
     },
-    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser.
+    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser,
+    /// or with `web_panes` beside `pane`, the terminal clicked.
     LinkOpen {
         url: String,
+        pane: Option<PaneId>,
     },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
@@ -1161,8 +1170,8 @@ pub enum Action {
     },
     /// The × on the box's folder: the task's agent will not run there. The path stays in the line.
     ComposeFolderClear,
-    /// The box's choice of where the task works: its checkout, or a new worktree (`new`; `None`
-    /// toggles). Only while the box offers it (`compose_worktree`). Only the user's.
+    /// The box's choice of where the task works: a new worktree (`new`, the default), or its
+    /// checkout; `None` toggles. Only while the box offers it (`compose_worktree`). Only the user's.
     ComposeWorktree {
         new: Option<bool>,
     },
@@ -2702,7 +2711,7 @@ impl Action {
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
     /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes.
+    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
             Action::Split { kind, .. }
@@ -2712,7 +2721,7 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision))
+        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. }))
     }
 
     /// Whether it would put a file in a pane by a path the viewer does not open (`viewer::sound`).
@@ -4535,7 +4544,7 @@ pub struct Model {
     /// was typed by the user.
     #[serde(skip)]
     pub(crate) compose_theirs: bool,
-    /// The user chose a new worktree for the task in the box (`ComposeWorktree`).
+    /// The box's task gets a new worktree (the default; `ComposeWorktree` chooses).
     #[serde(skip)]
     pub(crate) compose_worktree: bool,
     /// The tags' sheet shows under the box ("?", ⌘/).
@@ -4960,7 +4969,7 @@ impl Default for Model {
             compose_refs: Vec::new(),
             compose_note: None,
             compose_theirs: false,
-            compose_worktree: false,
+            compose_worktree: true,
             compose_sheet: false,
             compose_picker: None,
             compose_picked: Picked::default(),
@@ -6557,11 +6566,16 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            Action::LinkOpen { url } => {
-                if let Some(crate::links::Target::Web(url)) = crate::links::target(&url, None) {
-                    effects.push(Effect::OpenWeb { url });
+            // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
+            Action::LinkOpen { url, pane } => match crate::links::target(&url, None) {
+                Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
+                    // A pane on show only: one of another tab would switch tabs.
+                    let beside = pane.filter(|pane| self.shown_panes().contains(pane));
+                    self.open(Kind::Web { url }, Axis::Right, beside, effects);
                 }
-            }
+                Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
+                _ => {}
+            },
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -9198,7 +9212,7 @@ impl Model {
     /// The box closed, or its task was added: what it kept for its line is the line's no more.
     pub(crate) fn compose_reset(&mut self) {
         (self.menu, self.compose_refs, self.compose_note) = (Menu::default(), Vec::new(), None);
-        (self.path_shown, self.compose_folder, self.compose_worktree) = (None, None, false);
+        (self.path_shown, self.compose_folder, self.compose_worktree) = (None, None, true);
         (self.compose_centred, self.quick, self.compose_sheet) = (false, None, false);
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
     }
@@ -9287,7 +9301,8 @@ impl Model {
                 | Kind::File { .. }
                 | Kind::Explorer { .. }
                 | Kind::Review { .. }
-                | Kind::Decision => {}
+                | Kind::Decision
+                | Kind::Web { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -10091,12 +10106,18 @@ impl Model {
         }
     }
 
+    /// The workspace the box's ↵ puts its task in, as `joins`; none with a new worktree chosen,
+    /// whose task gets a workspace of its own (`start_in_worktree`).
+    pub fn compose_joined(&self) -> Option<Owner> {
+        self.joins().filter(|_| !self.compose_worktree().is_some_and(|choice| choice.new))
+    }
+
     /// Whether ↵ in the new-task box would start the task in a workspace that holds something
     /// (a pane, a task): the box says so.
     pub fn compose_binds(&self) -> bool {
         // While ↵ would take a row of the dropdown it starts nothing: the box says that instead.
         let starts = !self.enter_completes() && self.compose_plan().is_some_and(|plan| plan.starts);
-        starts && self.joins().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
+        starts && self.compose_joined().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -10122,15 +10143,20 @@ impl Model {
         }
     }
 
+    /// A task with no folder of its own works where the workspace it would join does (`shared_place`).
+    pub(crate) fn share_place(&mut self, id: TaskId) {
+        let (repo, folder) = self.shared_place();
+        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id && task.dir().is_none()) {
+            (task.repo, task.folder) = (repo, folder);
+        }
+    }
+
     /// A task started in a workspace is in it: no space is made, no pane moves, nothing closes,
     /// and its conversation is in front. A kept workspace of no task becomes the task's space,
     /// in place, and stays listed, bound to it (`Workbook::task`); a workspace that has tasks
     /// takes one more, which works in the same folder unless its line said another.
     fn join_space(&mut self, id: TaskId) {
-        let (repo, folder) = self.shared_place();
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id && task.dir().is_none()) {
-            (task.repo, task.folder) = (repo, folder);
-        }
+        self.share_place(id);
         match self.joins() {
             Some(Owner::Workbook { id: book }) => {
                 let (from, to) = (Owner::Workbook { id: book }, Owner::Task { id });
@@ -11316,6 +11342,7 @@ impl Model {
             Kind::Review { .. } => Some("a review list"),
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
             Kind::Decision => Some("a Decisions card"),
+            Kind::Web { .. } => Some("a web page"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -12686,7 +12713,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
-            Action::LinkOpen { url: text() },
+            Action::LinkOpen { url: text(), pane: None },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -13254,7 +13281,7 @@ mod tests {
         let Some(palette) = &m.palette else { return Vec::new() };
         let Some(goto) = &palette.goto else { return Vec::new() };
         match &goto.drill {
-            Some(_) => goto.rows.clone(),
+            Some(_) => goto.rows.iter().map(|row| row.path.clone()).collect(),
             None => goto.place_matches(palette.query.text()).into_iter().map(|(_, row)| row.name.clone()).collect(),
         }
     }
@@ -15687,11 +15714,11 @@ mod tests {
         assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { repo, .. } if repo == "/code/app")));
         assert_eq!((m.task_space(1), m.space()), (task_space(1), &task_space(1)));
         assert!(matches!(m.workbooks.space_of(&b), Owner::Workbook { .. }), "B is not bound");
+        assert!(m.spaces.iter().any(|space| space.of == a), "A stays as it was");
         // Pinned to task 1's, the view moved to B: the user's Switch brings it to B, which has no
-        // repository, so no new worktree.
+        // repository, so no new worktree. The user's this-checkout choice stays.
         m.update(Action::OpenCompose { text: "Second".into() });
-        m.update(Action::ComposeWorktree { new: Some(true) });
-        assert!(m.compose_worktree);
+        m.update(Action::ComposeWorktree { new: Some(false) });
         go(&mut m, &b);
         m.update(Action::ComposeHere);
         assert_eq!((m.compose_space(), m.compose_elsewhere(), m.compose_worktree), (Some(b.clone()), false, false));
@@ -15703,6 +15730,7 @@ mod tests {
         go(&mut m, &task_space(1));
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_space(), m.compose_line().map(String::as_str)), (Some(task_space(1)), Some("third")));
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!(m.task_space(3), task_space(1));
         // Pinned to a space hidden since: the box goes where the user is, with no line.
@@ -15716,8 +15744,31 @@ mod tests {
 
     /// The owner's canvas: "⌘N here joins this workspace and shares its checkout; the new-task box
     /// offers a new worktree as the other choice". The user's ↵ with it asks git for one named
-    /// for the task; the task is in the workspace at once, and its agent starts there once it is
-    /// made. A workspace of one task follows it there; with several, only the task moves.
+    /// for the task; the task is in a new workspace at once, selected, and its agent starts
+    /// there once it is made, the workspace's default with it.
+    /// A new worktree's workspace is selected, from a workspace or from Home, and takes its
+    /// place on the row as its workspace's in the list (by name here), as a Repos click's does.
+    #[test]
+    fn a_new_worktrees_workspace_is_selected_in_its_lists_place() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        let dirs = repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        let app = m.space().clone();
+        let row = |m: &Model| m.spaces.iter().filter(|s| !s.hidden).map(|s| s.of.clone()).collect::<Vec<_>>();
+        // "aaa-task" is listed before "app".
+        m.update(Action::OpenCompose { text: "aaa task".into() });
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.space(), row(&m)), (&task_space(1), vec![Owner::Home, task_space(1), app.clone()]));
+        // From Home, naming the repository: "bbb" after both.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::OpenCompose { text: "bbb >app".into() });
+        assert!(m.compose_worktree().is_some_and(|choice| choice.new));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.space(), row(&m)), (&task_space(2), vec![Owner::Home, task_space(1), app, task_space(2)]));
+    }
+
     #[test]
     fn the_new_task_box_offers_a_new_worktree_where_the_task_starts_once_it_is_made() {
         let mut m = Model::default();
@@ -15729,14 +15780,17 @@ mod tests {
         m.update(Action::OpenCompose { text: "Fix the zoom!".into() });
         let choice =
             |new, branch: &str| Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into() });
-        assert_eq!(m.compose_worktree(), choice(false, "fix-the-zoom"), "this checkout, by default");
+        assert_eq!(m.compose_worktree(), choice(true, "fix-the-zoom"), "a new worktree, by default");
         let toggle = Action::ComposeWorktree { new: None };
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&toggle, origin), Some(repos::USERS_ALONE));
         }
+        m.update(toggle.clone());
+        assert_eq!(m.compose_worktree(), choice(false, "fix-the-zoom"));
         m.update(toggle);
         assert_eq!(m.compose_worktree(), choice(true, "fix-the-zoom"));
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        // A workspace of its own: not this one.
+        let said = "↵ start · ⌘⇧↵ later · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let path = format!("{root}/app/fix-the-zoom");
         let asked = |branch: &str, path: &str| Effect::AddWorktree {
@@ -15751,7 +15805,7 @@ mod tests {
         assert_eq!(started_in(&effects, 1), None, "nothing starts before the worktree is made");
         // In the workspace at once, its conversation open: it says what it waits for.
         let of = task_space(1);
-        assert_eq!((m.space(), m.compose_worktree.then_some(())), (&of, None));
+        assert_eq!((m.space(), m.compose_worktree), (&of, true), "the box back to its default");
         assert_eq!(m.talk_note().as_deref(), Some("making its worktree fix-the-zoom…"));
         assert_eq!((m.talk_resumes(), m.agent_dir(&Subject::Task(1))), (None, None));
         // Made: the agent starts there, and the workspace of one task follows.
@@ -15772,7 +15826,7 @@ mod tests {
         let effects = m.update(made(&path, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 1), Some(Some(path.clone())));
         assert_eq!((m.task_worktree(1), m.space_worktree(&of), m.space()), (Some(&*path), Some(&*path), &of));
-        // A second there, the same words: the next free branch. Two tasks: only its own moves.
+        // A second there, the same words: the next free branch, in a workspace of its own.
         m.update(Action::OpenCompose { text: "fix the zoom".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
         assert_eq!(m.compose_worktree(), choice(true, "fix-the-zoom-2"));
@@ -15782,7 +15836,8 @@ mod tests {
         let effects = m.update(made(&second, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 2), Some(Some(second.clone())));
         assert_eq!((m.task_worktree(2), m.space_worktree(&of)), (Some(&*second), Some(&*path)));
-        // Git refused: the task waits in the workspace's checkout, unstarted; its Start is the user's.
+        assert_eq!((m.space(), m.space_worktree(&task_space(2))), (&task_space(2), Some(&*second)));
+        // Git refused: the task waits in the checkout it was asked from (task 2's), unstarted; its Start is the user's.
         m.update(Action::OpenCompose { text: "deploy".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
         m.update(Action::ComposeEnter);
@@ -15803,7 +15858,7 @@ mod tests {
         assert_eq!(m.refusal(&failed, Origin::Socket), Some(repos::USERS_ALONE));
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
         assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
-        assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*path));
+        assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*second));
         // A line a client wrote, filed by its ↵: no worktree, nothing started.
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -15823,11 +15878,11 @@ mod tests {
         let dirs = repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
         m.update(Action::SetRepoDirs { dirs });
         assert_eq!(m.compose_worktree(), None, "a workspace of no repository");
-        m.update(Action::ComposeWorktree { new: Some(true) });
-        assert!(!m.compose_worktree);
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        assert!(m.compose_worktree, "not offered: unchanged");
         // The line names one: offered.
         m.update(Action::FieldEdit { edit: Edit::Insert(" >zed".into()) });
-        assert_eq!(m.compose_worktree().map(|choice| (choice.repo, choice.new)), Some(("zed".into(), false)));
+        assert_eq!(m.compose_worktree().map(|choice| (choice.repo, choice.new)), Some(("zed".into(), true)));
         // ⌘⇧↵ (for later) makes none.
         m.update(Action::ComposeWorktree { new: Some(true) });
         let effects = m.update(Action::ComposeSubmit { open: false });
@@ -20308,7 +20363,9 @@ mod tests {
     #[test]
     fn only_the_users_click_opens_a_terminals_link_and_only_a_web_page() {
         let mut m = Model::default();
-        let open = |url: &str| Action::LinkOpen { url: url.into() };
+        // Without `web_panes`: in the browser.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
         for origin in [Origin::Socket, Origin::System] {
@@ -20318,6 +20375,49 @@ mod tests {
         for url in ["file:///etc/passwd", "mailto:a@example.com", "myapp://x", "javascript:alert(1)"] {
             assert_eq!(m.update(open(url)), [], "{url}");
         }
+    }
+
+    #[test]
+    fn with_web_panes_a_link_opens_in_a_pane_beside_and_only_a_web_page() {
+        let mut m = Model::default();
+        let from = m.focused;
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        assert!(
+            !m.update(open("https://example.com/a")).contains(&Effect::OpenWeb { url: "https://example.com/a".into() })
+        );
+        let pane = m.focused.filter(|pane| Some(*pane) != from).and_then(|id| m.pane(id)).map(|p| p.kind.clone());
+        assert_eq!(pane, Some(Kind::Web { url: "https://example.com/a".into() }));
+        for url in ["file:///etc/passwd", "javascript:alert(1)"] {
+            m.update(open(url));
+        }
+        assert_eq!(webs(&m), 1);
+        // Only the user's click opens one: no action's kind makes a web pane.
+        let split = Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into() } };
+        m.update(split.sent_by(Origin::Socket));
+        assert_eq!(webs(&m), 1);
+        // Off, the browser opens it, as before.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
+        assert_eq!(m.update(open("https://example.com/c")), [Effect::OpenWeb { url: "https://example.com/c".into() }]);
+        assert_eq!(webs(&m), 1);
+        // Its URL is never in the state: a link may carry a token.
+        let json = serde_json::to_string(&m.panes).unwrap_or_default();
+        assert!(json.contains(r#"{"type":"web"}"#) && !json.contains("example.com"), "{json}");
+    }
+
+    #[test]
+    fn a_link_opens_beside_the_terminal_clicked_not_the_focused_pane() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let terminal = m.panes.iter().find(|p| p.kind == Kind::Terminal).map(|p| p.id);
+        let empty = m.panes.iter().find(|p| p.kind == Kind::Empty).map(|p| p.id);
+        assert!(terminal.is_some() && empty.is_some(), "{:?}", m.panes);
+        m.focused = empty;
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: terminal });
+        // The focused empty pane stays empty: the page splits from the terminal.
+        assert_eq!(m.pane(empty.unwrap_or_default()).map(|p| p.kind.clone()), Some(Kind::Empty));
+        assert_eq!(m.panes.len(), 3);
     }
 
     #[test]
