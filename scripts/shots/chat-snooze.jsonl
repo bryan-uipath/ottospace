@@ -1,0 +1,19 @@
+# Snooze mid-turn: the task leaves the rail with its agent working, a toast says when it comes
+# back; the turn's end puts it back on the rail, needing you. The stand-in's turn takes 5 s.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"click":"talk"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.turn"}
+{"settle":500}
+{"click":"talk:talk-snooze"}
+{"settle":300}
+{"shot":"snoozed"}
+{"until":"drawer.rail","len":1}
+{"settle":500}
+{"shot":"back"}

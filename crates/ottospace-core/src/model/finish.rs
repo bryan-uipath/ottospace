@@ -181,7 +181,7 @@ impl Model {
                 let worked = self.works(&Subject::Task(id));
                 self.finish.snoozed.push((id, worked));
                 self.set_aside(id, true, effects);
-                effects.push(Effect::Notice { text: format!("Snoozed · {title}: back when it needs you") });
+                effects.push(Effect::Told { text: format!("Snoozed · {title}: back when it needs you") });
             }
             Action::DoneUndo => {
                 let Some(offer) = self.finish.offer.take() else { return };
