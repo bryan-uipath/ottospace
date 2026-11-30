@@ -129,7 +129,10 @@ pub fn small(
     setting: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, crate::settings::CityDraw>>,
 ) -> Vec<(String, Vec<String>)> {
     let small = |folders: &std::collections::BTreeMap<String, crate::settings::CityDraw>| {
-        folders.iter().filter(|(_, draw)| **draw == crate::settings::CityDraw::Small).map(|(f, _)| f.clone()).collect()
+        let small = |(folder, draw): (&String, &crate::settings::CityDraw)| match draw {
+            crate::settings::CityDraw::Small => Some(folder.clone()),
+        };
+        folders.iter().filter_map(small).collect()
     };
     setting.iter().map(|(key, folders)| (key.clone(), small(folders))).collect()
 }
@@ -224,15 +227,15 @@ mod tests {
         assert!(check_setting(&bad).unwrap_err().contains("outside the checkout"));
     }
 
-    /// `only` names a folder and what is under it, and no built-in one; `small` keeps the
+    /// `only` names a folder and what is under it, and no built-in one; `small` lists the
     /// folders drawn `small`.
     #[test]
     fn a_folder_drawn_small_is_named_as_one_left_out() {
         let r = Exclude::only(&["archives".into(), "notes/old".into()]);
         assert!(r.holds("archives") && r.holds("x/Archives/deep") && r.holds("notes/old/a"));
         assert!(!r.holds("node_modules") && !r.holds("notes") && !r.holds("old") && !r.holds(""));
-        use crate::settings::CityDraw::{City, Small};
-        let setting = [("*".into(), [("archives".into(), Small), ("src".into(), City)].into())].into();
+        use crate::settings::CityDraw::Small;
+        let setting = [("*".into(), [("archives".into(), Small)].into())].into();
         assert_eq!(small(&setting), [("*".to_string(), vec!["archives".to_string()])]);
     }
 

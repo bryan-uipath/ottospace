@@ -100,8 +100,8 @@ fn weigh(node: &Node, round: bool, inside: bool) -> u64 {
         return node.footprint.clamp(1, MOST);
     }
     let sum = node.children.iter().map(|child| weigh(child, round, inside || node.quiet)).fold(0, u64::saturating_add);
-    let sum = if node.quiet && !inside { squeeze(sum) } else { sum };
-    if round { step(sum) } else { sum }
+    let sum = if round { step(sum) } else { sum };
+    if node.quiet && !inside { squeeze(sum) } else { sum }
 }
 
 /// A folder drawn small weighs a quarter of its own weight (at least 1): 40,000 lines weigh
@@ -116,7 +116,8 @@ pub fn quieted(mut root: Node, small: &dyn Fn(&str) -> bool) -> Node {
     fn quiet(node: &mut Node) {
         node.quiet = true;
         if node.children.is_empty() {
-            (node.strata, node.height) = (Vec::new(), Some(crate::scene::height(0)));
+            node.strata.clear();
+            node.height = Some(crate::scene::height(node.strata.len() as u32));
         }
         node.children.iter_mut().for_each(quiet);
     }
@@ -400,6 +401,12 @@ mod tests {
         // Inside it, its files share its ground as before: a and b alike.
         assert!((area(&small, "archives/a.md") * 2. - area(&small, "archives")).abs() < 1e-6);
         assert_eq!((squeeze(40_000), squeeze(3), squeeze(0)), (10_000, 1, 0));
+        // Squeezed after its rounding: 33 lines weigh 40 plain, 10 small.
+        let tiny = quieted(repo(&files(&[("a/x.rs", 32), ("a/y.rs", 1)])), &|id| id == "a");
+        assert_eq!(
+            (weigh(&tiny.children[0], true, false), weigh(&repo(&files(&[("a/x.rs", 33)])), true, false)),
+            (10, 40)
+        );
     }
 
     #[test]

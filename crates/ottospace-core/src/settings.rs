@@ -275,13 +275,11 @@ pub enum NotifyFor {
     Links,
 }
 
-/// How the code city draws a folder (`city_draw`): `city`, as any other, or `small`: less
-/// ground, low and muted, still opening as the camera nears.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+/// How the code city draws a folder `city_draw` names: `small`, a quarter of its ground, low and
+/// muted, still opening as the camera nears. (A folder it does not name is drawn as any other.)
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CityDraw {
-    #[default]
-    City,
     Small,
 }
 
@@ -479,6 +477,10 @@ impl Settings {
             crate::city_filter::check_setting(exclude)?;
         }
         if let Some(draw) = settings.city_draw.as_ref() {
+            // `!target` keeps a folder `city_exclude` would leave out: it names none to draw.
+            if let Some(kept) = draw.values().flat_map(|folders| folders.keys()).find(|f| f.starts_with('!')) {
+                return Err(format!("city_draw names folders, not {kept:?}: write {:?}", &kept[1..]));
+            }
             let folders = draw.iter().map(|(key, folders)| (key.clone(), folders.keys().cloned().collect()));
             crate::city_filter::check_setting(&folders.collect())?;
         }
@@ -1317,12 +1319,19 @@ mod tests {
         }
     }
 
-    /// `city_draw` names folders as `city_exclude` does, each `city` or `small`; anything else refused.
+    /// `city_draw` names folders as `city_exclude` does, each `small`; anything else refused.
     #[test]
     fn city_draw_names_folders_inside_the_checkout_small_or_city() {
-        let (ok, wrong) = Settings::read(r#"{"city_draw": {"~/notes": {"archives": "small", "src": "city"}}}"#);
+        let (ok, wrong) = Settings::read(r#"{"city_draw": {"~/notes": {"archives": "small"}}}"#);
         assert_eq!((ok.city_draw.map(|c| c["~/notes"]["archives"]), wrong.len()), (Some(CityDraw::Small), 0));
-        for bad in [r#"{"city_draw": {"*": {"../x": "small"}}}"#, r#"{"city_draw": {"*": {"a": "pile"}}}"#] {
+        let bad = [
+            r#"{"*": {"../x": "small"}}"#,
+            r#"{"*": {"a": "pile"}}"#,
+            r#"{"*": {"a": "city"}}"#,
+            r#"{"*": {"!target": "small"}}"#,
+        ];
+        for bad in bad.map(|b| format!(r#"{{"city_draw": {b}}}"#)) {
+            let bad = bad.as_str();
             let (bad, wrong) = Settings::read(bad);
             assert!(bad.city_draw.is_none() && wrong.len() == 1 && wrong[0].starts_with("city_draw: "), "{wrong:?}");
         }

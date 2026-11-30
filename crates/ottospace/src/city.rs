@@ -344,8 +344,12 @@ fn read(
             commits
         }
     };
-    let small = city_filter::Exclude::only(&exclude_for(dir, &rules.small));
-    Some(atlas::atlas(&atlas::quieted(atlas::repo_with(&lined, &commits), &|folder| small.holds(folder))))
+    let (small, plan) = (exclude_for(dir, &rules.small), atlas::repo_with(&lined, &commits));
+    let small = (!small.is_empty()).then(|| city_filter::Exclude::only(&small));
+    Some(atlas::atlas(&match small {
+        Some(small) => atlas::quieted(plan, &|folder| small.holds(folder)),
+        None => plan,
+    }))
 }
 
 /// Each of `files` (path, bytes) with its lines: git's count of the commit checked out (`head`)
