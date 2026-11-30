@@ -194,14 +194,16 @@ fn file_weight(lines: u64) -> u64 {
 /// Lines past which a data file's weight grows by `DATA_KNEE` a doubling, not by its lines.
 const DATA_KNEE: u64 = 64;
 
-/// A file's weight by its path's kind: a data file's (`city_kinds`: json, a `.har`, a picture) is
-/// its lines up to `DATA_KNEE`, then `DATA_KNEE` more each doubling (40,000 lines: 640, not 40,960),
-/// so a capture or a fixture does not outweigh the code beside it.
+/// A file's weight by its name's kind: a data file's (`city_kinds`: json, a `.har`, a picture, in a
+/// test folder too) is its lines up to `DATA_KNEE`, then `DATA_KNEE` more each doubling (40,000
+/// lines: 640, not 40,960), so a capture or a fixture does not outweigh the code beside it. Lines
+/// past `MOST` count as `MOST`, as the working tree's count stops there.
 fn path_weight(path: &str, lines: u64) -> u64 {
-    if lines <= DATA_KNEE || crate::city_kinds::kind(path) != Some(crate::city_kinds::FileKind::Data) {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if lines <= DATA_KNEE || crate::city_kinds::kind(name) != Some(crate::city_kinds::FileKind::Data) {
         return file_weight(lines);
     }
-    file_weight(DATA_KNEE * (1 + u64::from((lines / DATA_KNEE).ilog2())))
+    DATA_KNEE * (1 + u64::from((lines.min(MOST) / DATA_KNEE).ilog2()))
 }
 
 #[derive(Default)]
@@ -324,11 +326,15 @@ mod tests {
 
     #[test]
     fn a_data_file_weighs_its_lines_to_the_knee_then_a_knee_a_doubling() {
-        for (lines, weight) in [(10, 10), (64, 64), (128, 128), (255, 128), (256, 192), (40_000, 640)] {
+        let doublings = [(10, 10), (64, 64), (128, 128), (255, 128), (256, 192), (16_384, 576), (40_000, 640)];
+        for (lines, weight) in doublings {
             assert_eq!(path_weight("evidence/run.har", lines), weight, "{lines}");
         }
         assert_eq!(path_weight("src/main.rs", 40_000), file_weight(40_000), "code keeps its lines");
-        assert_eq!(path_weight("a.har", u64::MAX), file_weight(64 * 58));
+        assert_eq!(path_weight("e2e/fixtures/run.har", 40_000), 640, "a test folder's data too");
+        // The working tree counts to `MOST` + 1, git all: either count weighs the same.
+        assert_eq!(path_weight("a.har", MOST + 1), path_weight("a.har", u64::MAX));
+        assert_eq!(path_weight("a.har", u64::MAX), 64 * 11);
     }
 
     #[test]
