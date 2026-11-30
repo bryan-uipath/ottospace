@@ -1,13 +1,13 @@
 //! Agent mode in the shell (`ottospace_core::agent_mode`): the robot dropdown in an app pane's
 //! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look` and `ax_tree`
-//! served to the task whose pass asks. What a level grants, and to whom, is the core's.
+//! served to any task whose pass asks. What a level grants is the core's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
-use ottospace_core::agent_mode::{self, AppUse, Grant, Level, menu_key};
+use ottospace_core::agent_mode::{self, AppUse, Level, menu_key};
 use ottospace_core::ax::{Frame, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
@@ -43,7 +43,7 @@ pub(crate) fn sweep_looks() {
 }
 
 /// A look's folder: `<materials>/agent-<pid>-<task>-<word>/`, made for one pane and task, removed
-/// when the pane's grant is no longer See or more for that task, and at the next start.
+/// when the pane is no longer at See or more, and at the next start.
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
 pub(crate) struct Looks {
@@ -62,25 +62,16 @@ fn robot_control(pane: PaneId) -> String {
     format!("agent:{pane}")
 }
 
-/// The control id of a restored pane's offer.
-fn offer_control(pane: PaneId) -> String {
-    format!("agent-offer:{pane}")
-}
-
 fn item_control(index: usize) -> String {
     format!("agent-item:{index}")
 }
 
-/// What the robot says on hover, at a level, for a task or none.
-fn tip(level: Level, task: Option<TaskId>) -> String {
-    match (task, level) {
-        (None, Level::Off) => agent_mode::NO_TASK.into(),
-        (None, level) => {
-            format!("{}: {} is saved for the next task you start here", agent_mode::NO_TASK, level.label())
-        }
-        (Some(task), Level::Off) => format!("Agent mode off: task {task} cannot see this window"),
-        (Some(task), Level::See) => format!("Task {task} can see this window"),
-        (Some(task), Level::Act) => format!("Task {task} can see this window. {}", agent_mode::ACT_LATER),
+/// What the robot says on hover, at a level.
+fn tip(level: Level) -> String {
+    match level {
+        Level::Off => "Agent mode off: no task can see this window".into(),
+        Level::See => "Every task can see this window".into(),
+        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_LATER),
     }
 }
 
@@ -104,14 +95,12 @@ fn colour(level: Level) -> u32 {
 
 impl Workspace {
     /// The robot in an app pane's header: the glyph, the level's word and a caret, in the level's
-    /// colour; dimmed where no task works. None with the flag off, and on any other pane.
+    /// colour. None with the flag off, and on any other pane.
     pub(crate) fn agent_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Grants are kept while the flag is off; the robot is not drawn.
         let grant = self.model.agent.panes.get(&pane).copied().filter(|_| self.on(Feature::AgentMode))?;
-        let colour = if grant.task.is_some() { colour(grant.level) } else { theme::BORDER_STRONG };
+        let (shown, colour) = (grant.level, colour(grant.level));
         let open = self.model.agent.menu.is_some_and(|menu| menu.pane == pane);
-        let shown = self.shown_level(pane, grant);
-        let tip = tip(shown, grant.task);
+        let tip = tip(shown);
         let robot = div()
             .id(("agent", pane as usize))
             .relative()
@@ -133,46 +122,14 @@ impl Workspace {
             // The press must not reach the header: an unsteady click would start a drag.
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.agent_open(Some(pane), false, window, cx)));
-        // A level kept from a run before, or picked before the task came, is only offered: the
-        // user's click gives it.
-        let offer = self.model.agent.offers.get(&pane).map(|kept| {
-            let task = self.model.tasks.get(kept.task).map(|task| task.title.lines().next().unwrap_or_default());
-            let task: String = task.unwrap_or_default().chars().take(40).collect();
-            let text = match kept.level {
-                Level::Act => format!("Let {task} see and act here?"),
-                _ => format!("Let {task} see this?"),
-            };
-            div()
-                .id(("agent-offer", pane as usize))
-                .flex_none()
-                .px_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .text_color(rgb(self::colour(kept.level)))
-                .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(text)
-                .child(self.controls.mark(offer_control(pane)))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.agent_send(Action::AgentOfferAccept { pane }, window, cx)
-                }))
-        });
-        Some(div().flex().items_center().gap_1().child(robot).children(offer).into_any_element())
-    }
-
-    /// The level the robot shows: the grant's, or with no task the one picked for the next.
-    fn shown_level(&self, pane: PaneId, grant: Grant) -> Level {
-        match grant.task {
-            Some(_) => grant.level,
-            None => self.model.agent.ahead.get(&pane).map_or(Level::Off, |ahead| ahead.level),
-        }
+        Some(robot.into_any_element())
     }
 
     /// The colour of the pane's header line where a task may use it: See's blue, See and act's
-    /// amber. None at Off, with no task, or with the flag off.
+    /// amber. None at Off, or with the flag off.
     pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<u32> {
         let grant = self.model.agent.panes.get(&pane).filter(|_| self.on(Feature::AgentMode))?;
-        (grant.task.is_some() && grant.level != Level::Off).then(|| colour(grant.level))
+        (grant.level != Level::Off).then(|| colour(grant.level))
     }
 
     /// Opens (or shuts) the menu of `pane`, default the focused one. `keys`: by a key or a label.
@@ -220,21 +177,19 @@ impl Workspace {
         true
     }
 
-    /// A sneak label (or a click) on the robot (`agent:<pane>`), a menu item (`agent-item:<n>`) or
-    /// an offer (`agent-offer:<pane>`).
+    /// A sneak label (or a click) on the robot (`agent:<pane>`) or a menu item (`agent-item:<n>`).
     /// False: not one of these.
     pub(crate) fn click_agent(&mut self, kind: &str, name: &str, window: &Window, cx: &mut Context<Self>) -> bool {
         match (kind, name.parse::<usize>()) {
             ("agent", Ok(pane)) => self.agent_open(Some(pane as PaneId), true, window, cx),
             ("agent-item", Ok(index)) => self.agent_send(Action::AgentMenuChoose { index: Some(index) }, window, cx),
-            ("agent-offer", Ok(pane)) => self.agent_send(Action::AgentOfferAccept { pane: pane as PaneId }, window, cx),
             _ => return false,
         }
         true
     }
 
     /// The open menu, under the robot that opened it: Off, See, See and act, the level on show
-    /// ticked. Where no task works, it says so and offers nothing.
+    /// ticked.
     pub(crate) fn render_agent_menu(
         &self,
         window: &Window,
@@ -247,7 +202,7 @@ impl Workspace {
         let left = (x as f32).min(f32::from(view.width) - WIDTH - 4.).max(4.);
         let list =
             dialog::floating(WIDTH).absolute().left(px(left)).top(px((y + h) as f32 + 2.)).p_1().text_sm().occlude();
-        let shown = self.shown_level(menu.pane, grant);
+        let shown = grant.level;
         let rows = Level::ALL.into_iter().enumerate().map(|(index, level)| {
             let ticked = level == shown;
             let later = (level == Level::Act)
@@ -278,17 +233,12 @@ impl Workspace {
                     this.agent_send(Action::AgentMenuChoose { index: Some(index) }, window, cx);
                 }))
         });
-        // Where no task works yet: a pick is saved for the next task the user starts here.
-        let head = match grant.task {
-            Some(task) => format!("What task {task} may do here"),
-            None => format!("{}. {}", agent_mode::NO_TASK, agent_mode::AHEAD_MENU),
-        };
-        let head = div().px_2().py_1().text_xs().text_color(rgb(theme::MUTED)).child(head);
+        let head = div().px_2().py_1().text_xs().text_color(rgb(theme::MUTED)).child("What every task may do here");
         Some(list.child(head).children(rows))
     }
 
-    /// `app_read`, `app_look` and `ax_tree`: answered only to the task the pane is granted to, at
-    /// See or more (`Model::app_access`). Each one served or refused for a task is a row in its
+    /// `app_read`, `app_look` and `ax_tree`: answered to any task's pass while the pane is at See
+    /// or more (`Model::app_access`). Each one served or refused for a task is a row in its
     /// conversation. A level gone below See while it is read: the answer is dropped.
     pub(crate) fn serve_app(
         &mut self,
@@ -341,15 +291,14 @@ impl Workspace {
             .detach();
     }
 
-    /// Still granted to `task` at See or more, the flag on: an answer read before an Off is dropped.
-    fn still_sees(&self, pane: PaneId, task: TaskId) -> bool {
-        let granted = |grant: &ottospace_core::agent_mode::Grant| grant.task == Some(task) && grant.level >= Level::See;
-        self.on(Feature::AgentMode) && self.model.agent.panes.get(&pane).is_some_and(granted)
+    /// Still at See or more, the flag on: an answer read before an Off is dropped.
+    fn still_sees(&self, pane: PaneId) -> bool {
+        self.on(Feature::AgentMode) && self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See)
     }
 
     /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
-        self.still_sees(pane, task) && self.caller(pass) == Caller::Task(task)
+        self.still_sees(pane) && self.caller(pass) == Caller::Task(task)
     }
 
     fn serve_read(
@@ -454,20 +403,15 @@ impl Workspace {
         Some((dir, 1))
     }
 
-    /// Each tick: where the open menu's robot is; a look folder whose pane is no longer seen by
-    /// its task goes, pictures and all.
+    /// Each tick: where the open menu's robot is; a look folder whose pane is no longer seen goes,
+    /// pictures and all.
     pub(crate) fn sync_agent_looks(&mut self) {
         let robot = self.model.agent.menu.and_then(|menu| self.controls.bounds(&robot_control(menu.pane)));
         if let Some(robot) = robot {
             self.looks.robot = Some(rect(robot));
         }
-        let gone: Vec<PaneId> = self
-            .looks
-            .folders
-            .iter()
-            .filter(|(pane, (task, _, _))| !self.still_sees(**pane, *task))
-            .map(|(p, _)| *p)
-            .collect();
+        let gone: Vec<PaneId> =
+            self.looks.folders.iter().filter(|(pane, _)| !self.still_sees(**pane)).map(|(p, _)| *p).collect();
         for pane in gone {
             if let Some((_, dir, _)) = self.looks.folders.remove(&pane) {
                 let _ = std::fs::remove_dir_all(dir);

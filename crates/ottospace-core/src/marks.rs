@@ -1134,9 +1134,6 @@ impl Model {
             let id = self.next_id;
             ids.push((pane.id, id));
             self.panes.push(Pane { id, kind: Kind::Empty, cwd: None, fit: None, owned: false });
-            if matches!(pane.kind, RecordKind::App { .. }) {
-                self.agent.from_record.insert(id);
-            }
             // A slot waits for its own look, never for an old window id.
             if self.restore_slot(id, &pane.kind) {
                 continue;
@@ -1744,17 +1741,16 @@ mod tests {
         assert_eq!((m.tab_task(), m.panes.len()), (None, 1));
     }
 
-    /// A tab mark's record is a same-user file: an app pane it rebuilds starts at Off for the
-    /// task, even filled by the user's own step, not at the default.
+    /// An app pane a tab mark rebuilds is at the default once its window comes, whoever fills it.
     #[test]
-    fn a_tab_marks_app_pane_starts_at_off_whoever_fills_it() {
+    fn a_tab_marks_app_pane_is_at_the_default_whoever_fills_it() {
         use crate::agent_mode::Level;
         let mut m = Model::default();
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         let picked = open(&mut m, slack(7, "general"));
-        assert_eq!(m.agent.level(picked), Level::Act, "the user's pick: the default");
+        assert_eq!(m.agent.level(picked), Level::Act, "the default");
         mark(&mut m, MarkOf::Tab(None), &[]);
         m.update(Action::CloseTab { index: None });
         let into = go(&mut m, "fix zoom").iter().find_map(|effect| match effect {
@@ -1762,10 +1758,9 @@ mod tests {
             _ => None,
         });
         let pane = into.expect("the app pane waits for its window");
-        m.update(Action::Fill { pane, kind: slack(8, "general") });
-        assert_eq!((m.agent.level(pane), m.tab_task()), (Level::Off, Some(1)));
-        assert!(m.agent.from_record.is_empty(), "filled: no longer waiting");
-        assert!(m.agent.offers.is_empty(), "the default is never kept: nothing to offer");
+        m.update(Action::Fill { pane, kind: slack(8, "general") }.sent_by(Origin::Socket));
+        assert_eq!((m.agent.level(pane), m.tab_task()), (Level::Act, Some(1)));
+        assert!(m.agent.restored.is_empty() && m.agent.chosen.is_empty(), "the default is never kept");
     }
 
     /// A level follows the pane's app into the mark, never another's: after a swap it is not
@@ -1794,18 +1789,18 @@ mod tests {
         m.update(Action::SwapDir { dir: crate::layout::Dir::Right });
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::Act });
         assert_eq!(levels(&m), [true, false]);
-        // Removed, reset to Off, put back: no level to offer.
+        // Removed, set to Off, put back: kept in step, Off too.
         m.update(Action::MarkRemove { mark: MarkRef::Name("fix zoom".into()) });
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
         m.update(Action::MarkUndo);
-        assert_eq!(levels(&m), [false, false]);
+        assert_eq!(levels(&m), [true, false]);
     }
 
-    /// A level the user picked is kept on a tab mark's record and, rebuilt, only offered, as a
-    /// restore's is: Off until the user's click; a client's fill or click gives nothing.
+    /// A level the user picked is kept on a tab mark's record and, rebuilt, is the pane's again
+    /// once the same app's window fills it, whoever fills it.
     #[test]
-    fn a_tab_marks_app_pane_offers_back_the_level_the_user_picked() {
-        use crate::agent_mode::{Kept, Level, USERS_ALONE};
+    fn a_tab_marks_app_pane_takes_back_the_level_the_user_picked() {
+        use crate::agent_mode::Level;
         let mut m = Model::default();
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
@@ -1821,28 +1816,15 @@ mod tests {
             });
             into.expect("the app pane waits for its window")
         };
-        // A client's fill: no offer.
-        let pane = rebuilt(&mut m);
+        let mut pane = rebuilt(&mut m);
         m.update(Action::Fill { pane, kind: slack(8, "general") }.sent_by(Origin::Socket));
-        assert_eq!((m.agent.level(pane), m.agent.offers.len()), (Level::Off, 0));
-        // The user's fill: Off, with the offer, which only the user's click takes.
-        let pane = rebuilt(&mut m);
-        m.update(Action::Fill { pane, kind: slack(9, "general") });
-        assert_eq!(m.agent.level(pane), Level::Off);
-        assert_eq!(m.agent.offers.get(&pane), Some(&Kept { level: Level::See, task: 1 }));
-        let accept = Action::AgentOfferAccept { pane };
-        assert_eq!(m.refusal(&accept, Origin::Socket), Some(USERS_ALONE));
-        m.update(accept.clone().sent_by(Origin::Socket));
-        assert_eq!(m.agent.level(pane), Level::Off);
-        m.update(accept);
-        assert_eq!((m.agent.level(pane), m.agent.offers.len()), (Level::See, 0));
-        // The mark keeps the level the user has now: one picked since is offered, Off is not.
-        let mut pane = pane;
-        for (level, offered) in [(Level::Act, Some(Kept { level: Level::Act, task: 1 })), (Level::Off, None)] {
+        assert_eq!(m.agent.level(pane), Level::See);
+        // The mark keeps the level the user has now.
+        for level in [Level::Off, Level::Act] {
             m.update(Action::AgentLevel { pane: Some(pane), level });
             pane = rebuilt(&mut m);
             m.update(Action::Fill { pane, kind: slack(9, "general") });
-            assert_eq!(m.agent.offers.get(&pane).copied(), offered, "{level:?}");
+            assert_eq!(m.agent.level(pane), level);
         }
     }
 

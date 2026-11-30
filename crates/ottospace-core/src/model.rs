@@ -2539,12 +2539,6 @@ pub enum Action {
         index: Option<usize>,
     },
     AgentMenuClose,
-    /// The user's click on a restored pane's offer: the level they picked in a run before, kept
-    /// in `layout.json`, given again. Read back, it is only an offer: a file the same user's
-    /// agent could write grants nothing by itself.
-    AgentOfferAccept {
-        pane: PaneId,
-    },
     /// The shell's: it served (`refused`: none) or refused a task's read or look of an app pane.
     AppUsed {
         task: TaskId,
@@ -3203,7 +3197,6 @@ impl Action {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AgentOfferAccept { .. }
             | Action::AppUsed { .. }
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
@@ -3377,7 +3370,6 @@ impl Action {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AgentOfferAccept { .. }
             | Action::AppUsed { .. } => Some(Feature::AgentMode),
             Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
@@ -5314,7 +5306,6 @@ impl Model {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AgentOfferAccept { .. }
                 if origin != Origin::User =>
             {
                 Some(crate::agent_mode::USERS_ALONE)
@@ -6082,7 +6073,7 @@ impl Model {
             self.folded = None;
         }
         self.settle_compose_to();
-        self.settle_agent(origin);
+        self.settle_agent();
         self.settle_images(&mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
@@ -8530,7 +8521,6 @@ impl Model {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AgentOfferAccept { .. }
             | Action::AppUsed { .. }) => self.agent_act(action, effects),
             action @ (Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
@@ -12559,7 +12549,6 @@ mod tests {
         Action::AgentMenuMove { .. },
         Action::AgentMenuChoose { .. },
         Action::AgentMenuClose,
-        Action::AgentOfferAccept { .. },
         Action::AppUsed { .. },
         Action::SlotMake { .. },
         Action::SlotDialogOpen { .. },
@@ -13028,7 +13017,6 @@ mod tests {
             Action::AgentMenuMove { delta: 1 },
             Action::AgentMenuChoose { index: None },
             Action::AgentMenuClose,
-            Action::AgentOfferAccept { pane: 1 },
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
             Action::SlotDialogOpen { pane: 1, look: crate::slot::Look::default() },
@@ -13113,7 +13101,6 @@ mod tests {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AgentOfferAccept { .. }
                 if origin != Origin::User =>
             {
                 Some(crate::agent_mode::USERS_ALONE)
@@ -14372,173 +14359,96 @@ mod tests {
     /// one elsewhere at Off for none; only the user changes a level; a pane that leaves its task's
     /// workspace, or whose task ends, is Off; and only a caller whose pass is that task's reads it,
     /// at See or more, once a second.
+    /// The owner's rule (2026-11-29): a window in ottospace is usable by every task by default,
+    /// whoever opened it and wherever it is. Only the user's robot changes one pane's level.
     #[test]
-    fn agent_mode_grants_a_pane_to_its_workspaces_task_and_only_the_user_sets_it() {
-        use crate::agent_mode::{AHEAD, AppUse, Grant, Level, NO_PASS, SHELLS_ALONE, USERS_ALONE};
+    fn agent_mode_grants_every_app_pane_to_every_task_and_only_the_user_sets_it() {
+        use crate::agent_mode::{AppUse, Level, NO_PASS, SHELLS_ALONE, USERS_ALONE};
         let mut m = Model::default();
-        let grant = |m: &Model, pane| m.agent.panes.get(&pane).map(|grant| (grant.level, grant.task));
-        // In the workspace made for it, no task: Off; a level picked there grants nothing (it waits
-        // for the next task, `a_level_picked_before_any_task_is_only_offered_to_the_first`).
+        let level = |m: &Model, pane| m.agent.panes.get(&pane).map(|grant| grant.level);
+        // Slack placed before any task: at the default, and the task that comes later reads it.
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        assert_eq!(grant(&m, 1), Some((Level::Off, None)));
-        assert_eq!(
-            m.update(Action::AgentLevel { pane: Some(1), level: Level::See }),
-            [Effect::Notice { text: AHEAD.into() }]
-        );
-        assert_eq!(grant(&m, 1), Some((Level::Off, None)));
-        m.update(Action::AgentLevel { pane: Some(1), level: Level::Off });
-        assert!(m.agent.ahead.is_empty(), "Off takes the pick back");
-        m.update(Action::AgentMenu { pane: Some(1), keys: true });
-        assert_eq!(m.agent.menu.map(|menu| menu.selected), Some(Some(0)));
-        m.update(Action::AgentMenuClose);
-        // A task's workspace: its new app pane is at the default, for the task.
+        let slack = m.focused.unwrap_or_default();
+        assert_eq!(level(&m, slack), Some(Level::Act));
         let task = add_task(&mut m, "plan the week", State::Running);
         let other = add_task(&mut m, "fix the zoom", State::Running);
-        m.update(Action::SpaceOpen { space: task_space(task) });
-        m.update(Action::Open { kind: app(2), axis: Right, beside: None });
-        let pane = m.focused.unwrap_or_default();
-        assert_eq!(grant(&m, pane), Some((Level::Act, Some(task))));
-        // One a client opened there, or the system adopted, starts at Off: no grant the user did
-        // not give. An empty pane a client fills is the client's too.
+        let read = |m: &Model, pane, caller, now| m.app_access(pane, caller, AppUse::Read, now);
+        assert_eq!(read(&m, slack, Caller::Task(task), 0), Ok(task));
+        // A task of another workspace reads it too.
+        m.update(Action::SpaceOpen { space: task_space(other) });
+        assert_eq!(read(&m, slack, Caller::Task(other), 0), Ok(other));
+        // One a client opened, or the system adopted, or a client filled: at the default too.
         for (origin, window) in [(Origin::Socket, 20), (Origin::System, 21)] {
             m.update(Action::Open { kind: app(window), axis: Right, beside: None }.sent_by(origin));
             let theirs = m.panes.iter().find(|p| p.kind == app(window)).map(|p| p.id).unwrap_or_default();
-            assert_eq!(grant(&m, theirs), Some((Level::Off, Some(task))), "{origin:?}");
+            assert_eq!(level(&m, theirs), Some(Level::Act), "{origin:?}");
         }
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         let empty = m.focused.unwrap_or_default();
         m.update(Action::Fill { pane: empty, kind: app(22) }.sent_by(Origin::Socket));
-        assert_eq!(grant(&m, empty), Some((Level::Off, Some(task))));
-        m.update(Action::Close { pane: Some(empty) });
-        m.update(Action::Focus { pane });
-        // A client's level, menu or key toward it is refused, and changes nothing.
+        assert_eq!(level(&m, empty), Some(Level::Act));
+        // A client's level, menu or key is refused, and changes nothing.
         for action in [
-            Action::AgentLevel { pane: Some(pane), level: Level::Off },
-            Action::AgentMenu { pane: Some(pane), keys: true },
+            Action::AgentLevel { pane: Some(slack), level: Level::Off },
+            Action::AgentMenu { pane: Some(slack), keys: true },
             Action::AgentMenuChoose { index: Some(0) },
         ] {
             for origin in [Origin::Socket, Origin::System] {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE));
                 m.update(action.clone().sent_by(origin));
-                assert_eq!(grant(&m, pane), Some((Level::Act, Some(task))));
+                assert_eq!(level(&m, slack), Some(Level::Act));
             }
         }
-        // The user's menu: by a key, on Off; ↓ to See; ↵ takes it.
-        m.update(Action::AgentMenu { pane: None, keys: true });
-        assert_eq!(m.agent.menu.map(|menu| (menu.pane, menu.selected)), Some((pane, Some(0))));
+        // The user's menu: by a key, on Off; ↓ to See; ↵ takes it, for every task.
+        m.update(Action::AgentMenu { pane: Some(slack), keys: true });
+        assert_eq!(m.agent.menu.map(|menu| (menu.pane, menu.selected)), Some((slack, Some(0))));
         m.update(Action::AgentMenuMove { delta: 1 });
         m.update(Action::AgentMenuChoose { index: None });
-        assert_eq!((grant(&m, pane), m.agent.menu), (Some((Level::See, Some(task))), None));
-        // Who may read it.
-        let read = |m: &Model, caller, now| m.app_access(pane, caller, AppUse::Read, now);
-        assert_eq!(read(&m, Caller::Task(task), 0), Ok(task));
-        assert_eq!(read(&m, Caller::Anyone, 0), Err(NO_PASS.into()));
-        assert_eq!(read(&m, Caller::Unknown, 0), Err(STALE_PASS.into()));
-        assert!(read(&m, Caller::Task(other), 0).is_err_and(|why| why.contains("not in task")));
-        assert!(m.app_access(99, Caller::Task(task), AppUse::Read, 0).is_err_and(|why| why.contains("not an app")));
+        assert_eq!((level(&m, slack), m.agent.menu), (Some(Level::See), None));
+        assert_eq!(m.agent.chosen.get(&slack), Some(&Level::See), "kept as the user's");
+        // Who may read it: a task's live pass, no other caller.
+        assert_eq!(read(&m, slack, Caller::Task(task), 0), Ok(task));
+        assert_eq!(read(&m, slack, Caller::Anyone, 0), Err(NO_PASS.into()));
+        assert_eq!(read(&m, slack, Caller::Unknown, 0), Err(STALE_PASS.into()));
+        assert!(read(&m, 99, Caller::Task(task), 0).is_err_and(|why| why.contains("not an app")));
         // A read served: the row in the task's conversation, and the limit of one a second.
-        let used = Action::AppUsed { task, pane, what: AppUse::Read, refused: None, at: 5_000 };
+        let used = Action::AppUsed { task, pane: slack, what: AppUse::Read, refused: None, at: 5_000 };
         assert_eq!(m.refusal(&used, Origin::Socket), Some(SHELLS_ALONE));
         m.update(used.clone().sent_by(Origin::Socket));
         m.update(used.clone().sent_by(Origin::User));
-        assert_eq!(read(&m, Caller::Task(task), 5_100), Ok(task), "only ottospace's record counts");
+        assert_eq!(read(&m, slack, Caller::Task(task), 5_100), Ok(task), "only ottospace's record counts");
         m.update(used.sent_by(Origin::System));
-        assert!(read(&m, Caller::Task(task), 5_100).is_err_and(|why| why.contains("less than a second")));
-        assert_eq!(read(&m, Caller::Task(task), 6_000), Ok(task));
-        assert_eq!(m.app_access(pane, Caller::Task(task), AppUse::Look, 5_100), Ok(task), "a look counts apart");
-        // Off: no read, by anyone.
-        m.update(Action::AgentLevel { pane: Some(pane), level: Level::Off });
-        assert!(read(&m, Caller::Task(task), 9_000).is_err_and(|why| why.contains("agent mode is off on pane")));
-        // Act grants what See does (presses come later).
-        m.update(Action::AgentLevel { pane: Some(pane), level: Level::Act });
-        assert_eq!(read(&m, Caller::Task(task), 9_000), Ok(task));
-        // The pane moved to another task's workspace: Off, for that task.
-        m.update(Action::SpaceOpen { space: task_space(other) });
-        let to = m.active;
-        m.update(Action::SpaceOpen { space: task_space(task) });
-        m.update(Action::MovePane { pane: Some(pane), tab: to });
-        assert_eq!(grant(&m, pane), Some((Level::Off, Some(other))));
-        // The task done: Off, for none.
-        m.update(Action::SpaceOpen { space: task_space(task) });
-        m.update(Action::Open { kind: app(3), axis: Right, beside: None });
-        let third = m.focused.unwrap_or_default();
-        assert_eq!(grant(&m, third).map(|(level, _)| level), Some(Level::Act));
+        assert!(read(&m, slack, Caller::Task(task), 5_100).is_err_and(|why| why.contains("less than a second")));
+        assert_eq!(read(&m, slack, Caller::Task(task), 6_000), Ok(task));
+        let look = m.app_access(slack, Caller::Task(task), AppUse::Look, 5_100);
+        assert_eq!(look, Ok(task), "a look counts apart");
+        // Off: no read, by any task.
+        m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
+        for caller in [task, other] {
+            let off = read(&m, slack, Caller::Task(caller), 9_000);
+            assert!(off.is_err_and(|why| why.contains("agent mode is off on pane")));
+        }
+        // The pick stays with the pane: moved, or its task done.
+        let to = m.tabs.iter().position(|tab| Some(tab.id) == m.tab_of(empty)).unwrap_or_default();
+        m.update(Action::MovePane { pane: Some(slack), tab: to });
         m.update(Action::TaskSetState { id: task, state: State::Done });
-        assert_eq!(grant(&m, third), Some((Level::Off, None)));
-        // The settings' default for new panes; the flag off holds nothing and reads nothing.
+        assert_eq!(level(&m, slack), Some(Level::Off));
+        // Closed, it is forgotten.
+        m.update(Action::Close { pane: Some(slack) });
+        assert!(!m.agent.chosen.contains_key(&slack) && !m.agent.panes.contains_key(&slack));
+        // The settings' default; the flag off grants nothing and reads nothing, picks kept.
+        m.update(Action::AgentLevel { pane: Some(empty), level: Level::See });
         m.update(
             Action::SettingsRead { text: r#"{"agent_mode": "see"}"#.into(), written: false }.sent_by(Origin::System),
         );
         assert_eq!(m.agent.default, Level::See);
-        let kept = m.agent.panes.clone();
         m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
-        assert_eq!(read(&m, Caller::Task(other), 9_000), Err(Feature::AgentMode.off().into()));
-        // The user's pane in a task's workspace while the flag is off: Off, not the default.
-        m.update(Action::SpaceOpen { space: task_space(other) });
-        m.update(Action::Open { kind: app(4), axis: Right, beside: None });
-        let fourth = m.focused.unwrap_or_default();
-        assert_eq!(grant(&m, fourth), Some((Level::Off, Some(other))));
-        let mut kept = kept;
-        kept.insert(fourth, Grant { level: Level::Off, task: Some(other) });
-        // Off and on again (a settings write): every grant as it was, none raised.
+        assert!(m.agent.panes.values().all(|grant| grant.level == Level::Off));
+        assert_eq!(read(&m, empty, Caller::Task(other), 9_000), Err(Feature::AgentMode.off().into()));
         m.update(Action::SetFeatures { features: crate::features::Features::all() }.sent_by(Origin::System));
-        assert_eq!(m.agent.panes, kept);
-    }
-
-    /// The owner's order: Slack placed and set to See, then a task started there. The pick waits
-    /// for that task and is only offered to it: the user's click gives it, a client's does not.
-    /// A client's task there is offered nothing. Moved to another tab first, the pane forgets it.
-    #[test]
-    fn a_level_picked_before_any_task_is_only_offered_to_the_first() {
-        use crate::agent_mode::{AppUse, Kept, Level, USERS_ALONE};
-        let mut m = Model::default();
-        let grant = |m: &Model, pane| m.agent.panes.get(&pane).map(|grant| (grant.level, grant.task));
-        let ahead = |m: &Model, pane| m.agent.ahead.get(&pane).map(|ahead| ahead.level);
-        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        let pane = m.focused.unwrap_or_default();
-        m.update(Action::AgentLevel { pane: Some(pane), level: Level::See });
-        assert_eq!((grant(&m, pane), ahead(&m, pane)), (Some((Level::Off, None)), Some(Level::See)));
-        // A client picks nothing ahead.
-        let theirs = Action::AgentLevel { pane: Some(pane), level: Level::Act };
-        assert_eq!(m.refusal(&theirs, Origin::Socket), Some(USERS_ALONE));
-        m.update(theirs.sent_by(Origin::Socket));
-        assert_eq!(ahead(&m, pane), Some(Level::See));
-        // The user's task here: Off for it, the pick offered, nothing read yet.
-        m.update(Action::OpenCompose { text: "plan the week".into() });
-        m.update(Action::ComposeEnter);
-        let task = m.tasks.list[0].id;
-        assert_eq!(grant(&m, pane), Some((Level::Off, Some(task))));
-        assert_eq!((m.agent.offers.get(&pane), ahead(&m, pane)), (Some(&Kept { level: Level::See, task }), None));
-        assert!(m.app_access(pane, Caller::Task(task), AppUse::Read, 0).is_err());
-        // A client's click on the offer gives nothing; the user's gives See, to that task.
-        m.update(Action::AgentOfferAccept { pane }.sent_by(Origin::Socket));
-        assert_eq!(grant(&m, pane), Some((Level::Off, Some(task))));
-        m.update(Action::AgentOfferAccept { pane });
-        assert_eq!(grant(&m, pane), Some((Level::See, Some(task))));
-        assert_eq!(m.app_access(pane, Caller::Task(task), AppUse::Read, 0), Ok(task));
-        // A client's task in such a workspace (its own line, its ↵ in the box) is offered nothing.
-        m.update(Action::WorkbookNew { uid: "00000000000000ef".into() });
-        m.update(Action::Open { kind: app(3), axis: Right, beside: None });
-        let mail = m.focused.unwrap_or_default();
-        m.update(Action::AgentLevel { pane: Some(mail), level: Level::See });
-        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
-        m.update(Action::ComposeEnter.sent_by(Origin::Socket));
-        m.update(Action::CloseCompose.sent_by(Origin::Socket));
-        assert_eq!(m.agent.offers.get(&mail), None, "a client's task: {:?}", grant(&m, mail));
-        assert!(grant(&m, mail).is_some_and(|(level, _)| level == Level::Off));
-        // Nor does it take the pick: that still waits for the user's own task here.
-        assert_eq!(ahead(&m, mail), Some(Level::See));
-        // Picked in one workspace, moved to a task's: forgotten, nothing offered there.
-        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
-        m.update(Action::Open { kind: app(2), axis: Right, beside: None });
-        let other = m.focused.unwrap_or_default();
-        assert_eq!(grant(&m, other), Some((Level::Off, None)));
-        m.update(Action::AgentLevel { pane: Some(other), level: Level::Act });
-        assert_eq!(ahead(&m, other), Some(Level::Act));
-        let to = m.tabs.iter().position(|tab| Some(tab.id) == m.tab_of(pane)).unwrap_or_default();
-        m.update(Action::MovePane { pane: Some(other), tab: to });
-        assert_eq!((grant(&m, other), ahead(&m, other)), (Some((Level::Off, Some(task))), None));
-        assert_eq!(m.agent.offers.get(&other), None);
+        assert_eq!(level(&m, empty), Some(Level::See));
+        let unpicked = m.panes.iter().find(|p| p.kind == app(20)).map(|p| p.id).unwrap_or_default();
+        assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
@@ -14558,8 +14468,8 @@ mod tests {
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
         assert_eq!((view.task, view.agent_mode, view.tabs.len()), (Some(task), true, 1));
         let panes: Vec<_> = view.tabs[0].panes.iter().map(|pane| (pane.id, pane.kind.clone(), pane.grant)).collect();
-        let off = Grant { level: Level::Off, task: Some(task) };
-        assert_eq!(panes, [(slack, app(1), Some(off)), (shell, Kind::Terminal, None)]);
+        let act = Grant { level: Level::Act };
+        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None)]);
         // No pass: the space of the pane named; none named, nothing.
         assert_eq!(m.workspace_view(Caller::Anyone, Some(shell)).map(|v| (v.task, v.space)), Ok((None, view.space)));
         assert_eq!(m.workspace_view(Caller::Anyone, None), Err(NO_WORKSPACE.into()));

@@ -1780,21 +1780,18 @@ export interface Offer {
 /** What the task of a workspace may do in an app pane: `act` grants what `see` does, presses later. */
 export type AgentLevel = "off" | "see" | "act";
 
-/** An app pane's agent mode grant: its level, and the task it is given to (null: none works there; it grants nothing). */
+/** An app pane's agent mode grant: its level, for every task. */
 export interface AgentGrant {
   level: AgentLevel;
-  task: TaskId | null;
 }
 
 export interface AgentMode {
-  /** By pane id: its level, and the task it is given to (null: no task works there; it grants nothing). */
+  /** By pane id: its level for every task: the user's pick, else the default (Off while the flag is off). */
   panes: Record<string, AgentGrant>;
-  /** The level a pane the user puts in a task's workspace starts at (`agent_mode` in the settings). */
+  /** The level of a pane the user did not pick one for (`agent_mode` in the settings). */
   default: AgentLevel;
   /** The robot's open menu: its pane, the item the keys are on. */
   menu: { pane: PaneId; selected: number | null } | null;
-  /** By pane id: a level the user picked where no task works yet, offered to the next task there. */
-  ahead: Record<string, { level: AgentLevel }>;
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */

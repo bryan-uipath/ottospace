@@ -177,7 +177,7 @@ impl Feature {
                 "An app pane's audio, transcribed on this Mac (macOS 26), as lines in the drawer and a Markdown file"
             }
             Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
-            Feature::AgentMode => "Let a workspace's task see an app pane, from the robot in its header",
+            Feature::AgentMode => "Let every task see the app panes, each one's level set by the robot in its header",
             Feature::MultiMonitor => "Fold a tab out to its own window on another display",
             Feature::OverlayPanels => {
                 "The sidebar and the drawer float over the panes, moving nothing, and close after use"

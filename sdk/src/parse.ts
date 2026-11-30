@@ -2372,10 +2372,10 @@ function slot(value: unknown, at: string): Slot {
 
 const agentLevel = oneOf(["off", "see", "act"] as const, "an agent mode level");
 
-/** An app pane's agent mode grant: its level and the task it is given to. */
+/** An app pane's agent mode grant: its level, for every task. */
 function grant(value: unknown, at: string): AgentGrant {
   const g = fields(value, at);
-  return { level: agentLevel(g.level, `${at}.level`), task: orNull(num)(g.task, `${at}.task`) };
+  return { level: agentLevel(g.level, `${at}.level`) };
 }
 
 function agentMode(value: unknown, at: string): AgentMode {
@@ -2388,12 +2388,8 @@ function agentMode(value: unknown, at: string): AgentMode {
     const m = fields(value, at);
     return { pane: num(m.pane, `${at}.pane`), selected: orNull(num)(m.selected, `${at}.selected`) };
   };
-  const ahead: AgentMode["ahead"] = {};
-  for (const [id, picked] of Object.entries(fields(o.ahead, `${at}.ahead`))) {
-    ahead[id] = { level: agentLevel(fields(picked, `${at}.ahead.${id}`).level, `${at}.ahead.${id}.level`) };
-  }
   const open = orNull(menu)(o.menu, `${at}.menu`);
-  return { panes, default: agentLevel(o.default, `${at}.default`), menu: open, ahead };
+  return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
 }
 
 function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts"] {
