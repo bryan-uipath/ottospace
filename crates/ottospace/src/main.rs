@@ -93,6 +93,7 @@ mod decisions;
 mod dial;
 mod dialog;
 mod dictate;
+mod dictate_live;
 mod divider;
 mod drawer_rail;
 mod editor;
@@ -1437,6 +1438,9 @@ struct Workspace {
     listen_feed: Option<listen::Feed>,
     /// What a dictation's mic hears: in a test run, its fixture being replayed.
     dictate_feed: Option<dictate::Feed>,
+    /// The real mic, outside a test run, and what the strip shows of it.
+    dictate_sound: Option<dictate::Sound>,
+    dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
@@ -1738,6 +1742,7 @@ impl Workspace {
                     if window.is_window_active() {
                         this.dictate_presses(presses, window, cx);
                     }
+                    this.dictate_take(window, cx);
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
                     let here = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
@@ -2162,6 +2167,8 @@ impl Workspace {
             timeline: calendar::Timeline::start(),
             listen_feed: None,
             dictate_feed: None,
+            dictate_sound: None,
+            dictate_ears: None,
             looks: agent_mode::Looks::default(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),

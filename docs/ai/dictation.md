@@ -45,8 +45,8 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 - **Target**: fixed when the key goes down, where the keyboard is then: the new-task box, a task's
   reply, or a terminal pane. Focus moving later does not move it.
 - **The target's ring** in `theme::RECORDING` while the mic is open.
-- **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the words,
-  esc and ✓. With the real mic, the time and a level meter: the meter is what says it hears you.
+- **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the time,
+  a level meter (five bars: what says it hears you), the words, esc and ✓.
 - **Words as they come**: unsure ones dim and italic, settled ones plain, the latest in view. In a
   box they are drawn in the strip, not in the field: a selection stays until they are kept, and Esc
   leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
@@ -64,6 +64,11 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 Apple's `SpeechAnalyzer` with a `DictationTranscriber` (macOS 26), through the Swift shim
 transcripts built (`ottospace-mac/src/speech.rs`, `swift/listen`). The mic through
 `AVAudioEngine`, not ScreenCaptureKit: faster to start, and only the Microphone permission.
+
+As built (slice 1's mic): the transcripts' `SpeechTranscriber` (`timeIndexedProgressiveTranscription`)
+through the same shim, not yet `DictationTranscriber`: one recogniser to keep, its model already
+installed for transcripts. A final line is settled words, a volatile one the guess. The model
+missing: the system is asked to download it and that start fails saying so.
 
 Read in the SDK's `Speech.swiftinterface` (Xcode SDK 27.2), not yet run:
 

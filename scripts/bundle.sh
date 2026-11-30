@@ -40,6 +40,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>NSAppleEventsUsageDescription</key><string>A program in an ottospace terminal wants to control another app.</string>
   <key>NSDesktopFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Desktop folder.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Documents folder.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictation hears you while you hold Right Option or press the mic, on this Mac only. Programs in ottospace terminals ask through it too.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Downloads folder.</string>
 </dict>
 </plist>
