@@ -1517,7 +1517,8 @@ const MAKERS: &[Make] = &[
             ];
             let (pane, last_activity, waits_for) = (g.pane(), g.rng.coin().then(|| g.time()), g.rng.pick(&kinds));
             let cwd = g.rng.coin().then(|| g.repo_path());
-            InPane { pane, runner, id, last_activity, waits_for, cwd, busy: false }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            InPane { pane, runner, id, len, last_activity, waits_for, cwd, busy: false }
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
     },
@@ -8014,6 +8015,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         pane: 1,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for: Some(WaitsFor::Turn),
         cwd: None,
@@ -8210,6 +8212,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         pane,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for,
         cwd: None,
@@ -10712,6 +10715,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
         pane: 2,
         runner: "claude".into(),
         id: "s1".into(),
+        len: None,
         last_activity: Some(1),
         waits_for: Some(WaitsFor::Turn),
         cwd: Some("/code/canvas".into()),

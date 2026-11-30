@@ -145,6 +145,9 @@ pub struct InPane {
     /// When its file last changed (milliseconds since 1970).
     #[serde(default)]
     pub last_activity: Option<u64>,
+    /// Its file's length in bytes (`Found::len`).
+    #[serde(default)]
+    pub len: Option<u64>,
     /// What it waits for now, when its runner says so (`Disk::waits`). None: not said.
     #[serde(default)]
     pub waits_for: Option<WaitsFor>,
@@ -693,6 +696,7 @@ mod tests {
             pane: 1,
             runner: "codex".into(),
             id: "a".into(),
+            len: None,
             last_activity: last,
             waits_for,
             cwd: None,
@@ -716,6 +720,7 @@ mod tests {
             pane,
             runner: runner.into(),
             id: id.into(),
+            len: None,
             last_activity: None,
             waits_for: None,
             cwd: None,

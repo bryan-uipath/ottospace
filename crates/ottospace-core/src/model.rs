@@ -10852,20 +10852,26 @@ impl Model {
             // Work seen since the hide: its record busy, or its file written after it. Idle (a turn
             // just ended), a dialog, or a read that misses it are no work.
             let (needs, last) = self.needs_now(&runner, &id);
-            let busy = self.in_panes.iter().any(|p| (&p.runner, &p.id) == (&runner, &id) && p.busy)
-                || self.listed(&runner, &id).is_some_and(|s| s.held && s.active);
-            // Its length, where known, tells a write from a touch, also after a restart (the time
-            // of a file touched while ottospace was closed reads as new).
-            let len = self.listed(&runner, &id).and_then(|s| s.len);
-            let wrote = match (self.hidden[at].len, len) {
-                (Some(was), Some(now)) => now != was,
-                _ => last.is_some_and(|last| last > since),
+            // Its length, where known (listed, or in one of our panes), tells a write from a touch,
+            // also after a restart, where a touched file's time reads as new: a write changed it
+            // after the hide. Growth before the hide only moves the length kept.
+            let pane = self.in_panes.iter().find(|p| (&p.runner, &p.id) == (&runner, &id));
+            let len = self.listed(&runner, &id).and_then(|s| s.len).or(pane.and_then(|p| p.len));
+            let after = last.is_some_and(|last| last > since);
+            let (wrote, same) = match (self.hidden[at].len, len) {
+                (Some(was), Some(now)) => (now != was && after, now == was),
+                // Kept but not read now: wait for a read that has it.
+                (Some(_), None) => (false, true),
+                (None, _) => (after, false),
             };
+            // A runner's busy record, or a listing's recent time unless the length says it is a touch.
+            let busy =
+                pane.is_some_and(|p| p.busy) || self.listed(&runner, &id).is_some_and(|s| s.held && s.active && !same);
             if self.hidden_runs(&runner, &id) && !self.hidden[at].worked && needs.is_none() && (busy || wrote) {
                 self.hidden[at].worked = true;
                 changed = true;
             }
-            if self.hidden[at].len.is_none() && len.is_some() {
+            if !wrote && len.is_some() && self.hidden[at].len != len {
                 self.hidden[at].len = len;
                 changed = true;
             }
@@ -19080,6 +19086,7 @@ mod tests {
             pane,
             runner: runner.into(),
             id: id.into(),
+            len: None,
             last_activity: Some(now - ago),
             waits_for,
             cwd: None,
@@ -19137,6 +19144,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19168,7 +19176,7 @@ mod tests {
     /// A session in a pane of ours, last written `ago` before `now`.
     fn in_pane(pane: PaneId, runner: &str, id: &str, last: u64, waits_for: Option<WaitsFor>) -> sessions::InPane {
         let (runner, id, cwd) = (runner.into(), id.into(), Some("/code/app/crates".into()));
-        sessions::InPane { pane, runner, id, last_activity: Some(last), waits_for, cwd, busy: false }
+        sessions::InPane { pane, runner, id, len: None, last_activity: Some(last), waits_for, cwd, busy: false }
     }
 
     /// The cards as (id, state).
@@ -19519,26 +19527,52 @@ mod tests {
     fn a_hidden_session_touched_while_closed_stays_hidden_and_one_written_comes_back() {
         // Held outside our panes, quiet: its turn. Hidden with its file's length.
         let now = 100 * sessions::QUIET_MS;
+        // As the shell lists it: `active` while its file's time is recent.
         let read = |m: &mut Model, len: u64, last: u64| {
-            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", false, last) };
+            let active = m.now.saturating_sub(last) <= 30_000;
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", active, last) };
             m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
         };
         let mut m = cards_model(now);
         read(&mut m, 100, now - sessions::QUIET_MS);
         m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
         assert_eq!(m.hidden[0].len, Some(100));
-        // A new run, the hide read from its file; the file's time new (touched meanwhile), later quiet.
+        // A new run, the hide read from its file; the file's time new (touched meanwhile, read as
+        // at work), later quiet. In one of our panes, read there before any listing.
         let later = now + sessions::MIN_HIDE_MS + 1;
-        for (len, back) in [(100, false), (101, true)] {
+        for (pane, len, back) in [(false, 100, false), (true, 100, false), (false, 101, true), (true, 101, true)] {
             let mut m2 = cards_model(later);
             m2.update(Action::SetHiddenSessions { hidden: m.hidden.clone() });
+            if pane {
+                let at = sessions::InPane { len: Some(len), ..in_pane(1, "claude", "h", later - 1_000, None) };
+                m2.update(Action::SessionsInPanes { found: vec![at] }.sent_by(Origin::System));
+            }
             read(&mut m2, len, later - 1_000);
-            assert_eq!(m2.hidden.first().map(|h| h.worked), Some(back), "length {len}");
+            assert_eq!(m2.hidden.first().map(|h| h.worked), Some(back), "length {len}, pane {pane}");
             let quiet = later + sessions::QUIET_MS;
             m2.update(Action::Tick { now: quiet }.sent_by(Origin::System));
             read(&mut m2, len, later - 1_000);
-            assert_eq!(m2.hidden_live().is_empty(), back, "length {len}: back {back}");
+            assert_eq!(m2.hidden_live().is_empty(), back, "length {len}, pane {pane}: back {back}");
         }
+    }
+
+    #[test]
+    fn a_hide_on_a_stale_listing_does_not_count_the_write_before_it() {
+        // Listed at 100 bytes; it writes (101) and goes quiet before a listing sees it; then hidden.
+        let now = 100 * sessions::QUIET_MS;
+        let mut m = cards_model(now);
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", false, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        // The next listing has the write, from before the hide: no work, the length kept moves.
+        read(&mut m, 101, now - 1_000);
+        assert_eq!((m.hidden[0].worked, m.hidden[0].len), (false, Some(101)));
+        m.update(Action::Tick { now: now + sessions::MIN_HIDE_MS + 1 }.sent_by(Origin::System));
+        read(&mut m, 101, now - 1_000);
+        assert_eq!(m.hidden_live().len(), 1, "still hidden");
     }
 
     #[test]
@@ -19681,6 +19715,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "a".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19715,6 +19750,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for: Some(sessions::WaitsFor::Permission),
             cwd: None,

@@ -17,12 +17,12 @@ impl<T> Default for Cache<T> {
 }
 
 impl<T: Clone> Cache<T> {
-    /// What `load` read from `path`, with when the file last grew in Unix milliseconds: its
+    /// What `load` read from `path`, with when the file last grew in Unix milliseconds and its length: its
     /// modification time when first seen or its length changed. A touch that writes nothing (Claude
     /// Code bumps an idle session's file hours later) is not activity. `load` runs only when the
     /// file's time or length changed since the last call, and never with the lock held. `None` for
     /// anything but a regular file (a FIFO would block a reader).
-    pub(crate) fn get(&self, path: &Path, load: impl FnOnce() -> Option<T>) -> Option<(T, u64)> {
+    pub(crate) fn get(&self, path: &Path, load: impl FnOnce() -> Option<T>) -> Option<(T, u64, u64)> {
         let meta = path.metadata().ok().filter(|m| m.is_file())?;
         let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
         let stamp = (modified, meta.len());
@@ -36,7 +36,7 @@ impl<T: Clone> Cache<T> {
                 value
             }
         };
-        value.map(|v| (v, grew))
+        value.map(|v| (v, grew, stamp.1))
     }
 
     /// Forgets every file not in `seen`, e.g. deleted sessions.
@@ -65,7 +65,7 @@ mod tests {
         let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
         File::options().write(true).open(&file).unwrap().set_modified(at(1_000)).unwrap();
         let cache: Cache<()> = Cache::default();
-        let read = || cache.get(&file, || Some(())).map(|(_, grew)| grew);
+        let read = || cache.get(&file, || Some(())).map(|(_, grew, _)| grew);
         assert_eq!(read(), Some(1_000_000));
         File::options().write(true).open(&file).unwrap().set_modified(at(2_000)).unwrap();
         assert_eq!(read(), Some(1_000_000), "touched, not written");

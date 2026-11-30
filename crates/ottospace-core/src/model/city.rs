@@ -1427,6 +1427,7 @@ mod tests {
             pane,
             runner: "claude".into(),
             id: "s0".into(),
+            len: None,
             last_activity: Some(1),
             waits_for: None,
             cwd: Some("/code/app/src".into()),

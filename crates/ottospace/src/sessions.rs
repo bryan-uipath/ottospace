@@ -400,7 +400,7 @@ fn as_found(session: &SessionRef, repo: &std::path::Path, now: u64) -> Found {
         repo: repo.to_string_lossy().into_owned(),
         started: session.started,
         last_activity: session.last_activity,
-        len: std::fs::metadata(&session.path).ok().map(|meta| meta.len()),
+        len: session.len,
         // Or its runner's live record says it is at work (a sub-agent writes its own file).
         active: session.last_activity.is_some_and(|at| recent(at, now)) || busy(session),
         station: None,
@@ -446,7 +446,7 @@ fn in_panes(runners: &[&dyn SessionReader], panes: &[PaneProc]) -> Vec<InPane> {
         let waits_for = process.and_then(|p| p.waits_for).filter(|_| disk.waits);
         let (runner, id, last_activity) = (id.name().to_string(), session.id.clone(), session.last_activity);
         let cwd = Some(cwd.to_string_lossy().into_owned());
-        out.push(InPane { pane: *pane, runner, id, last_activity, waits_for, cwd, busy });
+        out.push(InPane { pane: *pane, runner, id, last_activity, len: session.len, waits_for, cwd, busy });
     }
     out
 }
@@ -519,6 +519,7 @@ fn works(
             path,
             started: None,
             last_activity: None,
+            len: None,
             model: None,
             pid: None,
             busy: None,
