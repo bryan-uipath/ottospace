@@ -400,6 +400,7 @@ fn as_found(session: &SessionRef, repo: &std::path::Path, now: u64) -> Found {
         repo: repo.to_string_lossy().into_owned(),
         started: session.started,
         last_activity: session.last_activity,
+        len: std::fs::metadata(&session.path).ok().map(|meta| meta.len()),
         // Or its runner's live record says it is at work (a sub-agent writes its own file).
         active: session.last_activity.is_some_and(|at| recent(at, now)) || busy(session),
         station: None,

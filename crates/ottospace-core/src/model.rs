@@ -7390,7 +7390,8 @@ impl Model {
                     if self.by_user && self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == shown) {
                         self.act(Action::TalkToggle, effects);
                     }
-                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false });
+                    let len = self.listed(&runner, &id).and_then(|s| s.len);
+                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false, len });
                     self.hidden = sessions::hidden_kept(std::mem::take(&mut self.hidden));
                     if cards {
                         effects.push(Effect::SaveHiddenSessions { hidden: self.hidden.clone() });
@@ -10853,9 +10854,19 @@ impl Model {
             let (needs, last) = self.needs_now(&runner, &id);
             let busy = self.in_panes.iter().any(|p| (&p.runner, &p.id) == (&runner, &id) && p.busy)
                 || self.listed(&runner, &id).is_some_and(|s| s.held && s.active);
-            let wrote = last.is_some_and(|last| last > since);
+            // Its length, where known, tells a write from a touch, also after a restart (the time
+            // of a file touched while ottospace was closed reads as new).
+            let len = self.listed(&runner, &id).and_then(|s| s.len);
+            let wrote = match (self.hidden[at].len, len) {
+                (Some(was), Some(now)) => now != was,
+                _ => last.is_some_and(|last| last > since),
+            };
             if self.hidden_runs(&runner, &id) && !self.hidden[at].worked && needs.is_none() && (busy || wrote) {
                 self.hidden[at].worked = true;
+                changed = true;
+            }
+            if self.hidden[at].len.is_none() && len.is_some() {
+                self.hidden[at].len = len;
                 changed = true;
             }
         }
@@ -18125,6 +18136,7 @@ mod tests {
             cwd,
             repo,
             started,
+            len: None,
             last_activity,
             active,
             station,
@@ -19432,7 +19444,13 @@ mod tests {
         assert_eq!(m.needs_you(), 1);
         // Hidden: gone from the list in that step, counted nowhere, kept on disk. A client may hide too.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "c".into() }.sent_by(Origin::Socket));
-        let kept = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: false }];
+        let kept = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: false,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: kept.clone() }]);
         assert_eq!((m.needs_you(), m.session_cards().len()), (0, 0));
         assert_eq!(m.hidden_live(), [("claude".to_string(), "c".to_string())], "the section's \"1 hidden\"");
@@ -19447,7 +19465,13 @@ mod tests {
         assert_eq!(again.needs_you(), 0);
         // Answered, it works (a new turn begins), and asks again at once: within the least time, hidden.
         let effects = read(&mut m, works(now + 3_000));
-        let worked = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: true }];
+        let worked = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: true,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: worked }]);
         read(&mut m, waits(now + 4_000));
         assert_eq!(m.needs_you(), 0, "never back within MIN_HIDE_MS");
@@ -19489,6 +19513,32 @@ mod tests {
         // The user's hide of a session no longer read: said, not silently nothing.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "gone".into() });
         assert!(matches!(&effects[..], [Effect::Notice { text }] if text.contains("no longer listed")), "{effects:?}");
+    }
+
+    #[test]
+    fn a_hidden_session_touched_while_closed_stays_hidden_and_one_written_comes_back() {
+        // Held outside our panes, quiet: its turn. Hidden with its file's length.
+        let now = 100 * sessions::QUIET_MS;
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", false, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        let mut m = cards_model(now);
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        assert_eq!(m.hidden[0].len, Some(100));
+        // A new run, the hide read from its file; the file's time new (touched meanwhile), later quiet.
+        let later = now + sessions::MIN_HIDE_MS + 1;
+        for (len, back) in [(100, false), (101, true)] {
+            let mut m2 = cards_model(later);
+            m2.update(Action::SetHiddenSessions { hidden: m.hidden.clone() });
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden.first().map(|h| h.worked), Some(back), "length {len}");
+            let quiet = later + sessions::QUIET_MS;
+            m2.update(Action::Tick { now: quiet }.sent_by(Origin::System));
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden_live().is_empty(), back, "length {len}: back {back}");
+        }
     }
 
     #[test]
