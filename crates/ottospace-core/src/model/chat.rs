@@ -585,6 +585,12 @@ impl Model {
         self.views.iter_mut().for_each(|(subject, _)| rename(subject));
         self.dials.iter_mut().for_each(|(subject, _)| rename(subject));
         self.switching.iter_mut().for_each(rename);
+        // A dictation into its reply follows it: an adopted session's words still go in.
+        if let Some(on) = &mut self.dictation
+            && let crate::dictation::Target::Reply(subject) = &mut on.target
+        {
+            rename(subject);
+        }
         self.editor_moves(from, to);
     }
 
@@ -1261,7 +1267,7 @@ fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::model) mod tests {
     use crate::model::chat::Key;
     use crate::model::tests::started;
     use crate::model::{Action, Effect, Model, Origin};
@@ -1275,7 +1281,7 @@ mod tests {
         m.update(Action::TaskAdd { title: title.into(), priority: 3, state: State::Triaged, tab: None, assign });
     }
 
-    fn two_live() -> Model {
+    pub(in crate::model) fn two_live() -> Model {
         let mut m = Model::default();
         for title in ["fix login", "write docs"] {
             add(&mut m, title);

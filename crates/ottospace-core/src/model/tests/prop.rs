@@ -12,6 +12,7 @@ use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound};
+use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::ics::Show;
@@ -60,6 +61,7 @@ const PICKED: &str = "PICKEDTITLE";
 /// In the title of every window an app pane offers: never in the state.
 const OFFERED: &str = "OFFEREDTITLE";
 const LISTEN_IDS: &[&str] = &["t1", "t2", ""];
+const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
     &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
@@ -616,6 +618,12 @@ impl Gen<'_> {
     fn listen_id(&mut self) -> String {
         let on = self.m.listen.on.as_ref().map(|on| on.id.clone());
         self.one_of(&Vec::from_iter(on), |g| g.name(LISTEN_IDS))
+    }
+
+    /// The dictation on's id, mostly; else another.
+    fn dictate_id(&mut self) -> String {
+        let on = self.m.dictation.as_ref().map(|on| on.id.clone());
+        self.one_of(&Vec::from_iter(on), |g| g.name(DICTATE_IDS))
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -2404,6 +2412,15 @@ const MAKERS: &[Make] = &[
         let names = ["2026-11-16-0900-zoom.md", "2026-11-16-1000-chrome.md", "x.md"];
         Action::ListenOpenPast { name: g.rng.coin().then(|| g.rng.pick(&names).to_string()) }
     },
+    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |_| Action::DictateCancel,
+    |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
+    |g| {
+        let why = g.rng.pick(&[Ended::Silence, Ended::FocusLost, Ended::Failed]);
+        Action::DictateEnded { id: g.dictate_id(), why }
+    },
+    |g| Action::DictateClosed { id: g.dictate_id() },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },
@@ -3002,6 +3019,16 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
+    // A dictation on has its flag on; one that keeps its words, its box open.
+    if let Some(on) = &m.dictation {
+        ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
+        ensure!(
+            !on.keep || m.dictate_field(&on.target).is_some(),
+            "dictation {:?} into {:?}, closed",
+            on.id,
+            on.target
+        );
+    }
     check_cards(m)?;
     check_slots(m)?;
     // With the overlays on, the panes' room never depends on the sidebar or the drawer being open.
@@ -4715,6 +4742,7 @@ impl Run {
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
+        let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
@@ -5911,6 +5939,16 @@ impl Run {
                     ensure!(on == Some(id) && listen_before.is_none(), "{origin:?}'s {action:?} opened {id:?}");
                 }
                 // Ended by the user, the shell or a flag: never by a client.
+                // The mic opens for the user's start alone, with none on; closes once, for the one on.
+                Effect::MicOpen { id } => {
+                    let on = m.dictation.as_ref().map(|on| &on.id);
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} opened the mic");
+                    ensure!(dictate_before.is_none() && on == Some(id), "{action:?} opened the mic for {id:?}");
+                }
+                Effect::MicClose { id } => {
+                    let open = dictate_before.as_ref().is_some_and(|(on, press)| on == id && *press != Press::Closing);
+                    ensure!(open, "{action:?} closed the mic of {id:?}, not open");
+                }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
                     // Or with its pane, in a workspace the user closed (`closed_with`).

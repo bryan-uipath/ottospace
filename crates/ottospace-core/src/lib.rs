@@ -29,6 +29,7 @@ pub mod commands;
 pub mod complete;
 pub mod compose;
 pub mod copy_ask;
+pub mod dictation;
 pub mod diff;
 pub mod double_cmd;
 pub mod edit;

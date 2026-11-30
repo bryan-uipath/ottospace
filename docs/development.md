@@ -61,7 +61,7 @@ Apple silicon's). Quit an installed ottospace first, or give this one its own `O
 A dev build with `--features web`: Chromium (CEF) draws web panes (`web_panes` flag). Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
 cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
-when the flag is on, its profile in `~/.ottospace/web`. No sandbox yet.
+when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.

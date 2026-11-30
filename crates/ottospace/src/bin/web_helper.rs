@@ -4,6 +4,9 @@ use cef::{args::Args, *};
 
 fn main() {
     let args = Args::new();
+    // Seatbelt first, before Chromium loads: a renderer runs untrusted pages. Held to exit.
+    let mut sandbox = sandbox::Sandbox::new();
+    sandbox.initialize(args.as_main_args());
     // A helper sits at Frameworks/<name> Helper.app/Contents/MacOS: the framework is three up.
     let Ok(exe) = std::env::current_exe() else { std::process::exit(1) };
     let loader = library_loader::LibraryLoader::new(&exe, true);
