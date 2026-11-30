@@ -84,6 +84,7 @@ pub mod slot;
 pub mod sneak;
 pub mod sneak_apps;
 pub mod sneak_place;
+pub mod spoken;
 pub mod stats;
 pub mod status_bar;
 pub mod strata;

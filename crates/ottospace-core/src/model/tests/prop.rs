@@ -3023,12 +3023,7 @@ fn check(m: &Model) -> Result<(), String> {
     // A dictation on has its flag on; one that keeps its words, its box open.
     if let Some(on) = &m.dictation {
         ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
-        ensure!(
-            !on.keep || m.dictate_field(&on.target).is_some(),
-            "dictation {:?} into {:?}, closed",
-            on.id,
-            on.target
-        );
+        ensure!(!on.keep || m.dictate_open(&on.target), "dictation {:?} into {:?}, closed", on.id, on.target);
     }
     check_cards(m)?;
     check_slots(m)?;
@@ -5998,6 +5993,15 @@ impl Run {
                 Effect::MicClose { id } => {
                     let open = dictate_before.as_ref().is_some_and(|(on, press)| on == id && *press != Press::Closing);
                     ensure!(open, "{action:?} closed the mic of {id:?}, not open");
+                }
+                // Typed into a terminal only at the close of a kept dictation into it.
+                Effect::DictateType { pane, .. } => {
+                    let into = dictate_before.as_ref().is_some_and(|(_, press)| *press == Press::Closing);
+                    let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
+                    ensure!(
+                        matches!(action, Action::DictateClosed { .. }) && into && terminal,
+                        "{action:?} typed into {pane}"
+                    );
                 }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");

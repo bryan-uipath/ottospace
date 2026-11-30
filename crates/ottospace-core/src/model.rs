@@ -4076,6 +4076,12 @@ pub enum Effect {
     MicClose {
         id: String,
     },
+    /// Kept words for terminal `pane`, as said: a paste, never a ↵. How they are typed is
+    /// `dictation::typed_for`, by what runs there.
+    DictateType {
+        pane: PaneId,
+        words: String,
+    },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
         id: String,

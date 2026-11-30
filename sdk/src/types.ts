@@ -1821,7 +1821,7 @@ export interface PastTranscript {
 
 export interface Dictation {
   /** Where the words go: the new-task box, or the reply of a conversation on show. */
-  target: "compose" | { reply: Subject };
+  target: "compose" | { reply: Subject } | { terminal: number };
   /** Right Option held, hands-free after a tap or the mic button, or closing (its last words to come). */
   press: "held" | "hands_free" | "closing";
   /** When it started, ms (the key's clock). */

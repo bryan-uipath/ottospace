@@ -757,6 +757,11 @@ impl Terminal {
         term.mode().contains(TermMode::VI).then_some((point.line.0, point.column.0))
     }
 
+    /// Whether the program asked for bracketed pastes (`?2004h`).
+    pub fn bracketed(&self) -> bool {
+        self.term.lock().mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
     /// Pastes `text`, bracketed if the program asked for it.
     pub fn paste(&self, text: &str) {
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);

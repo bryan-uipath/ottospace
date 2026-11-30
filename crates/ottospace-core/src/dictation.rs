@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 
+use crate::model::PaneId;
+use crate::spoken;
 use crate::talk::Subject;
 
 /// A client neither opens the user's microphone nor ends what they are saying.
@@ -11,7 +13,7 @@ pub const USERS_ALONE: &str = "only the user dictates";
 /// What was heard, and that the mic closed, is ottospace's to say.
 pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
 /// The key went down with no box to take the words.
-pub const NO_TARGET: &str = "focus the new-task box or a reply to dictate";
+pub const NO_TARGET: &str = "focus a terminal, the new-task box or a reply to dictate";
 
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
@@ -24,6 +26,26 @@ pub enum Target {
     Compose,
     /// The reply box of the conversation on show.
     Reply(Subject),
+    /// A terminal pane: its words pasted when kept, never with a ↵.
+    Terminal(PaneId),
+}
+
+/// What runs in a terminal, as far as dictation tells: what the words become.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runs {
+    /// The shell itself, in front: a command line.
+    Shell,
+    /// Anything else (`claude`, `codex`, an editor): prose.
+    Program,
+}
+
+/// The kept `words` as typed into a terminal running `runs`: a shell's line with its spoken
+/// symbols (`spoken::as_typed`), else prose. One line either way.
+pub fn typed_for(words: &str, runs: Runs) -> String {
+    match runs {
+        Runs::Shell => spoken::as_typed(words),
+        Runs::Program => spoken::one_line(words),
+    }
 }
 
 /// Where the gesture has got to. In the state: `held`, `hands_free` or `closing`.
@@ -120,6 +142,13 @@ pub fn joined(last: Option<char>, words: &str, before: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_takes_a_command_line_and_a_program_takes_prose() {
+        let said = "Git status, dash s.";
+        assert_eq!(typed_for(said, Runs::Shell), "git status -s");
+        assert_eq!(typed_for("Fix the\nlogin bug.", Runs::Program), "Fix the login bug.");
+    }
 
     #[test]
     fn settled_words_join_and_the_guess_is_replaced() {

@@ -11,13 +11,22 @@ impl Model {
     /// The box that would take the words now: the one with the keyboard. A question card's
     /// "Other…" is not a reply.
     pub fn dictate_target(&self) -> Option<Target> {
-        match self.field()?.0 {
-            "compose" => Some(Target::Compose),
-            "talk" => self
+        match self.field().map(|(of, _)| of) {
+            Some("compose") => Some(Target::Compose),
+            Some("talk") => self
                 .shown_draft_chat()
                 .filter(|chat| !chat.answers_other())
                 .map(|chat| Target::Reply(chat.subject.clone())),
-            _ => None,
+            Some(_) => None,
+            None => self.keyboard_terminal().map(Target::Terminal),
+        }
+    }
+
+    /// Whether `target` can still take the words: its box open, its terminal pane there.
+    pub(super) fn dictate_open(&self, target: &Target) -> bool {
+        match target {
+            Target::Terminal(pane) => self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal),
+            field => self.dictate_field(field).is_some(),
         }
     }
 
@@ -29,6 +38,7 @@ impl Model {
             Target::Reply(subject) => (self.shown_draft_chat())
                 .filter(|chat| chat.subject == *subject && !self.edits(subject))
                 .map(|chat| &chat.draft),
+            Target::Terminal(_) => None,
         }
     }
 
@@ -72,7 +82,7 @@ impl Model {
             Action::DictateClosed { id } => {
                 let closed = self.dictation.take_if(|on| on.id == id && on.press == Press::Closing);
                 if let Some(on) = closed.filter(|on| on.keep) {
-                    self.dictate_insert(&on.target, &on.words());
+                    self.dictate_insert(&on.target, &on.words(), effects);
                 }
             }
             _ => {}
@@ -104,7 +114,14 @@ impl Model {
 
     /// The words at the cursor of `target`'s field, replacing its selection, a space before them
     /// unless one is there. A field closed meanwhile takes none.
-    fn dictate_insert(&mut self, target: &Target, words: &str) {
+    fn dictate_insert(&mut self, target: &Target, words: &str, effects: &mut Vec<Effect>) {
+        if let Target::Terminal(pane) = target {
+            let words = words.trim();
+            if self.dictate_open(target) && !words.is_empty() {
+                effects.push(Effect::DictateType { pane: *pane, words: words.into() });
+            }
+            return;
+        }
         let Some(field) = self.dictate_field(target) else { return };
         let before = field.text()[..field.selection().start].chars().last();
         let text = dictation::joined(before, words, "");
@@ -118,6 +135,7 @@ impl Model {
             }
             // Its draft, not the "Other…" of a card asked meanwhile.
             Target::Reply(subject) => self.chat_mut(subject).map(|chat| &mut chat.draft),
+            Target::Terminal(_) => None,
         };
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
@@ -131,7 +149,7 @@ impl Model {
         if !self.features.on(Feature::Dictation) {
             self.dictate_stop(false, effects);
             self.dictation = None;
-        } else if on.keep && self.dictate_field(&on.target).is_none() {
+        } else if on.keep && !self.dictate_open(&on.target) {
             self.dictate_stop(false, effects);
         }
     }
@@ -142,6 +160,7 @@ mod tests {
     use super::super::chat::tests::two_live;
     use super::*;
     use crate::dictation::Ended;
+    use crate::model::Kind;
     use crate::model::Origin;
     use crate::talk::Subject;
 
@@ -260,6 +279,27 @@ mod tests {
         let toggle = Action::DictateToggle { id: "d1".into(), at: 0 };
         assert_eq!(m.update(toggle), [Effect::Notice { text: dictation::NO_TARGET.into() }]);
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn a_focused_terminal_takes_the_kept_words_as_a_paste_and_its_closing_keeps_none() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        assert_eq!(m.update(key(true, 0)), [open()]);
+        assert_eq!(m.dictation.as_ref().map(|on| on.target.clone()), Some(Target::Terminal(1)));
+        system(&mut m, heard("git status", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        let typed = Effect::DictateType { pane: 1, words: "git status".into() };
+        assert_eq!(system(&mut m, closed()), [typed]);
+
+        // Closed while it listens: nothing typed anywhere.
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        m.update(key(true, 0));
+        system(&mut m, heard("rm", ""));
+        let effects = m.update(Action::Close { pane: Some(1) });
+        assert!(effects.contains(&close()), "{effects:?}");
+        assert!(!system(&mut m, closed()).iter().any(|e| matches!(e, Effect::DictateType { .. })));
     }
 
     #[test]

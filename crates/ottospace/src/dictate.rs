@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
-use ottospace_core::dictation::{Ended, On, Press, Target};
+use ottospace_core::dictation::{self, Ended, On, Press, Runs, Target};
 use ottospace_core::features::Feature;
+use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
 use serde::Deserialize;
@@ -34,6 +35,24 @@ pub(crate) enum Sound {
     Starting(String, Arc<AtomicBool>),
     Open(LiveMic),
     Closing(Closing),
+}
+
+/// Where dictation is drawn: a box, or a terminal pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Spot {
+    Compose,
+    Reply,
+    Pane(PaneId),
+}
+
+impl Spot {
+    fn holds(self, target: &Target) -> bool {
+        match (self, target) {
+            (Spot::Compose, Target::Compose) | (Spot::Reply, Target::Reply(_)) => true,
+            (Spot::Pane(pane), Target::Terminal(into)) => pane == *into,
+            _ => false,
+        }
+    }
 }
 
 /// What the strip shows of the real mic: since when, its level, the last sound. Draw-only.
@@ -139,6 +158,7 @@ impl Workspace {
                     self.dictate_later(Action::DictateEnded { id: id.clone(), why: Ended::Failed }, window, cx);
                 }
             },
+            Effect::DictateType { pane, words } => self.dictate_type(*pane, words),
             Effect::MicClose { id } => {
                 // A fixture's last words come at once, then the close.
                 if let Some(feed) = self.dictate_feed.take_if(|feed| feed.id == *id) {
@@ -166,6 +186,20 @@ impl Workspace {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Kept words into terminal `pane`: a shell's command line, or prose to a program
+    /// (`dictation::typed_for`). Only as a bracketed paste: without brackets a program may take
+    /// letters as keys (Vim in Normal mode), so the words stay out and the status bar says so.
+    fn dictate_type(&mut self, pane: PaneId, words: &str) {
+        let Some(terminal) = self.terminals.get(&pane) else { return };
+        let runs = if terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
+        let text = dictation::typed_for(words, runs);
+        if terminal.bracketed() {
+            terminal.paste(&text);
+        } else {
+            self.error = Some("not typed: the program in this terminal takes no paste".into());
         }
     }
 
@@ -317,17 +351,17 @@ impl Workspace {
         .detach();
     }
 
-    /// The dictation into the box `reply` names (the new-task box, or the reply shown), if on.
-    fn dictating(&self, reply: bool) -> Option<&On> {
-        self.model.dictation.as_ref().filter(|on| matches!(on.target, Target::Reply(_)) == reply)
+    /// The dictation into `spot`, if on.
+    fn dictating(&self, spot: Spot) -> Option<&On> {
+        self.model.dictation.as_ref().filter(|on| spot.holds(&on.target))
     }
 
     /// The box's mic: starts hands-free, as a tap of Right ⌥, on the box that would take the words
     /// (the one with the keyboard); pressed while it takes them, and a click keeps them.
-    pub(crate) fn dictate_mic(&self, reply: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let on = self.dictating(reply).is_some();
-        let starts = self.model.dictation.is_none()
-            && self.model.dictate_target().is_some_and(|target| matches!(target, Target::Reply(_)) == reply);
+    pub(crate) fn dictate_mic(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let on = self.dictating(spot).is_some();
+        let starts =
+            self.model.dictation.is_none() && self.model.dictate_target().is_some_and(|target| spot.holds(&target));
         let state = if on { ui::State::Pressed } else { ui::State::Rest };
         ((on || starts) && self.model.features.on(Feature::Dictation)).then(|| {
             ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
@@ -360,11 +394,15 @@ impl Workspace {
         true
     }
 
-    /// The box's red ring while its mic is open: over its border, so nothing moves.
-    pub(crate) fn dictate_ring(&self, reply: bool) -> Option<Div> {
-        self.dictating(reply).filter(|on| on.press != Press::Closing).map(|_| {
+    /// The box's or pane's red ring while its mic is open: over its border, so nothing moves.
+    pub(crate) fn dictate_ring(&self, spot: Spot) -> Option<Div> {
+        self.dictating(spot).filter(|on| on.press != Press::Closing).map(|_| {
             // The reply's field has no border or padding of its own: room round its text.
-            let edge = px(if reply { -4. } else { -1. });
+            let edge = px(match spot {
+                Spot::Reply => -4.,
+                Spot::Compose => -1.,
+                Spot::Pane(_) => 0.,
+            });
             let line = div().absolute().inset_0().rounded(px(crate::dialog::INNER_RADIUS)).border_2();
             // Noted outside its line: the ring's whole box.
             let ring = div().absolute().top(edge).left(edge).right(edge).bottom(edge);
@@ -374,8 +412,8 @@ impl Workspace {
 
     /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
     /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
-    pub(crate) fn dictate_strip(&self, reply: bool, cx: &mut Context<Self>) -> Option<Div> {
-        let on = self.dictating(reply)?;
+    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(spot)?;
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
@@ -434,6 +472,14 @@ impl Workspace {
         )
     }
 
+    /// The chip floating over a terminal pane's foot while dictating into it: the strip, the
+    /// words never in the pty until kept (what a shell is sent cannot be taken back).
+    pub(crate) fn dictate_chip(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let strip = self.dictate_strip(Spot::Pane(pane), cx)?;
+        let chip = div().id("dictate-chip").absolute().left_3().right_3().bottom_3().h(px(36.)).flex().rounded_md();
+        Some(chip.occlude().bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip))
+    }
+
     /// The status bar's `● Listening · new task`, while the mic is open: seen with the box out of sight.
     pub(crate) fn dictate_status(&self) -> Option<Div> {
         let line = div().relative().flex_none().text_color(rgb(theme::RECORDING));
@@ -443,7 +489,12 @@ impl Workspace {
     /// The status bar's line as text, for its width too.
     pub(crate) fn dictate_status_text(&self) -> Option<String> {
         let on = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing)?;
-        Some(format!("● Listening · {}", if matches!(on.target, Target::Reply(_)) { "reply" } else { "new task" }))
+        let into = match on.target {
+            Target::Compose => "new task",
+            Target::Reply(_) => "reply",
+            Target::Terminal(_) => "terminal",
+        };
+        Some(format!("● Listening · {into}"))
     }
 
     /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,
