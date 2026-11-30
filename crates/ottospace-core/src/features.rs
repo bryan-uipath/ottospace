@@ -48,11 +48,13 @@ pub enum Feature {
     CityBehind,
     CityWallNames,
     CityKinds,
+    WebPanes,
+    CityGoto,
     AxMode,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 20] = [
+pub const ALL: [Feature; 22] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -72,6 +74,8 @@ pub const ALL: [Feature; 20] = [
     Feature::CityBehind,
     Feature::CityWallNames,
     Feature::CityKinds,
+    Feature::WebPanes,
+    Feature::CityGoto,
     Feature::AxMode,
 ];
 
@@ -101,6 +105,8 @@ impl Feature {
             Feature::CityBehind => "city_behind",
             Feature::CityWallNames => "city_wall_names",
             Feature::CityKinds => "city_kinds",
+            Feature::WebPanes => "web_panes",
+            Feature::CityGoto => "city_goto",
             Feature::AxMode => "ax_mode",
         }
     }
@@ -126,6 +132,8 @@ impl Feature {
             | Feature::CityBehind
             | Feature::CityWallNames
             | Feature::CityKinds
+            | Feature::WebPanes
+            | Feature::CityGoto
             | Feature::AxMode => Stage::Experimental,
         }
     }
@@ -157,6 +165,8 @@ impl Feature {
             Feature::CityBehind => "Code city behind panes",
             Feature::CityWallNames => "Names drawn in the city",
             Feature::CityKinds => "Roofs by kind of file",
+            Feature::WebPanes => "Web pages in a pane",
+            Feature::CityGoto => "Go-to lights the city",
             Feature::AxMode => "Fuller accessibility trees",
         }
     }
@@ -206,7 +216,7 @@ impl Feature {
                 "The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city)"
             }
             Feature::Review => {
-                "A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files)"
+                "A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files); with code_city, a checkout's city lights its change by kind"
             }
             Feature::CityBehind => {
                 "A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city)"
@@ -216,6 +226,12 @@ impl Feature {
             }
             Feature::CityKinds => {
                 "A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city)"
+            }
+            Feature::WebPanes => {
+                "A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature)"
+            }
+            Feature::CityGoto => {
+                "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
             }
             Feature::AxMode => {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
@@ -249,6 +265,8 @@ impl Feature {
             Feature::CityBehind => "feature off: city_behind",
             Feature::CityWallNames => "feature off: city_wall_names",
             Feature::CityKinds => "feature off: city_kinds",
+            Feature::WebPanes => "feature off: web_panes",
+            Feature::CityGoto => "feature off: city_goto",
             Feature::AxMode => "feature off: ax_mode",
         }
     }
@@ -387,6 +405,8 @@ mod tests {
                 Feature::CityBehind,
                 Feature::CityWallNames,
                 Feature::CityKinds,
+                Feature::WebPanes,
+                Feature::CityGoto,
                 Feature::AxMode
             ])
         );
@@ -410,10 +430,12 @@ mod tests {
                 .with(Feature::CityBehind, true)
                 .with(Feature::CityWallNames, true)
                 .with(Feature::CityKinds, true)
+                .with(Feature::WebPanes, true)
+                .with(Feature::CityGoto, true)
                 .with(Feature::AxMode, true),
             Features::all()
         );
-        let list = " ax_mode,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " ax_mode,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -533,6 +555,8 @@ mod tests {
                     ("city_behind", false),
                     ("city_wall_names", false),
                     ("city_kinds", false),
+                    ("web_panes", false),
+                    ("city_goto", false),
                     ("ax_mode", false)
                 ]
             );
@@ -558,7 +582,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, ax_mode"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, ax_mode"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());

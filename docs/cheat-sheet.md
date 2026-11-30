@@ -38,9 +38,9 @@ ottospace            # opens on the Repos list
 | Start empty next time | File ▸ Start Fresh. Otherwise the tabs, splits, the tab on show and the drawer come back after quitting (`restore_layout`) |
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
-| Browse the checkout's files | ⌘⇧X: the File Explorer. `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Show ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
+| Browse the checkout's files | ⌘⇧X: the File Explorer. `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff (`review` flag) | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
-| Review a checkout's change (`review` flag) | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file |
+| Review a checkout's change (`review` flag) | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file. With `code_city`, its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
 | Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
 | Go to a workspace, checkout, task or file | ⌘P then ⌫ (at once from Home): type part of its name, ↵ goes there. Tab or `/` lists its files; ↵ opens one. `>` for commands |
 | Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
@@ -165,7 +165,7 @@ Key Counts forgets it.
 | Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (project, repository, agent) show what ↵ uses: click one, or Tab through them, to change it |
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or ✎), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
-| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ⌥⌘N (or `new worktree`), ↵: git makes a branch named for the task and its agent starts there. A name taken: the notice says so and the task waits in the checkout |
+| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`): the task opens in a new workspace, git makes a branch named for it and its agent starts there. A name taken: the notice says so and the task waits in the checkout |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵ |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |

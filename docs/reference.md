@@ -212,7 +212,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): its workspace's checkout (the default), or a new worktree |
+| ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
 - **The dropdown** opens when the cursor is in a tag: up to 8 names for it, with what each is
@@ -243,14 +243,14 @@ a click that would put it aside waits too.
   inside the home folder as `~/..`, a space with a backslash before it.
 - **A new worktree.** When the task would work in a listed checkout (the workspace's default
   worktree, the checkout of the task in front, or the line's `>repo`), not in a folder you took,
-  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `this checkout`
-  (the default) or `new worktree`; ⌥⌘N switches. With `new worktree`, the line above says
-  "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in the
-  workspace at once and asks git for a new branch from the repository's HEAD, named for the
+  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `new worktree`
+  (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
+  "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in a new
+  workspace at once, named for the branch, selected (the one you were in stays as it was; its
+  place on the row is its place in Workspaces), and asks git for a new branch from the repository's HEAD, named for the
   task's first words (lowercase, `-` between, `-2` after a name a listed checkout has), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
-  starts there once it is made. A workspace of that one task takes it as its default; with
-  other tasks there, only this task works there. A name a local or remote branch has already:
+  starts there once it is made, the workspace's default with it. A name a local or remote branch has already:
   nothing is made, a toast says so, and the task waits unstarted in the checkout (its
   Start starts it there). Only your choice and your ↵: a socket client's key, click or ↵
   makes no worktree.
@@ -558,8 +558,11 @@ it: the agent gets no key while it is open, and when it closes the keyboard goes
 Repos click opened it there), else its space's (a task's worktree, a workspace's default), when the
 Repos section lists it. Type to find one: a match in a file's name ranks before one only in its
 folders, a name it starts before one it runs through, letters in a row and at word starts higher,
-then the files you opened recently, then the shorter path. Nothing typed: the recent ones first.
-A query longer than 32 letters is found whole. ↵ opens it in a viewer (in the focused pane if it
+then the files you opened recently, then the shorter path. Nothing typed: the recent ones first,
+under "recently opened", the others then under "files" (no headings while none is recent). A query longer than 32 letters is found whole.
+Each row, as VS Code's quick open: a swatch of its kind's colour (code, test, docs, config, data:
+the code city's roof colours), its name, then its folder muted and cut first; the letters that
+matched in bold. ↵ opens it in a viewer (in the focused pane if it
 is empty, else beside it), ⌘↵ below it.
 Esc closes; ⌫ with nothing typed lists the places. Elsewhere (Home, a space with no listed
 checkout) ⌘P opens on the places.
@@ -1243,16 +1246,18 @@ right click opens a pane of the checkout's tree: the tab's checkout, else its sp
 worktree, a workspace's default). Only a checkout the Repos section lists; elsewhere a notice
 says so.
 
-- Folders first, then files, by name as a person sorts them (`f2` before `f10`); a glyph by kind
-  (folder, markdown, code, picture, text, link).
+- Folders first, then files, by name as a person sorts them (`f2` before `f10`); a Codicon by kind
+  (folder open or closed, markdown, code, picture, text, link).
 - Vim's keys: `j` `k` (↑ ↓) move, a count repeats (`5j`), `gg` `G` go to the first and last row
   (`3G`: the third); `l` (→) opens a folder (or goes into it), `h` (←) closes it (or goes to its
   parent); `o` (↵) opens a file in the viewer beside (the same viewer for the next one) and keeps
   the keyboard. `/` then letters goes to the next name holding them (the status bar shows `/…`),
   ↵ keeps it, Esc goes back; `n` `N` find it again. A click opens as ↵ does.
-- What git ignores is hidden; **Show ignored** in its header shows it. `.git` is never listed.
-  Git's marks: `M` changed, `A` added, `U` new, `!` in conflict; a folder carries the strongest
-  under it. Read once (`git status`, hardened as the status bar's) in a checkout Repos lists.
+- What git ignores is listed faded; **Hide ignored** in its header hides it. `.git` is never listed.
+  Git's marks: `M` changed, `A` added, `U` new, `!` in conflict, the name in the mark's colour;
+  a folder carries the strongest under it. `+12 −3`: lines added and removed since the last
+  commit (tracked files: a new file has its `U` only), a folder's summed under it. Read once (`git status`, `git diff --numstat HEAD`,
+  hardened as the status bar's) in a checkout Repos lists.
 - Folders are read one at a time, off the main thread, as you open them; at most 5,000 names a
   folder (the header says when there were more). A link is listed (↗) and never followed, nor is
   any folder outside the checkout read.
@@ -1279,6 +1284,12 @@ says so.
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
+- With `review` and `code_city`, a city of a checkout lights its change from that base: added
+  files green, modified (and renamed) blue, every other building dimmed to glass; a closed
+  folder glows in the strongest kind under it (added over modified). A review list's cursor puts
+  a beam on its file in the city on its tab. A click on a lit building opens its diff, through
+  that list if there is one (ticked), else in the city's place. Changed files are named first.
+  One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
 
 ## App panes
@@ -1639,10 +1650,12 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `zoom_out` | Experimental | off | Zoom out (⌘⇧\\): Every tab of the workspace on show at once, as tiles on a grid |
 | `decision_sources` | Experimental | off | Decisions from any source: Agents and routines file decisions over the socket (Slack, Jira, a session): they wait to be sorted |
 | `city_live_layer` | Experimental | off | Code city on a live layer: The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city) |
-| `review` | Experimental | off | Review a change: A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files) |
+| `review` | Experimental | off | Review a change: A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files); with code_city, a checkout's city lights its change by kind |
 | `city_behind` | Experimental | off | Code city behind panes: A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city) |
 | `city_wall_names` | Experimental | off | Names drawn in the city: The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city) |
 | `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |
+| `web_panes` | Experimental | off | Web pages in a pane: A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature) |
+| `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
 
 - `marks` off: no Marks cell or section, ⌘B, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or

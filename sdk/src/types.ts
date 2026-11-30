@@ -191,12 +191,14 @@ export type Feature =
   | "city_behind"
   | "city_wall_names"
   | "city_kinds"
+  | "city_goto"
   | "ax_mode"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
   | "zoom_out"
-  | "decision_sources";
+  | "decision_sources"
+  | "web_panes";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -300,7 +302,9 @@ export type PaneKind =
   /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
   | { type: "review"; root: string }
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
-  | { type: "decision" };
+  | { type: "decision" }
+  /** A web page (the `web_panes` flag), read-only. Never its URL. */
+  | { type: "web" };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -366,7 +370,7 @@ export type ReviewRow =
   | { row: "generated"; count: number; open: boolean }
   | {
       row: "file";
-      status: "added" | "modified" | "removed" | "renamed";
+      status: ChangeStatus;
       added: number;
       removed: number;
       binary: boolean;
@@ -1377,6 +1381,12 @@ export interface GoToRow {
   name: string | null;
   detail: string | null;
   file: string | null;
+  /** A file's chars the query matched (indices, ascending); null for a place. */
+  hits: number[] | null;
+  /** A file's kind (`code`, `test`, `docs`, `config`, `data`), its swatch's colour; null: none, or a place. */
+  kind: string | null;
+  /** The heading drawn over a file with nothing typed: `recent`, `files`; null: none. */
+  heading: string | null;
 }
 
 /** A terminal a quit would end something in. */
@@ -2084,6 +2094,8 @@ export interface CityDrawn {
   folder_colors: number | null;
   /** How many buildings drawn each kind's roof cap (`city_kinds`): null with it off. */
   kinds: CityKinds | null;
+  /** The changes layer (`review`): null with none. */
+  changes: CityChanges | null;
   /** The beam of the box under the user's pointer: a file's or a district's, lit, its label. */
   hovered: CityHovered | null;
   /** From the place laid out to its first picture painted (ms): null before. */
@@ -2103,6 +2115,15 @@ export interface CityDrawn {
   glimmer: CityGlimmer | null;
   /** Drawn behind its tab's panes (`city_behind`): each pane that lets it show, at its opacity. Null: in front. */
   behind: CityBehind[] | null;
+  /** ⌘P's matches lit (`city_goto`): null with none lit. */
+  goto: CityGoto | null;
+}
+
+/** The boxes lit (a closed folder stands for its files), each lit building's beam `[x0, y0, x1, y1]`, and the highlighted one's: never a path. */
+export interface CityGoto {
+  lit: number;
+  beams: [number, number, number, number][];
+  selected: [number, number, number, number] | null;
 }
 
 export interface CityBehind {
@@ -2255,6 +2276,37 @@ export interface CityKinds {
   docs: number;
   config: number;
   data: number;
+}
+
+/** Files by kind of change. */
+export interface ChangeCounts {
+  added: number;
+  modified: number;
+  renamed: number;
+  removed: number;
+}
+
+/** What a change did to a file. */
+export type ChangeStatus = "added" | "modified" | "removed" | "renamed";
+
+/** A lit building's kind and a point over its top. */
+export interface ChangeSpot {
+  kind: ChangeStatus;
+  at: [number, number];
+}
+
+/** The changes layer as drawn, never a path. */
+export interface CityChanges {
+  /** The change's files by kind (a removed one has no building). */
+  listed: ChangeCounts;
+  /** The buildings lit by kind (on show). */
+  lit: ChangeCounts;
+  /** Closed boxes glowing for a change under them. */
+  glows: number;
+  /** A point over each lit building's top, in window points. */
+  spots: ChangeSpot[];
+  /** A review list's cursor's beam (foot and end), if drawn. */
+  cursor: [number, number, number, number] | null;
 }
 
 export interface CitySpots {

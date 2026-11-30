@@ -91,7 +91,25 @@ pub struct City<'a> {
     pub view: View,
     /// What its working agents read and searched lately, oldest first: the shell plays each once.
     pub glimpses: Vec<Glimpse>,
+    /// Its checkout's change from its base (`review`): each changed file, by its path from the
+    /// checkout's top, and its kind. Its buildings light by kind (a removed file has none), the
+    /// rest dim to glass.
+    pub changes: &'a [crate::review::File],
+    /// The file a review list of its checkout on its tab has its cursor on: its beam.
+    pub cursor: Option<&'a str>,
+    /// Go-to's matches in its checkout (`city_goto`), by path from its top: lit while ⌘P lists them.
+    pub goto: GotoLit<'a>,
 }
+
+/// The files go-to lights, best first (`GOTO_LIT` at most), and its highlighted row's, brighter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GotoLit<'a> {
+    pub files: Vec<&'a str>,
+    pub selected: Option<&'a str>,
+}
+
+/// The most of go-to's matches a city lights: the rest are too far down the list to matter.
+pub const GOTO_LIT: usize = 50;
 
 /// A read or a search of an agent, as the city's places: `scope` the files or folders it covers
 /// (a search's empty scope: the whole checkout), `found` the files a search's result names. Its
@@ -171,7 +189,7 @@ pub const SPIN_DEGREES: f32 = 360. / SPIN_STEPS as f32;
 
 /// Only the user's pointer moves a city's camera: a client's drag is refused.
 pub(crate) const USERS_ALONE: &str = "only the user's pointer moves the city's camera";
-pub(crate) const OPEN_USERS: &str = "only the user's double-click opens a file or folder from the city";
+pub(crate) const OPEN_USERS: &str = "only the user's click opens a file, a folder or a diff from the city";
 
 /// Each place's camera (a tab, or an empty pane, showing a city), each checkout's last one used,
 /// and the drag in flight with the view it started from.
@@ -495,7 +513,42 @@ impl Model {
                 glances.filter_map(|glance| glimpse(&who, colour, glance, dir, &from)).collect::<Vec<_>>()
             })
             .collect();
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses })
+        let (changes, cursor) = self.city_changes(at, dir);
+        let goto = self.goto_lit(dir);
+        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, goto })
+    }
+
+    /// The checkout whose files go-to lists, with `city_goto`: its city is lit and not dimmed.
+    pub fn goto_folder(&self) -> Option<&str> {
+        let on = self.features.on(Feature::CityGoto) && self.features.on(Feature::CodeCity);
+        let goto = self.palette.as_ref()?.goto.as_ref().filter(|_| on)?;
+        goto.drill.as_ref()?.row.folder.as_deref()
+    }
+
+    /// Whether go-to lists the files of a checkout whose city is on show in the main window (the
+    /// palette's; a tab out's is lit, but not under it): then nothing dims it.
+    pub fn goto_over_city(&self) -> bool {
+        let Some(folder) = self.goto_folder() else { return false };
+        let main = self.tabs.get(self.main_at()).map(|tab| tab.id);
+        let in_main = |at: &At| match at {
+            At::Tab(id) => Some(*id) == main,
+            At::Pane(pane) => self.tab_of(*pane) == main,
+        };
+        let behind = self.behind_tab().map(At::Tab);
+        let places = self.empty_places().into_iter().filter(in_main).chain(behind);
+        places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
+    }
+
+    /// Go-to's matches in `dir`'s files, if it lists them and something is typed.
+    fn goto_lit(&self, dir: &str) -> GotoLit<'_> {
+        let Some(palette) = self.palette.as_ref().filter(|_| self.goto_folder() == Some(dir)) else {
+            return GotoLit::default();
+        };
+        let Some(goto) = palette.goto.as_ref().filter(|_| !palette.query.text().is_empty()) else {
+            return GotoLit::default();
+        };
+        let files = goto.rows.iter().take(GOTO_LIT).map(|row| row.path.as_str()).collect();
+        GotoLit { files, selected: goto.rows.get(palette.selected).map(|row| row.path.as_str()) }
     }
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a
@@ -735,6 +788,72 @@ impl Model {
         } else {
             self.open_file(path, Axis::Right, pane, false, None, effects);
         }
+    }
+
+    /// The changes layer of `at`'s city of `dir` (`review`): the change's files, and the file a
+    /// review list of `dir` on its tab has its cursor on.
+    fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
+        let Some(change) = self.changes.get(dir).filter(|_| self.features.on(Feature::Review)) else {
+            return (&[], None);
+        };
+        let changes = change.files();
+        let cursor = self.review_list_on(dir, self.tab_at(at)).and_then(|p| match &self.reviews.get(&p)?.selected {
+            Some(crate::review::Pick::File(path)) => Some(path.as_str()),
+            _ => None,
+        });
+        (changes, cursor)
+    }
+
+    /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
+    /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
+    /// viewer reused), else in the empty place the city is in.
+    pub(crate) fn city_diff(&mut self, at: At, id: &str, effects: &mut Vec<Effect>) {
+        let id = id.strip_suffix('/').unwrap_or(id);
+        let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
+            return;
+        };
+        // An empty tab's city only while that tab is the one on show, as a double-click's.
+        if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
+            return;
+        }
+        let Some(change) = self.changes.get(&dir).filter(|_| self.features.on(Feature::Review)) else { return };
+        let crate::review::Listing::Read { files, base, .. } = &change.listing else { return };
+        let Some(file) = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed) else {
+            return;
+        };
+        let (base, from) = (base.clone(), file.from.clone());
+        if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
+            return self.review_pick(list, id, effects);
+        }
+        let pane = match at {
+            At::Pane(pane) => Some(pane),
+            At::Tab(_) => None,
+        };
+        let path = format!("{}/{id}", dir.trim_end_matches('/'));
+        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from }), effects);
+    }
+
+    /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
+    /// file of the change there. Then a double-click opens nothing more.
+    pub fn city_changed(&self, at: At, id: &str) -> bool {
+        let id = id.strip_suffix('/').unwrap_or(id);
+        let change =
+            self.empty_folder(at).and_then(|dir| self.changes.get(dir)).filter(|_| self.features.on(Feature::Review));
+        change.is_some_and(|c| c.files().iter().any(|f| f.path == id && f.status != crate::review::Status::Removed))
+    }
+
+    /// The tab place `at` is on.
+    fn tab_at(&self, at: At) -> Option<u32> {
+        match at {
+            At::Tab(tab) => Some(tab),
+            At::Pane(pane) => self.tab_of(pane),
+        }
+    }
+
+    /// A review list of the checkout at `dir` on tab `tab`.
+    fn review_list_on(&self, dir: &str, tab: Option<u32>) -> Option<PaneId> {
+        let list = |p: &&crate::model::Pane| matches!(&p.kind, crate::Kind::Review { root } if root == dir);
+        self.panes.iter().filter(list).find(|p| self.tab_of(p.id) == tab).map(|p| p.id)
     }
 
     /// Every camera inside its clamps, and a drag only of a camera kept: for the model's check.
@@ -1897,5 +2016,196 @@ src/main.rs:9:loop
         go(&mut m, CameraStep::Cancel);
         m.update(Action::Close { pane: None });
         assert_eq!((m.city_view(at).yaw, m.camera_grabbed()), (View::default().yaw + 40., false));
+    }
+
+    /// `task_in_app`'s change from its base read: a file modified, one added, one removed.
+    fn with_change() -> Model {
+        use crate::review::{File, Status};
+        let mut m = task_in_app();
+        let asked = m.changes_asked().first().map(|(_, bases, _)| bases.to_vec()).unwrap_or_default();
+        assert!(!asked.is_empty(), "a city on show asks its checkout's change");
+        let file =
+            |path: &str, status| File { path: path.into(), from: None, status, added: 3, removed: 1, binary: false };
+        let files = vec![
+            file("src/a.rs", Status::Modified),
+            file("src/new.rs", Status::Added),
+            file("old.rs", Status::Removed),
+            file("Cargo.lock", Status::Modified),
+        ];
+        let read = Action::ReviewListed {
+            root: "/code/app".into(),
+            asked,
+            base: Some("main".into()),
+            files: Some(files),
+            cut: false,
+        };
+        m.update(read.sent_by(Origin::System));
+        m
+    }
+
+    /// The changes layer: the city lights its checkout's changed files by kind (a removed one has
+    /// no building); off, none; a review list on its tab puts its cursor's beam on that file.
+    #[test]
+    fn a_city_lights_its_checkouts_change_by_kind_and_the_lists_cursor() {
+        use crate::review::Status;
+        let mut m = with_change();
+        let at = m.empty_places()[0];
+        let kinds = |c: &City| c.changes.iter().map(|f| (f.path.clone(), f.status)).collect::<Vec<_>>();
+        let city = m.city_at(at).map(|c| (kinds(&c), c.cursor.map(String::from)));
+        let all = vec![
+            ("src/a.rs".to_string(), Status::Modified),
+            ("src/new.rs".into(), Status::Added),
+            ("old.rs".into(), Status::Removed),
+            ("Cargo.lock".into(), Status::Modified),
+        ];
+        assert_eq!(city, Some((all, None)));
+        // A review list of the checkout beside the city: its cursor is the beam.
+        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let empty = m.empty_places()[0];
+        assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("old.rs".into()), "the first row");
+        let list = m.reviews.keys().next().copied().unwrap_or_default();
+        m.update(Action::Focus { pane: list });
+        m.update(Action::ReviewKey { key: "down".into() });
+        assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("src/a.rs".into()));
+        let mut off = with_change();
+        off.update(Action::SetFeatures { features: Features::all().with(Feature::Review, false) });
+        assert!(off.city_at(at).is_some_and(|c| c.changes.is_empty() && c.cursor.is_none()));
+        assert!(off.changes.is_empty(), "nothing read with the flag off");
+    }
+
+    /// The user's click on a changed building opens its diff from the base, in the empty place;
+    /// with a review list of the checkout on the tab, through it (ticked, its viewer). An unchanged
+    /// or removed file, or a client's click, opens nothing.
+    #[test]
+    fn a_click_on_a_changed_building_opens_its_diff() {
+        let diff = |m: &mut Model, at: At, id: &str, by: Origin| {
+            m.update(Action::CityDiff { at, id: id.into() }.sent_by(by));
+            let viewer = m.viewers.iter().find(|(_, v)| v.diff).map(|(id, v)| (*id, v.base.clone()));
+            viewer.and_then(|(id, base)| Some((m.pane(id)?.kind.clone(), base?.base)))
+        };
+        let file = |path: &str| Some((Kind::File { path: path.into() }, "main".to_string()));
+        let mut m = with_change();
+        let at = m.empty_places()[0];
+        for none in ["src/b.rs", "old.rs", "../x", ""] {
+            assert_eq!(diff(&mut m, at, none, Origin::User), None, "{none}");
+        }
+        assert_eq!(diff(&mut m, at, "src/a.rs", Origin::Socket), None, "a client's");
+        assert_eq!(diff(&mut m, at, "src/a.rs", Origin::User), file("/code/app/src/a.rs"));
+        // Through the list beside it.
+        let mut m = with_change();
+        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let at = m.empty_places()[0];
+        let list = m.reviews.keys().next().copied().unwrap_or_default();
+        assert_eq!(diff(&mut m, at, "src/new.rs", Origin::User), file("/code/app/src/new.rs"));
+        let review = m.review(list).cloned().unwrap_or_default();
+        assert!(review.read.contains("src/new.rs"));
+        assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
+        assert!(m.city_changed(at, "src/a.rs") && !m.city_changed(at, "old.rs") && !m.city_changed(at, "src/b.rs"));
+        // A folded generated file: its rows open, so the list's cursor is on it.
+        diff(&mut m, at, "Cargo.lock", Origin::User);
+        let review = m.review(list).cloned().unwrap_or_default();
+        assert!(review.open && review.selected_at(&review.rows()).is_some(), "{review:?}");
+    }
+
+    /// ⌘P over a checkout's city (`city_goto`): its best matches lit, the highlighted one brighter,
+    /// as the query and the highlight change, and nothing dims it; nothing typed, another
+    /// checkout's files, closed, or the flag off: none lit, dimmed as before.
+    #[test]
+    fn go_to_lights_its_matches_in_the_city_on_show() {
+        use crate::edit::{Edit, Motion};
+        let mut m = listed();
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        let goto = |m: &Model| {
+            let lit = city(m).map(|c| c.goto).unwrap_or_default();
+            (lit.files.iter().map(|f| f.to_string()).collect::<Vec<_>>(), lit.selected.map(String::from))
+        };
+        let typed = |m: &mut Model, text: &str| {
+            m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
+            m.update(Action::FieldEdit { edit: Edit::Insert(text.into()) });
+        };
+        assert_eq!(m.update(Action::PaletteGoTo), [Effect::ListFiles { folder: "/code/app".into() }]);
+        let paths = ["src/main.rs", "src/model.rs", "README.md"].map(String::from).to_vec();
+        m.update(
+            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
+        );
+        assert!(m.goto_over_city(), "not dimmed");
+        assert_eq!(goto(&m), (Vec::<String>::new(), None), "nothing typed");
+        typed(&mut m, "src");
+        assert_eq!(goto(&m), (vec!["src/main.rs".into(), "src/model.rs".into()], Some("src/main.rs".into())));
+        m.update(Action::PaletteMove { delta: 1 });
+        assert_eq!(goto(&m).1.as_deref(), Some("src/model.rs"));
+        typed(&mut m, "read");
+        assert_eq!(goto(&m), (vec!["README.md".into()], Some("README.md".into())));
+        // Another checkout's files: this city lights none, and is dimmed.
+        m.update(Action::GoToBack);
+        typed(&mut m, "web/");
+        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
+        // Closed: none.
+        m.update(Action::ClosePalette);
+        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
+        // The flag off: none, dimmed.
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::CityGoto, false) }.sent_by(Origin::System),
+        );
+        m.update(Action::PaletteGoTo);
+        typed(&mut m, "ma");
+        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
+    }
+
+    /// At most `GOTO_LIT` of go-to's matches are lit, the best; the highlight lights below them too.
+    #[test]
+    fn go_to_lights_at_most_its_best_fifty() {
+        let mut m = listed();
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        m.update(Action::PaletteGoTo);
+        let paths: Vec<String> = (0..GOTO_LIT * 2).map(|n| format!("f{n:03}.rs")).collect();
+        m.update(
+            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
+        );
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("f".into()) });
+        let lit = city(&m).map(|c| c.goto.files.clone()).unwrap_or_default();
+        assert_eq!((lit.len(), lit.first().copied()), (GOTO_LIT, Some("f000.rs")));
+        m.update(Action::PaletteMove { delta: GOTO_LIT as i32 + 5 });
+        assert_eq!(city(&m).and_then(|c| c.goto.selected), Some("f055.rs"));
+    }
+
+    /// A tab out's city lights go-to's matches, but the main window's palette over a terminal
+    /// is dimmed: that city is not under it (review).
+    #[test]
+    fn go_to_dims_the_main_window_when_the_city_it_lights_is_in_a_tab_out() {
+        use crate::edit::Edit;
+        let mut m = listed();
+        let display = |uid: &str, x| crate::model::displays::Display {
+            uid: uid.into(),
+            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
+            scale: 2.,
+        };
+        let two = vec![display("left", 0.), display("right", 1728.)];
+        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        let out = m.tabs[m.active].id;
+        m.update(Action::TabOut { tab: None });
+        let stand_in = m.tabs[m.main_at()].id;
+        assert_ne!(stand_in, out);
+        m.update(Action::KeyWindow { tab: stand_in });
+        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
+        m.update(Action::PaletteGoTo);
+        m.update(Action::GoToBack);
+        // "app" ties with app-fix: Tab goes into the highlighted one, app's.
+        m.update(Action::FieldEdit { edit: Edit::Insert("app".into()) });
+        m.update(Action::GoToDrill);
+        assert_eq!(m.goto_folder(), Some("/code/app"));
+        let paths = ["src/main.rs"].map(String::from).to_vec();
+        m.update(
+            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
+        );
+        m.update(Action::FieldEdit { edit: Edit::Insert("main".into()) });
+        let lit = m.city_at(At::Tab(out)).map(|c| c.goto.files.len());
+        assert_eq!((lit, m.goto_over_city()), (Some(1), false));
     }
 }

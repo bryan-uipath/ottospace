@@ -114,6 +114,7 @@ import type {
   CityAgent,
   CitySub,
   CityBehind,
+  CityGoto,
   CityGlimmer,
   CitySpin,
   CitySpun,
@@ -122,6 +123,10 @@ import type {
   TypingState,
   CityHovered,
   CityKinds,
+  CityChanges,
+  ChangeCounts,
+  ChangeSpot,
+  ChangeStatus,
   CityName,
   CitySpots,
   CityOn,
@@ -558,6 +563,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "explorer") return { type: "explorer", root: str(o.root, `${at}.root`) };
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
+  if (o.type === "web") return { type: "web" };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -619,6 +625,8 @@ function explorerShape(value: unknown, at: string): ExplorerShape {
   };
 }
 
+const CHANGE_STATUSES: readonly ChangeStatus[] = ["added", "modified", "removed", "renamed"];
+
 function reviewRow(value: unknown, at: string): ReviewRow {
   const o = fields(value, at);
   if (o.row === "folder") return { row: "folder" };
@@ -628,7 +636,7 @@ function reviewRow(value: unknown, at: string): ReviewRow {
   if (o.row !== "file") throw wrong(`${at}.row`, "a review row", o.row);
   return {
     row: "file",
-    status: oneOf(["added", "modified", "removed", "renamed"] as const, "a file's change")(o.status, `${at}.status`),
+    status: oneOf(CHANGE_STATUSES, "a file's change")(o.status, `${at}.status`),
     added: num(o.added, `${at}.added`),
     removed: num(o.removed, `${at}.removed`),
     binary: bool(o.binary, `${at}.binary`),
@@ -1885,10 +1893,10 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds") return value;
+  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode") return value;
   if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -1981,6 +1989,9 @@ function goToRow(value: unknown, at: string): GoToRow {
     name: orNull(str)(o.name, `${at}.name`),
     detail: orNull(str)(o.detail, `${at}.detail`),
     file: orNull(str)(o.file, `${at}.file`),
+    hits: orNull(list(num))(o.hits, `${at}.hits`),
+    kind: orNull(str)(o.kind, `${at}.kind`),
+    heading: orNull(str)(o.heading, `${at}.heading`),
   };
 }
 
@@ -2659,6 +2670,7 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
     lower: orNull(num)(o.lower, `${at}.lower`),
     folder_colors: orNull(num)(o.folder_colors, `${at}.folder_colors`),
     kinds: orNull(cityKinds)(o.kinds, `${at}.kinds`),
+    changes: orNull(cityChanges)(o.changes, `${at}.changes`),
     hovered: orNull(cityHovered)(o.hovered, `${at}.hovered`),
     first_ms: orNull(num)(o.first_ms, `${at}.first_ms`),
     read_us: orNull(num)(o.read_us, `${at}.read_us`),
@@ -2668,7 +2680,13 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
     agents: list(cityAgent)(o.agents, `${at}.agents`),
     glimmer: orNull(cityGlimmer)(o.glimmer, `${at}.glimmer`),
     behind: orNull(list(cityBehind))(o.behind, `${at}.behind`),
+    goto: orNull(cityGoto)(o.goto, `${at}.goto`),
   };
+}
+
+function cityGoto(value: unknown, at: string): CityGoto {
+  const o = fields(value, at);
+  return { lit: num(o.lit, `${at}.lit`), beams: list(segment)(o.beams, `${at}.beams`), selected: orNull(segment)(o.selected, `${at}.selected`) };
 }
 
 function cityBehind(value: unknown, at: string): CityBehind {
@@ -2809,6 +2827,31 @@ function cityKinds(value: unknown, at: string): CityKinds {
     docs: num(o.docs, `${at}.docs`),
     config: num(o.config, `${at}.config`),
     data: num(o.data, `${at}.data`),
+  };
+}
+
+function changeCounts(value: unknown, at: string): ChangeCounts {
+  const o = fields(value, at);
+  return {
+    added: num(o.added, `${at}.added`),
+    modified: num(o.modified, `${at}.modified`),
+    renamed: num(o.renamed, `${at}.renamed`),
+    removed: num(o.removed, `${at}.removed`),
+  };
+}
+
+function cityChanges(value: unknown, at: string): CityChanges {
+  const o = fields(value, at);
+  const spot = (value: unknown, at: string): ChangeSpot => {
+    const s = fields(value, at);
+    return { kind: oneOf(CHANGE_STATUSES, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
+  };
+  return {
+    listed: changeCounts(o.listed, `${at}.listed`),
+    lit: changeCounts(o.lit, `${at}.lit`),
+    glows: num(o.glows, `${at}.glows`),
+    spots: list(spot)(o.spots, `${at}.spots`),
+    cursor: orNull(segment)(o.cursor, `${at}.cursor`),
   };
 }
 

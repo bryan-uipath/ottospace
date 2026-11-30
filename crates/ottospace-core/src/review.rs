@@ -143,13 +143,62 @@ pub fn step(hunks: &[u32], top: u32, forward: bool) -> Option<u32> {
 pub const MAX_FILES: usize = 5000;
 
 /// What a change did to a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Added,
     Modified,
     Removed,
     Renamed,
+}
+
+impl Status {
+    /// Its colour in the city's changes layer: added green, modified (and renamed) blue, removed
+    /// red. Amber is "needs you", never a change; apart from the roof caps' and the tasks' colours.
+    pub fn colour(self) -> u32 {
+        match self {
+            Status::Added => ADDED,
+            Status::Modified | Status::Renamed => MODIFIED,
+            Status::Removed => REMOVED,
+        }
+    }
+
+    /// Which kind a closed folder glows in over others under it: added, then modified, then the rest.
+    pub fn strength(self) -> u8 {
+        match self {
+            Status::Added => 3,
+            Status::Modified => 2,
+            Status::Renamed => 1,
+            Status::Removed => 0,
+        }
+    }
+}
+
+/// Whether `colour` is one of the changes layer's: a closed folder glowing in it is no lit file.
+pub fn change_colour(colour: u32) -> bool {
+    [ADDED, MODIFIED, REMOVED].contains(&colour)
+}
+
+/// The changes layer's colours (`Status::colour`).
+const ADDED: u32 = 0x22c55e;
+const MODIFIED: u32 = 0x2f6bff;
+const REMOVED: u32 = 0xef4444;
+
+/// Each block's change in a city of `atlas` (by its place's id, the path from the checkout's
+/// top): a building of a changed file, its kind; else none. A removed file has no building.
+pub fn block_changes(
+    atlas: &crate::atlas::Atlas,
+    blocks: &[crate::scene::Block],
+    changes: &[File],
+) -> Vec<Option<Status>> {
+    let by_path: std::collections::HashMap<&str, Status> =
+        changes.iter().map(|f| (f.path.as_str(), f.status)).collect();
+    let of = |b: &crate::scene::Block| {
+        let place = atlas.places.get(b.place?).filter(|p| !p.group)?;
+        // A file that shares a folder's name has `/` at the end of its id (`atlas::repo`).
+        by_path.get(place.id.strip_suffix('/').unwrap_or(&place.id)).copied()
+    };
+    blocks.iter().map(of).collect()
 }
 
 /// A file of a checkout's change from its base, as `git diff --raw --numstat -z` says it.
@@ -368,14 +417,39 @@ pub enum Entry {
     Generated { count: usize, open: bool },
 }
 
-/// A review list's state, by pane (`Kind::Review`).
+/// A checkout's change from its base, read once for its review lists and its city.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Review {
+pub struct Change {
     pub listing: Listing,
     /// The bases last asked for: an answer for others is stale. `pr`: the first two are its pull
     /// request's base.
     pub asked: Vec<String>,
     pub pr: bool,
+    /// Counts its asks: the shell reads it again for each (`changes` is what it reads, by pull,
+    /// as the city's files are).
+    pub asking: u64,
+}
+
+impl Default for Change {
+    fn default() -> Self {
+        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, asking: 0 }
+    }
+}
+
+impl Change {
+    pub fn files(&self) -> &[File] {
+        match &self.listing {
+            Listing::Read { files, .. } => files,
+            _ => &[],
+        }
+    }
+}
+
+/// A review list's state, by pane (`Kind::Review`): its checkout's change, shared, and its own
+/// cursor and ticks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Review {
+    pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
     /// The files whose diff was opened from the list: ticked.
     pub read: std::collections::BTreeSet<String>,
@@ -387,29 +461,19 @@ pub struct Review {
 
 impl Default for Review {
     fn default() -> Self {
-        Review {
-            listing: Listing::Unlisted,
-            asked: Vec::new(),
-            pr: false,
-            selected: None,
-            read: Default::default(),
-            open: false,
-            bracket: None,
-        }
+        Review { change: Default::default(), selected: None, read: Default::default(), open: false, bracket: None }
     }
 }
 
 impl Review {
     pub fn files(&self) -> &[File] {
-        match &self.listing {
-            Listing::Read { files, .. } => files,
-            _ => &[],
-        }
+        self.change.files()
     }
 
     /// Whether the change was read from its pull request's base, not the default branch's.
     pub fn from_pr(&self) -> bool {
-        matches!(&self.listing, Listing::Read { base, .. } if self.pr && self.asked.iter().take(2).any(|b| b == base))
+        let Change { listing, asked, pr, .. } = &*self.change;
+        matches!(listing, Listing::Read { base, .. } if *pr && asked.iter().take(2).any(|b| b == base))
     }
 
     /// The rows, in reading order (`order`).
@@ -634,8 +698,13 @@ index 1111111..2222222 100644
     #[test]
     fn a_reviews_rows_and_steps() {
         let files = vec![file("a.rs", 1), file("src/b.rs", 5), file("src/b_test.rs", 1), file("Cargo.lock", 9)];
-        let mut review =
-            Review { listing: Listing::Read { files, base: "main".into(), cut: false }, ..Review::default() };
+        let mut review = Review {
+            change: std::sync::Arc::new(Change {
+                listing: Listing::Read { files, base: "main".into(), cut: false },
+                ..Change::default()
+            }),
+            ..Review::default()
+        };
         let rows = review.rows();
         assert_eq!(rows.len(), 5);
         assert_eq!((&rows[1], &rows[4]), (&Entry::Folder("src".into()), &Entry::Generated { count: 1, open: false }));
@@ -653,5 +722,22 @@ index 1111111..2222222 100644
             (Some(Pick::File("Cargo.lock".into())), Some(Pick::File("src/b_test.rs".into())))
         );
         assert_eq!(review.selected_at(&review.rows()), Some(4));
+    }
+
+    /// The layer's colours stay apart from the roof caps', the tasks' and amber ("needs you").
+    #[test]
+    fn the_changes_colours_are_apart_from_the_caps_tasks_and_amber() {
+        use crate::city_kinds::FileKind;
+        let apart = |a: u32, b: u32| {
+            let ch = |c: u32, s: u32| ((c >> s) & 0xff) as i32;
+            [16, 8, 0].iter().map(|s| (ch(a, *s) - ch(b, *s)).abs()).sum::<i32>() > 90
+        };
+        let caps =
+            [FileKind::Code, FileKind::Test, FileKind::Docs, FileKind::Config, FileKind::Data].map(FileKind::colour);
+        let others: Vec<u32> = caps.into_iter().chain(crate::theme::IDENTITY).chain([crate::theme::SNEAK]).collect();
+        for ours in [ADDED, MODIFIED, REMOVED] {
+            assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
+        }
+        assert_eq!(Status::Renamed.colour(), Status::Modified.colour());
     }
 }

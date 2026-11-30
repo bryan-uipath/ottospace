@@ -44,7 +44,7 @@ One model of the change (`review::Change`: files, each with its status, `+`/`-` 
 read once, seen three ways that stay in step.
 
 - **City, the map.** A `changes` layer lights changed buildings by kind: added green, modified
-  amber, removed red (a vacant lot), renamed a beam from its old lot. Height is unchanged
+  blue (amber is "needs you"; the owner, 2026-11-29), removed red (a vacant lot), renamed a beam from its old lot. Height is unchanged
   (strata/commits stay their own layer). Unchanged buildings dim to glass. The PR's own
   files only: the change from the merge base, not the whole tree. A changed folder that is
   closed (levels of detail) glows in the strongest colour under it, as a lit file does today.
@@ -94,10 +94,20 @@ Every action has an `Origin`: only the user opens a PR in the browser or sends n
 
 ## Slices (each a PR on its own, shippable, flag `review`)
 
-Status: slice 1 shipped (#536); slice 2 in review. As built, slice 2's list opens as a pane beside
+Status: slice 1 shipped (#536); slices 2 (#569) and 3 in review. As built, slice 2's list opens as a pane beside
 the focused one (as the explorer does), not a tab of its own; the city beside it comes with slice 3.
 It is not kept across a restart (a layout keeps an empty pane), and a removed file's diff is read
 by path in the checkout, so it has one.
+
+Slice 3 as built: one read of a checkout's change (`Model::changes`, by its folder) serves its
+review lists and its city, which the shell reads by pull (`Model::changes_asked`), as it reads the
+city's files. Any city of a listed checkout lights its change with the flag on (and `code_city`).
+Added `#22c55e`, modified and renamed `#2f6bff`, apart from the roof caps, the tasks' colours and
+amber; unchanged buildings are glass at 0.35, dimmed toward the ground; strata give way to whole
+buildings. A closed folder glows in the strongest kind under it (added over modified). A click
+on a lit building opens its diff, through the list on its tab if there is one. Not built yet: a
+removed file's vacant lot (it has no building in a city read from disk), and a rename's beam
+from its old lot (a rename lights as modified).
 
 1. **Diff in the viewer.** `review.rs` parses one file's patch. `OpenFile { diff: Some(base) }`
    opens the file's diff: inline, hunks, `]c`/`[c`, syntax colour, folded runs. The entry is the

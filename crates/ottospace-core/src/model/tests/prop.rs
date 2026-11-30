@@ -1359,7 +1359,7 @@ const MAKERS: &[Make] = &[
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
-        Action::LinkOpen { url }
+        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()) }
     },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -1774,6 +1774,15 @@ const MAKERS: &[Make] = &[
         let id = ["src/a.rs", "src", "docs/b.md/", "../x", "", "/etc"][g.rng.below(6)].to_string();
         Action::CityOpen { at, id, folder: g.rng.coin() }
     },
+    |g| {
+        // A changed file of a city on show, sometimes; else any path.
+        let places = g.m.empty_places();
+        let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
+        let changed: Vec<String> =
+            g.m.changes.values().flat_map(|c| c.files().iter().map(|f| f.path.clone())).collect();
+        let id = g.one_of(&changed, |g| g.name(&["src/main.rs", "README.md", "../x", ""]));
+        Action::CityDiff { at, id }
+    },
     |g| Action::BugPress { at: g.point() },
     |g| Action::BugDrag { to: g.point() },
     |g| Action::BugRelease { at: g.point() },
@@ -1914,7 +1923,8 @@ const MAKERS: &[Make] = &[
         use crate::explorer::Mark;
         let pane = g.explorer_pane();
         let marks = vec![("src/main.rs".into(), Mark::Modified), ("../x".into(), Mark::Untracked)];
-        Action::ExplorerMarks { pane, marks }
+        let lines = vec![("src/main.rs".into(), 3, 1), ("../x".into(), 1, 0)];
+        Action::ExplorerMarks { pane, marks, lines }
     },
     |g| {
         let keys = [
@@ -1955,10 +1965,11 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::review::{File, Status};
-        let pane = g.review_pane();
-        // The bases it asked, or others (stale); a base among them or not.
-        let asked = match g.m.review(pane) {
-            Some(review) if g.rng.coin() => review.asked.clone(),
+        // A checkout whose change is read, or another; the bases it asked, or others (stale).
+        let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+        let root = g.one_of(&reading, |g| g.name(DIRS));
+        let asked = match g.m.changes.get(&root) {
+            Some(change) if g.rng.coin() => change.asked.clone(),
             _ => crate::review::bases(g.rng.coin().then_some("develop")),
         };
         let base = g.rng.coin().then(|| g.name(&["main", "origin/HEAD", "-x", "develop"]));
@@ -1974,7 +1985,7 @@ const MAKERS: &[Make] = &[
                 binary: g.rng.one_in(6),
             })
             .collect();
-        Action::ReviewListed { pane, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
+        Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
     },
     |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
@@ -3055,6 +3066,13 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
+    // A web pane shows a web page: never a file, a script or another app's link.
+    for pane in &m.panes {
+        if let Kind::Web { url } = &pane.kind {
+            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+    }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
@@ -3125,6 +3143,11 @@ fn check(m: &Model) -> Result<(), String> {
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
+        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        let lit = &city.goto;
+        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
+        ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
     // A pane lets a city show only over its tab's city behind, and never under 0.6; an app pane never.
     for pane in &m.panes {
@@ -3999,9 +4022,21 @@ fn check(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// One review for each review pane and none for another; its files plain paths, at most
-/// `MAX_FILES`, read from a base it asked; its cursor on a row or none; `]` typed only where the keys go.
+/// Each change of a listed checkout, its files plain paths, at most `MAX_FILES`, read from a base
+/// it asked; one review for each review pane and none for another, holding its checkout's change;
+/// its cursor on a row or none; `]` typed only where the keys go.
 fn check_reviews(m: &Model) -> Result<(), String> {
+    for (root, change) in &m.changes {
+        ensure!(m.repo_listed(root), "the change of {root:?}, not listed");
+        // Asked only from bases git takes as names.
+        ensure!(change.asked.iter().all(|base| crate::review::ref_name(base)), "{root:?} asked {:?}", change.asked);
+        if let crate::review::Listing::Read { files, base, .. } = &change.listing {
+            ensure!(change.asked.contains(base), "{root:?} read from {base:?}, asked {:?}", change.asked);
+            ensure!(files.len() <= crate::review::MAX_FILES, "{root:?} holds {} files", files.len());
+            let plain = files.iter().all(|f| f.path.split('/').all(crate::explorer::listable));
+            ensure!(plain, "{root:?} holds a path that is not plain");
+        }
+    }
     for pane in &m.panes {
         if let Kind::Review { root } = &pane.kind {
             ensure!(crate::viewer::sound(root), "review {} of {root:?}", pane.id);
@@ -4013,12 +4048,13 @@ fn check_reviews(m: &Model) -> Result<(), String> {
             m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Review { .. })),
             "a change for pane {id}, no review"
         );
-        if let crate::review::Listing::Read { files, base, .. } = &review.listing {
-            ensure!(review.asked.contains(base), "review {id} read from {base:?}, asked {:?}", review.asked);
-            ensure!(files.len() <= crate::review::MAX_FILES, "review {id} holds {} files", files.len());
-            let plain = files.iter().all(|f| f.path.split('/').all(crate::explorer::listable));
-            ensure!(plain, "review {id} holds a path that is not plain");
-        }
+        let root = match m.pane(*id).map(|p| &p.kind) {
+            Some(Kind::Review { root }) => root.as_str(),
+            _ => "",
+        };
+        let shared = m.changes.get(root).is_some_and(|change| std::sync::Arc::ptr_eq(change, &review.change));
+        let none = review.change.listing == crate::review::Listing::Unlisted;
+        ensure!(shared || none, "review {id} holds another change than its checkout's");
         let rows = review.rows();
         ensure!(review.selected.is_none() || review.selected_at(&rows).is_some(), "review {id}'s cursor is on no row");
         ensure!(review.bracket.is_none() || m.focused == Some(*id), "review {id} waits for `f` without the keys");
@@ -4395,7 +4431,9 @@ fn check_state(m: &Model) -> Result<(), String> {
     }
     ensure!(round_trips(&m.repos), "the repositories do not read back as written");
     ensure!(round_trips(&m.found), "the sessions do not read back as written");
-    ensure!(m.panes.iter().all(|pane| round_trips(&pane.kind)), "a pane's kind does not read back as written");
+    // A web pane's URL is never written (it may carry a token), and no request reads one back.
+    let reads_back = |pane: &Pane| matches!(pane.kind, Kind::Web { .. }) || round_trips(&pane.kind);
+    ensure!(m.panes.iter().all(reads_back), "a pane's kind does not read back as written");
     ensure!(round_trips(&(m.sidebar, m.collapsed.clone())), "the bar does not read back as written");
     // Elsewhere: each row once and in range; under All every listed one, unless folded.
     let bar = m.sessions_bar();
@@ -4505,6 +4543,8 @@ impl Run {
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        let webs_before = webs(m);
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -5644,6 +5684,9 @@ impl Run {
             ensure!(self.held.said == *wanted, "{by:?}'s line {now:?} over {stood:?} left {:?}", self.held);
         }
         let user = origin == Origin::User;
+        // A web pane opens by the user's ⌘-click on a link alone.
+        let link = user && matches!(action, Action::LinkOpen { .. });
+        ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
@@ -5759,6 +5802,8 @@ impl Run {
                 | Action::LeaveSneak
                 | Action::SneakApp { .. }
                 | Action::AppWheel { .. }
+                // The accessibility icon ends its app's mode, not sneak's.
+                | Action::AxModeOff { .. }
         ) || counted;
         let mark_own = counted
             || matches!(
@@ -6586,15 +6631,6 @@ impl Run {
                 Effect::ExplorerMarks { pane, root } => {
                     let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Explorer { root: r }) if r == root);
                     ensure!(open, "{action:?} asked marks of {pane}");
-                }
-                // A review's change: of its own listed checkout, from bases git takes as names.
-                Effect::ReadReview { pane, root, bases } => {
-                    let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Review { root: r }) if r == root);
-                    let plain = bases.iter().all(|base| crate::review::ref_name(base));
-                    ensure!(
-                        open && plain && m.repo_listed(root),
-                        "{action:?} read the change of {pane} from {bases:?}"
-                    );
                 }
                 // Finder shows a file only for the user's own menu.
                 Effect::Reveal { .. } => {
@@ -10894,6 +10930,27 @@ fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
         Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
         Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
         Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 13700 of the long run (main 3cb3d6d6): a paste of an image the box already held, refused
+/// while the quit question had the keys, dropped its file.
+#[test]
+fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "".into() }.sent_by(Origin::Socket),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+        Action::QuitAsked {
+            running: vec![
+                Running { pane: 5, program: Some("\u{200b}".into()), background: false },
+                Running { pane: 2, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::System),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

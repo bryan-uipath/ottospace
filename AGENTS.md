@@ -219,7 +219,8 @@ Design note: `docs/ai/attention/plan.md`.
     (null outside a test run) lists each press a label asked for.
   - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
     `place` (`workspace`, `checkout`, `task`), `name` and `detail`, or each `file` (a path in the
-    place's folder); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
+    place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
+    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
     a terminal types the quoted paths). Outside a test run only the user drops files; `type` is a
@@ -268,11 +269,16 @@ Design note: `docs/ai/attention/plan.md`.
     `developer.city_opaque` off), `lower` (how far below the picture's middle the fitted city's is,
     a share of its height: `developer.city_frame`), `folder_colors` (how many `city_folder_colors` the
     picture's colours had), `kinds` (with `city_kinds`: how many buildings drawn each kind's roof cap, `code`,
-    `test`, `docs`, `config`, `data`; never a path), `first_ms` (the place laid out to its first picture painted),
+    `test`, `docs`, `config`, `data`; never a path), `changes` (with `review`, the changes layer: `listed`
+    and `lit`, the change's files and the buildings lit, each by `added`, `modified`, `renamed`,
+    `removed`; `glows`, closed boxes glowing for a change; `spots`, a kind and a point over each lit
+    building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
     task has), `rect`, `cone` (it shines on a building), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
-    tab's panes, `city_behind`: each pane that lets it show, `pane` and `opacity`; null in front), `spin` (`running`, and the last
+    tab's panes, `city_behind`: each pane that lets it show, `pane` and `opacity`; null in front), `goto` (with
+    `city_goto`, ⌘P's matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
+    beam, `beams`, and the highlighted one's, `selected`; null with none lit), `spin` (`running`, and the last
     spin's `result`: `steps`, `done`, `frames`, each frame's time from the one before as `mean`, `p50`,
     `p95`, `p99`, `max`, `over_16`, `over_33` (ms), `repeats` (frames with no new picture since the
     frame before: no new image painted, or with `city_live_layer` no present on the live layer), a
@@ -361,6 +367,10 @@ Design note: `docs/ai/attention/plan.md`.
   `OTTOSPACE_E2E_ELECTRON` makes the canary an Electron app's, and the canary with
   `CANARY_AX_MANUAL` (`on`/`off`) answers `AXManualAccessibility` and counts writes (`manual` in its
   state). See `docs/ai/pick-and-app-profiles.md`.
+- `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run of the web bundle
+  (`scripts/web-bundle`) starts Chromium for web panes (`web_panes`), its profile in the folder
+  `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
+  says so.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
   in Done's seal. `counts.seal_frames` and `counts.seal_spark_frames` count the frames Done's seal,
   fold and land (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
@@ -549,6 +559,9 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 ## App bundle
 
 - `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
+- `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
+  and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
+  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. Not shipped yet.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs
