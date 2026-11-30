@@ -335,8 +335,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    task is half written puts the line aside: the box gets it back when it opens again.
 5. **Done, Later.** At the header's right: **Later**, then a green **✓ Done**, once the agent
    idles. While a turn runs there is no Done: Stop in its place (or Esc Esc) stops that turn,
-   the one stop button; in the terminal view, its Stop. Done (also ⌘↵ in the
-   conversation) makes the task done and stops its agent; the drawer folds into its rail and the
+   the one stop button; in the terminal view, its Stop. Hover ✓ Done for what it will do with
+   the task's worktree: "Removes worktree fix-login, unless it has changes", "Keeps worktree
+   fix-login: a terminal is in it", or for one it did not make, "Keeps worktree …: the task did
+   not make it". Done (also ⌘↵ in the conversation) makes the task done and stops its agent; the drawer folds into its rail and the
    task leaves the rail, its workspace stays on the top row. In about 0.8 s, no sound: the drawer
    seals into a green ring with a tick that draws itself and a few sparks, slides into the rail,
    and the task's rail item pops with a ✓ on its corner before it goes. With Reduce Motion the

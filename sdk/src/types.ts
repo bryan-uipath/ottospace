@@ -1442,6 +1442,8 @@ export interface Finish {
   later: boolean;
   done: boolean;
   offered: boolean;
+  /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
+  tip: string | null;
   rects: {
     later: Rect | null;
     done: Rect | null;

@@ -323,6 +323,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         later: true,
         done: true,
         offered: false,
+        tip: "The task is finished (⌘↵)",
         rects: { later: [0, 0, 40, 20], done: [44, 0, 50, 20], offer_done: null, offer_later: null },
       },
     },

@@ -22,7 +22,7 @@ impl Workspace {
             out.push(later.on_click(cx.listener(move |this, _, window, cx| this.later(id, window, cx))));
         }
         if buttons.done {
-            let done = self.talk_action("talk-done", "✓ Done", "The task is finished (⌘↵)").text_color(rgb(DONE));
+            let done = self.talk_action("talk-done", "✓ Done", self.model.done_tip(id)).text_color(rgb(DONE));
             out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
         }
         out
@@ -42,7 +42,9 @@ impl Workspace {
                 .child(self.controls.mark(format!("talk:{name}")))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
+        let tip: gpui::SharedString = self.model.done_tip(id).into();
         let done = link("offer-done", "✓ Done", DONE)
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             .on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)));
         let later = link("offer-later", "Later", theme::MUTED)
             .on_click(cx.listener(move |this, _, window, cx| this.later(id, window, cx)));
@@ -115,6 +117,8 @@ impl Workspace {
             "later": buttons.is_some_and(|b| b.later),
             "done": buttons.is_some_and(|b| b.done),
             "offered": self.model.done_offered(subject),
+            // Done's tip: what Done does with the task's worktree.
+            "tip": subject.task().map(|id| self.model.done_tip(id)),
             "rects": {
                 "later": rect("talk-later"),
                 "done": rect("talk-done"),

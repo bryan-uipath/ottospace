@@ -2060,6 +2060,7 @@ function finish(value: unknown, at: string): Finish {
     later: bool(o.later, `${at}.later`),
     done: bool(o.done, `${at}.done`),
     offered: bool(o.offered, `${at}.offered`),
+    tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       later: orNull(rect)(r.later, `${at2}.later`),
       done: orNull(rect)(r.done, `${at2}.done`),
