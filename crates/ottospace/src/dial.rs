@@ -227,13 +227,16 @@ impl Workspace {
         Some((short, room.overflow_hidden().child(div().w_0().h(px(height))).child(full)))
     }
 
-    /// The room the top row keeps for the chip's badge while the chip is there (a space of one
-    /// tab has no second row): the badge, the marker of a native one, and its edges.
-    pub(crate) fn chip_reserve(&self) -> f32 {
+    /// The room the top row keeps for the chip while it is there (a space of one tab has no second
+    /// row): the badge and its line, as drawn (`agent_chip`), so the spaces' share leaves it readable.
+    pub(crate) fn chip_reserve(&self, window: &Window) -> f32 {
+        let Some(chip) = self.model.agent_chip() else { return 0. };
         if self.model.space_tabs(self.model.shown_space()).len() > 1 {
             return 0.;
         }
-        self.chip_badge()
+        // The line's text, its `pr_1`, the gap before it and a point of rounding; at most `CHIP_LINE`.
+        let line = (crate::status_bar::width(window, &chip.line) + 4.).min(CHIP_LINE) + 5.;
+        self.chip_badge() + line.ceil()
     }
 
     /// The room the chip's badge covers at a row's end, 0 with no chip: a row that scrolls ends
