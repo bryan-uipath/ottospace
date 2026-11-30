@@ -1438,8 +1438,8 @@ fn an_empty_tab_of_a_checkout_offers_its_explorer() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file hidden until
-/// Show ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
+/// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file shown (faded)
+/// until Hide ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
 /// file in a viewer beside; a row's right click copies its path. The state has its shape only.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -1481,11 +1481,11 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     let paths = |v: &Value| {
         v["paths"].as_array().unwrap().iter().filter_map(|p| p.as_str().map(String::from)).collect::<Vec<_>>()
     };
-    // Folders first; the link listed; the ignored log hidden; `.git` never.
-    assert_eq!(paths(&first), ["src", ".gitignore", "out", "README.md"], "{first}");
+    // Folders first; the link listed; the ignored log too; `.git` never.
+    assert_eq!(paths(&first), ["src", ".gitignore", "build.log", "out", "README.md"], "{first}");
     // `l` opens `src`; `j` to its file; `o` opens it in a viewer beside, the keyboard stays.
     otto.user_key("l");
-    let opened = otto.wait_for("src listed", |o| shape(o).filter(|(_, s)| s["rows"] == 5).map(|(_, s)| s));
+    let opened = otto.wait_for("src listed", |o| shape(o).filter(|(_, s)| s["rows"] == 6).map(|(_, s)| s));
     assert_eq!(paths(&opened)[1], "src/main.rs");
     otto.user_key("j o");
     let path = app.join("src/main.rs").to_string_lossy().into_owned();
@@ -1498,10 +1498,10 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     let found = shape(&otto).unwrap().1;
     assert_eq!(paths(&found)[found["selected"].as_u64().unwrap() as usize], "out", "{found}");
     otto.user_key("l");
-    assert_eq!(shape(&otto).unwrap().1["rows"], 5);
-    // Show ignored: the log too.
+    assert_eq!(shape(&otto).unwrap().1["rows"], 6);
+    // Hide ignored: the log goes.
     otto.user_click(at(otto.control(&format!("explorer-ignored:{id}")), 0.5, 0.5));
-    assert!(paths(&shape(&otto).unwrap().1).contains(&"build.log".to_string()));
+    assert!(!paths(&shape(&otto).unwrap().1).contains(&"build.log".to_string()));
     // A row's right click: Copy path.
     let row = otto.control(&format!("explorer-row:{id}:0"));
     for action in ["down", "up"] {

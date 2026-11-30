@@ -273,7 +273,7 @@ impl Workspace {
         takes
     }
 
-    /// An explorer pane's body: its folder's rows, a header with the root and Show ignored.
+    /// An explorer pane's body: its folder's rows, a header with the root and Hide ignored.
     pub(crate) fn explorer_body(&self, id: PaneId, root: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(explorer) = self.model.explorer(id) else { return div().into_any_element() };
         let rows = std::rc::Rc::new(explorer.rows());
@@ -361,7 +361,9 @@ impl Workspace {
                             .when(on && focused, |d| d.bg(rgb(theme::SELECTED)))
                             .when(on && !focused, |d| d.bg(rgb(theme::RAISED)))
                             .hover(|s| s.bg(rgb(theme::RAISED)))
-                            .text_color(rgb(if row.ignored || row.link { theme::MUTED } else { theme::TEXT }))
+                            .text_color(rgb(if row.link { theme::MUTED } else { theme::TEXT }))
+                            // Ignored: the whole row faded, icon and mark too.
+                            .when(row.ignored, |d| d.opacity(0.45))
                             .child(div().flex_none().w(px(10.)).text_color(rgb(theme::MUTED)).child(chevron))
                             .child(div().flex_none().w(px(14.)).text_color(rgb(theme::MUTED)).child(icon))
                             .child(crate::cut_text(row.name().to_string()).flex_1())

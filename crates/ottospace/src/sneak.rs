@@ -533,7 +533,7 @@ impl Workspace {
                 None
             }
             ("meeting-row-join", _) => name.parse().ok().map(|id| Action::CalendarJoin { id }),
-            // An explorer's row (`explorer-row:3:2`) and its Show ignored.
+            // An explorer's row (`explorer-row:3:2`) and its Hide ignored.
             ("explorer-row", _) => name.split_once(':').and_then(|(pane, row)| {
                 Some(Action::ExplorerClick { pane: pane.parse().ok()?, row: row.parse().ok()? })
             }),

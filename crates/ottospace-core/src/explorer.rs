@@ -69,7 +69,7 @@ impl Row {
 }
 
 /// An explorer's state, by pane.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Explorer {
     /// Each folder's listing, by its path from the root (`""`: the root).
     pub listings: BTreeMap<String, Listing>,
@@ -77,6 +77,7 @@ pub struct Explorer {
     pub open: BTreeSet<String>,
     /// The row selected, by path: it stays on its file as rows come and go.
     pub selected: Option<String>,
+    /// What git ignores is listed (faded) unless hidden: on by default.
     pub show_ignored: bool,
     /// Git's marks, by file path.
     pub marks: BTreeMap<String, Mark>,
@@ -86,6 +87,21 @@ pub struct Explorer {
     pub find: Option<(String, Option<String>)>,
     /// The last find, for `n` and `N`.
     pub found: String,
+}
+
+impl Default for Explorer {
+    fn default() -> Self {
+        Self {
+            listings: BTreeMap::new(),
+            open: BTreeSet::new(),
+            selected: None,
+            show_ignored: true,
+            marks: BTreeMap::new(),
+            keys: crate::vim::Keys::default(),
+            find: None,
+            found: String::new(),
+        }
+    }
 }
 
 impl Explorer {
@@ -199,8 +215,8 @@ mod tests {
     }
 
     #[test]
-    fn ignored_files_show_only_when_asked_and_a_link_never_opens() {
-        let mut e = Explorer::default();
+    fn ignored_files_show_until_hidden_and_a_link_never_opens() {
+        let mut e = Explorer { show_ignored: false, ..Explorer::default() };
         let mut target = entry("target", true);
         target.ignored = true;
         let mut out = entry("elsewhere", true);
