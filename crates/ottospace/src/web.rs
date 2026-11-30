@@ -205,8 +205,7 @@ mod cef_pages {
             };
             let settings = Settings {
                 root_cache_path: home.join("web").to_string_lossy().as_ref().into(),
-                // The sandbox and an event-driven pump come next.
-                no_sandbox: 1,
+                // An event-driven pump comes next.
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
