@@ -1148,8 +1148,8 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .child(div().flex_1().child(line))
-            .child(take)
+            .child(div().flex_1().min_w_0().child(line))
+            .child(div().flex_none().child(take))
     }
 
     /// The header's chip on a watched conversation: it follows another process's file, a
