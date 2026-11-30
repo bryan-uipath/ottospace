@@ -4166,9 +4166,7 @@ impl Workspace {
         let tasks = self.model.sidebar == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
             || self.model.behind_tab().is_some();
-        // The sidebar floats, mostly closed: read whatever it shows, as when Tasks stood open, so a
-        // space's light, the counts and the cards hold.
-        let open = true;
+        let open = tasks || self.model.sidebar == Some(Section::Repos) || city;
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
         // needed. Read only while a city is on show; told only when they change.
         let due = self.pane_agents_read.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));

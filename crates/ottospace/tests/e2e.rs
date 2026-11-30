@@ -2155,7 +2155,9 @@ fn a_spaces_item_on_the_top_row_lights_while_work_goes_on_in_it() {
     );
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(counts(&otto)["space_pulse_frames"], 0, "nothing works: no frame");
-    // A session at work there: lit, and its mark asks for frames.
+    // A session at work there: lit, and its mark asks for frames. Read while Repos is open
+    // (follow-up: the sidebar floats, so mostly it is not).
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     at_work();
     otto.wait_for("the workspace to light", |o| (space(o, &book)["indicator"] == "working").then_some(()));
     otto.wait_for("its breath's frames", |o| (counts(o)["space_pulse_frames"].as_u64()? > 2).then_some(()));
@@ -2180,6 +2182,7 @@ fn a_spaces_item_on_the_top_row_lights_while_work_goes_on_in_it() {
 
     // Under Reduce Motion: lit, steady, no frame.
     let (otto, book) = launch("space-indicator-calm", true);
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     at_work();
     otto.wait_for("the workspace to light", |o| (space(o, &book)["indicator"] == "working").then_some(()));
     std::thread::sleep(Duration::from_millis(700));
@@ -7332,9 +7335,12 @@ fn the_key_reference_fits_the_window_and_the_wheel_closes_nothing() {
     let otto = Otto::launch("wheel-keys");
     let reply = otto.call(json!({"cmd": "keys"}));
     // What is not known yet fits a window of this size whole: no bar. (A smaller window scrolls
-    // it with the shared scroll area, as the other lists.)
-    assert!(scrollbar(&reply, "keys").is_none(), "{}", reply["scrollbars"]);
-    assert_eq!(fades(&reply, "keys"), json!({"top": false, "bottom": false}));
+    // it with the shared scroll area, as the other lists: CI's 674, now Quick Note and Pull the
+    // Drawer are always listed.)
+    if rect(&reply["window"])[3] >= 800. {
+        assert!(scrollbar(&reply, "keys").is_none(), "{}", reply["scrollbars"]);
+        assert_eq!(fades(&reply, "keys"), json!({"top": false, "bottom": false}));
+    }
     let reply = otto.wheel([700.0, 450.0], -60.0, true);
     assert_eq!(reply["state"]["keys"], json!(true));
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "escape"}))["state"]["keys"], json!(false));
@@ -9966,7 +9972,7 @@ fn overlay_panels_a_click_outside_esc_or_a_row_chosen_dismisses_them() {
 
 /// The board's NewTaskFly: ⌘N's box floats centred over the dimmed panes,
 /// moving none. ↵ makes the task the drawer's at once and the box grows into it over that; Esc
-/// fades it. Frames only while either plays, none under Reduce Motion. A client's ⌘N opens none.
+/// fades it. Frames only while either plays, none under Reduce Motion. A client's ⌘N opens it in the drawer.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
@@ -9980,7 +9986,10 @@ fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
             (frames(o) == was).then_some(was)
         })
     };
-    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["compose_centred"], false, "a client's ⌘N");
+    // A client's ⌘N, its draft: the box in the drawer, not centred. The user's Esc puts it away.
+    let theirs = otto.call(json!({"cmd": "key", "keys": "cmd-n"}));
+    assert_eq!((&theirs["compose_centred"], &theirs["compose_host"]), (&json!(false), &json!("drawer")));
+    otto.user_key("escape");
     otto.user_key("cmd-n");
     let open = otto.drawn();
     assert_eq!((&open["compose_centred"], &open["compose_host"]), (&json!(true), &json!("drawer")));
@@ -13086,7 +13095,13 @@ fn the_calendar_section_draws_the_day_to_scale_with_overlaps_side_by_side_and_no
     });
     assert!(still, "the day view draws at rest");
     // List mode starts on the running one; ↓ and ↑ go block to block by start; its Join shows.
-    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e", "as": "user"}));
+    // The user's opening of the sidebar gave its list the keys; opened again if it closed.
+    let now = otto.call(json!({"cmd": "state"}));
+    if now["state"]["sidebar"] != "calendar" {
+        otto.call(json!({"cmd": "section", "section": "calendar", "as": "user"}));
+    } else if now["mode"] != "list" {
+        otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e", "as": "user"}));
+    }
     let selected = |o: &Otto| {
         let v = view_of(o);
         v["blocks"].as_array().unwrap().iter().position(|b| b["selected"] == true)
@@ -20141,7 +20156,9 @@ fn a_citys_names_stay_apart_and_a_hovered_folder_is_outlined() {
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.call(json!({"cmd": "close"}));
     // The drawer folded: at CI's window the city gets the whole tab, room for the walls' names.
-    otto.call(json!({"cmd": "key", "keys": "cmd-shift-r", "as": "user"}));
+    if otto.drawn()["drawer"]["collapsed"] == false {
+        otto.call(json!({"cmd": "key", "keys": "cmd-shift-r", "as": "user"}));
+    }
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     // Standing (a rise's frames name nothing) and named.
     let named = |c: &Value| c["names"].as_array().is_some_and(|n| !n.is_empty()) && !c["spots"]["folder"].is_null();
