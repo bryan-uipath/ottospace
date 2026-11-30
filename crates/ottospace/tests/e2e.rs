@@ -5867,11 +5867,12 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "select_space", "index": 0}));
     // The top row's + is the user's: a client's label on it makes no workspace.
     assert_eq!(sneak_to(&otto, "top:new_workspace")["workbooks"], json!([]));
-    // ⌘N opens the box: labels on its controls alone. A top-bar button opens the picker: no labels.
+    // ⌘N opens the box, a top-bar button the picker. Over the box only the user's ⌘; starts sneak
+    // mode (their keys type its line); over the picker nobody's does.
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["mode"], "compose");
-    let (_, labels) = sneak(&otto);
-    assert!(labels.keys().all(|id| ottospace_core::sneak::in_compose(id)), "{labels:?}");
-    otto.call(json!({"cmd": "key", "keys": "escape"}));
+    let refused = otto.raw(r#"{"cmd":"sneak"}"#);
+    assert_eq!(refused["error"], ottospace_core::sneak::BOX_USERS, "{refused}");
+    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "compose", "a client's key starts none");
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     assert_eq!(sneak_to(&otto, "top:split_down")["state"]["picker"]["axis"], "down");
     assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
@@ -8985,10 +8986,8 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
-/// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
-/// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
-/// there already: nothing made, the task kept, the notice says why.
+/// The user's ⌘; over the new-task box: labels on its controls alone, a label flips the worktree,
+/// and Esc gives the line back.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back() {
@@ -9020,11 +9019,24 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     otto.user_key("escape");
     let typed = otto.user_key("e s");
     assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("Fixes")), "{typed}");
+
+    // Start's label with a picker's list open: as its click, the list closes, its row not taken, and the task is made.
+    let listed = otto.user_key("tab tab tab");
+    assert!(!listed["compose_picker"].is_null(), "{}", listed["compose_picker"]);
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    let started = otto.user_key(&letters(&labels["compose-start"]));
+    let titles: Vec<&Value> =
+        started["state"]["tasks"]["list"].as_array().unwrap().iter().map(|t| &t["title"]).collect();
+    assert_eq!((&started["compose_host"], titles), (&Value::Null, vec![&json!("Fixes")]), "{started}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
+/// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
+/// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
+/// there already: nothing made, the task kept, the notice says why.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {

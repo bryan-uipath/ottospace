@@ -65,7 +65,20 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
     &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
-const CONTROLS: &[&str] = &["rail:apps", "pane:1", "close:1", "tab:1", "tab-close:1", "mark-remove:1", "c0", "c1"];
+const CONTROLS: &[&str] = &[
+    "rail:apps",
+    "pane:1",
+    "close:1",
+    "tab:1",
+    "tab-close:1",
+    "mark-remove:1",
+    "c0",
+    "c1",
+    "compose-start",
+    "pick:worktree",
+    "snapshot:0",
+    "drawer:close",
+];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
 struct Gen<'a> {
@@ -3669,6 +3682,12 @@ fn check(m: &Model) -> Result<(), String> {
         crate::sneak_place::place(&mut again);
         let placed = sneak.targets.iter().all(|t| t.pill.is_some());
         ensure!(placed && format!("{again:?}") == format!("{:?}", sneak.targets), "a pill is stale or missing");
+        // Over the new-task box: its own controls alone, none of an app's.
+        let own =
+            |t: &crate::ax::Labelled| matches!(&t.target.source, Source::Own { id } if crate::sneak::in_compose(id));
+        let over_box = m.compose_keys() && sneak.targets.iter().all(own);
+        ensure!(!m.compose_keys() || over_box, "a label over the new-task box is not the box's");
+        let boxed = boxed && !over_box;
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some() || m.mark_input.is_some();
         ensure!(!covered && !m.ax_overlay && m.confirm.is_none(), "sneak mode is on under something else");
         let _ = sneak.visible().count();

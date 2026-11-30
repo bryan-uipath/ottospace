@@ -208,14 +208,17 @@ impl Workspace {
                     return drop(reply.send(control::error(why)));
                 }
                 // Enter only: if ⌘; / ⌘⌃G or another caller got here first, the mode stays on.
-                let targets = this.controls.targets();
-                this.dispatch(Action::SneakEnter { targets }, Origin::Socket, window, cx);
+                let enter = Action::SneakEnter { targets: this.controls.targets() };
+                let refused = this.model.refusal(&enter, Origin::Socket);
+                this.dispatch(enter, Origin::Socket, window, cx);
                 this.sync_sneak(window, cx);
                 match this.model.sneak {
                     // In a test run, once the labels are drawn too.
                     Some(_) => this.answer(reply, window, cx),
                     None => {
-                        let why = "sneak mode starts from normal, list, talk or new-task mode: leave the app or close the picker";
+                        let why = refused.unwrap_or(
+                            "sneak mode starts from normal, list or talk mode: leave the app or close the box",
+                        );
                         drop(reply.send(control::error(why)))
                     }
                 }

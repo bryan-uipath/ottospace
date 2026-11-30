@@ -33,11 +33,17 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
     }
 }
 
-/// A control that ends something: a pane's, a tab's or a mark's ×. Its label always has two letters, so one
-/// stray key cannot close a shell. `id` is the shell's name for the control, e.g. `tab-close:2`.
+/// A control that ends something: a pane's, a tab's or a mark's ×, a box's snapshot (its label drops it)
+/// or the box's × (it drops the line).
+/// Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
+/// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
-    id.starts_with("close:") || id.starts_with("tab-close:") || id.starts_with("mark-remove:")
+    id == "drawer:close" || ["close:", "tab-close:", "mark-remove:", "snapshot:"].iter().any(|of| id.starts_with(of))
 }
+
+/// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
+/// its line, and the next one would press a label (Start) instead.
+pub const BOX_USERS: &str = "only the user starts sneak mode over the new-task box: their keys type its line";
 
 /// A control of the new-task box a label can press while its line has the keyboard: the rest of
 /// the window is under or behind it. e.g. `pick:worktree` (this checkout or a new worktree).

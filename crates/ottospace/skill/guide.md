@@ -913,8 +913,8 @@ A `close:`, `tab-close:` or `mark-remove:` label always has two letters.
 
 The labels are those of a frame painted after the request came. `sneak` fails with "the window
 has not been drawn" if no frame is painted (a hidden or minimised window), and unless `mode` is
-`normal`, `list`, `talk` or `compose`: send `leave` or close the picker first. In `compose` only
-the box's own controls get labels (`compose-start`, `picker:#`, `pick:worktree`, ...). If the mode is already on it stays on,
+`normal`, `list` or `talk`: send `leave` or close the box first. Over the new-task box only the
+user starts it (their keys type its line), and only the box's own controls get labels. If the mode is already on it stays on,
 and the reply has the labels as they are. Starting it hides the accessibility overlay.
 
 Only what is drawn has a label: a background tab's panes do not. While the mode is on the labels
