@@ -10,3 +10,9 @@
 {"hover":"repo-pr:{ROOT}/repos/canvas-app-3"}
 {"settle":1500}
 {"shot":"card"}
+# The task's chat: its worktree's pull request in the header, under the title.
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"chat"}

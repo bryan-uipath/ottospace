@@ -695,7 +695,7 @@ impl Workspace {
 
     /// The folder `subject`'s agent runs in: its process's; not running, where the core would
     /// start it (a session gone on with: where it started), else the task's, else the home folder.
-    fn agent_dir(&self, subject: &Subject) -> Option<String> {
+    pub(crate) fn agent_dir(&self, subject: &Subject) -> Option<String> {
         let ran = self.drawer.native.get(subject).and_then(|native| native.cwd.clone());
         let ran = ran.or_else(|| self.drawer.agents.get(subject).and_then(|agent| agent.cwd.clone()));
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
@@ -730,9 +730,10 @@ impl Workspace {
     }
 
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),
-    /// quiet; the folder gives way first, each part whole on hover.
-    fn talk_where(&self, subject: &Subject) -> Option<Stateful<Div>> {
+    /// quiet; the folder gives way first, each part whole on hover. Then its checkout's pull request.
+    fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dir = self.agent_dir(subject)?;
+        let pr = self.model.checkout_at(&dir).and_then(|checkout| self.pr_marker("talk-pr", checkout, cx));
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
         let tip: gpui::SharedString = place.full.clone().into();
@@ -749,7 +750,10 @@ impl Workspace {
             parts.push(part);
         }
         let row = div().id("talk-where").h(px(18.)).flex().items_center().gap_1().min_w_0().text_xs();
-        let row = row.text_color(rgb(theme::MUTED)).children(parts).children(self.watch_chip(subject));
+        let pr = pr.map(|(marker, _)| marker.flex_none());
+        // The place gives way to the pull request: a long branch never pushes it out of sight.
+        let place = div().min_w_0().overflow_hidden().flex().items_center().gap_1().children(parts);
+        let row = row.text_color(rgb(theme::MUTED)).child(place).children(pr).children(self.watch_chip(subject));
         Some(row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))))
     }
 
@@ -906,7 +910,7 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .relative()
             .child(title_row)
-            .children(self.talk_where(subject))
+            .children(self.talk_where(subject, cx))
             .children(lights)
             .child(controls)
             .children((!covered).then(|| self.context_bar(subject)).flatten());
