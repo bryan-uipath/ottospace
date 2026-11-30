@@ -191,6 +191,21 @@ fn file_weight(lines: u64) -> u64 {
     step(lines.max(1)).min(MOST)
 }
 
+/// Lines past which a data file's weight grows by `DATA_KNEE` a doubling, not by its lines.
+const DATA_KNEE: u64 = 64;
+
+/// A file's weight by its name's kind: a data file's (`city_kinds`: json, a `.har`, a picture, in a
+/// test folder too) is its lines up to `DATA_KNEE`, then `DATA_KNEE` more each doubling (40,000
+/// lines: 640, not 40,960), so a capture or a fixture does not outweigh the code beside it. Lines
+/// past `MOST` count as `MOST`, as the working tree's count stops there.
+fn path_weight(path: &str, lines: u64) -> u64 {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if lines <= DATA_KNEE || crate::city_kinds::kind(name) != Some(crate::city_kinds::FileKind::Data) {
+        return file_weight(lines);
+    }
+    DATA_KNEE * (1 + u64::from((lines.min(MOST) / DATA_KNEE).ilog2()))
+}
+
 #[derive(Default)]
 struct Folder<'a> {
     folders: BTreeMap<&'a str, Folder<'a>>,
@@ -206,7 +221,8 @@ impl Folder<'_> {
             let id = if self.folders.contains_key(name) { join(name) + "/" } else { join(name) };
             let strata = strata(&join(name));
             let height = Some(crate::scene::height(strata.len() as u32));
-            Node { id, label: name.to_string(), footprint: file_weight(*lines), height, strata, ..Node::default() }
+            let footprint = path_weight(&join(name), *lines);
+            Node { id, label: name.to_string(), footprint, height, strata, ..Node::default() }
         };
         let children = folders.chain(self.files.iter().map(file)).collect();
         Node { id: path.to_string(), label: label.to_string(), children, ..Node::default() }
@@ -306,6 +322,27 @@ mod tests {
             assert_eq!(step(weight), weight, "a step of a step is itself");
         }
         assert_eq!(step(u64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn a_data_file_weighs_its_lines_to_the_knee_then_a_knee_a_doubling() {
+        let doublings = [(10, 10), (64, 64), (128, 128), (255, 128), (256, 192), (16_384, 576), (40_000, 640)];
+        for (lines, weight) in doublings {
+            assert_eq!(path_weight("evidence/run.har", lines), weight, "{lines}");
+        }
+        assert_eq!(path_weight("src/main.rs", 40_000), file_weight(40_000), "code keeps its lines");
+        assert_eq!(path_weight("e2e/fixtures/run.har", 40_000), 640, "a test folder's data too");
+        // The working tree counts to `MOST` + 1, git all: either count weighs the same.
+        assert_eq!(path_weight("a.har", MOST + 1), path_weight("a.har", u64::MAX));
+        assert_eq!(path_weight("a.har", u64::MAX), 64 * 11);
+    }
+
+    #[test]
+    fn a_big_data_file_does_not_outweigh_the_code_beside_it() {
+        // 40,000 lines of capture beside 2,000 of code: the code's folder gets the larger lot.
+        let city = city(&[("archives/run.har", 40_000), ("src/main.rs", 2_000)]);
+        let area = |id| rect_of(&city, id).w * rect_of(&city, id).h;
+        assert!(area("src") > area("archives"), "{} vs {}", area("src"), area("archives"));
     }
 
     #[test]
