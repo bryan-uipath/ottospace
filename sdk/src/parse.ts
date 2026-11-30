@@ -27,6 +27,7 @@ import type {
   Feature,
   FileKind,
   Finish,
+  Dictation,
   Listen,
   ListenLine,
   Slot,
@@ -2286,6 +2287,7 @@ function model(value: unknown, at: string): Model {
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
     listen: orNull(listen)(o.listen, `${at}.listen`),
+    dictation: orNull(dictation)(o.dictation, `${at}.dictation`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     slots: map(slot)(o.slots, `${at}.slots`),
@@ -2418,6 +2420,16 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
     };
   };
   return { today: list(past)(o.today, `${at}.today`), open: orNull(str)(o.open, `${at}.open`) };
+}
+
+function dictation(value: unknown, at: string): Dictation {
+  const o = fields(value, at);
+  const target = o.target === "compose" ? ("compose" as const) : { reply: subject(fields(o.target, `${at}.target`).reply, `${at}.target.reply`) };
+  return {
+    target,
+    press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
+    started_ms: num(o.started_ms, `${at}.started_ms`),
+  };
 }
 
 function listen(value: unknown, at: string): Listen {

@@ -92,6 +92,7 @@ mod conversation;
 mod decisions;
 mod dial;
 mod dialog;
+mod dictate;
 mod divider;
 mod drawer_rail;
 mod editor;
@@ -1429,6 +1430,8 @@ struct Workspace {
     timeline: calendar::Timeline,
     /// What a transcript's streams hear: in a test run, its fixture being replayed.
     listen_feed: Option<listen::Feed>,
+    /// What a dictation's mic hears: in a test run, its fixture being replayed.
+    dictate_feed: Option<dictate::Feed>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
@@ -1725,6 +1728,11 @@ impl Workspace {
                     if !changes.is_empty() {
                         this.modifier_changes(changes, window, cx);
                     }
+                    let presses = ottospace_mac::right_option::take();
+                    // The main window's keys only: a tab out's box is not dictated into yet.
+                    if window.is_window_active() {
+                        this.dictate_presses(presses, window, cx);
+                    }
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
                     let here = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
@@ -1886,6 +1894,9 @@ impl Workspace {
         window.focus(&focus);
         // The user went back to the main window: the keyboard goes there from a tab out's.
         cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.dictate_focus_lost(window, cx);
+            }
             let main = this.model.tabs.get(this.model.main_at()).map(|tab| tab.id);
             if let Some(tab) = main.filter(|_| window.is_window_active() && this.model.main_at() != this.model.active) {
                 this.dispatch(Action::KeyWindow { tab }, Origin::User, window, cx);
@@ -2145,6 +2156,7 @@ impl Workspace {
             ax_overlay: None,
             timeline: calendar::Timeline::start(),
             listen_feed: None,
+            dictate_feed: None,
             looks: agent_mode::Looks::default(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
@@ -2629,8 +2641,7 @@ impl Workspace {
                 | Effect::ListenPauseStreams { .. }
                 | Effect::ListenResumeStreams { .. }
                 | Effect::ListenClose { .. } => self.listen_effect(effect, window, cx),
-                // No mic yet: the shell sends no dictation action until its own slice.
-                Effect::MicOpen { .. } | Effect::MicClose { .. } => {}
+                Effect::MicOpen { .. } | Effect::MicClose { .. } => self.dictate_effect(effect, window, cx),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -3940,6 +3951,11 @@ impl Workspace {
                 // A test run only: modifier changes, as the user's in another app.
                 Request::ModifierFlags { changes } => {
                     self.modifier_changes(changes, window, cx);
+                    None
+                }
+                // A test run only: Right Option alone, as the user's.
+                Request::OptionKey { down, at } => {
+                    self.dictate_key(down, at.unwrap_or_else(now_ms), window, cx);
                     None
                 }
                 Request::Pinch { x, y, magnification, by } => {
@@ -5631,6 +5647,10 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
+        // While dictating, Esc drops the words and goes no further.
+        if key.key == "escape" && self.dictate_escape(window, cx) {
+            return cx.stop_propagation();
+        }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
         if self.model.bug.is_some() {
             return self.bug_key(event, window, cx);
@@ -10502,6 +10522,10 @@ fn main() {
             if let Err(err) = ottospace_mac::magnify::listen() {
                 eprintln!("pinch is off: {err}");
             }
+            // Right Option alone, in ottospace's own windows: dictation's key.
+            if let Err(err) = ottospace_mac::right_option::listen() {
+                eprintln!("dictation's key is off: {err}");
+            }
             // Caps Lock as the return key, if the user's settings ask: else a leftover goes.
             let on = config::get().settings.return_caps_lock == Some(true);
             let f = RETURN_KEY.get().filter(|_| on).and_then(|key| key.trim_start_matches('F').parse().ok());
@@ -10587,7 +10611,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 26] = [
+        const TESTS_ONLY: [&str; 27] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -10606,6 +10630,7 @@ mod tests {
             "zoom_press",
             "pinch",
             "modifier_flags",
+            "option_key",
             "window_width",
             "display_change",
             "ui_gallery",
