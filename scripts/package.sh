@@ -4,12 +4,16 @@
 #   ottospace-<target>.app.zip  ottospace.app
 #   BUILD                       version, commit and commit date, one key=value per line
 #   SHA256SUMS                  checksums of the three files above
+# `--web` instead: ottospace-<target>-web.app.zip (`scripts/web-bundle --release`: web panes,
+# Chromium inside, ~200 MB), BUILD and SHA256SUMS.
 # `scripts/osi` reads these names: change them in both places.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+web=0
+[ "${1:-}" = --web ] && { web=1; shift; }
 out="${1:-dist}"
 target_triple="aarch64-apple-darwin"
 
@@ -22,7 +26,7 @@ date="${OTTOSPACE_BUILD_DATE:-$(TZ=UTC git show -s --format=%cd --date=format-lo
 export OTTOSPACE_COMMIT="${commit:0:12}"
 export OTTOSPACE_BUILD_DATE="$date"
 
-scripts/bundle.sh
+if [ $web = 1 ]; then app="$(scripts/web-bundle --release | tail -n 1)"; else scripts/bundle.sh; fi
 
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
@@ -38,10 +42,17 @@ esac
 
 mkdir -p "$out"
 name="ottospace-$target_triple"
+printf 'version=%s\ncommit=%s\ndate=%s\ntarget=%s\n' "$version" "$commit" "$date" "$target_triple" > "$out/BUILD"
+if [ $web = 1 ]; then
+  ditto -c -k --keepParent "$app" "$out/$name-web.app.zip"
+  (cd "$out" && shasum -a 256 "$name-web.app.zip" BUILD > SHA256SUMS)
+  cat "$out/BUILD" "$out/SHA256SUMS"
+  ls -l "$out"
+  exit 0
+fi
 tar -czf "$out/$name.tar.gz" -C "$target/release" ottospace -C "$root/scripts" osi
 # ditto keeps the bundle layout and its signature intact.
 ditto -c -k --keepParent "$target/release/bundle/ottospace.app" "$out/$name.app.zip"
-printf 'version=%s\ncommit=%s\ndate=%s\ntarget=%s\n' "$version" "$commit" "$date" "$target_triple" > "$out/BUILD"
 (cd "$out" && shasum -a 256 "$name.tar.gz" "$name.app.zip" BUILD > SHA256SUMS)
 
 cat "$out/BUILD" "$out/SHA256SUMS"

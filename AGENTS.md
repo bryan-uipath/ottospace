@@ -437,7 +437,9 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/build.yml`, on pushes to `main` and on pull requests that carry the label
   `pr-build` (`osi install pr <n>` adds it; without it the jobs are skipped): `scripts/test-osi.sh`,
   and `scripts/package.sh` (release binary, `.app` zip, `BUILD`, `SHA256SUMS`) uploaded as a workflow
-  artifact. On `main` a third job, the only one with a write token, replaces the assets of the
+  artifact. `web`: `scripts/package.sh --web` (the web bundle, release, signed ad hoc; zip, `BUILD`,
+  `SHA256SUMS`), its own artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days, never in a release;
+  CEF's archive cached by `scripts/web-bundle`'s hash. On `main` another job, the only one with a write token, replaces the assets of the
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;
@@ -562,7 +564,8 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
 - `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
-  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. Not shipped yet.
+  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds the
+  bundle `build.yml`'s `web` job zips; not in a release.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs
