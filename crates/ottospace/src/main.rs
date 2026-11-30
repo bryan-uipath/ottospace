@@ -8311,15 +8311,9 @@ impl Workspace {
         let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
         let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
         // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
-        let letters = ottospace_core::talk::monograms(
-            &shown
-                .iter()
-                .map(|space| self.model.space_title(&space.of))
-                .collect::<Vec<_>>()
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-        );
+        let titles: Vec<String> =
+            shown.iter().filter(|_| compact).map(|space| self.model.space_title(&space.of)).collect();
+        let letters = ottospace_core::talk::monograms(&titles.iter().map(String::as_str).collect::<Vec<_>>());
         let mut room_for = badges;
         let mut shown: Vec<(usize, &Space)> = shown
             .into_iter()
@@ -8389,7 +8383,8 @@ impl Workspace {
                     let space = self.model.space_activity(&of);
                     let badges: Vec<Div> = tasks
                         .iter()
-                        .take(5)
+                        // Small, as many as its share holds: each 11 points past the first's 18.
+                        .take(if small { ((share - 18.) / 11.) as usize + 1 } else { 5 }.min(5))
                         .enumerate()
                         .filter_map(|(at, id)| {
                             let least = if at == 0 { space } else { repo_dots::Activity::Idle };
@@ -8435,9 +8430,7 @@ impl Workspace {
                     };
                     Some(lead.into_any_element())
                 }
-                (_, Owner::Session { .. }) if small => {
-                    Some(div().child(ottospace_core::talk::monogram(&self.model.space_title(&of))).into_any_element())
-                }
+                (_, Owner::Session { .. }) if small => Some(div().child(letters[place].clone()).into_any_element()),
                 (Glyph::Home, _) => {
                     let ink = if on { theme::TEXT } else { theme::MUTED };
                     let house = svg().path(HOME_ICON).size(px(16.)).flex_none().text_color(rgb(ink));
@@ -8522,13 +8515,16 @@ impl Workspace {
                 .relative()
                 .h_full()
                 // Each its share of the row; the selected keeps its name (`selected_width`).
-                .when(of != Owner::Home, |d| d.w(px(if on { selected_width } else { share })))
+                // Its name typed: room for it, as the selected's.
+                .when(of != Owner::Home, |d| d.w(px(if on || renaming { selected_width } else { share })))
                 // Its title may be cut: whole on hover.
-                .when(of != Owner::Home, |d| {
+                .tooltip({
                     let tip = tip.clone();
-                    d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+                    move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))
                 })
                 .flex_none()
+                // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
+                .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
