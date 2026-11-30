@@ -1202,28 +1202,44 @@ mod tests {
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         assert_eq!(file.drawer.running, [1]);
         let read = Effect::ReadSession { runner: "claude".into(), id: ID.into() };
-        // Held by a live process, idle, in no listed checkout.
-        let held =
-            serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/", "repo": "/", "active": false, "held": true });
-        let held: crate::sessions::Found = serde_json::from_value(held).unwrap();
-        // Not on restore: at the first tick, the session read first.
-        let (mut back, effects) = restored(&m, file.clone(), &[], false);
-        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
-        assert_eq!(back.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read.clone()]);
-        assert!(back.update(Action::Tick { now: 6_000 }.sent_by(Origin::System)).is_empty(), "once");
+        let found = |held: bool| {
+            let at = serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/code/app", "repo": "/code/app", "active": false, "held": held });
+            serde_json::from_value::<crate::sessions::Found>(at).unwrap()
+        };
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        let back = |m: &Model| {
+            let (mut back, effects) = restored(m, file.clone(), &[], false);
+            back.update(Action::SetRepos { repos: vec![app.clone()] });
+            (back, effects)
+        };
         let answer =
             |found| Action::SessionRead { runner: "claude".into(), id: ID.into(), found }.sent_by(Origin::System);
-        let resumed = back.update(answer(None));
+        // Not on restore: at the first tick, the session read first; idle, it is gone on with.
+        let (mut r, effects) = back(&m);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read.clone()]);
+        assert!(r.update(Action::Tick { now: 6_000 }.sent_by(Origin::System)).is_empty(), "once");
+        assert_eq!(r.running_tasks(), [1], "kept while it is read");
+        let resumed = r.update(answer(Some(found(false))));
         assert!(
-            matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, .. }] if session == ID),
+            matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, cwd: Some(cwd), .. }] if session == ID && cwd == "/code/app"),
             "{resumed:?}"
         );
-        // Held by a live process (the user's terminal took it): left alone.
-        let (mut back, _) = restored(&m, file, &[], false);
-        back.update(Action::Tick { now: 5_000 }.sent_by(Origin::System));
-        assert!(back.update(answer(Some(held))).is_empty());
-        // Stopped before the quit: not kept, not resumed.
+        // Held by a live process (the user's terminal took it), or not found: left alone.
+        for unsure in [Some(found(true)), None] {
+            let (mut r, _) = back(&m);
+            r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System));
+            assert!(r.update(answer(unsure)).is_empty());
+        }
+        // A runner that records no live holder (Codex) is never resumed by itself: it cannot be told.
+        let (mut r, _) = back(&m);
+        if let Some(link) = r.tasks.list[0].session.as_mut() {
+            link.runner = "codex".into();
+        }
+        assert!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)).is_empty());
+        // Stopped before the quit, exited or not yet: not kept, not resumed.
         m.update(Action::TaskStop { id: Subject::Task(1) });
+        assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
     }

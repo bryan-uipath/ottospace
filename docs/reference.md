@@ -997,9 +997,10 @@ written a second after a change and at quit, readable by you alone.
   `Open <App>`. `restore_apps: true` starts it instead. Opening a workspace starts its apps: you
   asked for them; a start does not.
 - **The drawer** shows the task's conversation again, not running: Resume session in the drawer
-  goes on with its session. A task's agent that was running when ottospace quit (not one you
-  stopped) is gone on with by itself at the next start (`claude --resume`, `codex resume`), once
-  its session is read and nothing else has it: a terminal of yours that took it over keeps it.
+  goes on with its session. A task's Claude Code agent that was running when ottospace quit (not one you
+  stopped) is gone on with by itself at the next start (`claude --resume`), once its session is
+  read and found idle: a terminal of yours that took it over keeps it. Codex records no live
+  process for a session, so a Codex agent waits for Resume session.
   Nothing is sent: a turn cut off by the quit waits for your next message. In Chat, what the session's file has of
   before shows above the composer: its calls, its edits' diff cards, a line per message (the
   words are in the file: Terminal shows them); ↵ on a message goes on with it. An agent ottospace
