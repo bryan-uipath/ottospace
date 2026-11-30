@@ -82,9 +82,10 @@ pub fn floor(command: &str) -> Risk {
         "rm", "rmdir", "unlink", "dd", "shred", "truncate", "mv", "sudo", "doas", "kill", "killall", "pkill", "mkfs",
         "diskutil", "srm", "crontab",
     ];
-    const READS: [&str; 20] = [
-        "ls", "cat", "less", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "which", "ps", "df", "du", "tree",
-        "stat", "file", "date", "whoami", "env",
+    // Readers that run nothing they are given (`env`, `xargs`, `time` run their arguments: not here).
+    const READS: [&str; 18] = [
+        "ls", "cat", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "which", "ps", "df", "du", "tree", "stat",
+        "file", "date", "whoami",
     ];
     const GIT_READS: [&str; 6] = ["log", "status", "diff", "show", "branch", "blame"];
     let words: Vec<String> = command
@@ -94,7 +95,15 @@ pub fn floor(command: &str) -> Risk {
         .filter(|word| !word.is_empty())
         .collect();
     let has = |word: &str| words.iter().any(|w| w == word);
-    let git = |sub: &str| command.contains(&format!("git {sub}"));
+    // Any git word anywhere after a `git`, whatever its global options (`git -C x push`).
+    let git = words.iter().any(|w| w == "git");
+    let git_red = git
+        && (["push", "clean", "restore", "rm", "gc", "prune", "filter-branch", "update-ref"]
+            .iter()
+            .any(|sub| has(sub))
+            || (has("reset") && has("--hard"))
+            || (has("checkout") && (has("--") || has(".")))
+            || (has("branch") && ["-D", "-d", "-m", "-M", "-f", "--delete", "--force"].iter().any(|flag| has(flag))));
     let piped_to_shell = command.split('|').skip(1).any(|piped| {
         let run = piped.split_whitespace().next().unwrap_or("");
         ["sh", "bash", "zsh"].contains(&run.rsplit('/').next().unwrap_or(run))
@@ -109,15 +118,15 @@ pub fn floor(command: &str) -> Risk {
         || has("-delete")
         || (has("find") && has("-exec"))
         || ((has("chmod") || has("chown")) && (has("-R") || has("-r")))
-        || ["push", "clean", "reset --hard", "checkout --", "checkout .", "restore", "branch -D"]
-            .iter()
-            .any(|sub| git(sub))
+        || git_red
         || piped_to_shell
         || truncates;
-    let joined = [";", "&", "|", "`", "$(", "<(", ">"].iter().any(|join| command.contains(join));
+    let joined = [";", "&", "|", "`", "$", "(", ")", "<", ">"].iter().any(|join| command.contains(join));
+    // Flags by which a reader runs or writes: `rg --pre`, `-o`/`--output`.
+    let acts = words.iter().any(|w| w.starts_with("--pre") || w == "-o" || w.starts_with("--output") || w == "-exec");
     let first = words.first().map(String::as_str).unwrap_or("");
     let git_reads = first == "git" && words.get(1).is_some_and(|sub| GIT_READS.contains(&sub.as_str()));
-    let reads = READS.contains(&first) || (git_reads && !has("-D") && !has("-d"));
+    let reads = (READS.contains(&first) || git_reads) && !acts;
     match () {
         _ if red => Risk::Delete,
         _ if reads && !joined => Risk::Read,
@@ -355,6 +364,15 @@ mod tests {
         assert_eq!(read("echo x >> notes.txt"), Risk::Change);
         assert_eq!(read("cargo test 2>&1"), Risk::Change);
         assert_eq!(read("git status"), Risk::Read);
+        for red in
+            ["git -C ~/app push --force", "git --git-dir=x clean -xdf", "git -c a=b reset --hard", "git branch -M x"]
+        {
+            assert_eq!(read(red), Risk::Delete, "{red}");
+        }
+        for amber in ["env rm-nothing", "rg --pre ./x pat", "echo (x)", "cat a -o b"] {
+            assert_eq!(read(amber), Risk::Change, "{amber}");
+        }
+        assert_eq!(read("env rm -rf x"), Risk::Delete);
         assert!(Proposal::parse("rm -rf /").is_err());
         assert!(Proposal::parse(r#"{"command": "ls", "risk": "harmless"}"#).is_err());
         let long = format!(r#"{{"command": "{}", "risk": "read"}}"#, "x".repeat(PROPOSAL_MAX + 1));
