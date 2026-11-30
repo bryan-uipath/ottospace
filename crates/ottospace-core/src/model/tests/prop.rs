@@ -10849,3 +10849,24 @@ fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
     ])
     .unwrap();
 }
+
+/// Seed 13700 of the long run (main 3cb3d6d6): a paste of an image the box already held, refused
+/// while the quit question had the keys, dropped its file.
+#[test]
+fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "".into() }.sent_by(Origin::Socket),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+        Action::QuitAsked {
+            running: vec![
+                Running { pane: 5, program: Some("\u{200b}".into()), background: false },
+                Running { pane: 2, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::System),
+        Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
