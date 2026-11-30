@@ -44,16 +44,17 @@ impl Workspace {
         self.icon_button(control, tip, icon, click, cx)
     }
 
-    /// An icon word always shown: muted until the pointer is over `group` (its row).
+    /// An icon word always shown: muted unless `selected` or the pointer is over `group` (its row).
     pub fn quiet_icon_word(
         &self,
         control: String,
         (icon, tip): (&'static str, &'static str),
-        group: &'static str,
+        (group, selected): (&'static str, bool),
         click: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let icon = svg().path(icon).size(px(12.)).text_color(rgb(theme::MUTED));
+        let colour = if selected { theme::TEXT } else { theme::MUTED };
+        let icon = svg().path(icon).size(px(12.)).text_color(rgb(colour));
         let icon = icon.group_hover(group, |s| s.text_color(rgb(theme::TEXT)));
         self.icon_button(control, tip, icon, click, cx)
     }
