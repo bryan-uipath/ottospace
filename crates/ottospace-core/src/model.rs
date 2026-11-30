@@ -9064,16 +9064,12 @@ impl Model {
     }
 
     /// The agents that ran when ottospace last quit, gone on with once `left` knows when this run
-    /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Only a
-    /// runner that records a live holder (`Disk::held`): else a terminal's `codex resume` of it
-    /// could not be told from none, and two programs would write one session.
+    /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Each is
+    /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
     fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
         for task in std::mem::take(&mut self.resume_left) {
             let subject = Subject::Task(task);
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
-            if !RunnerId::named(&runner).is_some_and(|runner| runner.spec().disk.held) {
-                continue;
-            }
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.resume_reads.push(task);
             effects.push(Effect::ReadSession { runner, id });
