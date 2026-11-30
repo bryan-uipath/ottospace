@@ -3990,10 +3990,11 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     let reply = otto.call(json!({"cmd": "session_hide", "runner": "codex", "id": old}));
     assert_eq!((&reply["sessions_bar"]["count"], &reply["sessions_bar"]["slow_reads"]), (&json!(0), &json!(0)));
 
-    // The adopted session's file last changed `secs` ago.
+    // The adopted session's file last written `secs` ago: a line, as a touch alone is no work.
     let transcript = project.join(format!("{busy}.jsonl"));
     let changed = |secs: u64| {
-        let file = std::fs::File::options().write(true).open(&transcript).unwrap();
+        let mut file = std::fs::File::options().append(true).open(&transcript).unwrap();
+        file.write_all(b"\n").unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
     };
     let task_state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["state"].clone();
