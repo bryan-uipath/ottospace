@@ -19650,7 +19650,9 @@ fn a_citys_names_stay_apart_and_a_hovered_folder_is_outlined() {
     let folder = hover(at[0], at[1]);
     assert_eq!(folder["file"], json!(false), "{first}");
     let length = |h: &Value| h["beam"].as_array().map_or(0., |b| b[1].as_f64().unwrap() - b[3].as_f64().unwrap());
-    let mut file: Option<Value> = None;
+    // A building's own spot first: the grid can miss every one where the hints cover the city.
+    let spot = numbers(&first["spots"]["file"]);
+    let mut file: Option<Value> = Some(hover(spot[0], spot[1])).filter(|h| h["file"] == json!(true));
     for row in 1..8 {
         for col in 1..10 {
             let h = hover(b[0] + b[2] * col as f64 / 10., b[1] + b[3] * row as f64 / 8.);
