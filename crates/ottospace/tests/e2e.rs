@@ -21762,6 +21762,16 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
         otto.call(json!({"cmd": "state"}))["state"]["dictation"].is_null().then_some(())
     });
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["compose"], "fix made-up words");
+
+    // Hands-free, ↵ keeps the words: it starts no task.
+    otto.call(json!({"cmd": "option_key", "down": true, "at": at + 1_000}));
+    otto.call(json!({"cmd": "option_key", "down": false, "at": at + 1_050}));
+    assert_eq!(otto.user_key("enter")["mode"], "compose", "↵ while dictating went to the box");
+    let line = otto.wait_for("the kept words", |otto| {
+        let state = otto.call(json!({"cmd": "state"}));
+        state["state"]["dictation"].is_null().then(|| state["state"]["compose"].clone())
+    });
+    assert_eq!(line, "fix made-up words made-up words");
     drop(otto);
     let _ = std::fs::remove_file(&fixture);
 }

@@ -5664,8 +5664,12 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
-        // While dictating, Esc drops the words and goes no further.
+        // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
+        // never reaches the box or the shell under them.
         if key.key == "escape" && self.dictate_escape(window, cx) {
+            return cx.stop_propagation();
+        }
+        if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.

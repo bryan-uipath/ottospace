@@ -113,6 +113,10 @@ impl Workspace {
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
     /// keeping nothing; its key has gone on as pressed.
     pub(crate) fn dictate_presses(&mut self, presses: Vec<Change>, window: &Window, cx: &mut Context<Self>) {
+        // The overview has the keys: no terminal under it is dictated into.
+        if self.model.zoom.is_some() {
+            return;
+        }
         for press in presses {
             match press {
                 Change::Down { at } => self.dictate_key(true, at, window, cx),
@@ -133,6 +137,17 @@ impl Workspace {
             return false;
         }
         self.dispatch(Action::DictateCancel, self.input, window, cx);
+        true
+    }
+
+    /// ↵ while hands-free (true): keeps the words, as ✓ does; while they close, nothing. Held, ↵ is
+    /// a chord's key and goes on.
+    pub(crate) fn dictate_enter(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        match self.model.dictation.as_ref().map(|on| on.press) {
+            Some(Press::HandsFree) => self.dictate_toggle(window, cx),
+            Some(Press::Closing) => {}
+            _ => return false,
+        }
         true
     }
 
@@ -194,10 +209,12 @@ impl Workspace {
     /// letters as keys (Vim in Normal mode), so the words stay out and the status bar says so.
     fn dictate_type(&mut self, pane: PaneId, words: &str) {
         let Some(terminal) = self.terminals.get(&pane) else { return };
-        let runs = if terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
+        // Its own shell in front: not an editor or a program the pane was started as.
+        let runs = if terminal.is_shell && terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
         let text = dictation::typed_for(words, runs);
+        // Checked once: brackets whatever the program says meanwhile.
         if terminal.bracketed() {
-            terminal.paste(&text);
+            terminal.write(ottospace_core::clip::paste_bytes(&text, true));
         } else {
             self.error = Some("not typed: the program in this terminal takes no paste".into());
         }
@@ -207,7 +224,17 @@ impl Workspace {
     fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         let stop = Arc::new(AtomicBool::new(false));
         self.dictate_sound = Some(Sound::Starting(id.clone(), stop.clone()));
+        // Right ⌥ held over a terminal may be Meta's (⌥B): the mic opens once it is a hold or a tap,
+        // never for a chord, which stops it first.
+        let wait = self
+            .model
+            .dictation
+            .as_ref()
+            .is_some_and(|on| matches!(on.target, Target::Terminal(_)) && matches!(on.press, Press::Held { .. }));
         cx.spawn_in(window, async move |this, cx| {
+            if wait {
+                cx.background_executor().timer(Duration::from_millis(dictation::HOLD_MS)).await;
+            }
             let opening = id.clone();
             let opened = cx.background_executor().spawn(async move { LiveMic::open(opening, stop) }).await;
             let _ = this.update_in(cx, |this, window, cx| this.dictate_opened(id, opened, window, cx));
