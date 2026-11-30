@@ -7948,6 +7948,13 @@ impl Otto {
 
     /// Every labelled control's id and drawn frame `[x, y, w, h]`, from one pass of sneak mode.
     fn controls(&self) -> Vec<(String, [f64; 4])> {
+        // The overlays at rest: one sliding in or back moves what is on it.
+        self.wait_for("the overlays at rest", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let open = [s["state"]["sidebar"].is_null(), s["drawer"]["collapsed"] == true];
+            let drawn = [s["overlays"]["sidebar"].is_null(), s["overlays"]["drawer"].is_null()];
+            (open == drawn).then_some(())
+        });
         let reply = self.call(json!({"cmd": "sneak"}));
         self.call(json!({"cmd": "key", "keys": "escape"}));
         let targets = reply["sneak"]["targets"].as_array().expect("targets");
