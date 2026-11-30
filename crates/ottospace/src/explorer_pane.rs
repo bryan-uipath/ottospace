@@ -212,7 +212,7 @@ fn marks(root: &str, roots: &[String]) -> Marks {
     let Ok(said) = crate::child::run(status, STATUS_TIME, STATUS_BYTES) else { return Marks::default() };
     // As the city's numstat: no program the repository names, no fetch; cut short or failed, no counts.
     let mut diff = crate::child::git_read(Path::new(&top));
-    diff.args(["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"])
+    diff.args(["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv"])
         .args(["--ignore-submodules=dirty", "HEAD", "--"])
         .env("GIT_NO_LAZY_FETCH", "1");
     let lines = match crate::child::run(diff, STATUS_TIME, STATUS_BYTES) {
@@ -222,11 +222,21 @@ fn marks(root: &str, roots: &[String]) -> Marks {
     (parse_status(&said.out), lines)
 }
 
-/// Each text file's lines added and removed (`atlas::numstat`); a binary file has none.
+/// `git diff --numstat -z`: `added\tremoved\tpath` and a NUL, or for a rename `added\tremoved\t`,
+/// NUL, the old path, NUL, the new one (its counts the new path's). A binary file's `-` has none.
 fn counts(out: &str) -> Vec<(String, u32, u32)> {
-    let narrow = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-    let read = ottospace_core::atlas::numstat(out).into_iter();
-    read.filter_map(|(path, n)| n.map(|(added, removed)| (path, narrow(added), narrow(removed)))).collect()
+    let narrow = |n: &str| n.parse::<u64>().ok().map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    let mut parts = out.split('\0');
+    let mut counts = Vec::new();
+    while let Some(record) = parts.next() {
+        let mut fields = record.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
+        if let (Some(added), Some(removed), false) = (narrow(added), narrow(removed), path.is_empty()) {
+            counts.push((path.to_string(), added, removed));
+        }
+    }
+    counts
 }
 
 /// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it.
@@ -550,6 +560,13 @@ mod tests {
             [("build.log".into(), true), ("out".into(), false), ("src".into(), false), ("target".into(), true)]
         );
         assert_eq!(said("target"), [("debug".to_string(), true)]);
+    }
+
+    #[test]
+    fn numstat_counts_a_rename_on_its_new_path_and_skips_binaries() {
+        let out = "3\t1\tsrc/a.rs\0-\t-\tpic.png\01\t0\t\0old.txt\0src/new.txt\00\t7\tgone.md\0";
+        let said = [("src/a.rs".to_string(), 3, 1), ("src/new.txt".into(), 1, 0), ("gone.md".into(), 0, 7)];
+        assert_eq!(counts(out), said);
     }
 
     #[test]
