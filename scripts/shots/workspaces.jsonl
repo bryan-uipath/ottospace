@@ -6,9 +6,13 @@
 {"shot":"none-yet"}
 {"click":"top:new_workspace"}
 {"shot":"one"}
+{"section":"workbook"}
 {"click":"bar:add"}
+{"section":"workbook"}
 {"shot":"two"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
+{"section":"workbook"}
 {"shot":"a-terminal-in-it"}
 {"click":"space-hide:3"}
+{"section":"workbook"}
 {"shot":"closed-still-listed"}

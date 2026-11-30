@@ -14,6 +14,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"shot":"name"}             settle, then take the window: <out>/<scenario>/<name>.png
                               "window":1: a tab out's window instead (`windows`, by place)
   {"settle":true}             wait for the frame that draws the last request (`settle`:500: and 500 ms)
+  {"section":"tasks"}         that sidebar section open, as the user's: toggled only if it is not (a row chosen closes it)
   {"click":"task:1"}          the user's click on a named control (ids: {"controls":true}); "at":[x,y]
                               "button":"right": a right click
   {"hover":"task:1"}          the pointer over a named control, or {"hover":{"rect":"calendar.band.blocks.0.rect"}}
@@ -528,6 +529,9 @@ def run_scenario(binary, scenario, out, record=False):
                 stats = inst.shot(path, step.get("window", 0))
                 shots.append(step["shot"])
                 say(f"  {scenario}/{step['shot']}.png  {stats['w']}x{stats['h']}, {stats['colors']} colours")
+            elif "section" in step:
+                if path_get(inst.state(), "state.sidebar") != step["section"]:
+                    inst.ok({"cmd": "section", "section": step["section"], "as": "user"})
             elif "settle" in step:
                 inst.settle(step["settle"] if isinstance(step["settle"], (int, float)) and step["settle"] is not True else 0)
             elif "click" in step:
