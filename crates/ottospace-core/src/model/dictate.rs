@@ -3,16 +3,20 @@
 //! `Model::refusal`.
 
 use super::{Action, Effect, Model};
-use crate::dictation::{self, Ended, On, Press, Target};
+use crate::dictation::{self, On, Press, Target};
 use crate::edit::{Edit, Field};
 use crate::features::Feature;
 
 impl Model {
-    /// The box that would take the words now: the one with the keyboard.
+    /// The box that would take the words now: the one with the keyboard. A question card's
+    /// "Other…" is not a reply.
     fn dictate_target(&self) -> Option<Target> {
         match self.field()?.0 {
             "compose" => Some(Target::Compose),
-            "talk" => self.shown_draft_chat().map(|chat| Target::Reply(chat.subject.clone())),
+            "talk" => self
+                .shown_draft_chat()
+                .filter(|chat| !chat.answers_other())
+                .map(|chat| Target::Reply(chat.subject.clone())),
             _ => None,
         }
     }
@@ -23,7 +27,7 @@ impl Model {
         match target {
             Target::Compose => self.compose.as_ref(),
             Target::Reply(subject) => {
-                self.shown_draft_chat().filter(|chat| chat.subject == *subject).and_then(|_| self.talk_draft())
+                self.shown_draft_chat().filter(|chat| chat.subject == *subject).map(|chat| &chat.draft)
             }
         }
     }
@@ -58,16 +62,14 @@ impl Model {
                     on.heard(&settled, &volatile);
                 }
             }
-            Action::DictateEnded { id, why } if self.dictation.as_ref().is_some_and(|on| on.id == id) => {
-                if let Ended::Failed(text) = why {
-                    effects.push(Effect::Notice { text });
-                }
-                self.dictate_stop(true, effects);
+            // Silence, the window's focus gone, or a failure: the words heard are kept.
+            Action::DictateEnded { id, .. } if self.dictation.as_ref().is_some_and(|on| on.id == id) => {
+                self.dictate_stop(true, effects)
             }
             Action::DictateEnded { .. } => {}
             Action::DictateClosed { id } => {
                 let closed = self.dictation.take_if(|on| on.id == id && on.press == Press::Closing);
-                if let Some(on) = closed {
+                if let Some(on) = closed.filter(|on| on.keep) {
                     self.dictate_insert(&on.target, &on.words());
                 }
             }
@@ -86,18 +88,16 @@ impl Model {
         }
     }
 
-    /// Stops listening. `keep`: its words go in once the mic's last ones came (`DictateClosed`);
-    /// else they go now, and nothing is inserted.
+    /// Stops listening; it stays until the mic's last words came (`DictateClosed`), and no other
+    /// starts meanwhile. `keep`: they go in then; else nothing does. A kept one may still be
+    /// dropped while it closes, never the other way.
     fn dictate_stop(&mut self, keep: bool, effects: &mut Vec<Effect>) {
         let Some(on) = self.dictation.as_mut() else { return };
         if on.press != Press::Closing {
             effects.push(Effect::MicClose { id: on.id.clone() });
-        }
-        if keep {
             on.press = Press::Closing;
-        } else {
-            self.dictation = None;
         }
+        on.keep &= keep;
     }
 
     /// The words at the cursor of `target`'s field, replacing its selection, a space before them
@@ -109,22 +109,27 @@ impl Model {
         if text.is_empty() {
             return;
         }
-        match target {
+        let field = match target {
             Target::Compose => {
-                self.compose_picker = None;
-                self.compose_note = None;
-                if let Some(field) = &mut self.compose {
-                    field.apply(Edit::Paste(text));
-                }
+                (self.compose_picker, self.compose_note) = (None, None);
+                self.compose.as_mut()
             }
-            Target::Reply(_) => self.talk_edit(Edit::Paste(text)),
+            // Its draft, not the "Other…" of a card asked meanwhile.
+            Target::Reply(subject) => self.chat_mut(subject).map(|chat| &mut chat.draft),
+        };
+        if let Some(field) = field {
+            field.apply(Edit::Paste(text));
         }
     }
 
-    /// After each step: one whose box closed, or whose flag went off, ends, keeping nothing.
+    /// After each step: one whose box closed ends, keeping nothing. With the flag off it is gone
+    /// at once: its `DictateClosed` would be of a flag that is off.
     pub(super) fn settle_dictation(&mut self, effects: &mut Vec<Effect>) {
         let Some(on) = &self.dictation else { return };
-        if !self.features.on(Feature::Dictation) || self.dictate_field(&on.target).is_none() {
+        if !self.features.on(Feature::Dictation) {
+            self.dictate_stop(false, effects);
+            self.dictation = None;
+        } else if on.keep && self.dictate_field(&on.target).is_none() {
             self.dictate_stop(false, effects);
         }
     }
@@ -134,6 +139,7 @@ impl Model {
 mod tests {
     use super::super::chat::tests::two_live;
     use super::*;
+    use crate::dictation::Ended;
     use crate::model::Origin;
     use crate::talk::Subject;
 
@@ -213,14 +219,17 @@ mod tests {
     }
 
     #[test]
-    fn esc_keeps_nothing_and_a_late_close_inserts_nothing() {
+    fn esc_keeps_nothing_and_no_start_until_its_mic_closed() {
         let mut m = composing();
         m.update(key(true, 0));
         system(&mut m, heard("words", ""));
         assert_eq!(m.update(Action::DictateCancel), [close()]);
-        assert!(m.dictation.is_none());
+        assert_eq!(m.dictation.as_ref().map(|on| (on.press, on.keep)), Some((Press::Closing, false)));
+        // One mic at a time: the next start waits for this one's close.
+        assert!(m.update(Action::DictateToggle { id: "d2".into(), at: 10 }).is_empty());
         system(&mut m, closed());
         assert_eq!(line(&m), "fix");
+        assert!(m.dictation.is_none());
     }
 
     #[test]
@@ -228,13 +237,15 @@ mod tests {
         let mut m = composing();
         m.update(Action::DictateToggle { id: "a".into(), at: 0 });
         m.update(Action::DictateCancel);
-        m.update(Action::DictateToggle { id: "b".into(), at: 10 });
-        // `a`'s late results and close: not `b`'s.
-        system(&mut m, Action::DictateHeard { id: "a".into(), settled: "old".into(), volatile: String::new() });
         system(&mut m, Action::DictateClosed { id: "a".into() });
+        m.update(Action::DictateToggle { id: "b".into(), at: 10 });
+        // `a`'s late result, and a close of `a` again: not `b`'s.
+        system(&mut m, Action::DictateHeard { id: "a".into(), settled: "old".into(), volatile: String::new() });
         system(&mut m, Action::DictateHeard { id: "b".into(), settled: "new".into(), volatile: String::new() });
         assert_eq!(m.dictation.as_ref().map(On::words), Some("new".into()));
         m.update(Action::DictateToggle { id: "c".into(), at: 20 });
+        system(&mut m, Action::DictateClosed { id: "a".into() });
+        assert_eq!(line(&m), "fix");
         system(&mut m, Action::DictateClosed { id: "b".into() });
         assert_eq!(line(&m), "fix new");
     }
@@ -251,7 +262,7 @@ mod tests {
         let mut m = composing();
         m.update(key(true, 0));
         assert_eq!(m.update(Action::ComposeEscape), [close()]);
-        assert!(m.dictation.is_none());
+        assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
         // Closing: the box goes before the last words came; a new box takes none of them.
         let mut m = composing();
         m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
@@ -273,12 +284,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_says_why_and_keeps_the_words() {
+    fn a_failure_keeps_the_words() {
         let mut m = composing();
         m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
         system(&mut m, heard("kept", ""));
-        let failed = Action::DictateEnded { id: "d1".into(), why: Ended::Failed("the microphone stopped".into()) };
-        assert_eq!(system(&mut m, failed), [Effect::Notice { text: "the microphone stopped".into() }, close()]);
+        let failed = Action::DictateEnded { id: "d1".into(), why: Ended::Failed };
+        assert_eq!(system(&mut m, failed), [close()]);
         system(&mut m, closed());
         assert_eq!(line(&m), "fix kept");
     }
@@ -296,6 +307,30 @@ mod tests {
     }
 
     #[test]
+    fn home_ends_a_reply_keeping_nothing() {
+        let mut m = two_live();
+        let first = Subject::Task(m.tasks.list[0].id);
+        m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
+        system(&mut m, heard("later", ""));
+        // Home on the top row: the conversation goes from view in that same step.
+        assert!(m.update(Action::SpaceSelect { index: 0 }).contains(&close()));
+        assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
+        system(&mut m, closed());
+        assert_eq!(m.chat(&first).map(|chat| chat.draft.text()), Some(""));
+    }
+
+    #[test]
+    fn dictated_words_are_the_users_own_line() {
+        let mut m = composing();
+        m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
+        system(&mut m, heard("it", ""));
+        m.update(Action::DictateToggle { id: "d2".into(), at: 1 });
+        system(&mut m, closed());
+        assert_eq!(line(&m), "fix it");
+        assert!(!m.compose_theirs, "the system's close wrote the user's words");
+    }
+
+    #[test]
     fn only_the_user_dictates_and_only_the_shell_says_what_it_heard() {
         let mut m = composing();
         for origin in [Origin::Socket, Origin::System] {
@@ -306,11 +341,13 @@ mod tests {
         }
         m.update(key(true, 0));
         assert_eq!(m.refusal(&Action::DictateCancel, Origin::Socket), Some(dictation::USERS_ALONE));
-        for action in [heard("x", ""), closed()] {
+        let ended = Action::DictateEnded { id: "d1".into(), why: Ended::Silence };
+        for action in [heard("forged", ""), ended, closed()] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(dictation::SHELLS_ALONE));
+            m.update(action.clone().sent_by(Origin::Socket));
             assert_eq!(m.refusal(&action, Origin::System), None);
         }
-        m.update(heard("forged", "").sent_by(Origin::Socket));
-        assert_eq!(m.dictation.as_ref().map(On::words), Some(String::new()));
+        let on = m.dictation.as_ref().map(|on| (on.words(), on.press));
+        assert_eq!(on, Some((String::new(), Press::Held { since: 0 })));
     }
 }

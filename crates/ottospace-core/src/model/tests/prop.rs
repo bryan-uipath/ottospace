@@ -12,7 +12,7 @@ use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound};
-use crate::dictation::Press;
+use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::ics::Show;
@@ -2417,11 +2417,7 @@ const MAKERS: &[Make] = &[
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
-        let why = match g.rng.below(3) {
-            0 => crate::dictation::Ended::Silence,
-            1 => crate::dictation::Ended::FocusLost,
-            _ => crate::dictation::Ended::Failed(g.text()),
-        };
+        let why = g.rng.pick(&[Ended::Silence, Ended::FocusLost, Ended::Failed]);
         Action::DictateEnded { id: g.dictate_id(), why }
     },
     |g| Action::DictateClosed { id: g.dictate_id() },
@@ -3024,10 +3020,15 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
-    // A dictation on has its box open and its flag on.
+    // A dictation on has its flag on; one that keeps its words, its box open.
     if let Some(on) = &m.dictation {
         ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
-        ensure!(m.dictate_field(&on.target).is_some(), "dictation {:?} into {:?}, closed", on.id, on.target);
+        ensure!(
+            !on.keep || m.dictate_field(&on.target).is_some(),
+            "dictation {:?} into {:?}, closed",
+            on.id,
+            on.target
+        );
     }
     check_cards(m)?;
     check_slots(m)?;

@@ -37,19 +37,20 @@ pub enum Press {
     },
     /// Tapped: listening until a second tap, ✓, or silence.
     HandsFree,
-    /// Stopped and kept: the mic is closing, its last words still to come (`DictateClosed`).
+    /// Stopped: the mic is closing, its last words still to come (`DictateClosed`).
     Closing,
 }
 
 /// Why the shell ended it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
     /// Hands-free, and nothing said for a while: the words are kept.
     Silence,
     /// ottospace's window lost the keyboard: the words are kept.
     FocusLost,
-    /// The mic or the recogniser could not go on: said in a notice, the words kept.
-    Failed(String),
+    /// The mic or the recogniser could not go on: the shell, which knows why, says so; the words
+    /// are kept.
+    Failed,
 }
 
 /// A dictation on. In the state: its target, gesture and start, never its words.
@@ -60,6 +61,9 @@ pub struct On {
     pub press: Press,
     #[serde(rename = "started_ms")]
     pub started: u64,
+    /// Its words go in when it closes: false once Esc, or its box closing, dropped them.
+    #[serde(skip)]
+    pub keep: bool,
     /// Words the recogniser will not change again.
     #[serde(skip)]
     settled: String,
@@ -70,7 +74,7 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
-        On { id, target, press, started, settled: String::new(), volatile: String::new() }
+        On { id, target, press, started, keep: true, settled: String::new(), volatile: String::new() }
     }
 
     /// A result: `settled` words join those before; `volatile` replaces the last guess.

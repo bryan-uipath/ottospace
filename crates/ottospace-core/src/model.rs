@@ -5329,15 +5329,15 @@ impl Model {
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
-            // Only the user opens their microphone, or ends what they are saying; only the shell
-            // says what it heard.
-            Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                Some(crate::dictation::USERS_ALONE)
-            }
+            // What was heard, and that the mic closed, only the shell says.
             Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
                 if origin == Origin::Socket =>
             {
                 Some(crate::dictation::SHELLS_ALONE)
+            }
+            // Only the user opens their microphone, or ends what they are saying.
+            Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                Some(crate::dictation::USERS_ALONE)
             }
             // A notice is said to the user: no client takes it off the bar.
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
@@ -6114,9 +6114,9 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let out_from = self.out_from();
+        let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
-        self.settle_dictation(&mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.repo_unhold();
@@ -6181,8 +6181,11 @@ impl Model {
         self.keep_path_rows();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
-        // A line anyone but the user changed is theirs until it is empty or gone.
-        let changed = origin != Origin::User && self.compose_line() != line.as_ref();
+        // Last: a step above may have closed its box or conversation.
+        self.settle_dictation(&mut effects);
+        // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
+        // are the user's own.
+        let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         effects
     }
