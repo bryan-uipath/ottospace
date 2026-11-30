@@ -1231,12 +1231,27 @@ mod tests {
             r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System));
             assert!(r.update(answer(unsure)).is_empty());
         }
-        // A runner that records no live holder (Codex) is never resumed by itself: it cannot be told.
+        // A Codex task's too: it records no live holder, but the task is ottospace's own.
         let (mut r, _) = back(&m);
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        assert!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)).is_empty());
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into() };
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
+        let mut idle = found(false);
+        idle.runner = "codex".into();
+        let codex = Action::SessionRead { runner: "codex".into(), id: ID.into(), found: Some(idle) };
+        let resumed = r.update(codex.sent_by(Origin::System));
+        assert!(
+            matches!(
+                &resumed[..],
+                [Effect::StartAgent {
+                    start: crate::agents::Start::Resume { runner: crate::runner::RunnerId::Codex, .. },
+                    ..
+                }]
+            ),
+            "{resumed:?}"
+        );
         // Stopped before the quit, exited or not yet: not kept, not resumed.
         m.update(Action::TaskStop { id: Subject::Task(1) });
         assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
