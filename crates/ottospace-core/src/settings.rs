@@ -140,6 +140,9 @@ pub struct Settings {
     /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
+    /// Dictation's command card (`dictation` flag): `{"translate": true, "translate_model": "haiku"}`.
+    #[serde(default)]
+    pub dictation: Option<Dictation>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane (`agent_mode` flag).
     #[serde(default)]
@@ -409,6 +412,15 @@ impl Settings {
                 return Err(format!("{name:?} is not `claude`, `codex` or one with a model, as `codex-gpt-6-astra`"));
             }
         }
+        // Only a runner whose tools can be turned off translates; its model, a name.
+        if let Some(dictation) = &settings.dictation {
+            if dictation.translate_runner.as_deref().is_some_and(|runner| runner != "claude") {
+                return Err("dictation.translate_runner: only `claude` translates (it runs with no tools)".into());
+            }
+            if !crate::agents::is_name(dictation.model()) {
+                return Err(not_a_model(&format!("{:?}", dictation.model())));
+            }
+        }
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
             return Err(not_a_model(&format!("{id:?}")));
         }
@@ -673,6 +685,29 @@ fn problems(text: &str) -> (Settings, Vec<String>) {
     (settings, said.into_iter().map(clean).collect())
 }
 
+/// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dictation {
+    /// The card's one-time question, answered: `true` translates, `false` types as said. Unset:
+    /// the card asks.
+    #[serde(default)]
+    pub translate: Option<bool>,
+    /// The agent CLI that translates: `claude` (default), the one that can run with no tools.
+    #[serde(default)]
+    pub translate_runner: Option<String>,
+    /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
+    #[serde(default)]
+    pub translate_model: Option<String>,
+}
+
+impl Dictation {
+    /// The model to translate with.
+    pub fn model(&self) -> &str {
+        self.translate_model.as_deref().unwrap_or("haiku")
+    }
+}
+
 /// The keys of `now` that differ from `started` and are read only at start. Every field is
 /// named: a new one does not compile until it is put on a side.
 fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
@@ -701,6 +736,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         default_agent: _,
         conversation_view: _,
+        // Read each time a card translates.
+        dictation: _,
         agent_mode: _,
         capture_key,
         return_double_cmd,
@@ -868,6 +905,18 @@ pub fn with_value(text: &str, key: &str, value: &serde_json::Value) -> Result<St
     let bom = &text[..text.len() - body.len()];
     let fresh = || serde_json::to_string_pretty(&wanted).unwrap_or_default() + "\n";
     Ok(format!("{bom}{}", spliced.unwrap_or_else(fresh)))
+}
+
+/// `text` with `dictation.translate` set to `on`: the other `dictation` keys, and every other key,
+/// as the file has them now.
+pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> {
+    let mut keys = match object(text)?.remove("dictation") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(keys)) => keys,
+        Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
+    };
+    keys.insert("translate".into(), on.into());
+    with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.

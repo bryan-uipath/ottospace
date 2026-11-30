@@ -27,6 +27,7 @@ import type {
   Feature,
   FileKind,
   Finish,
+  DictateCard,
   Dictation,
   Listen,
   ListenLine,
@@ -2282,6 +2283,7 @@ function model(value: unknown, at: string): Model {
     features: list(feature)(o.features, `${at}.features`),
     listen: orNull(listen)(o.listen, `${at}.listen`),
     dictation: orNull(dictation)(o.dictation, `${at}.dictation`),
+    dictate_card: orNull(dictateCard)(o.dictate_card, `${at}.dictate_card`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     slots: map(slot)(o.slots, `${at}.slots`),
@@ -2429,7 +2431,14 @@ function dictation(value: unknown, at: string): Dictation {
     target,
     press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
     started_ms: num(o.started_ms, `${at}.started_ms`),
+    as_said: bool(o.as_said, `${at}.as_said`),
   };
+}
+
+function dictateCard(value: unknown, at: string): DictateCard {
+  const o = fields(value, at);
+  const stages = ["ask", "translating", "read", "change", "delete", "confirm", "failed"] as const;
+  return { pane: num(o.pane, `${at}.pane`), stage: oneOf(stages, "a card's stage")(o.stage, `${at}.stage`) };
 }
 
 function listen(value: unknown, at: string): Listen {

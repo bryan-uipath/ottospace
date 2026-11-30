@@ -11,6 +11,7 @@ pub mod codex;
 pub mod driver;
 pub mod lines;
 pub mod payload;
+pub mod translate;
 
 use std::fmt;
 use std::io::{self, Read};

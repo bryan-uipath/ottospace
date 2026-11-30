@@ -2412,7 +2412,7 @@ const MAKERS: &[Make] = &[
         let names = ["2026-11-16-0900-zoom.md", "2026-11-16-1000-chrome.md", "x.md"];
         Action::ListenOpenPast { name: g.rng.coin().then(|| g.rng.pick(&names).to_string()) }
     },
-    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
@@ -2421,6 +2421,16 @@ const MAKERS: &[Make] = &[
         Action::DictateEnded { id: g.dictate_id(), why }
     },
     |g| Action::DictateClosed { id: g.dictate_id() },
+    |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
+    |g| Action::DictateCardKey { enter: g.rng.coin() },
+    |_| Action::DictateCardDrop,
+    |g| {
+        let pane = g.m.dictate_card.as_ref().map(|card| card.pane).unwrap_or_else(|| g.pane());
+        let card = g.m.dictate_card.as_ref().map_or(0, |card| card.id);
+        let answers = [r#"{"command":"git status","risk":"read"}"#, r#"{"command":"rm -rf x","risk":"delete"}"#, "no"];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::DictateTranslated { pane, card, answer }
+    },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },
@@ -5994,14 +6004,29 @@ impl Run {
                     let open = dictate_before.as_ref().is_some_and(|(on, press)| on == id && *press != Press::Closing);
                     ensure!(open, "{action:?} closed the mic of {id:?}, not open");
                 }
-                // Typed into a terminal only at the close of a kept dictation into it.
+                // Typed into a terminal only at the close of a kept dictation into it, or by the
+                // user's key on its card.
                 Effect::DictateType { pane, .. } => {
                     let into = dictate_before.as_ref().is_some_and(|(_, press)| *press == Press::Closing);
+                    let closed = matches!(action, Action::DictateClosed { .. }) && into;
+                    let card = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
                     let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
-                    ensure!(
-                        matches!(action, Action::DictateClosed { .. }) && into && terminal,
-                        "{action:?} typed into {pane}"
-                    );
+                    ensure!((closed || card) && terminal, "{origin:?}'s {action:?} typed into {pane}");
+                }
+                // A command goes in, and the answer is kept, only by the user's key on the card.
+                Effect::TypeCommand { pane, .. } => {
+                    let user = matches!(action, Action::DictateCardKey { enter: true }) && origin == Origin::User;
+                    ensure!(user && m.pane(*pane).is_some(), "{origin:?}'s {action:?} typed a command into {pane}");
+                }
+                Effect::SaveTranslate { .. } => {
+                    let user = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
+                    ensure!(user, "{origin:?}'s {action:?} answered the card's question");
+                }
+                // Words go to the translator only while a card translates them.
+                Effect::Translate { .. } => {
+                    let translating =
+                        m.dictate_card.as_ref().is_some_and(|card| card.stage == crate::dictation::Stage::Translating);
+                    ensure!(translating, "{action:?} translated with no card translating");
                 }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
