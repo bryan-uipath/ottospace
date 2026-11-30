@@ -2547,6 +2547,8 @@ export interface Snapshot {
    * `listen-menu`, `listen-view`,
    * `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`). Else null. */
   listen_rects: Record<string, Rect> | null;
+  /** Test runs only: where dictation's parts were drawn (`mic`, `strip`, `cancel`, `keep`, `ring`, `status`); never the words. */
+  dictate_rects: Record<string, Rect> | null;
   /** Test runs only: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`, while it shows) were drawn. Else null. */
   offer_rects: Record<string, Rect> | null;
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn

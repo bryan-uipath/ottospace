@@ -626,22 +626,24 @@ impl Workspace {
         let attached =
             (!attached.is_empty()).then(|| div().px_2().pb_1().flex().flex_wrap().gap_1().children(attached));
         // The field's own row: + and ✎ left; who runs it and the button right.
-        let edge = div()
-            .id("compose-edge")
-            .relative()
-            .h(px(40.))
-            .px_1()
-            .flex()
-            .items_center()
-            .gap_1()
-            .overflow_hidden()
-            .child(attach)
-            .children(pen)
-            .child(div().flex_1())
-            .children(self.agent_picker(cx))
-            .child(self.compose_button(quick, cx))
-            .child(self.controls.mark("compose-edge"));
-        let field = ui::well(div().flex().flex_col()).child(line).children(attached).child(edge);
+        let edge =
+            div().id("compose-edge").relative().h(px(40.)).px_1().flex().items_center().gap_1().overflow_hidden();
+        // While dictating, the strip takes the row: no button moves under the pointer.
+        let edge = match self.dictate_strip(false, cx) {
+            Some(strip) => edge.child(strip),
+            None => edge
+                .child(attach)
+                .children(pen)
+                .children(self.dictate_mic(false, cx))
+                .child(div().flex_1())
+                .children(self.agent_picker(cx))
+                .child(self.compose_button(quick, cx)),
+        };
+        let field = ui::well(div().flex().flex_col())
+            .child(line)
+            .children(attached)
+            .child(edge.child(self.controls.mark("compose-edge")))
+            .children(self.dictate_ring(false));
         // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
         let pickers = self.pickers(cx);
         let place = (!pickers.is_empty()).then(|| {

@@ -7,13 +7,16 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use gpui::{Context, Window};
-use ottospace_core::dictation::{Ended, Press};
-use ottospace_core::{Action, Effect, Origin};
+use std::collections::BTreeMap;
+
+use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
+use ottospace_core::dictation::{Ended, On, Press, Target};
+use ottospace_core::features::Feature;
+use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
 use serde::Deserialize;
 
-use crate::Workspace;
+use crate::{Mark, Workspace, mark, ui};
 
 /// What the shell says when a start finds no words to hear: a test run names no fixture.
 const NO_FIXTURE: &str = "no microphone in a test run";
@@ -48,6 +51,11 @@ fn fixture() -> Option<Result<VecDeque<Said>, String>> {
         let lines = text.lines().filter(|line| !line.trim().is_empty());
         lines.map(|line| serde_json::from_str(line).map_err(|why| format!("the dictation fixture: {why}"))).collect()
     }))
+}
+
+/// A control's tooltip.
+fn tip(text: &'static str) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView {
+    move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(text.into())))
 }
 
 /// A dictation's id: its start time and a count, so two in one millisecond differ.
@@ -163,5 +171,129 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// The dictation into the box `reply` names (the new-task box, or the reply shown), if on.
+    fn dictating(&self, reply: bool) -> Option<&On> {
+        self.model.dictation.as_ref().filter(|on| matches!(on.target, Target::Reply(_)) == reply)
+    }
+
+    /// The box's mic: starts hands-free, as a tap of Right ⌥, on the box that would take the words
+    /// (the one with the keyboard); pressed while it takes them, and a click keeps them.
+    pub(crate) fn dictate_mic(&self, reply: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let on = self.dictating(reply).is_some();
+        let starts = self.model.dictation.is_none()
+            && self.model.dictate_target().is_some_and(|target| matches!(target, Target::Reply(_)) == reply);
+        let state = if on { ui::State::Pressed } else { ui::State::Rest };
+        ((on || starts) && self.model.features.on(Feature::Dictation)).then(|| {
+            ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
+                .child(self.controls.mark("dictate-mic"))
+                .tooltip(tip("Dictate · Right ⌥"))
+                // On the press, and no further: the field keeps the keyboard.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dictate_toggle(window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        })
+    }
+
+    /// The mic, ✓ and their sneak labels: start or keep.
+    pub(crate) fn dictate_toggle(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let at = crate::now_ms();
+        self.dispatch(Action::DictateToggle { id: new_id(at), at }, self.input, window, cx);
+    }
+
+    /// A sneak label on the mic, esc or ✓, as its click.
+    pub(crate) fn click_dictate(&mut self, kind: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        match kind {
+            "dictate-mic" | "dictate-keep" => self.dictate_toggle(window, cx),
+            "dictate-cancel" => drop(self.dispatch(Action::DictateCancel, self.input, window, cx)),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The box's red ring while its mic is open: over its border, so nothing moves.
+    pub(crate) fn dictate_ring(&self, reply: bool) -> Option<Div> {
+        self.dictating(reply).filter(|on| on.press != Press::Closing).map(|_| {
+            // The reply's field has no border or padding of its own: room round its text.
+            let edge = px(if reply { -4. } else { -1. });
+            let line = div().absolute().inset_0().rounded(px(crate::dialog::INNER_RADIUS)).border_2();
+            // Noted outside its line: the ring's whole box.
+            let ring = div().absolute().top(edge).left(edge).right(edge).bottom(edge);
+            ring.child(line.border_color(rgb(theme::RECORDING))).child(mark(&self.marks, Mark::DictateRing))
+        })
+    }
+
+    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
+    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
+    pub(crate) fn dictate_strip(&self, reply: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(reply)?;
+        let closing = on.press == Press::Closing;
+        let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
+        let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
+        let label = label.child(if closing { "Finishing" } else { "Listening" });
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .justify_end()
+            .gap_1()
+            .whitespace_nowrap()
+            .text_sm()
+            .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
+            .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
+        let press = |id: &'static str, kind: ui::Button, tip: &'static str| {
+            ui::button(id, kind, ui::State::Rest).child(self.controls.mark(id)).tooltip(self::tip(tip)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.click_dictate(id, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+        };
+        let cancel = (!closing)
+            .then(|| press("dictate-cancel", ui::Button::Ghost(ui::Face::Label("esc".into())), "Drop the words · esc"));
+        let keep =
+            (!closing).then(|| press("dictate-keep", ui::Button::Secondary("✓".into()), "Keep the words · Right ⌥"));
+        let strip = div().relative().flex_1().min_w_0().h_full().flex().items_center().gap_2().px_2();
+        Some(
+            strip
+                .child(mark(&self.marks, Mark::DictateStrip))
+                .child(dot)
+                .child(label)
+                .child(words)
+                .children(cancel)
+                .children(keep),
+        )
+    }
+
+    /// The status bar's `● Listening · new task`, while the mic is open: seen with the box out of sight.
+    pub(crate) fn dictate_status(&self) -> Option<Div> {
+        let line = div().relative().flex_none().text_color(rgb(theme::RECORDING));
+        Some(line.child(mark(&self.marks, Mark::StatusDictation)).child(self.dictate_status_text()?))
+    }
+
+    /// The status bar's line as text, for its width too.
+    pub(crate) fn dictate_status_text(&self) -> Option<String> {
+        let on = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing)?;
+        Some(format!("● Listening · {}", if matches!(on.target, Target::Reply(_)) { "reply" } else { "new task" }))
+    }
+
+    /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,
+    /// the status bar's line. Never the words. Null outside a test run.
+    pub(crate) fn dictate_rects(&self) -> Option<BTreeMap<&'static str, [f32; 4]>> {
+        std::env::var_os("OTTOSPACE_E2E")?;
+        let marks = self.marks.borrow();
+        let marked = [("ring", Mark::DictateRing), ("strip", Mark::DictateStrip), ("status", Mark::StatusDictation)];
+        let marked = marked.into_iter().filter_map(|(name, at)| Some((name, crate::rect(*marks.get(&at)?))));
+        let controls = [("mic", "dictate-mic"), ("cancel", "dictate-cancel"), ("keep", "dictate-keep")];
+        let controls =
+            controls.into_iter().filter_map(|(name, id)| Some((name, crate::rect(self.controls.bounds(id)?))));
+        Some(marked.chain(controls).collect())
     }
 }

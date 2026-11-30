@@ -45,11 +45,11 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 - **Target**: fixed when the key goes down, where the keyboard is then: the new-task box, a task's
   reply, or a terminal pane. Focus moving later does not move it.
 - **The target's ring** in `theme::RECORDING` while the mic is open.
-- **The live strip** in the box, where the mic button was: a pulsing dot, the time, a level meter,
-  esc and ✓. The meter is what says it hears you.
-- **Words as they come**: unsure ones dim and italic, settled ones plain. In a box they are drawn
-  at the cursor, over the field, not in it: a selection stays until they are kept, and Esc leaves
-  the field as it was. In a terminal they go into a chip floating over the pane, never into the
+- **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the words,
+  esc and ✓. With the real mic, the time and a level meter: the meter is what says it hears you.
+- **Words as they come**: unsure ones dim and italic, settled ones plain, the latest in view. In a
+  box they are drawn in the strip, not in the field: a selection stays until they are kept, and Esc
+  leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
   pty: what a shell is sent cannot be taken back.
 - **The target closing ends it**, keeping nothing: the box closed (a new box is a new target),
   the conversation shown changed, the pane closed.
