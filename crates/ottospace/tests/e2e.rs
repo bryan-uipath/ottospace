@@ -19737,8 +19737,9 @@ fn go_to_lights_its_matches_in_the_city() {
         if !on {
             assert!(goto(&otto).is_null(), "{name}: the flag off lights none");
         } else {
-            let lit = otto
-                .wait_for("two lit", |o| Some(goto(o)).filter(|g| g["beams"].as_array().is_some_and(|b| b.len() == 2)));
+            let lit = otto.wait_for("two lit", |o| {
+                Some(goto(o)).filter(|g| g["lit"] == 2 && g["beams"].as_array().is_some_and(|b| b.len() == 2))
+            });
             assert!(!lit.to_string().contains("main.rs"), "no path in the state: {lit}");
             let first = lit["selected"].clone();
             assert!(lit["beams"].as_array().unwrap().contains(&first), "the highlighted one is lit: {lit}");

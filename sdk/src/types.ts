@@ -2089,8 +2089,9 @@ export interface CityDrawn {
   goto: CityGoto | null;
 }
 
-/** Each lit building's beam `[x0, y0, x1, y1]`, and the highlighted one's: never a path. */
+/** The boxes lit (a closed folder stands for its files), each lit building's beam `[x0, y0, x1, y1]`, and the highlighted one's: never a path. */
 export interface CityGoto {
+  lit: number;
   beams: [number, number, number, number][];
   selected: [number, number, number, number] | null;
 }

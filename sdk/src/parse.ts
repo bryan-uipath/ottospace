@@ -2658,7 +2658,7 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
 
 function cityGoto(value: unknown, at: string): CityGoto {
   const o = fields(value, at);
-  return { beams: list(segment)(o.beams, `${at}.beams`), selected: orNull(segment)(o.selected, `${at}.selected`) };
+  return { lit: num(o.lit, `${at}.lit`), beams: list(segment)(o.beams, `${at}.beams`), selected: orNull(segment)(o.selected, `${at}.selected`) };
 }
 
 function cityBehind(value: unknown, at: string): CityBehind {
