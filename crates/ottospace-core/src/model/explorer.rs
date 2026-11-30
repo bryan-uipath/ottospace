@@ -37,15 +37,26 @@ impl Model {
     /// ⌘⇧X, the palette or a Repos row: an explorer of `root` (default: the checkout on show),
     /// beside the focused pane, or in it if it is empty. Only a checkout the Repos section lists.
     pub(crate) fn explorer_open(&mut self, root: Option<String>, axis: Axis, effects: &mut Vec<Effect>) {
-        let tab = self.tabs[self.main_at()].id;
+        if let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) {
+            self.open(Kind::Explorer { root }, axis, None, effects);
+        }
+    }
+
+    /// `root`, else the checkout on show, if Repos lists it; else none, and the user is told `why`.
+    pub(super) fn checkout_to_open(
+        &self,
+        root: Option<String>,
+        why: &str,
+        effects: &mut Vec<Effect>,
+    ) -> Option<String> {
+        // The tab with the keyboard: a tab out's in its own window, not the main window's.
+        let tab = self.tabs[self.active].id;
         let root = root.or_else(|| self.empty_folder(super::city::At::Tab(tab)).map(String::from));
-        let Some(root) = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root)) else {
-            if self.by_user {
-                effects.push(Effect::Notice { text: NO_CHECKOUT.into() });
-            }
-            return;
-        };
-        self.open(Kind::Explorer { root }, axis, None, effects);
+        let root = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root));
+        if root.is_none() && self.by_user {
+            effects.push(Effect::Notice { text: why.into() });
+        }
+        root
     }
 
     /// The shell listed folder `dir` of explorer `pane` (`None`: it could not). Only names that
@@ -70,10 +81,12 @@ impl Model {
         }
     }
 
-    /// Git's marks for explorer `pane`'s files, as the shell read them.
-    pub(super) fn explorer_marks(&mut self, pane: PaneId, marks: Vec<(String, Mark)>) {
+    /// Git's marks and changed lines for explorer `pane`'s files, as the shell read them.
+    pub(super) fn explorer_marks(&mut self, pane: PaneId, marks: Vec<(String, Mark)>, lines: Vec<(String, u32, u32)>) {
         if let Some(explorer) = self.explorers.get_mut(&pane) {
             explorer.marks = marks.into_iter().filter(|(path, _)| path.split('/').all(listable)).collect();
+            let lines = lines.into_iter().filter(|(path, ..)| path.split('/').all(listable));
+            explorer.lines = lines.map(|(path, added, removed)| (path, (added, removed))).collect();
         }
     }
 
@@ -378,13 +391,44 @@ mod tests {
         assert!(other.panes.is_empty(), "a folder Repos does not list");
     }
 
+    /// In a tab out's window, ⌘⇧X (or its empty pane's row) opens that tab's checkout, not the
+    /// main window's.
+    #[test]
+    fn a_tab_outs_explorer_is_of_its_own_checkout() {
+        let mut m = Model::default();
+        let display = |uid: &str, x| crate::model::displays::Display {
+            uid: uid.into(),
+            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
+            scale: 2.,
+        };
+        let two = vec![display("left", 0.), display("right", 1728.)];
+        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
+        let repo =
+            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo("app"), repo("web")] });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let (out, empty) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
+        m.update(Action::TabOut { tab: None });
+        // The main window on another checkout.
+        let stand_in = m.tabs[m.main_at()].id;
+        m.update(Action::KeyWindow { tab: stand_in });
+        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
+        assert_eq!(m.empty_folder(super::super::city::At::Tab(m.tabs[m.main_at()].id)), Some("/code/web"));
+        m.update(Action::KeyWindow { tab: out });
+        m.update(Action::Focus { pane: empty });
+        m.update(Action::ExplorerOpen { root: None, axis: Axis::Right });
+        let opened = m.pane(m.focused.unwrap_or_default()).map(|pane| pane.kind.clone());
+        assert_eq!(opened, Some(Kind::Explorer { root: "/code/app".into() }));
+    }
+
     /// D on a changed file (`review`): its diff in the viewer beside, which takes the keyboard;
     /// on an unchanged one it does nothing, as without the flag. The row's menu offers it.
     #[test]
     fn d_on_a_changed_file_opens_its_diff_and_elsewhere_does_nothing() {
         let (mut m, id) = opened();
         let marks = vec![("build.rs".to_string(), Mark::Modified)];
-        m.update(Action::ExplorerMarks { pane: id, marks }.sent_by(Origin::System));
+        m.update(Action::ExplorerMarks { pane: id, marks, lines: vec![] }.sent_by(Origin::System));
         key(&mut m, "down");
         assert_eq!(m.explorer_selection(id), Some(("/code/app/build.rs".into(), false)));
         let effects = key(&mut m, "D");
@@ -402,7 +446,7 @@ mod tests {
         let (mut off, pane) = opened();
         off.update(Action::SetFeatures { features: crate::features::Features::default() });
         let marks = vec![("build.rs".to_string(), Mark::Modified)];
-        off.update(Action::ExplorerMarks { pane, marks }.sent_by(Origin::System));
+        off.update(Action::ExplorerMarks { pane, marks, lines: vec![] }.sent_by(Origin::System));
         key(&mut off, "down");
         key(&mut off, "D");
         assert_eq!(off.panes.len(), 2);

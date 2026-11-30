@@ -877,8 +877,9 @@ impl Model {
         // A slot is an app pane's record with a `slot` key: an older build reads a plain app pane.
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
-            // A Decisions card ends with its run, a web page (for now) with the app: nothing to keep.
-            Kind::Empty | Kind::Decision | Kind::Web { .. } => RecordKind::Empty,
+            // A Decisions card ends with its run, a review list is read again from Repos, a web page
+            // (for now) ends with the app: nothing to keep.
+            Kind::Empty | Kind::Decision | Kind::Review { .. } | Kind::Web { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -912,6 +913,9 @@ impl Model {
                 }
                 if pane.kind == Kind::Decision {
                     return Err("a Decisions card ends with its run: nothing to mark".into());
+                }
+                if matches!(pane.kind, Kind::Review { .. }) {
+                    return Err("a review list is opened from Repos again: nothing to mark".into());
                 }
                 if let Kind::Web { .. } = pane.kind {
                     return Err("a web page is not kept: nothing to mark".into());

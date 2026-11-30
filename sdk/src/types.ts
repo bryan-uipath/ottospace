@@ -297,6 +297,8 @@ export type PaneKind =
   | { type: "file"; path: string }
   /** A checkout's tree (`File Explorer`): its shape is `state.explorers`. */
   | { type: "explorer"; root: string }
+  /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
+  | { type: "review"; root: string }
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page (the `web_panes` flag), read-only. Never its URL. */
@@ -358,6 +360,36 @@ export interface ExplorerShape {
   show_ignored: boolean;
   /** A test run's only (`OTTOSPACE_E2E`): each row's path from the root. */
   paths: string[] | null;
+}
+
+/** A review list's row: a folder's heading, a file of the change, or the generated files' fold. */
+export type ReviewRow =
+  | { row: "folder" }
+  | { row: "generated"; count: number; open: boolean }
+  | {
+      row: "file";
+      status: ChangeStatus;
+      added: number;
+      removed: number;
+      binary: boolean;
+      /** A test placed by its code, out of its own folder (or a generated file): its path drawn whole. */
+      away: boolean;
+      /** Its diff was opened from the list: ticked. */
+      read: boolean;
+      /** A test run's only (`OTTOSPACE_E2E`): its path from the checkout's top. */
+      path: string | null;
+    };
+
+/** A review list's shape: never a path outside a test run, nor its base's name. */
+export interface ReviewShape {
+  status: "reading" | "read" | "no_base" | "unread" | "unlisted";
+  /** Where its base came from, once read: its pull request's, or the default branch's. */
+  base: "pr" | "default" | null;
+  files: number;
+  rows: ReviewRow[];
+  selected: number | null;
+  /** Files ticked. */
+  read: number;
 }
 
 /** A file viewer as drawn, by pane id: never its text. */
@@ -1481,7 +1513,8 @@ export interface RowMenu {
   items: {
     item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
-      | "close" | "fold_out" | "explorer_here" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path" | "terminal_here";
+      | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
+      | "terminal_here";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2030,6 +2063,8 @@ export interface CityDrawn {
   folder_colors: number | null;
   /** How many buildings drawn each kind's roof cap (`city_kinds`): null with it off. */
   kinds: CityKinds | null;
+  /** The changes layer (`review`): null with none. */
+  changes: CityChanges | null;
   /** The beam of the box under the user's pointer: a file's or a district's, lit, its label. */
   hovered: CityHovered | null;
   /** From the place laid out to its first picture painted (ms): null before. */
@@ -2203,6 +2238,37 @@ export interface CityKinds {
   data: number;
 }
 
+/** Files by kind of change. */
+export interface ChangeCounts {
+  added: number;
+  modified: number;
+  renamed: number;
+  removed: number;
+}
+
+/** What a change did to a file. */
+export type ChangeStatus = "added" | "modified" | "removed" | "renamed";
+
+/** A lit building's kind and a point over its top. */
+export interface ChangeSpot {
+  kind: ChangeStatus;
+  at: [number, number];
+}
+
+/** The changes layer as drawn, never a path. */
+export interface CityChanges {
+  /** The change's files by kind (a removed one has no building). */
+  listed: ChangeCounts;
+  /** The buildings lit by kind (on show). */
+  lit: ChangeCounts;
+  /** Closed boxes glowing for a change under them. */
+  glows: number;
+  /** A point over each lit building's top, in window points. */
+  spots: ChangeSpot[];
+  /** A review list's cursor's beam (foot and end), if drawn. */
+  cursor: [number, number, number, number] | null;
+}
+
 export interface CitySpots {
   folder: [number, number] | null;
   file: [number, number] | null;
@@ -2353,6 +2419,8 @@ export interface Snapshot {
   viewers: Record<string, ViewerDrawn>;
   /** Each explorer pane's shape, by pane id: never a name (a test run's adds `paths`). */
   explorers: Record<string, ExplorerShape>;
+  /** Each review list's shape, by pane id: never a path (a test run's adds each file's). */
+  reviews: Record<string, ReviewShape>;
   /** A test run's stand-in clipboard: the last text copied. Null outside a test run. */
   copied: string | null;
   /** The picker's rows as drawn, or null: its items narrowed by the filter, then, once something is typed, the installed apps that are not running. */

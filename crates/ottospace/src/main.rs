@@ -132,6 +132,7 @@ mod prs;
 mod record;
 mod reorder;
 mod repos;
+mod review_pane;
 mod row_menu;
 mod running;
 #[cfg(test)]
@@ -561,6 +562,17 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
+            "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
+            "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
+            "icons/codicons/file.svg" => Some(include_bytes!("../assets/icons/codicons/file.svg")),
+            "icons/codicons/markdown.svg" => Some(include_bytes!("../assets/icons/codicons/markdown.svg")),
+            "icons/codicons/file-code.svg" => Some(include_bytes!("../assets/icons/codicons/file-code.svg")),
+            "icons/codicons/file-media.svg" => Some(include_bytes!("../assets/icons/codicons/file-media.svg")),
+            "icons/codicons/file-symlink-file.svg" => {
+                Some(include_bytes!("../assets/icons/codicons/file-symlink-file.svg"))
+            }
+            "icons/codicons/chevron-right.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-right.svg")),
+            "icons/codicons/chevron-down.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-down.svg")),
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
@@ -1317,6 +1329,10 @@ struct Workspace {
     explorer_reader: explorer_pane::Reader,
     explorer_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
     explorer_shown: RefCell<HashMap<PaneId, usize>>,
+    /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
+    review_reader: review_pane::Reader,
+    review_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
+    review_shown: RefCell<HashMap<PaneId, usize>>,
     city_drawn: city::Shared,
     city_painter: city::Painter,
     /// A drag of a city's camera in flight; a reset easing back (the place, from, since); the
@@ -1325,6 +1341,8 @@ struct Workspace {
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
     city_ease: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant)>>,
+    /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
+    city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     city_frames: Cell<usize>,
@@ -1674,6 +1692,7 @@ impl Workspace {
                     this.take_tags(window, cx);
                     this.take_files(window, cx);
                     this.take_explorer_reads(window, cx);
+                    this.take_review_reads(window, cx);
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
@@ -2055,11 +2074,15 @@ impl Workspace {
             explorer_reader: explorer_pane::Reader::new(),
             explorer_scroll: RefCell::default(),
             explorer_shown: RefCell::default(),
+            review_reader: review_pane::Reader::new(),
+            review_scroll: RefCell::default(),
+            review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
             city_painter: city::Painter::new(),
             city_drag: None,
             middle_held: false,
             city_ease: Cell::new(None),
+            city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_frames: Cell::new(0),
             city_spin: None,
@@ -4681,6 +4704,8 @@ impl Workspace {
             "viewers": self.viewers_snapshot(),
             // Each explorer's shape (rows, selected, open folders), never a name; a test run's adds its paths.
             "explorers": self.explorers_snapshot(),
+            // Each review list's shape (rows by kind and counts, selected, ticks), never a path; a test run's adds its paths.
+            "reviews": self.reviews_snapshot(),
             // A test run's stand-in clipboard: the last text copied. Null outside a test run.
             "copied": self.clipboard.test_text(),
             // The picker's rows as drawn, or null: `state.picker.items` narrowed by its filter,
@@ -5760,6 +5785,10 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
+        if self.model.keyboard_review().is_some() && self.review_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -6819,8 +6848,9 @@ impl Workspace {
         }
     }
 
-    /// Pull requests: asked for while the Repos section is open (`prs::due`), and what gh said, to
-    /// the core. `"repos_prs": "off"`: none read, and none shown.
+    /// Pull requests: asked for while the Repos section is open (`prs::due`), else the open chat's
+    /// repository's (its header's mark), and what gh said, to the core. `"repos_prs": "off"`: none
+    /// read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
         if setting == ottospace_core::prs::Setting::Off {
@@ -6832,9 +6862,15 @@ impl Workspace {
             return;
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
-        let open = self.model.sidebar == Some(Section::Repos);
-        let repos = self.model.repos.iter().filter(|_| open).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
-        self.prs.ask(open, repos, now_ms());
+        let listed = self.model.sidebar == Some(Section::Repos);
+        let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
+        let chat = talk.and_then(|subject| self.chat_checkout(&subject));
+        let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
+        let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
+        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
+        let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
+        let chat = chat.map(String::from);
+        self.prs.ask(listed, chat.as_deref(), repos, now_ms());
         let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
         for prs::Read { repo, result } in reads {
             match result {
@@ -6954,6 +6990,7 @@ impl Workspace {
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
+            Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
             Kind::Web { url } => {
@@ -7468,7 +7505,7 @@ impl Workspace {
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
-            let pr = self.pr_marker(&checkout.path, cx);
+            let pr = self.pr_marker("repo-pr", &checkout.path, cx);
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be.
@@ -7665,7 +7702,8 @@ impl Workspace {
     /// and `#131`, green while open and muted for a draft, then a green tick (ready to merge), an
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
-    fn pr_marker(&self, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header.
+    fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
         let (summary, card) = (pr.summary(), pr.card());
@@ -7681,7 +7719,7 @@ impl Workspace {
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let path = path.to_string();
         let marker = div()
-            .id(ElementId::Name(format!("repo-pr:{path}").into()))
+            .id(ElementId::Name(format!("{of}:{path}").into()))
             .flex()
             .items_center()
             .gap_1()
@@ -7694,7 +7732,7 @@ impl Workspace {
             .child(icon)
             .child(number)
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
-            .child(self.controls.mark(format!("repo-pr:{path}")))
+            .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation(); // not a click on the row
@@ -7857,6 +7895,7 @@ impl Workspace {
             Kind::Slot { name, .. } => format!("Slot · {name}").into(),
             Kind::File { .. } => "File".into(),
             Kind::Explorer { .. } => "Explorer".into(),
+            Kind::Review { .. } => "Review".into(),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             Kind::Web { .. } => "Web".into(),
         };
@@ -8027,6 +8066,8 @@ impl Workspace {
             self.viewer_body(id, path, cx)
         } else if let Kind::Explorer { root } = &pane.kind {
             self.explorer_body(id, root, cx)
+        } else if let Kind::Review { root } = &pane.kind {
+            self.review_body(id, root, cx)
         } else if let Kind::Web { url } = &pane.kind {
             self.web.body(id, url)
         } else if let Some(terminal) = self.terminals.get(&id) {
@@ -9860,6 +9901,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
+                this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);

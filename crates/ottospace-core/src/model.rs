@@ -71,6 +71,9 @@ pub enum Kind {
     File { path: String },
     /// A checkout's tree (`explorer`), from `root`: its rows are the model's `explorers`, by pane.
     Explorer { root: String },
+    /// A checkout's change from its base, as a list (`review`): its rows are the model's
+    /// `reviews`, by pane.
+    Review { root: String },
     /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
     /// Never made from an action's kind: only `DecisionsOpen`.
     Decision,
@@ -1601,6 +1604,12 @@ pub enum Action {
         id: String,
         folder: bool,
     },
+    /// The user's click on a building of the code city of an empty place (`review`): the file
+    /// `id`'s diff from its checkout's base, if it is in the change (`model::city`).
+    CityDiff {
+        at: city::At,
+        id: String,
+    },
     /// The button went down on the report's picture, at `at` (0..1 of it).
     BugPress {
         at: [f64; 2],
@@ -1797,6 +1806,31 @@ pub enum Action {
     ExplorerMarks {
         pane: PaneId,
         marks: Vec<(String, crate::explorer::Mark)>,
+        /// Each changed file's lines added and removed since the last commit.
+        lines: Vec<(String, u32, u32)>,
+    },
+    /// The palette or a Repos row's menu (`review`): the change of `root` (default: the
+    /// checkout on show) from its base, in a list beside the focused pane.
+    ReviewOpen {
+        root: Option<String>,
+    },
+    /// What the shell read of the change of the checkout at `root`, asked from `asked`: the base it came from
+    /// (none: git has none of them) and its files (none: git could not). The shell's alone.
+    ReviewListed {
+        root: String,
+        asked: Vec<String>,
+        base: Option<String>,
+        files: Option<Vec<crate::review::File>>,
+        cut: bool,
+    },
+    /// A key in the focused review list.
+    ReviewKey {
+        key: String,
+    },
+    /// A click on row `row` of review list `pane`.
+    ReviewClick {
+        pane: PaneId,
+        row: usize,
     },
     /// A key in the focused explorer.
     ExplorerKey {
@@ -2706,7 +2740,7 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::File { path } | Kind::Explorer { root: path }) if !crate::viewer::sound(path))
+        matches!(kind, Some(Kind::File { path } | Kind::Explorer { root: path } | Kind::Review { root: path }) if !crate::viewer::sound(path))
     }
 
     /// Whether it is the bug report's own: it runs while the report covers the window.
@@ -2764,6 +2798,7 @@ impl Action {
                 | Action::EditSettings
                 | Action::OpenFile { .. }
                 | Action::CityOpen { .. }
+                | Action::CityDiff { .. }
                 | Action::OpenDiff { .. }
                 | Action::ProjectOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -3225,6 +3260,10 @@ impl Action {
             | Action::ExplorerKey { .. }
             | Action::ExplorerClick { .. }
             | Action::ExplorerIgnored { .. }
+            | Action::ReviewOpen { .. }
+            | Action::ReviewListed { .. }
+            | Action::ReviewKey { .. }
+            | Action::ReviewClick { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -3262,6 +3301,7 @@ impl Action {
             | Action::FocusEditSave { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
+            | Action::CityDiff { .. }
             | Action::ZoomMove { .. }
             | Action::ZoomEnter { .. }
             | Action::ZoomCamera { .. }
@@ -3301,7 +3341,12 @@ impl Action {
             Action::CityCamera { .. } | Action::CityOpen { .. } | Action::SessionEvents { .. } => {
                 Some(Feature::CodeCity)
             }
-            Action::OpenDiff { .. } => Some(Feature::Review),
+            Action::OpenDiff { .. }
+            | Action::CityDiff { .. }
+            | Action::ReviewOpen { .. }
+            | Action::ReviewListed { .. }
+            | Action::ReviewKey { .. }
+            | Action::ReviewClick { .. } => Some(Feature::Review),
             Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -4341,6 +4386,7 @@ pub mod quick;
 pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
+mod review;
 pub mod slots;
 mod transcribe;
 mod viewer;
@@ -4811,6 +4857,15 @@ pub struct Model {
     /// Each explorer pane's tree: names, never in the state (`explorer_shape` says its shape).
     #[serde(skip)]
     pub(crate) explorers: std::collections::BTreeMap<PaneId, crate::explorer::Explorer>,
+    /// Each review pane's change: paths, never in the state (the shell's `reviews` says its shape).
+    #[serde(skip)]
+    pub(crate) reviews: std::collections::BTreeMap<PaneId, crate::review::Review>,
+    /// Each checkout's change from its base, by its folder: its review lists' and its city's.
+    #[serde(skip)]
+    pub(crate) changes: std::collections::BTreeMap<String, std::sync::Arc<crate::review::Change>>,
+    /// The changes asked so far, any checkout's: each ask's number (`Change::asking`).
+    #[serde(skip)]
+    pub(crate) change_asks: u64,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -5054,6 +5109,9 @@ impl Default for Model {
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             explorers: Default::default(),
+            reviews: Default::default(),
+            changes: Default::default(),
+            change_asks: 0,
             settings_file: crate::settings::Watch::default(),
             editing: None,
             editor_note: None,
@@ -5223,6 +5281,7 @@ impl Model {
             Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                 Some(explorer::SHELLS_ALONE)
             }
+            Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
                 Some(viewer::SHELLS_ALONE)
@@ -5639,7 +5698,7 @@ impl Model {
             Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
             Action::FillDisplay | Action::FillWindow { .. } => Some(crate::fill::USERS_ALONE),
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
-            Action::CityOpen { .. } => Some(city::OPEN_USERS),
+            Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => Some(displays::USERS_ALONE),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
@@ -6034,6 +6093,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
+        self.settle_reviews();
         // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
         if origin != Origin::User && self.drawer_collapsed() && !self.drawer_opens() && self.welcome() {
             self.folded = Some(rail::Folded::Box);
@@ -7984,7 +8044,7 @@ impl Model {
             Action::OpenFile { path, axis, beside, reuse, at } => {
                 self.open_file(path, axis, beside, reuse, at, effects)
             }
-            Action::OpenDiff { path, beside } => self.open_diff(path, beside, effects),
+            Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => self.viewer_read(pane, &path, read),
@@ -7994,10 +8054,14 @@ impl Model {
             Action::ViewerPlay { pane, play } => self.viewer_play(pane, play),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ExplorerListed { pane, dir, entries, cut } => self.explorer_listed(pane, dir, entries, cut),
-            Action::ExplorerMarks { pane, marks } => self.explorer_marks(pane, marks),
+            Action::ExplorerMarks { pane, marks, lines } => self.explorer_marks(pane, marks, lines),
             Action::ExplorerKey { key } => self.explorer_key(&key, effects),
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
+            Action::ReviewOpen { root } => self.review_open(root, effects),
+            Action::ReviewListed { root, asked, base, files, cut } => self.review_listed(root, asked, base, files, cut),
+            Action::ReviewKey { key } => self.review_key(&key, effects),
+            Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookSave { uid, cwds, histories } => self.workbook_save(uid, (&cwds, &histories), effects),
@@ -8037,6 +8101,7 @@ impl Model {
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder } => self.city_open(at, &id, folder, effects),
+            Action::CityDiff { at, id } => self.city_diff(at, &id, effects),
             Action::BugPress { at } => drop(self.bug.as_mut().map(|report| report.press(at))),
             Action::BugDrag { to } => drop(self.bug.as_mut().map(|report| report.drag_to(to))),
             Action::BugRelease { at } => drop(self.bug.as_mut().map(|report| report.release(at))),
@@ -9245,6 +9310,7 @@ impl Model {
                 | Kind::Slot { .. }
                 | Kind::File { .. }
                 | Kind::Explorer { .. }
+                | Kind::Review { .. }
                 | Kind::Decision
                 | Kind::Web { .. } => {}
                 Kind::Terminal => {
@@ -11272,6 +11338,7 @@ impl Model {
             Kind::Terminal => Some("a terminal"),
             Kind::File { .. } => Some("a file"),
             Kind::Explorer { .. } => Some("an explorer"),
+            Kind::Review { .. } => Some("a review list"),
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
             Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
@@ -12322,6 +12389,7 @@ mod tests {
         Action::BugStart { .. },
         Action::CityCamera { .. },
         Action::CityOpen { .. },
+        Action::CityDiff { .. },
         Action::BugPress { .. },
         Action::BugDrag { .. },
         Action::BugRelease { .. },
@@ -12370,6 +12438,10 @@ mod tests {
         Action::ExplorerKey { .. },
         Action::ExplorerClick { .. },
         Action::ExplorerIgnored { .. },
+        Action::ReviewOpen { .. },
+        Action::ReviewListed { .. },
+        Action::ReviewKey { .. },
+        Action::ReviewClick { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
         Action::UnfilledOpen { .. },
@@ -12770,6 +12842,7 @@ mod tests {
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
+            Action::CityDiff { at: city::At::Tab(1), id: "src/a.rs".into() },
             Action::BugPress { at: [0.5, 0.5] },
             Action::BugDrag { to: [0.5, 0.5] },
             Action::BugRelease { at: [0.5, 0.5] },
@@ -12819,10 +12892,14 @@ mod tests {
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
             Action::ExplorerListed { pane: 1, dir: String::new(), entries: None, cut: false },
-            Action::ExplorerMarks { pane: 1, marks: vec![] },
+            Action::ExplorerMarks { pane: 1, marks: vec![], lines: vec![] },
             Action::ExplorerKey { key: "down".into() },
             Action::ExplorerClick { pane: 1, row: 0 },
             Action::ExplorerIgnored { pane: 1 },
+            Action::ReviewOpen { root: None },
+            Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false },
+            Action::ReviewKey { key: "down".into() },
+            Action::ReviewClick { pane: 1, row: 0 },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::UnfilledOpen { pane: 1 },
@@ -13617,7 +13694,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
-                    Action::CityOpen { .. } => Some(city::OPEN_USERS),
+                    Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
@@ -13652,6 +13729,7 @@ mod tests {
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
+                    Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
@@ -21491,7 +21569,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
-                    Action::CityOpen { .. } => Some(city::OPEN_USERS),
+                    Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
@@ -21526,6 +21604,7 @@ mod tests {
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
+                    Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),

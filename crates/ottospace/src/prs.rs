@@ -1,5 +1,5 @@
 //! Each listed GitHub repository's open pull requests, read with `gh pr list` on a thread of its
-//! own while the Repos section is open: read-only, with a fixed argv, and nothing gh says is
+//! own while the Repos section is open (or the open chat's repository's): read-only, with a fixed argv, and nothing gh says is
 //! ever an argument or a path. What they mean, and when they are read, is the core's (`prs`).
 
 use std::collections::HashMap;
@@ -36,6 +36,8 @@ pub struct Reader {
     last: HashMap<String, u64>,
     /// The Repos section was open at the last look: its opening reads again.
     open: bool,
+    /// The open chat's repository at the last look: a chat newly on one reads it as an opening.
+    chat: Option<String>,
 }
 
 impl Reader {
@@ -59,15 +61,17 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, last: HashMap::new(), open: false }
+        Self { jobs, reads, last: HashMap::new(), open: false, chat: None }
     }
 
     /// Asks for each repository of `repos` (path, checkouts) that is due (`prs::due`) and on github.com.
-    pub fn ask(&mut self, open: bool, repos: Vec<(String, Vec<(String, String)>)>, now: u64) {
-        let opened = open && !self.open;
-        self.open = open;
+    /// `listed`: the Repos section is open; `chat`: the open chat's repository.
+    pub fn ask(&mut self, listed: bool, chat: Option<&str>, repos: Vec<(String, Vec<(String, String)>)>, now: u64) {
+        let (was_listed, was_chat) = (self.open, self.chat.take());
+        (self.open, self.chat) = (listed, chat.map(String::from));
         for (repo, checkouts) in repos {
-            if !prs::due(open, opened, self.last.get(&repo).copied(), now) {
+            let opened = (listed && !was_listed) || (chat == Some(repo.as_str()) && was_chat.as_deref() != chat);
+            if !prs::due(true, opened, self.last.get(&repo).copied(), now) {
                 continue;
             }
             self.last.insert(repo.clone(), now);

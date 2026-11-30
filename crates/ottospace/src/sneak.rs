@@ -533,11 +533,15 @@ impl Workspace {
                 None
             }
             ("meeting-row-join", _) => name.parse().ok().map(|id| Action::CalendarJoin { id }),
-            // An explorer's row (`explorer-row:3:2`) and its Show ignored.
+            // An explorer's row (`explorer-row:3:2`) and its Hide ignored.
             ("explorer-row", _) => name.split_once(':').and_then(|(pane, row)| {
                 Some(Action::ExplorerClick { pane: pane.parse().ok()?, row: row.parse().ok()? })
             }),
             ("explorer-ignored", _) => name.parse().ok().map(|pane| Action::ExplorerIgnored { pane }),
+            // A review list's row (`review-row:3:2`).
+            ("review-row", _) => name
+                .split_once(':')
+                .and_then(|(pane, row)| Some(Action::ReviewClick { pane: pane.parse().ok()?, row: row.parse().ok()? })),
             _ => {
                 match (kind, number) {
                     ("tab", Some(tab)) => self.select_tab(tab, window, cx),

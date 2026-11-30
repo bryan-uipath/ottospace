@@ -234,7 +234,11 @@ pub fn billboards(
             .filter(|(.., bounds)| city_labels::sized(*bounds, points))
             .collect();
         let extent = |b: &[f32; 4]| b[2].max(b[3]);
-        boxes.sort_by(|a, b| extent(&b.3).total_cmp(&extent(&a.3)).then(a.1.cmp(&b.1)));
+        // A review's changed files first (`Scene::changes`), then the largest.
+        let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
+        boxes.sort_by(|a, b| {
+            changed(b.0).cmp(&changed(a.0)).then(extent(&b.3).total_cmp(&extent(&a.3))).then(a.1.cmp(&b.1))
+        });
         boxes.truncate(SHAPED);
         let mut ratios = Vec::new();
         let candidates: Vec<Candidate> = (boxes.iter())
@@ -255,7 +259,8 @@ pub fn billboards(
             .iter()
             .map(|s| [s.rect[0] * points[0], s.rect[1] * points[1], s.rect[2] * points[0], s.rect[3] * points[1]])
             .collect();
-        for (place, _) in city_labels::place(&candidates, points, &walls, kept) {
+        let first: std::collections::HashSet<usize> = boxes.iter().filter(|b| changed(b.0)).map(|b| b.1).collect();
+        for (place, _) in city_labels::place_first(&candidates, points, &walls, kept, &|place| first.contains(&place)) {
             if let Some(&(_, i, ratio)) = ratios.iter().find(|(p, ..)| *p == place) {
                 picked.push((i, place, tier(scene.blocks[i].kind).unwrap_or(Tier::File), ratio));
             }

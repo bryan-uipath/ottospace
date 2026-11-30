@@ -35,6 +35,7 @@ impl Model {
                 Kind::App { .. } => "app",
                 Kind::File { .. } => "file",
                 Kind::Explorer { .. } => "explorer",
+                Kind::Review { .. } => "review",
                 Kind::Empty => "empty",
                 Kind::Slot { .. } => "slot",
                 Kind::Decision => "decision",

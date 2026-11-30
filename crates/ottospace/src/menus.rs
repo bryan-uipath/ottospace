@@ -32,6 +32,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let quick = features.on(ottospace_core::features::Feature::OverlayPanels);
     let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
+    let review = features.on(ottospace_core::features::Feature::Review);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -92,12 +93,15 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Command Palette…", commands::CommandPalette),
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
+            ]
+            .into_iter()
+            .chain(review.then(|| item("Review Changes", commands::ReviewChanges)))
+            .chain([
                 MenuItem::separator(),
                 item("Previous Day in Calendar", commands::CalendarBack),
                 item("Next Day in Calendar", commands::CalendarForward),
                 item("Today in Calendar", commands::CalendarToday),
-            ]
-            .into_iter()
+            ])
             .chain(mark_tab.into_iter().filter(|_| marks))
             .chain(transcribe.into_iter().filter(|_| transcripts))
             .chain(agent.into_iter().filter(|_| agents))

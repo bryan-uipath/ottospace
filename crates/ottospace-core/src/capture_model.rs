@@ -129,6 +129,7 @@ impl Model {
             | Kind::Slot { .. }
             | Kind::File { .. }
             | Kind::Explorer { .. }
+            | Kind::Review { .. }
             | Kind::Decision
             | Kind::Web { .. } => None,
             Kind::Terminal => Some(Source::Terminal {

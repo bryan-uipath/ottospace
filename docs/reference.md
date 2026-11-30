@@ -1243,16 +1243,18 @@ right click opens a pane of the checkout's tree: the tab's checkout, else its sp
 worktree, a workspace's default). Only a checkout the Repos section lists; elsewhere a notice
 says so.
 
-- Folders first, then files, by name as a person sorts them (`f2` before `f10`); a glyph by kind
-  (folder, markdown, code, picture, text, link).
+- Folders first, then files, by name as a person sorts them (`f2` before `f10`); a Codicon by kind
+  (folder open or closed, markdown, code, picture, text, link).
 - Vim's keys: `j` `k` (↑ ↓) move, a count repeats (`5j`), `gg` `G` go to the first and last row
   (`3G`: the third); `l` (→) opens a folder (or goes into it), `h` (←) closes it (or goes to its
   parent); `o` (↵) opens a file in the viewer beside (the same viewer for the next one) and keeps
   the keyboard. `/` then letters goes to the next name holding them (the status bar shows `/…`),
   ↵ keeps it, Esc goes back; `n` `N` find it again. A click opens as ↵ does.
-- What git ignores is hidden; **Show ignored** in its header shows it. `.git` is never listed.
-  Git's marks: `M` changed, `A` added, `U` new, `!` in conflict; a folder carries the strongest
-  under it. Read once (`git status`, hardened as the status bar's) in a checkout Repos lists.
+- What git ignores is listed faded; **Hide ignored** in its header hides it. `.git` is never listed.
+  Git's marks: `M` changed, `A` added, `U` new, `!` in conflict, the name in the mark's colour;
+  a folder carries the strongest under it. `+12 −3`: lines added and removed since the last
+  commit (tracked files: a new file has its `U` only), a folder's summed under it. Read once (`git status`, `git diff --numstat HEAD`,
+  hardened as the status bar's) in a checkout Repos lists.
 - Folders are read one at a time, off the main thread, as you open them; at most 5,000 names a
   folder (the header says when there were more). A link is listed (↗) and never followed, nor is
   any folder outside the checkout read.
@@ -1266,6 +1268,25 @@ says so.
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter, as without the flag. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
+- With the `review` flag, **Review changes** on a Repos row's right click (or **Review Changes**
+  in the palette, for the checkout on show): the checkout's change from its base in a list beside.
+  The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
+  the default branch (`origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`): `git diff
+  --merge-base <base> HEAD`, committed changes only, hardened as above. The list: by folder (the
+  top's files first), the biggest change first in each, a test right after the code it tests,
+  lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
+  name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
+  diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
+  `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
+  its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
+  the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
+  path or the base's name.
+- With `review` and `code_city`, a city of a checkout lights its change from that base: added
+  files green, modified (and renamed) blue, every other building dimmed to glass; a closed
+  folder glows in the strongest kind under it (added over modified). A review list's cursor puts
+  a beam on its file in the city on its tab. A click on a lit building opens its diff, through
+  that list if there is one (ticked), else in the city's place. Changed files are named first.
+  One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
 
 ## App panes
@@ -1554,7 +1575,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `transcripts_dir` | Where transcripts are kept (the `transcripts` flag): one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `projects_dir` | The folder the Projects section lists (the `projects` flag): each folder in it is a project, its note `README.md`, else `index.md`, else its only or newest `.md`; a lone `.md` file is a project too. Its title is the note's first heading, else its name. Hidden names and links are skipped; at most 500 projects and 200 entries a folder; a note over 256 KB is titled by its name. Only read, while the section is open (on opening, then every 10 s); never written. `~` is expanded; a relative path is inside `~/.ottospace` | none: no section, nothing read |
-| `repos_prs` | Each worktree's open pull request, read with your `gh` (`gh pr list`, read-only) while Repos is open: every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
+| `repos_prs` | Each worktree's open pull request, read with your `gh` (`gh pr list`, read-only) while Repos is open, or a chat on a task in it is (its header marks the pull request; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
 | `session_quiet_minutes` | A task adopted from a session moves to Needs you once the session has been quiet this many minutes. `0`: a quiet session never moves its task | `3` |
@@ -1588,7 +1609,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `calendar_colors` | Colours by title, first match wins: `[{"match": "1:1", "color": "teal"}]`. `match`: plain text the title holds, case ignored (not a pattern); `color`: `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. At most 64. A rule wins over a focus block's green | none: colours by kind |
 | `city_exclude` | Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old/drafts"]}`. `*`: every checkout; any other key is a checkout's path (`~` for your home). An entry is a folder's name, left out wherever it is, or a path from the checkout's root (`notes/archive`), left out with all under it; no patterns, nothing outside the checkout (no `/` first, no `..`). `!target` keeps a built-in one. At most 256 | `.git`, `node_modules`, `bower_components`, `jspm_packages`, `target`, `dist`, `.next`, `.nuxt`, `.turbo`, `.gradle`, `.venv`, `venv`, `__pycache__`, `.tox`, `Pods` |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `opacity` | How opaque terminals' and file explorers' backgrounds are over their tab's city (`city_behind`): 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers' and file viewers' backgrounds are over their tab's city (`city_behind`): 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `suggest_dock_apps` | List the Dock's apps that are not running under "Not running". `false`: only pinned apps are listed there, and the Dock is not read | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; a toast asks to remove it | |
@@ -1626,8 +1647,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `zoom_out` | Experimental | off | Zoom out (⌘⇧\\): Every tab of the workspace on show at once, as tiles on a grid |
 | `decision_sources` | Experimental | off | Decisions from any source: Agents and routines file decisions over the socket (Slack, Jira, a session): they wait to be sorted |
 | `city_live_layer` | Experimental | off | Code city on a live layer: The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city) |
-| `review` | Experimental | off | Review a change: A changed file's diff in the viewer: D on it in the explorer, ]c and [c between its hunks |
-| `city_behind` | Experimental | off | Code city behind panes: A tab's city drawn behind its panes, seen through terminals and explorers at opacity (with code_city) |
+| `review` | Experimental | off | Review a change: A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files); with code_city, a checkout's city lights its change by kind |
+| `city_behind` | Experimental | off | Code city behind panes: A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city) |
 | `city_wall_names` | Experimental | off | Names drawn in the city: The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city) |
 | `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |
 | `web_panes` | Experimental | off | Web pages in a pane: A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature) |

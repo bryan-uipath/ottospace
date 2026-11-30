@@ -206,10 +206,10 @@ impl Feature {
                 "The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city)"
             }
             Feature::Review => {
-                "A changed file's diff in the viewer: D on it in the explorer, ]c and [c between its hunks"
+                "A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files); with code_city, a checkout's city lights its change by kind"
             }
             Feature::CityBehind => {
-                "A tab's city drawn behind its panes, seen through terminals and explorers at opacity (with code_city)"
+                "A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city)"
             }
             Feature::CityWallNames => {
                 "The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city)"

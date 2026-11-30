@@ -1438,8 +1438,8 @@ fn an_empty_tab_of_a_checkout_offers_its_explorer() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file hidden until
-/// Show ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
+/// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file shown (faded)
+/// until Hide ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
 /// file in a viewer beside; a row's right click copies its path. The state has its shape only.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -1481,11 +1481,11 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     let paths = |v: &Value| {
         v["paths"].as_array().unwrap().iter().filter_map(|p| p.as_str().map(String::from)).collect::<Vec<_>>()
     };
-    // Folders first; the link listed; the ignored log hidden; `.git` never.
-    assert_eq!(paths(&first), ["src", ".gitignore", "out", "README.md"], "{first}");
+    // Folders first; the link listed; the ignored log too; `.git` never.
+    assert_eq!(paths(&first), ["src", ".gitignore", "build.log", "out", "README.md"], "{first}");
     // `l` opens `src`; `j` to its file; `o` opens it in a viewer beside, the keyboard stays.
     otto.user_key("l");
-    let opened = otto.wait_for("src listed", |o| shape(o).filter(|(_, s)| s["rows"] == 5).map(|(_, s)| s));
+    let opened = otto.wait_for("src listed", |o| shape(o).filter(|(_, s)| s["rows"] == 6).map(|(_, s)| s));
     assert_eq!(paths(&opened)[1], "src/main.rs");
     otto.user_key("j o");
     let path = app.join("src/main.rs").to_string_lossy().into_owned();
@@ -1498,10 +1498,10 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     let found = shape(&otto).unwrap().1;
     assert_eq!(paths(&found)[found["selected"].as_u64().unwrap() as usize], "out", "{found}");
     otto.user_key("l");
-    assert_eq!(shape(&otto).unwrap().1["rows"], 5);
-    // Show ignored: the log too.
+    assert_eq!(shape(&otto).unwrap().1["rows"], 6);
+    // Hide ignored: the log goes.
     otto.user_click(at(otto.control(&format!("explorer-ignored:{id}")), 0.5, 0.5));
-    assert!(paths(&shape(&otto).unwrap().1).contains(&"build.log".to_string()));
+    assert!(!paths(&shape(&otto).unwrap().1).contains(&"build.log".to_string()));
     // A row's right click: Copy path.
     let row = otto.control(&format!("explorer-row:{id}:0"));
     for action in ["down", "up"] {
@@ -1602,6 +1602,133 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     assert!(top(&otto) > Some(0));
     otto.user_key("[ c");
     assert_eq!(top(&otto), Some(0));
+}
+
+/// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
+/// stand-in gh's `baseRefName`, not the default branch), in reading order; ↵ opens a file's diff
+/// from that base, ticked; `]f` the next file's, `[f` back to a removed file's. Never a path or a
+/// line of it in the state's shape.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_diff() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-review-list-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("docs")).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    // main, then develop with a file of its own, then the feature branch from develop.
+    git(&app, &["init", "-q", "-b", "main"]);
+    let lines: Vec<String> = (1..=20).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(app.join("src/store.rs"), lines.join("\n") + "\n").unwrap();
+    std::fs::write(app.join("docs/old.md"), "made-up SECRET-OLD\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "develop"]);
+    std::fs::create_dir_all(app.join("lib")).unwrap();
+    std::fs::write(app.join("lib/b.rs"), "made-up\n").unwrap();
+    commit("develop's own");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let mut changed = lines.clone();
+    changed[4] = "made-up SECRET-NEW".into();
+    std::fs::write(app.join("src/store.rs"), changed.join("\n") + "\n").unwrap();
+    std::fs::write(app.join("src/store_test.rs"), "made-up test\n").unwrap();
+    std::fs::write(app.join("Cargo.lock"), "made-up lock\n").unwrap();
+    std::fs::remove_file(app.join("docs/old.md")).unwrap();
+    commit("the change");
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let app = app.canonicalize().unwrap();
+    // gh's answer: the feature branch's pull request, onto develop.
+    let answer = json!([{"number": 7, "title": "Secret title", "isDraft": false, "headRefName": "feature",
+        "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false,
+        "baseRefName": "develop", "statusCheckRollup": [], "url": "https://github.com/o/app/pull/7"}]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("review-list", &settings);
+    let otto = Otto::launch_with(
+        "review-list",
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_GH", gh.to_str().unwrap()),
+            ("OTTOSPACE_FEATURES", "review"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+    );
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    let with_pr = |o: &Otto| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null());
+    let state = otto.wait_for("the pull request", with_pr);
+    // The user's right click on the row: Review changes.
+    let p = at(rect(&state["repos_bar"][0]["rows"][0]["row"]), 0.5, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let items = menu["items"].as_array().unwrap();
+    let review = items.iter().find(|i| i["item"] == "review").unwrap_or_else(|| panic!("{menu}"));
+    assert_eq!(review["label"], "Review changes");
+    otto.user_click(at(rect(&review["rect"]), 0.5, 0.5));
+    let read = |o: &Otto| {
+        let s = o.call(json!({"cmd": "state"}));
+        let id = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "review")?["id"].as_u64()?;
+        let shape = s["reviews"][id.to_string()].clone();
+        (shape["status"] == "read").then_some((id, shape, s))
+    };
+    let (id, shape, state) = otto.wait_for("the change read", read);
+    assert_eq!((&shape["base"], &shape["files"]), (&json!("pr"), &json!(4)), "{shape}");
+    // By folder, the test beside its code, the lock folded last; develop's own file is not in it.
+    let rows: Vec<String> = shape["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            format!("{}{}", r["row"].as_str().unwrap(), r["path"].as_str().map(|p| format!(":{p}")).unwrap_or_default())
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        ["folder", "file:docs/old.md", "folder", "file:src/store.rs", "file:src/store_test.rs", "generated"],
+        "{shape}"
+    );
+    let statuses: Vec<&Value> = shape["rows"].as_array().unwrap().iter().map(|r| &r["status"]).collect();
+    assert_eq!((statuses[1], statuses[3], statuses[4]), (&json!("removed"), &json!("modified"), &json!("added")));
+    assert_eq!((&shape["rows"][3]["added"], &shape["rows"][3]["removed"]), (&json!(1), &json!(1)));
+    assert_eq!((&shape["selected"], &state["state"]["focused"]), (&json!(1), &json!(id)));
+    // ↓ skips the heading; ↵ opens the diff from develop's merge base beside, focused, ticked.
+    otto.user_key("down enter");
+    let diff_of = |o: &Otto, name: &str| {
+        let s = o.call(json!({"cmd": "state"}));
+        let path = app.join(name).to_string_lossy().into_owned();
+        let pane =
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == json!({"type": "file", "path": path}))?;
+        let viewer = pane["id"].as_u64()?;
+        let view = s["state"]["viewers"][viewer.to_string()].clone();
+        (view["read"]["status"] == "diff").then_some((viewer, view, s))
+    };
+    let (viewer, view, state) = otto.wait_for("store.rs's diff", |o| diff_of(o, "src/store.rs"));
+    assert_eq!(
+        (&view["read"]["added"], &view["read"]["removed"], &state["state"]["focused"]),
+        (&json!(1), &json!(1), &json!(viewer))
+    );
+    assert_eq!(state["reviews"][id.to_string()]["rows"][3]["read"], true);
+    assert!(!state.to_string().contains("SECRET"), "no line of the diff in the state");
+    // ]f: the test, in the same viewer; [f [f: the removed file, its lines removed.
+    otto.user_key("] f");
+    let (again, view, _) = otto.wait_for("the test's diff", |o| diff_of(o, "src/store_test.rs"));
+    assert_eq!((again, &view["read"]["added"]), (viewer, &json!(1)));
+    otto.user_key("[ f [ f");
+    let (_, view, state) = otto.wait_for("the removed file's diff", |o| diff_of(o, "docs/old.md"));
+    assert_eq!((&view["read"]["added"], &view["read"]["removed"]), (&json!(0), &json!(1)));
+    assert_eq!(
+        (&state["reviews"][id.to_string()]["read"], &state["reviews"][id.to_string()]["selected"]),
+        (&json!(3), &json!(1))
+    );
 }
 
 /// The user's right click on a linked worktree's row: its menu, Delete worktree…, the question
@@ -2336,6 +2463,15 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let otto = Otto::launch_with("prs", &env);
     // Read when the section opens; never before.
     assert!(!root.join("gh.argv").exists(), "gh ran with the Repos section closed");
+    // A chat open on a task in a worktree reads its repository's too: its header marks the
+    // pull request, and only the user's click opens it.
+    otto.call(json!({"cmd": "task_new", "line": "review >app-ready"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let mark = format!("talk-pr:{}", dir("app-ready"));
+    let frame = otto.wait_for("the chat's pull request", |o| o.control_opt(&mark));
+    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
     otto.call(json!({"cmd": "section", "section": "repos"}));
     let marked = |o: &Otto| {
         let s = o.drawn();
@@ -2372,8 +2508,8 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     // A client's click on the mark opens nothing; the user's opens its link.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
-    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
+    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 1);
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 2);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -19398,6 +19534,78 @@ fn a_double_click_on_the_city_opens_a_file_or_a_folder() {
     assert!(["src", "docs"].iter().any(|d| cwd.as_deref() == Some(&in_app(d))), "{panes:?}");
 }
 
+/// The changes layer (`review`): an emptied tab's city of a checkout on a branch lights its change
+/// from the base by kind (a removed file has no building), never a path in the state; the user's
+/// click on a lit building opens its diff, a client's opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
+    let root = support::temp(&format!("ottospace-e2e-city-changes-{}", std::process::id()));
+    let app = root.join("repos/app");
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for (file, lines) in [("src/a.rs", 40), ("src/b.rs", 60), ("docs/c.md", 20), ("README.md", 30)] {
+        std::fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        std::fs::write(app.join(file), "made-up line\n".repeat(lines)).unwrap();
+    }
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up SECRET\n".repeat(40)).unwrap();
+    std::fs::write(app.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
+    std::fs::remove_file(app.join("docs/c.md")).unwrap();
+    commit("the change");
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-changes", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "code_city,review"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("city-changes", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let lit = otto.wait_for("the change lit", |o| {
+        Some(city(o)).filter(|c| c["changes"]["lit"]["added"] == 1 && c["changes"]["lit"]["modified"] == 1)
+    });
+    let changes = &lit["changes"];
+    // The removed file is listed, and has no building.
+    assert_eq!(changes["listed"], json!({"added": 1, "modified": 1, "renamed": 0, "removed": 1}), "{changes}");
+    assert_eq!((&changes["glows"], &changes["cursor"]), (&json!(0), &Value::Null), "{changes}");
+    assert!(!lit.to_string().contains("new.rs") && !lit.to_string().contains("SECRET"), "no path or line: {lit}");
+    let spot = changes["spots"].as_array().unwrap().iter().find(|s| s["kind"] == "modified").unwrap().clone();
+    let p = [spot["at"][0].as_f64().unwrap(), spot["at"][1].as_f64().unwrap()];
+    let click = |user: bool| {
+        for action in ["down", "up"] {
+            let mut event = json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1]});
+            if user {
+                event["as"] = json!("user");
+            }
+            otto.call(event);
+        }
+    };
+    click(false);
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().is_empty(), "a client's");
+    click(true);
+    let path = app.join("src/a.rs").to_string_lossy().into_owned();
+    let view = otto.wait_for("a.rs's diff", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let pane =
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == json!({"type": "file", "path": path}))?;
+        let view = s["state"]["viewers"][pane["id"].as_u64()?.to_string()].clone();
+        (view["read"]["status"] == "diff").then_some(view)
+    });
+    assert_eq!(
+        (&view["diff"], &view["read"]["added"], &view["read"]["removed"]),
+        (&json!(true), &json!(40), &json!(40))
+    );
+}
+
 /// On a live layer a turn's first frame draws its overlays with the turned camera, before its
 /// picture: the names, placed by the picture's own camera, wait for the next one, not left behind.
 #[test]
@@ -19566,7 +19774,9 @@ fn a_citys_names_stay_apart_and_a_hovered_folder_is_outlined() {
     let folder = hover(at[0], at[1]);
     assert_eq!(folder["file"], json!(false), "{first}");
     let length = |h: &Value| h["beam"].as_array().map_or(0., |b| b[1].as_f64().unwrap() - b[3].as_f64().unwrap());
-    let mut file: Option<Value> = None;
+    // A building's own spot first: the grid can miss every one where the hints cover the city.
+    let spot = numbers(&first["spots"]["file"]);
+    let mut file: Option<Value> = Some(hover(spot[0], spot[1])).filter(|h| h["file"] == json!(true));
     for row in 1..8 {
         for col in 1..10 {
             let h = hover(b[0] + b[2] * col as f64 / 10., b[1] + b[3] * row as f64 / 8.);
