@@ -1,0 +1,4 @@
+#!/bin/sh
+# gh, a stand-in: logged in, and no pull request.
+[ "$1" = auth ] && exit 0
+echo "[]"

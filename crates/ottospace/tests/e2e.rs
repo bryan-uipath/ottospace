@@ -2505,6 +2505,9 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         argv.starts_with("auth status --hostname github.com\npr list --state open --limit 100 --json number,"),
         "{argv}"
     );
+    // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
+    let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
+    assert!(argv.contains(head), "{argv}");
     // A client's click on the mark opens nothing; the user's opens its link.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
@@ -14536,6 +14539,7 @@ fn later_asks_while_a_turn_runs_and_the_composers_stop_stops_only_the_turn() {
 /// user's workspace of it, and a task "fix login" started there in a new worktree the box made,
 /// its first reply in. Returns the root and home (to remove), `app` and the worktree's path.
 fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
+    use std::os::unix::fs::PermissionsExt;
     let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
     let (bin, record, dir, app) =
         (root.join("bin"), root.join("record"), root.join("fixtures"), root.join("repos/app"));
@@ -14552,6 +14556,11 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     .unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    // On GitHub to gh, which knows no pull request: a done worktree has nothing left to merge.
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let gh = root.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\necho '[]'\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let sessions = root.join("sessions/claude");
     std::fs::create_dir_all(&sessions).unwrap();
@@ -14562,6 +14571,7 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", dir.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];

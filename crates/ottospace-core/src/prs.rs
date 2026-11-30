@@ -25,8 +25,8 @@ pub enum Setting {
     Off,
 }
 
-/// One pull request, as `gh pr list --json …` writes it: an open one, or a closed one (`state`).
-/// A field gh leaves out or sets to null is empty; one it adds is ignored.
+/// One open pull request, as `gh pr list --json …` writes it. A field gh leaves out or sets to
+/// null is empty; one it adds is ignored.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pr {
@@ -45,7 +45,7 @@ pub struct Pr {
     pub head_repository: Option<Named>,
     pub is_cross_repository: bool,
     pub head_ref_oid: Option<String>,
-    /// `MERGED` or `CLOSED` for one from the closed list; none from the open list.
+    /// `OPEN`, `MERGED` or `CLOSED`, from a branch's own read (`Branch::prs`); none from the open list.
     pub state: Option<String>,
 }
 
@@ -286,11 +286,12 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
 }
 
 /// Whether a repository's pull requests are read again now: while the Repos section is open,
-/// every `EVERY_MS`; on its opening (`opened`), if the last read is older than `OPENED_MS`.
+/// every `EVERY_MS`; on its opening (`opened`), if the last read is older than `OPENED_MS`; at
+/// once when its checkouts changed since (`changed`: a new worktree's branch is unread).
 /// Never while it is closed and no chat is open on a task in the repository. `last`, `now`: ms.
-pub fn due(open: bool, opened: bool, last: Option<u64>, now: u64) -> bool {
+pub fn due(open: bool, opened: bool, changed: bool, last: Option<u64>, now: u64) -> bool {
     let age = last.map(|at| now.saturating_sub(at));
-    open && age.is_none_or(|age| age >= if opened { OPENED_MS } else { EVERY_MS })
+    open && (changed || age.is_none_or(|age| age >= if opened { OPENED_MS } else { EVERY_MS }))
 }
 
 /// A checkout's branch and where it goes, as the shell read them with git: what decides which
@@ -307,12 +308,14 @@ pub struct Branch {
     pub tracked: bool,
     /// Its commit (`git rev-parse HEAD`).
     pub oid: Option<String>,
+    /// Every pull request of its branch name, open, merged or closed (`gh pr list --head`), for
+    /// a linked worktree. None: not read, or the read failed: unknown, never "none".
+    pub prs: Option<Vec<Pr>>,
 }
 
 impl Pr {
-    /// Open: from the open list (gh's `OPEN`, or no state).
     pub fn open(&self) -> bool {
-        self.state.as_deref().is_none_or(|state| state == "OPEN")
+        self.state.as_deref() == Some("OPEN")
     }
 
     pub fn merged(&self) -> bool {
@@ -331,13 +334,8 @@ impl Pr {
 /// the branch pushes to (a branch with no remote of its own: only a pull request from `origin`
 /// itself, not a fork's). Two such: the one whose head is the checkout's commit; else none.
 /// A fork's pull request of the same branch name is never a checkout's.
-pub fn pick<'a>(prs: impl IntoIterator<Item = &'a Pr>, branch: &Branch) -> Option<&'a Pr> {
-    let slug = branch.slug.as_deref()?;
-    let ours = |pr: &&Pr| {
-        let from = pr.head_slug().is_some_and(|head| head == slug);
-        pr.head_ref_name.as_deref() == Some(branch.name.as_str()) && from && (branch.tracked || !pr.is_cross_repository)
-    };
-    let candidates: Vec<&Pr> = prs.into_iter().filter(ours).collect();
+pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
+    let candidates: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
     match candidates[..] {
         [one] => Some(one),
         _ => {
@@ -346,6 +344,24 @@ pub fn pick<'a>(prs: impl IntoIterator<Item = &'a Pr>, branch: &Branch) -> Optio
             if let [one] = at_head[..] { Some(*one) } else { None }
         }
     }
+}
+
+/// Whether `pr` is of `branch`: of its name, from the repository it pushes to (a branch with no
+/// remote of its own: only one from `origin` itself, not a fork's).
+pub fn ours(pr: &Pr, branch: &Branch) -> bool {
+    let Some(slug) = branch.slug.as_deref() else { return false };
+    let from = pr.head_slug().is_some_and(|head| head == slug);
+    pr.head_ref_name.as_deref() == Some(branch.name.as_str()) && from && (branch.tracked || !pr.is_cross_repository)
+}
+
+/// Whether a linked worktree's branch has nothing left to merge, by its own read: no open pull
+/// request, and a merged one at the checkout's commit, or none ever. Unread: false.
+/// e.g. merged at HEAD → true; merged, then a local commit → false; closed unmerged → false.
+pub fn nothing_to_merge(branch: &Branch) -> bool {
+    let Some(prs) = &branch.prs else { return false };
+    let ours: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
+    let at_head = |pr: &&&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
+    !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().filter(|pr| pr.merged()).any(|pr| at_head(&pr)))
 }
 
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,
@@ -534,10 +550,14 @@ mod tests {
     #[test]
     fn pull_requests_are_read_while_the_section_is_open_and_not_more_often() {
         let min = 60_000;
-        assert!(!due(false, true, None, 0), "never while the section is closed");
-        assert!(due(true, false, None, 0), "the first time");
-        assert!(!due(true, false, Some(0), 4 * min) && due(true, false, Some(0), 5 * min));
-        assert!(!due(true, true, Some(0), 30_000) && due(true, true, Some(0), min), "opening: once a minute");
+        assert!(!due(false, true, true, None, 0), "never while the section is closed");
+        assert!(due(true, false, false, None, 0), "the first time");
+        assert!(!due(true, false, false, Some(0), 4 * min) && due(true, false, false, Some(0), 5 * min));
+        assert!(
+            !due(true, true, false, Some(0), 30_000) && due(true, true, false, Some(0), min),
+            "opening: once a minute"
+        );
+        assert!(due(true, false, true, Some(0), 1), "its checkouts changed: at once");
     }
 
     /// A pull request of branch `fix` from `owner/app`, cross-repository or not, at commit `oid`.
@@ -561,6 +581,7 @@ mod tests {
             slug: slug.map(String::from),
             tracked,
             oid: Some("aaa".into()),
+            prs: None,
         };
         let origin = branch(Some("org/app"), false);
         let number = |prs: &[Pr], b: &Branch| pick(prs, b).map(|pr| pr.number);

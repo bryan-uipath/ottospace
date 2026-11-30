@@ -34,6 +34,8 @@ pub struct Reader {
     jobs: Sender<Job>,
     pub reads: Receiver<Read>,
     last: HashMap<String, u64>,
+    /// Each repository's checkouts at its last read: a change reads it again at once.
+    seen: HashMap<String, Vec<(String, String)>>,
     /// The Repos section was open at the last look: its opening reads again.
     open: bool,
     /// The open chat's repository at the last look: a chat newly on one reads it as an opening.
@@ -61,7 +63,7 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, last: HashMap::new(), open: false, chat: None }
+        Self { jobs, reads, last: HashMap::new(), seen: HashMap::new(), open: false, chat: None }
     }
 
     /// Asks for each repository of `repos` (path, checkouts) that is due (`prs::due`) and on github.com.
@@ -71,10 +73,12 @@ impl Reader {
         (self.open, self.chat) = (listed, chat.map(String::from));
         for (repo, checkouts) in repos {
             let opened = (listed && !was_listed) || (chat == Some(repo.as_str()) && was_chat.as_deref() != chat);
-            if !prs::due(true, opened, self.last.get(&repo).copied(), now) {
+            let changed = self.seen.get(&repo).is_some_and(|seen| *seen != checkouts);
+            if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
             }
             self.last.insert(repo.clone(), now);
+            self.seen.insert(repo.clone(), checkouts.clone());
             if crate::repos::small_text(&Path::new(&repo).join(".git/config"), 64 * 1024)
                 .is_some_and(|config| prs::on_github(&config))
             {
@@ -119,6 +123,17 @@ pub fn command(gh: &Path) -> Command {
     command
 }
 
+/// Every pull request of branch `name`, open, merged or closed, by gh in the repository's
+/// folder. None if gh did not answer, or its answer does not read.
+fn branch_prs(gh: &Path, repo: &str, name: &str) -> Option<Vec<Pr>> {
+    let mut list = command(gh);
+    list.current_dir(repo)
+        .args(["pr", "list", "--head", name, "--state", "all", "--limit", "30", "--json"])
+        .arg("number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository");
+    let said = crate::child::run(list, TIMEOUT, prs::MAX_BYTES as u64 + 1).ok().filter(|said| said.ok)?;
+    prs::parse(&said.out).ok()
+}
+
 /// One repository: where each checkout's branch pushes and its commit (git), then the open pull
 /// requests (gh, in the repository's folder).
 fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
@@ -129,13 +144,13 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     };
     let config =
         git(&job.repo, &["config", "--get-regexp", r"^(branch\..*\.remote|remote\..*\.url)$"]).unwrap_or_default();
-    let branches = job
+    let mut branches: Vec<Branch> = job
         .checkouts
         .iter()
         .map(|(path, name)| {
             let (slug, tracked) = prs::push_slug(name, &config);
             let oid = git(path, &["rev-parse", "HEAD"]).map(|out| out.trim().to_string());
-            Branch { path: path.clone(), name: name.clone(), slug, tracked, oid }
+            Branch { path: path.clone(), name: name.clone(), slug, tracked, oid, prs: None }
         })
         .collect();
     let mut list = command(gh);
@@ -154,23 +169,11 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     if !said.ok {
         return Err("gh could not list pull requests");
     }
-    let mut found = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
-    // The closed ones too (merged or not): whether a done task's worktree has nothing left to
-    // merge (`worktree_done`). Unread, none: the open ones still count.
-    let mut closed = command(gh);
-    closed.current_dir(&job.repo).args([
-        "pr",
-        "list",
-        "--state",
-        "closed",
-        "--limit",
-        "100",
-        "--json",
-        "number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository",
-    ]);
-    let said = crate::child::run(closed, TIMEOUT, prs::MAX_BYTES as u64 + 1).ok().filter(|said| said.ok);
-    found.extend(
-        said.and_then(|said| prs::parse(&said.out).ok()).unwrap_or_default().into_iter().filter(|pr| !pr.open()),
-    );
-    Ok((found, branches))
+    let open = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
+    // Each linked worktree's branch, all its pull requests (`prs::nothing_to_merge`): a failed
+    // read is none, unknown, never "no pull request".
+    for branch in branches.iter_mut().filter(|branch| branch.path != job.repo) {
+        branch.prs = branch_prs(gh, &job.repo, &branch.name);
+    }
+    Ok((open, branches))
 }

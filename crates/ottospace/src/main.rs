@@ -4061,11 +4061,12 @@ impl Workspace {
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
-                // Its tasks are all done, nothing in it: marked `done` (`worktree_done`).
-                row["done"] = self.model.worktree_done(&checkout.path).into();
+                // Ready to delete (`worktree_done`): × in its dot's place.
+                let done = self.model.worktree_done(&checkout.path);
+                row["done"] = done.into();
                 let drawn = drawn(Mark::Checkout(index));
-                // A folded row draws no dot: no pulse plays on it.
-                let pulsing = dot.pulse.is_some() && drawn.is_some();
+                // A folded row draws no dot, nor one with ×: no pulse plays on it.
+                let pulsing = dot.pulse.is_some() && drawn.is_some() && !done;
                 (row["activity"], row["pulsing"]) = (serde_json::json!(dot.activity), pulsing.into());
                 row["row"] = serde_json::json!(drawn);
                 index += 1;
@@ -7475,7 +7476,9 @@ impl Workspace {
             // Its state is the dot's to say: the badge has none, and is the dot's task if it has one.
             let dot = self.model.checkout_dot(&checkout.path, now);
             let badge = dot.task.or(task).and_then(|id| self.task_badge_plain(id, 16.));
-            pulsing.set(pulsing.get() || dot.pulse.is_some());
+            // Ready to delete: × in the dot's place, so no pulse.
+            let done = self.model.worktree_done(&checkout.path);
+            pulsing.set(pulsing.get() || (dot.pulse.is_some() && !done));
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
@@ -7483,10 +7486,9 @@ impl Workspace {
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
-            // whose tasks are all done, `done`, for the user's Delete worktree….
-            let done = self.model.worktree_done(&checkout.path);
+            // ready to delete, `done` (it has no open pull request).
             let default = (checkout.default && pr.is_none()).then(|| row_meta("default"));
-            let finished = (done && pr.is_none()).then(|| row_meta("done"));
+            let finished = done.then(|| row_meta("done"));
             let tip = match (checkout.default, done) {
                 (true, _) => format!("{} · the repository's own folder", checkout.path),
                 (false, true) => format!("{} · its tasks are done, nothing left to merge", checkout.path),
@@ -7657,8 +7659,6 @@ impl Workspace {
         )
     }
 
-    /// A checkout's dot: grey while idle, the task's colour (or a session's) while at work, the
-    /// needs-you colour; a commit's pulse is a ring that widens and fades from it.
     /// × in a done worktree's dot's place: Delete worktree…'s question, as the user's.
     fn repo_delete(&self, path: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let (control, path) = (format!("repo-delete:{path}"), path.to_string());
@@ -7684,6 +7684,8 @@ impl Workspace {
             }))
     }
 
+    /// A checkout's dot: grey while idle, the task's colour (or a session's) while at work, the
+    /// needs-you colour; a commit's pulse is a ring that widens and fades from it.
     fn activity_dot(&self, dot: ottospace_core::model::repo_dots::Dot) -> Div {
         use ottospace_core::model::repo_dots::Activity;
         let colour = match (dot.activity, dot.task.and_then(|id| self.model.tasks.get(id))) {
