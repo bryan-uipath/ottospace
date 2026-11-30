@@ -891,6 +891,7 @@ impl Gen<'_> {
             cwd: self.repo_path(),
             repo: self.repo_path(),
             started: self.rng.coin().then(|| self.time()),
+            len: self.rng.coin().then(|| self.rng.below(3) as u64),
             last_activity: self.rng.coin().then(|| self.time()),
             active: self.rng.coin(),
             station: self.rng.coin().then(|| self.name(&["shell", "files"])),
@@ -1516,7 +1517,8 @@ const MAKERS: &[Make] = &[
             ];
             let (pane, last_activity, waits_for) = (g.pane(), g.rng.coin().then(|| g.time()), g.rng.pick(&kinds));
             let cwd = g.rng.coin().then(|| g.repo_path());
-            InPane { pane, runner, id, last_activity, waits_for, cwd, busy: false }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            InPane { pane, runner, id, len, last_activity, waits_for, cwd, busy: false }
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
     },
@@ -1544,7 +1546,8 @@ const MAKERS: &[Make] = &[
     |g| {
         let hidden = |g: &mut Gen| {
             let (runner, id) = g.session();
-            Hidden { runner, id, since: g.rng.coin().then(|| g.time()), worked: g.rng.coin() }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            Hidden { runner, id, since: g.rng.coin().then(|| g.time()), worked: g.rng.coin(), len }
         };
         Action::SetHiddenSessions { hidden: (0..g.rng.below(3)).map(|_| hidden(g)).collect() }
     },
@@ -6983,6 +6986,7 @@ const BASES: &[(&str, Setup)] = &[
                     repo: cwd.clone(),
                     cwd,
                     started: Some(1),
+                    len: None,
                     last_activity: Some(999_000),
                     active: true,
                     station: None,
@@ -7975,6 +7979,7 @@ fn resuming_a_session_opened_in_place_keeps_the_tab_on_show() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity: Some(5),
         active: false,
         station: None,
@@ -8004,6 +8009,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity: Some(last),
         active,
         station: None,
@@ -8018,6 +8024,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         pane: 1,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for: Some(WaitsFor::Turn),
         cwd: None,
@@ -8214,6 +8221,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         pane,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for,
         cwd: None,
@@ -8225,6 +8233,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity,
         active,
         station: None,
@@ -8497,7 +8506,7 @@ fn seed_60520_the_selection_history_never_names_a_tab_out() {
 fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
     replay(&[
         Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }] }] }.sent_by(Origin::User),
-        Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
+        Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
@@ -9489,6 +9498,7 @@ fn a_brief_goes_with_its_tab() {
                     cwd: "/code/app".into(),
                     repo: "/code/app".into(),
                     started: Some(1),
+                    len: None,
                     last_activity: Some(999000),
                     active: true,
                     station: None,
@@ -9505,6 +9515,7 @@ fn a_brief_goes_with_its_tab() {
                     cwd: "/code/app".into(),
                     repo: "/code/app".into(),
                     started: Some(1),
+                    len: None,
                     last_activity: Some(5),
                     active: false,
                     station: None,
@@ -10163,6 +10174,7 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity,
         active,
         station: None,
@@ -10712,13 +10724,15 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
         pane: 2,
         runner: "claude".into(),
         id: "s1".into(),
+        len: None,
         last_activity: Some(1),
         waits_for: Some(WaitsFor::Turn),
         cwd: Some("/code/canvas".into()),
         busy: false,
     };
-    let s2 = Hidden { runner: "claude".into(), id: "s2".into(), since: Some(201_060_000), worked: false };
-    let hidden = vec![Hidden { runner: "claude".into(), id: "s1".into(), since: None, worked: true }, s2.clone()];
+    let s2 = Hidden { runner: "claude".into(), id: "s2".into(), since: Some(201_060_000), worked: false, len: None };
+    let hidden =
+        vec![Hidden { runner: "claude".into(), id: "s1".into(), since: None, worked: true, len: None }, s2.clone()];
     let steps = [
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
@@ -10736,7 +10750,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
     }
     // Today (the owner's "hide doesn't work"): a hide kept from before its time was known starts
     // its least time at this read, written with the other one.
-    let s1 = Hidden { runner: "claude".into(), id: "s1".into(), since: Some(1_000_000), worked: true };
+    let s1 = Hidden { runner: "claude".into(), id: "s1".into(), since: Some(1_000_000), worked: true, len: None };
     assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: vec![s1, s2] }]);
 }
 
