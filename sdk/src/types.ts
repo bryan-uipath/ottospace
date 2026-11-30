@@ -1658,6 +1658,9 @@ export interface Model {
   features: Feature[];
   /** The transcript on, or null. Times only: never what was heard. Only the user starts or stops one. */
   listen: Listen | null;
+  /** The dictation on (the `dictation` flag), or null. Never its words: they are the user's once
+   * inserted, as typed. Only the user starts or stops one. */
+  dictation: Dictation | null;
   /** Today's finished transcripts (`transcripts_dir`), newest first: file name, start, length;
    * never their text. `open`: the one the user opened read-only in the drawer, or null. */
   transcripts: { today: PastTranscript[]; open: string | null };
@@ -1816,6 +1819,15 @@ export interface PastTranscript {
   started_ms: number;
   /** To the minute. */
   length_ms: number;
+}
+
+export interface Dictation {
+  /** Where the words go: the new-task box, or the reply of a conversation on show. */
+  target: "compose" | { reply: Subject };
+  /** Right Option held, hands-free after a tap or the mic button, or closing (its last words to come). */
+  press: "held" | "hands_free" | "closing";
+  /** When it started, ms (the key's clock). */
+  started_ms: number;
 }
 
 export interface Listen {

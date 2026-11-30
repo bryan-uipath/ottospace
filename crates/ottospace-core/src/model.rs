@@ -4930,8 +4930,8 @@ pub struct Model {
     editor_note: Option<(String, u64)>,
     /// The transcript on, if one is. In the state: its status and times, never its text.
     pub listen: Listening,
-    /// The dictation on, if one is (`dictation`). Not in the state yet: the shell's slice adds it.
-    #[serde(skip)]
+    /// The dictation on, if one is (`dictation`). In the state: its target, gesture and start,
+    /// never its words.
     pub dictation: Option<crate::dictation::On>,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,

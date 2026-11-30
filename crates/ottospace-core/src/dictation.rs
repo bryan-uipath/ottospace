@@ -26,19 +26,25 @@ pub enum Target {
     Reply(Subject),
 }
 
-/// Where the gesture has got to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Where the gesture has got to. In the state: `held`, `hands_free` or `closing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     /// The key is down since `since` (ms): its release decides.
-    Held {
-        #[serde(skip)]
-        since: u64,
-    },
+    Held { since: u64 },
     /// Tapped: listening until a second tap, ✓, or silence.
     HandsFree,
     /// Stopped: the mic is closing, its last words still to come (`DictateClosed`).
     Closing,
+}
+
+impl Serialize for Press {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Press::Held { .. } => "held",
+            Press::HandsFree => "hands_free",
+            Press::Closing => "closing",
+        })
+    }
 }
 
 /// Why the shell ended it.
@@ -56,6 +62,7 @@ pub enum Ended {
 /// A dictation on. In the state: its target, gesture and start, never its words.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct On {
+    #[serde(skip)]
     pub id: String,
     pub target: Target,
     pub press: Press,

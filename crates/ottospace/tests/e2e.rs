@@ -21694,3 +21694,48 @@ fn a_proposed_week_focus_waits_for_the_users_enter() {
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Dictation's fixture: a guess, then the words settled, as the mic would give them.
+const DICTATE_FIXTURE: &str =
+    "{\"after_ms\":50,\"volatile\":\"made-up\"}\n{\"after_ms\":50,\"settled\":\"made-up words\"}\n";
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
+    let fixture = support::temp(&format!("ottospace-e2e-dictate-fixture-{}", std::process::id()));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
+    let otto = Otto::launch_with("dictate", &env);
+    assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
+    otto.user_key("f i x");
+
+    // Right Option held: the mic is on for the box, and what it hears is in no state.
+    let down = otto.call(json!({"cmd": "option_key", "down": true}));
+    let on = &down["state"]["dictation"];
+    assert_eq!((&on["target"], &on["press"]), (&json!("compose"), &json!("held")), "{on}");
+    std::thread::sleep(Duration::from_millis(400));
+    let held = otto.call(json!({"cmd": "state"}));
+    assert_eq!(held["state"]["compose"], "fix");
+    assert!(!held.to_string().contains("made-up"), "the words reached the state while heard");
+
+    // Let go: the words go in after the box's line, once the mic's last came.
+    otto.call(json!({"cmd": "option_key", "down": false}));
+    let line = otto.wait_for("the dictated words", |otto| {
+        let state = otto.call(json!({"cmd": "state"}));
+        state["state"]["dictation"].is_null().then(|| state["state"]["compose"].clone())
+    });
+    assert_eq!(line, "fix made-up words");
+
+    // A tap goes hands-free; Esc drops the words and leaves the box open.
+    otto.call(json!({"cmd": "option_key", "down": true}));
+    let tapped = otto.call(json!({"cmd": "option_key", "down": false}));
+    assert_eq!(tapped["state"]["dictation"]["press"], "hands_free", "{}", tapped["state"]["dictation"]);
+    let esc = otto.user_key("escape");
+    assert_eq!(esc["mode"], "compose", "Esc while dictating closed the box");
+    otto.wait_for("the dropped dictation's close", |otto| {
+        otto.call(json!({"cmd": "state"}))["state"]["dictation"].is_null().then_some(())
+    });
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["compose"], "fix made-up words");
+    drop(otto);
+    let _ = std::fs::remove_file(&fixture);
+}
