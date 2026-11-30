@@ -14656,6 +14656,9 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     let (root, home, app, made, otto) = made_launch("done-worktree");
     let space = selected_space(&otto);
     assert_eq!(space["worktree"], json!(made), "{space}");
+    // Done's tip says what it will do with the worktree.
+    let tip = "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes";
+    assert_eq!(finish(&otto)["tip"], tip);
     // Dirty: kept, and said.
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
     otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));

@@ -20,6 +20,13 @@ pub struct Worktree {
     pub branch: Option<String>,
 }
 
+impl Worktree {
+    /// As Repos names it: its branch, else its folder's name.
+    pub fn label(&self) -> &str {
+        self.branch.as_deref().unwrap_or(&self.name)
+    }
+}
+
 /// How many repositories the settings' `repos` may name.
 pub const MAX_DIRS: usize = 64;
 

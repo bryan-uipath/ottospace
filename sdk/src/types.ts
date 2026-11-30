@@ -1451,6 +1451,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
+  tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
