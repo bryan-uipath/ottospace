@@ -642,6 +642,7 @@ impl Workspace {
     /// picture was read, or a reply's fences gained their grammar's colours: drawn now.
     fn lay_out(&mut self) -> bool {
         let mut wanted: Vec<(String, Option<String>)> = Vec::new();
+        let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
         let mut recoloured = false;
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
         for subject in subjects.iter().chain(self.model.talk.as_ref().map(|talk| &talk.task)) {
@@ -657,7 +658,7 @@ impl Workspace {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((len, _), _)| *len == text.len());
-                let blocks = markdown::parse(text.text(), repo.as_deref());
+                let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
@@ -2836,13 +2837,20 @@ pub(crate) fn clean_images(tasks: &[ottospace_core::tasks::Task]) {
 /// Reads a local image for a thumbnail, off the main thread: inside the repository once its
 /// links are resolved, a regular file of at most `MAX_THUMB`, a PNG, JPEG, GIF or WebP by its
 /// first bytes. Never a URL: nothing is fetched.
+/// `real` (links resolved) is in ottospace's shared folder, where an agent puts a picture to show.
+fn in_shared(real: &std::path::Path) -> bool {
+    let shared = crate::config::shared_dir().and_then(|dir| std::fs::canonicalize(dir).ok());
+    shared.is_some_and(|shared| real.starts_with(shared))
+}
+
 pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
     let (send, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let image = (|| {
             let real = std::fs::canonicalize(&path).ok()?;
-            let root = std::fs::canonicalize(repo?).ok()?;
-            if !real.starts_with(&root) || std::fs::metadata(&real).ok()?.len() > MAX_THUMB {
+            let root = repo.and_then(|repo| std::fs::canonicalize(repo).ok());
+            let inside = root.is_some_and(|root| real.starts_with(root)) || in_shared(&real);
+            if !inside || std::fs::metadata(&real).ok()?.len() > MAX_THUMB {
                 return None;
             }
             let image = ottospace_agents::Image::load(&real).ok()?;
@@ -2905,12 +2913,13 @@ impl Workspace {
                 let inside = |shown: &String| {
                     let real = std::fs::canonicalize(shown)
                         .ok()
-                        .filter(|real| root.as_ref().is_some_and(|r| real.starts_with(r)))?;
+                        .filter(|real| root.as_ref().is_some_and(|r| real.starts_with(r)) || in_shared(real))?;
                     Some((shown.clone(), real.to_string_lossy().into_owned()))
                 };
                 let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
                 let Some(place) = checked.iter().position(|(shown, _)| *shown == path) else {
-                    this.error = Some("that picture is not in the task's repository".into());
+                    this.error =
+                        Some("that picture is not in the task's repository or ottospace's shared folder".into());
                     return cx.notify();
                 };
                 // Each drawn under its checked path too: what Quick Look draws.

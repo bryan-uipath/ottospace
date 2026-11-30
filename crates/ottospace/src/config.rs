@@ -247,6 +247,38 @@ pub fn images_dir() -> Option<PathBuf> {
     Some(get().home.as_ref()?.join("images"))
 }
 
+/// Where an agent puts a picture to show the user: `shared` in the user's folder, private. A chat
+/// draws a picture there as it draws one of the task's checkout (`![alt](path)`); nothing else of
+/// the disk. `None`: none (a test run that named no folder).
+pub fn shared_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("shared"))
+}
+
+/// How long a picture stays in `shared_dir`: older ones go at start.
+const SHARED_DAYS: u64 = 7;
+
+/// At start: `shared_dir` made (private), and what was put in it more than `SHARED_DAYS` ago
+/// removed, its top level only, a link itself and never what it points at.
+pub fn tidy_shared() {
+    use std::os::unix::fs::DirBuilderExt;
+    let Some(dir) = shared_dir() else { return };
+    if fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.is_dir()) {
+        return;
+    }
+    let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    // Private also when it was there before.
+    let _ = fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let Ok(entries) = fs::read_dir(&dir) else { return };
+    let old = std::time::Duration::from_secs(SHARED_DAYS * 24 * 60 * 60);
+    for entry in entries.flatten() {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        if !meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > old) {
+            continue;
+        }
+        let _ = if meta.is_dir() { fs::remove_dir_all(entry.path()) } else { fs::remove_file(entry.path()) };
+    }
+}
+
 /// What the tasks folder held at start.
 #[derive(Default)]
 pub struct Kept {

@@ -220,6 +220,8 @@ struct Open {
 
 struct Builder<'a> {
     repo: Option<&'a str>,
+    /// ottospace's shared folder (`config::shared_dir`): a picture there is drawn too.
+    shared: Option<&'a str>,
     caps: Caps,
     frames: Vec<Frame>,
     style: Style,
@@ -247,8 +249,17 @@ pub fn parse(text: &str, repo: Option<&str>) -> Vec<Block> {
     parse_with(text, repo, CHAT)
 }
 
+/// `parse`, and a picture by its absolute path in `shared` (ottospace's shared folder) drawn too.
+pub fn parse_reply(text: &str, repo: Option<&str>, shared: Option<&str>) -> Vec<Block> {
+    build(text, repo, shared, CHAT)
+}
+
 /// `parse`, drawing as much as `caps` says: a viewed file's folder is its `repo`.
 pub fn parse_with(text: &str, repo: Option<&str>, caps: Caps) -> Vec<Block> {
+    build(text, repo, None, caps)
+}
+
+fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Vec<Block> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -256,6 +267,7 @@ pub fn parse_with(text: &str, repo: Option<&str>, caps: Caps) -> Vec<Block> {
         | Options::ENABLE_GFM;
     let mut b = Builder {
         repo,
+        shared,
         caps,
         frames: vec![Frame::Root(Vec::new())],
         style: Style::default(),
@@ -450,6 +462,17 @@ impl Builder<'_> {
             TagEnd::Image => {
                 let Some((raw, alt)) = self.image.take() else { return };
                 let target = links::target(&raw, self.repo);
+                // Not the checkout's: by its whole path, ottospace's shared folder's (never a relative one).
+                let shared = || match links::target(&raw, self.shared) {
+                    Some(Target::File(path)) if raw.starts_with('/') || raw.starts_with("file:") => {
+                        Some(Target::File(path))
+                    }
+                    _ => None,
+                };
+                let target = match target {
+                    Some(Target::File(_)) => target,
+                    _ => shared().or(target),
+                };
                 let picture = match &target {
                     Some(Target::File(path)) => {
                         IMAGES.iter().any(|ext| path.to_ascii_lowercase().ends_with(&format!(".{ext}")))
@@ -962,6 +985,21 @@ mod look {
 
     /// Code is code wherever it is: monospace, its box, never bold or italic; bold and italic
     /// around it stay on the words beside it.
+    #[test]
+    fn a_picture_in_the_shared_folder_is_drawn_by_its_whole_path_and_nothing_else_of_the_disk() {
+        let reply = "![a](/home/.ottospace/shared/a.png) ![b](b.png) ![c](/home/.ottospace/shared/../secret.png) ![d](/etc/d.png)";
+        let blocks = parse_reply(reply, Some("/w/app"), Some("/home/.ottospace/shared"));
+        let mut drawn = Vec::new();
+        crate::conversation::images(&blocks, &mut |path| drawn.push(path.to_string()));
+        // `b.png` is the checkout's, by the relative path; `..` out of the folder and elsewhere are not drawn.
+        assert_eq!(drawn, ["/home/.ottospace/shared/a.png", "/w/app/b.png"]);
+        // Without the folder, only the checkout's.
+        let blocks = parse(reply, Some("/w/app"));
+        let mut drawn = Vec::new();
+        crate::conversation::images(&blocks, &mut |path| drawn.push(path.to_string()));
+        assert_eq!(drawn, ["/w/app/b.png"]);
+    }
+
     #[test]
     fn code_inside_bold_or_italic_is_still_code() {
         let spans = spans_of("**`take_keys` / `feature`:** both, *`a(b, c)` too*");

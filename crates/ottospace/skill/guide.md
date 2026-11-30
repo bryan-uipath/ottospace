@@ -46,6 +46,10 @@ below. Its rules hold for both.
 - **Agent mode is the user's.** A task reads an app pane only while the user set the robot in the
   pane's header to See or more. Refused: ask the user to turn it on (the robot, or ⌘⌃V on that pane);
   never ask for See and act.
+- **Show the user a picture in the chat.** Save it in `~/.ottospace/shared/` (a screenshot of
+  your work, a chart) and write `![what it shows](its full path)` in your reply: the chat draws it,
+  and the user's click shows it big. A picture in the task's checkout is drawn by its path too;
+  nothing else of the disk is. Files there go after 7 days.
 - **Look through ottospace, not around it.** To see what the user works on, read `state` (your
   workspace: "What is in my workspace" below), `capture` a terminal, and `app_read` or `app_look`
   an app pane granted to you. Do not take screenshots (`screencapture`) or script other apps
