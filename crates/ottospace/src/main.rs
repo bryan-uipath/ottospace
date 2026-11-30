@@ -10670,7 +10670,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 27] = [
+        const TESTS_ONLY: [&str; 28] = [
             "capture_start",
             "bug_start",
             "city_spin",
