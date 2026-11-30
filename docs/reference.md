@@ -414,7 +414,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    taken: the task runs, following none. When the agent ends while the task runs, the task needs you.
 9. **A session that is no task's.** A click or ↵ on its row under Elsewhere opens its
    conversation the same way, with no task: it gets a badge on the rail (from its title, else
-   its repository) and Track in the drawer's header. Track, there or on the row, makes the task,
+   its repository) and Track and Hide in the drawer's header. Hide, as on the row, also folds the drawer. Track, there or on the row, makes the task,
    and the conversation is the task's: the same agent if it runs, else gone on with. Track opens
    no terminal tab.
 10. **Who may.** Only you start or stop an agent, and only you say which task a tab is of: a

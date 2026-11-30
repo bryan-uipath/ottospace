@@ -10598,6 +10598,10 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     }
     std::thread::sleep(Duration::from_millis(500));
     assert!(agent_argv(&bin, "claude").is_none() && !codex_argv.exists(), "nothing more was started");
+    // The drawer's Hide on the one it shows: the row leaves and the drawer folds.
+    let hid = otto.user_click(at(otto.control("talk:talk-hide"), 0.5, 0.5));
+    assert_eq!(hid["state"]["talk"]["open"], false, "{hid}");
+    assert!(!hid["sessions_bar"]["rows"].as_array().unwrap().iter().any(|r| r["id"] == held));
 
     // Adopt, from the drawer's header: a task, and the conversation running there is its own.
     otto.user_click(row(idle));
