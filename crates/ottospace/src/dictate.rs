@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
-use ottospace_core::dictation::{self, Ended, On, Press, Runs, Target};
+use ottospace_core::dictation::{self, Ended, On, Press, Route, Runs, Target};
 use ottospace_core::features::Feature;
 use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Effect, Origin, theme};
@@ -106,8 +106,8 @@ fn new_id(at: u64) -> String {
 impl Workspace {
     /// Right Option alone, down or up: the user's own key (heard only in ottospace's windows), or
     /// a test run's `option_key` standing for it.
-    pub(crate) fn dictate_key(&mut self, down: bool, at: u64, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::DictateKey { down, id: new_id(at), at }, Origin::User, window, cx);
+    pub(crate) fn dictate_key(&mut self, down: bool, at: u64, shift: bool, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
@@ -119,8 +119,8 @@ impl Workspace {
         }
         for press in presses {
             match press {
-                Change::Down { at } => self.dictate_key(true, at, window, cx),
-                Change::Up { at } => self.dictate_key(false, at, window, cx),
+                Change::Down { at, shift } => self.dictate_key(true, at, shift, window, cx),
+                Change::Up { at } => self.dictate_key(false, at, false, window, cx),
                 Change::Chord
                     if matches!(self.model.dictation.as_ref().map(|on| on.press), Some(Press::Held { .. })) =>
                 {
@@ -173,7 +173,7 @@ impl Workspace {
                     self.dictate_later(Action::DictateEnded { id: id.clone(), why: Ended::Failed }, window, cx);
                 }
             },
-            Effect::DictateType { pane, words } => self.dictate_type(*pane, words),
+            Effect::DictateType { pane, words, as_said } => self.dictate_type(*pane, words, *as_said, window, cx),
             Effect::MicClose { id } => {
                 // A fixture's last words come at once, then the close.
                 if let Some(feed) = self.dictate_feed.take_if(|feed| feed.id == *id) {
@@ -207,14 +207,24 @@ impl Workspace {
     /// Kept words into terminal `pane`: a shell's command line, or prose to a program
     /// (`dictation::typed_for`). Only as a bracketed paste: without brackets a program may take
     /// letters as keys (Vim in Normal mode), so the words stay out and the status bar says so.
-    fn dictate_type(&mut self, pane: PaneId, words: &str) {
+    fn dictate_type(&mut self, pane: PaneId, words: &str, as_said: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminals.get(&pane) else { return };
         // Its own shell in front: not an editor or a program the pane was started as.
         let runs = if terminal.is_shell && terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
-        let text = dictation::typed_for(words, runs);
+        let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate);
+        match dictation::route(runs, as_said, translate) {
+            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs)),
+            route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
+        }
+    }
+
+    /// `text` into `pane` as a bracketed paste, never a ↵; a program that asked for none gets
+    /// nothing, and the status bar says so.
+    pub(crate) fn dictate_paste(&mut self, pane: PaneId, text: &str) {
+        let Some(terminal) = self.terminals.get(&pane) else { return };
         // Checked once: brackets whatever the program says meanwhile.
         if terminal.bracketed() {
-            terminal.write(ottospace_core::clip::paste_bytes(&text, true));
+            terminal.write(ottospace_core::clip::paste_bytes(text, true));
         } else {
             self.error = Some("not typed: the program in this terminal takes no paste".into());
         }
@@ -529,7 +539,12 @@ impl Workspace {
     pub(crate) fn dictate_rects(&self) -> Option<BTreeMap<&'static str, [f32; 4]>> {
         std::env::var_os("OTTOSPACE_E2E")?;
         let marks = self.marks.borrow();
-        let marked = [("ring", Mark::DictateRing), ("strip", Mark::DictateStrip), ("status", Mark::StatusDictation)];
+        let marked = [
+            ("ring", Mark::DictateRing),
+            ("strip", Mark::DictateStrip),
+            ("status", Mark::StatusDictation),
+            ("card", Mark::DictateCard),
+        ];
         let marked = marked.into_iter().filter_map(|(name, at)| Some((name, crate::rect(*marks.get(&at)?))));
         let controls = [("mic", "dictate-mic"), ("cancel", "dictate-cancel"), ("keep", "dictate-keep")];
         let controls =

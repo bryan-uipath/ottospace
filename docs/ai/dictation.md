@@ -131,6 +131,14 @@ The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" 
   words, the folder's path, the shell and the OS, to the user's own agent CLI; not the
   scrollback) and asks to go on. Declined, the shell prompt takes words as said.
 
+As built (slice 4): the card shows after words kept at the shell in front (`front_pid` none, the
+pane started as a shell; OSC 133 marks are not read yet, so a builtin `read` looks the same: the
+card shows, nothing is typed until ↵). A red command is inserted on a second ↵, as it is: a `#`
+does not make it inert (zsh's prompt takes no comments by default, and `# a; rm b` still runs
+`rm`). The command's own words can only raise its risk (`dictation::floor`: `rm`, `sudo`, `push`,
+`--force`, `reset --hard` are red; `;`, `|`, `$(`, a redirect at least amber). `⇧` + Right ⌥ types
+as said. `translate_runner` other than `claude` is refused: Codex's wire cannot turn tools off.
+
 **The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with its
 tools off: it answers in text and can run nothing. A runner whose wire cannot turn tools off does
 not translate. The model goes to the runner's wire, which encodes it as that runner takes it

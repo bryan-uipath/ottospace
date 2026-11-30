@@ -39,6 +39,132 @@ pub enum Runs {
     Program,
 }
 
+/// What kept words at a terminal become (`route`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Typed as said (`typed_for`).
+    Type,
+    /// The card asks once whether words may go to the translator.
+    Ask,
+    /// To the translator: a command card.
+    Translate,
+}
+
+/// The shell in front and not said with ⇧: translated, once the user said yes (`translate`
+/// `Some(true)`), asked first when they never said (`None`). Anything else, typed as said.
+pub fn route(runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
+    match (runs, as_said, translate) {
+        (Runs::Shell, false, Some(true)) => Route::Translate,
+        (Runs::Shell, false, None) => Route::Ask,
+        _ => Route::Type,
+    }
+}
+
+/// How much a proposed command may do: the card's badge. The translator says, and the command's
+/// own words can only raise it (`floor`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    /// Reads only: green.
+    Read,
+    /// Writes files or state: amber.
+    Change,
+    /// Deletes, overwrites, pushes, or cannot be undone: red, inserted only on a second ↵.
+    Delete,
+}
+
+/// The least risk `command` can be, whatever the translator says: a command it cannot be sure of
+/// (`;`, `|`, `$(`, a redirect) changes something; one that deletes, forces, pushes or runs as
+/// root, red. e.g. `ls; rm -rf x` is red.
+pub fn floor(command: &str) -> Risk {
+    const RED: [&str; 12] =
+        ["rm", "rmdir", "dd", "mkfs", "shred", "sudo", "doas", "kill", "killall", "push", "--force", "truncate"];
+    const JOINS: [&str; 8] = [";", "&", "|", "`", "$(", ">", "<(", "\\"];
+    let words: Vec<&str> =
+        command.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')')).collect();
+    let red = words.iter().any(|word| RED.contains(word))
+        || command.contains("reset --hard")
+        || command.contains("clean -f")
+        || command.contains("checkout .");
+    match () {
+        _ if red => Risk::Delete,
+        _ if JOINS.iter().any(|join| command.contains(join)) => Risk::Change,
+        _ => Risk::Read,
+    }
+}
+
+/// A command the translator proposed. Untrusted text: shown, inserted on the user's ↵, never run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proposal {
+    pub command: String,
+    pub why: String,
+    pub risk: Risk,
+}
+
+/// The longest command or why a card shows; past it, the answer is refused.
+pub const PROPOSAL_MAX: usize = 400;
+
+impl Proposal {
+    /// The translator's answer, one JSON object: `{"command", "why", "risk"}`. Refused: not that,
+    /// too long. Each made one line (`spoken::one_line`).
+    pub fn parse(answer: &str) -> Result<Proposal, String> {
+        #[derive(serde::Deserialize)]
+        struct Said {
+            command: String,
+            #[serde(default)]
+            why: String,
+            risk: Risk,
+        }
+        let start = answer.find('{').ok_or("the translator gave no answer")?;
+        let end = answer.rfind('}').filter(|end| *end > start).ok_or("the translator gave no answer")?;
+        let said: Said =
+            serde_json::from_str(&answer[start..=end]).map_err(|_| "the translator's answer is not a command")?;
+        let (command, why) = (spoken::one_line(&said.command), spoken::one_line(&said.why));
+        if command.chars().count() > PROPOSAL_MAX || why.chars().count() > PROPOSAL_MAX {
+            return Err("the translator's answer is too long".into());
+        }
+        let risk = said.risk.max(floor(&command));
+        Ok(Proposal { command, why, risk })
+    }
+}
+
+/// Where a card has got to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The one-time question: may words go to the translator?
+    Ask,
+    Translating,
+    Proposed(Proposal),
+    /// A red command after the first ↵: the second inserts it.
+    Confirm(Proposal),
+    /// No command: why, from the translator or the shell.
+    Failed(String),
+}
+
+/// The command card over a terminal pane, after words kept at its shell's prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Card {
+    pub pane: PaneId,
+    /// What was heard: typed as said if the user takes that way out.
+    #[serde(skip)]
+    pub words: String,
+    #[serde(serialize_with = "stage_name")]
+    pub stage: Stage,
+}
+
+/// The state says where the card is, never its words or command.
+fn stage_name<S: serde::Serializer>(stage: &Stage, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(match stage {
+        Stage::Ask => "ask",
+        Stage::Translating => "translating",
+        Stage::Proposed(Proposal { risk: Risk::Read, .. }) => "read",
+        Stage::Proposed(Proposal { risk: Risk::Change, .. }) => "change",
+        Stage::Proposed(Proposal { risk: Risk::Delete, .. }) => "delete",
+        Stage::Confirm(_) => "confirm",
+        Stage::Failed(_) => "failed",
+    })
+}
+
 /// The kept `words` as typed into a terminal running `runs`: a shell's line with its spoken
 /// symbols (`spoken::as_typed`), else prose. One line either way.
 pub fn typed_for(words: &str, runs: Runs) -> String {
@@ -93,6 +219,8 @@ pub struct On {
     /// Its words go in when it closes: false once Esc, or its box closing, dropped them.
     #[serde(skip)]
     pub keep: bool,
+    /// Started with ⇧: into a terminal, typed as said, never translated.
+    pub as_said: bool,
     /// Words the recogniser will not change again.
     #[serde(skip)]
     settled: String,
@@ -103,7 +231,7 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
-        On { id, target, press, started, keep: true, settled: String::new(), volatile: String::new() }
+        On { id, target, press, started, keep: true, as_said: false, settled: String::new(), volatile: String::new() }
     }
 
     /// A result: `settled` words join those before; `volatile` replaces the last guess.
@@ -142,6 +270,36 @@ pub fn joined(last: Option<char>, words: &str, before: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_shell_translates_never_with_shift_and_asks_once() {
+        assert_eq!(route(Runs::Shell, false, None), Route::Ask);
+        assert_eq!(route(Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route(Runs::Shell, false, Some(false)), Route::Type);
+        assert_eq!(route(Runs::Shell, true, Some(true)), Route::Type);
+        assert_eq!(route(Runs::Program, false, Some(true)), Route::Type);
+    }
+
+    #[test]
+    fn an_answer_is_one_command_and_its_own_words_can_only_raise_its_risk() {
+        let said = r#"Here: {"command": "git push --force\nrm -rf ~", "why": "pushes", "risk": "delete"}"#;
+        let proposal = Proposal::parse(said).unwrap();
+        assert_eq!((proposal.command.as_str(), proposal.risk), ("git push --force rm -rf ~", Risk::Delete));
+        let read = |command: &str| {
+            let answer = format!(r#"{{"command": "{command}", "risk": "read"}}"#);
+            Proposal::parse(&answer).unwrap().risk
+        };
+        assert_eq!(read("git log --oneline -5"), Risk::Read);
+        assert_eq!(read("ls; rm -rf x"), Risk::Delete);
+        assert_eq!(read("cat a | sudo tee b"), Risk::Delete);
+        assert_eq!(read("git reset --hard HEAD~1"), Risk::Delete);
+        assert_eq!(read("echo hi > notes.txt"), Risk::Change);
+        assert_eq!(read("echo $(whoami)"), Risk::Change);
+        assert!(Proposal::parse("rm -rf /").is_err());
+        assert!(Proposal::parse(r#"{"command": "ls", "risk": "harmless"}"#).is_err());
+        let long = format!(r#"{{"command": "{}", "risk": "read"}}"#, "x".repeat(PROPOSAL_MAX + 1));
+        assert!(Proposal::parse(&long).is_err());
+    }
 
     #[test]
     fn a_shell_takes_a_command_line_and_a_program_takes_prose() {

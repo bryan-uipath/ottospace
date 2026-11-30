@@ -1,0 +1,17 @@
+# Dictation's command card (`dictation` flag): words kept at a shell prompt. First the one-time
+# question, then the proposed command with its badge. A stand-in translator answers.
+{"env":{"OTTOSPACE_FEATURES":"dictation","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_SHELL":"{ROOT}/shell","OTTOSPACE_TRANSLATE":"{ROOT}/translate"}}
+{"cmd":"split"}
+{"cmd":"type","text":"PS1='app> '; clear\r"}
+{"settle":600}
+{"cmd":"option_key","down":true}
+{"sleep_ms":500}
+{"cmd":"option_key","down":false}
+{"until":"state.dictate_card.stage","is":"ask"}
+{"shot":"ask"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.dictate_card.stage","is":"read"}
+{"shot":"proposed"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":500}
+{"shot":"inserted"}

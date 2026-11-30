@@ -93,6 +93,7 @@ mod decisions;
 mod dial;
 mod dialog;
 mod dictate;
+mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
@@ -834,6 +835,8 @@ enum Mark {
     DictateRing,
     DictateStrip,
     StatusDictation,
+    /// The command card over a terminal.
+    DictateCard,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -2656,6 +2659,9 @@ impl Workspace {
                 Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
                     self.dictate_effect(effect, window, cx)
                 }
+                Effect::Translate { pane, words } => self.dictate_translate(*pane, words.clone(), window, cx),
+                Effect::TypeCommand { pane, text } => self.dictate_paste(*pane, text),
+                Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -3968,8 +3974,8 @@ impl Workspace {
                     None
                 }
                 // A test run only: Right Option alone, as the user's.
-                Request::OptionKey { down, at } => {
-                    self.dictate_key(down, at.unwrap_or_else(now_ms), window, cx);
+                Request::OptionKey { down, at, shift } => {
+                    self.dictate_key(down, at.unwrap_or_else(now_ms), shift, window, cx);
                     None
                 }
                 Request::Pinch { x, y, magnification, by } => {
@@ -5666,6 +5672,14 @@ impl Workspace {
         self.row_menu_spent = false;
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
+        // The command card over the focused terminal takes ↵ and Esc.
+        let plain = key.modifiers == Modifiers::default();
+        if plain
+            && matches!(key.key.as_str(), "enter" | "escape")
+            && self.dictate_card_key(key.key == "enter", window, cx)
+        {
+            return cx.stop_propagation();
+        }
         if key.key == "escape" && self.dictate_escape(window, cx) {
             return cx.stop_propagation();
         }
@@ -8229,6 +8243,7 @@ impl Workspace {
                 .child(scrollbar)
                 .children(self.dictate_ring(dictate::Spot::Pane(id)))
                 .children(self.dictate_chip(id, cx))
+                .children(self.dictate_card_view(id))
                 .into_any_element()
         } else {
             match pane.kind {
@@ -10093,6 +10108,7 @@ impl Render for Workspace {
                     | Mark::DictateRing
                     | Mark::DictateStrip
                     | Mark::StatusDictation
+                    | Mark::DictateCard
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));

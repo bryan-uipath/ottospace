@@ -2526,6 +2526,8 @@ pub enum Action {
         down: bool,
         id: String,
         at: u64,
+        /// ⇧ held as it went down: into a terminal, as said, never translated.
+        shift: bool,
     },
     /// The box's mic button, or its ✓: starts one hands-free, else stops and keeps.
     DictateToggle {
@@ -2548,6 +2550,23 @@ pub enum Action {
     /// The shell's: the mic of `id` closed and its last words came: a kept one is inserted now.
     DictateClosed {
         id: String,
+    },
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
+    /// whether they may go to the translator (`dictation::route`).
+    DictateCard {
+        pane: PaneId,
+        words: String,
+        ask: bool,
+    },
+    /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
+    /// drop the command, type as said after a failure.
+    DictateCardKey {
+        enter: bool,
+    },
+    /// The shell's: the translator's answer for the card over `pane`, or why there is none.
+    DictateTranslated {
+        pane: PaneId,
+        answer: Result<String, String>,
     },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
@@ -3326,7 +3345,10 @@ impl Action {
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. } => false,
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateTranslated { .. } => false,
         }
     }
 
@@ -3417,7 +3439,10 @@ impl Action {
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. } => Some(Feature::Dictation),
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -4081,6 +4106,22 @@ pub enum Effect {
     DictateType {
         pane: PaneId,
         words: String,
+        /// Said with ⇧, or typed after the card: never to the translator.
+        as_said: bool,
+    },
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    Translate {
+        pane: PaneId,
+        words: String,
+    },
+    /// A command the user took from the card, into `pane` as a paste: never with a ↵.
+    TypeCommand {
+        pane: PaneId,
+        text: String,
+    },
+    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    SaveTranslate {
+        on: bool,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -4922,6 +4963,8 @@ pub struct Model {
     /// The dictation on, if one is (`dictation`). In the state: its target, gesture and start,
     /// never its words.
     pub dictation: Option<crate::dictation::On>,
+    /// The command card over a terminal, if one is: its pane and stage, never its words or command.
+    pub dictate_card: Option<crate::dictation::Card>,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
@@ -5162,6 +5205,7 @@ impl Default for Model {
             editor_note: None,
             listen: Listening::default(),
             dictation: None,
+            dictate_card: None,
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
             slots: Default::default(),
@@ -5320,15 +5364,20 @@ impl Model {
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
             // What was heard, and that the mic closed, only the shell says.
-            Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+            Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateTranslated { .. }
                 if origin == Origin::Socket =>
             {
                 Some(crate::dictation::SHELLS_ALONE)
             }
-            // Only the user opens their microphone, or ends what they are saying.
-            Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                Some(crate::dictation::USERS_ALONE)
-            }
+            // Only the user opens their microphone, ends what they are saying, or takes a command.
+            Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
             // A notice is said to the user: no client takes it off the bar.
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
@@ -8601,7 +8650,10 @@ impl Model {
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. }) => self.dictate_act(action, effects),
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -12651,6 +12703,9 @@ mod tests {
         Action::DictateHeard { .. },
         Action::DictateEnded { .. },
         Action::DictateClosed { .. },
+        Action::DictateCard { .. },
+        Action::DictateCardKey { .. },
+        Action::DictateTranslated { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13121,12 +13176,15 @@ mod tests {
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
-            Action::DictateKey { down: true, id: text(), at: 0 },
+            Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
             Action::DictateClosed { id: text() },
+            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCardKey { enter: true },
+            Action::DictateTranslated { pane: 1, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -13738,10 +13796,15 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
-                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                        Some(crate::dictation::USERS_ALONE)
-                    }
-                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                    Action::DictateKey { .. }
+                    | Action::DictateToggle { .. }
+                    | Action::DictateCancel
+                    | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
+                    Action::DictateHeard { .. }
+                    | Action::DictateEnded { .. }
+                    | Action::DictateClosed { .. }
+                    | Action::DictateCard { .. }
+                    | Action::DictateTranslated { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
@@ -21648,10 +21711,15 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
-                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                        Some(crate::dictation::USERS_ALONE)
-                    }
-                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                    Action::DictateKey { .. }
+                    | Action::DictateToggle { .. }
+                    | Action::DictateCancel
+                    | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
+                    Action::DictateHeard { .. }
+                    | Action::DictateEnded { .. }
+                    | Action::DictateClosed { .. }
+                    | Action::DictateCard { .. }
+                    | Action::DictateTranslated { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)

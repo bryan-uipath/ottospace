@@ -1,0 +1,3 @@
+#!/bin/sh
+cat > /dev/null
+echo '{"command": "git log --oneline -5", "why": "The last five commits, one line each.", "risk": "read"}'

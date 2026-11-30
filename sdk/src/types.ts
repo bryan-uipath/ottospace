@@ -1659,6 +1659,9 @@ export interface Model {
   /** The dictation on (the `dictation` flag), or null. Never its words: they are the user's once
    * inserted, as typed. Only the user starts or stops one. */
   dictation: Dictation | null;
+  /** The command card over a terminal after words kept at its shell prompt: its pane and stage
+   * (the risk of the command it proposes), never its words or command. */
+  dictate_card: DictateCard | null;
   /** Today's finished transcripts (`transcripts_dir`), newest first: file name, start, length;
    * never their text. `open`: the one the user opened read-only in the drawer, or null. */
   transcripts: { today: PastTranscript[]; open: string | null };
@@ -1819,6 +1822,13 @@ export interface PastTranscript {
   length_ms: number;
 }
 
+export interface DictateCard {
+  pane: number;
+  /** The question, translating, the proposed command's risk (`read`, `change`, `delete`), a red one's
+   * second ↵ (`confirm`), or no command (`failed`). */
+  stage: "ask" | "translating" | "read" | "change" | "delete" | "confirm" | "failed";
+}
+
 export interface Dictation {
   /** Where the words go: the new-task box, or the reply of a conversation on show. */
   target: "compose" | { reply: Subject } | { terminal: number };
@@ -1826,6 +1836,8 @@ export interface Dictation {
   press: "held" | "hands_free" | "closing";
   /** When it started, ms (the key's clock). */
   started_ms: number;
+  /** Started with ⇧: into a terminal as said, never translated. */
+  as_said: boolean;
 }
 
 export interface Listen {

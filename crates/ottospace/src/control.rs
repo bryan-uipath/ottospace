@@ -594,12 +594,14 @@ pub enum Request {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
     /// For tests (`test_refusal`): Right Option alone, down or up, as the user's (dictation's
-    /// key), at `at` ms (default now: a tap's two are given theirs). Refused outside a test run:
-    /// only the user opens their microphone.
+    /// key), at `at` ms (default now: a tap's two are given theirs), `shift` held as it went
+    /// down (as said). Refused outside a test run: only the user opens their microphone.
     OptionKey {
         down: bool,
         #[serde(default)]
         at: Option<u64>,
+        #[serde(default)]
+        shift: bool,
     },
     /// For tests (`test_refusal`): the displays changed, as macOS says when one is plugged in or
     /// taken away (a test cannot unplug one). The shell kicks GPUI to draw again, as it then

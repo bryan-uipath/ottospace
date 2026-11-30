@@ -350,8 +350,14 @@ Design note: `docs/ai/attention/plan.md`.
   mic hears: timed lines (`{"after_ms":50,"settled":"made-up words","volatile":"guess"}`) replayed
   while it is open, the rest at its close. With none, a start fails with "no microphone in a test
   run": never the mic. The state's `dictation` (target, press, start) never carries the words.
-  `dictate_rects` (null outside a test run): where its `mic`, `strip`, `cancel`, `keep`, `ring` and
-  the status bar's `status` were drawn; never the words.
+  `dictate_rects` (null outside a test run): where its `mic`, `strip`, `cancel`, `keep`, `ring`,
+  the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
+  stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
+  never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
+  given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
+  (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
+  `claude`.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
