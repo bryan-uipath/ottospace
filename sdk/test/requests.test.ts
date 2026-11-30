@@ -168,6 +168,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.calendar({ day: "tomorrow", days: 2 }),
   (c) => c.calendar({ day: "yesterday" }),
   (c) => c.note({ task: 7 }),
+  (c) => c.settings(),
   (c) =>
     c.decisionFile({
       source: "slack",

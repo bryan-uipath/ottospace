@@ -635,6 +635,10 @@ pub enum Request {
         #[serde(default)]
         days: Option<u32>,
     },
+    /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
+    /// "wrong":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD` are left out, only
+    /// named. No file, or a test run that names no folder: `{}`. Only the user changes them.
+    Settings,
     /// What a quick note (⌘⇧N) was filed with, task `task`'s: `{"ok":true,"task":7,"note":{"untrusted":true,
     /// "warning":"..","filed":..,"meeting":{"title":"..","start":..,"end":..},"transcript":{"file":"..",
     /// "at_ms":..},"front":".."}}`, not the state. Read-only. Only what its pills kept: never a meeting's

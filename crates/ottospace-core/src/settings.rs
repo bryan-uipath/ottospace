@@ -931,6 +931,28 @@ pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> 
     with_value(text, "features", &serde_json::Value::Object(flags))
 }
 
+/// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
+/// command may name one.
+pub const WITHHELD: [&str; 3] = ["calendar_ics", "calendar_email", "agent_commands"];
+
+/// The file as the `settings` request gives it: `values` (its keys, those of `WITHHELD` left
+/// out), `withheld` (those of them it sets) and `wrong` (what is wrong, `Settings::read`'s lines;
+/// a withheld key's line without its words). e.g. `{"calendar_ics": "https://…", "opacity": 2}` →
+/// `{"values": {"opacity": 2}, "withheld": ["calendar_ics"], "wrong": ["opacity: …"]}`.
+pub fn for_clients(text: &str) -> serde_json::Value {
+    let (mut keys, mut wrong) = match object(text) {
+        Ok(keys) => (keys, Settings::read(text).1),
+        Err(why) => (serde_json::Map::new(), vec![why]),
+    };
+    let withheld: Vec<&str> = WITHHELD.into_iter().filter(|key| keys.remove(*key).is_some()).collect();
+    for line in &mut wrong {
+        if let Some(key) = WITHHELD.iter().find(|key| line.starts_with(&format!("{key}:"))) {
+            *line = format!("{key}: not as it should be (its value is withheld)");
+        }
+    }
+    serde_json::json!({ "values": keys, "withheld": withheld, "wrong": wrong })
+}
+
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
 fn object(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let body = text.trim_start_matches('\u{feff}');
@@ -1053,6 +1075,24 @@ pub fn expand_home(path: &str, home: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client sees every key but the private ones, which it is told are set; a mistake in one
+    /// is said without its words.
+    #[test]
+    fn a_client_sees_the_settings_without_their_secrets() {
+        let text = r#"{"calendar_ics": "https://cal.example/s3cret.ics", "calendar_email": 7,
+            "agent_commands": {"claude": "ja claude"}, "opacity": 0.8, "nope": 1}"#;
+        let seen = for_clients(text);
+        assert_eq!(seen["values"], serde_json::json!({ "opacity": 0.8, "nope": 1 }));
+        assert_eq!(seen["withheld"], serde_json::json!(["calendar_ics", "calendar_email", "agent_commands"]));
+        let wrong: Vec<&str> = seen["wrong"].as_array().unwrap().iter().filter_map(|l| l.as_str()).collect();
+        assert!(wrong.contains(&"calendar_email: not as it should be (its value is withheld)"), "{wrong:?}");
+        assert!(wrong.iter().any(|l| l.starts_with("nope:")), "{wrong:?}");
+        assert!(!seen.to_string().contains("s3cret") && !seen.to_string().contains("ja claude"));
+        let empty = serde_json::json!({ "values": {}, "withheld": [], "wrong": [] });
+        assert_eq!(for_clients(""), empty, "no file: the defaults");
+        assert_eq!(for_clients("[1]")["wrong"], serde_json::json!(["the file must be a JSON object: { ... }"]));
+    }
 
     #[test]
     fn a_value_is_set_in_the_file_as_it_is() {

@@ -2813,6 +2813,14 @@ export interface Scrollbar {
   opacity: number;
 }
 
+/** The user's `settings.json` now: its keys, the private ones only named in `withheld`. */
+export interface SettingsReply {
+  ok: true;
+  values: Record<string, unknown>;
+  withheld: string[];
+  wrong: string[];
+}
+
 export interface MarksReply {
   ok: true;
   marks: Mark[];
