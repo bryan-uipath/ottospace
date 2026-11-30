@@ -210,22 +210,23 @@ fn marks(root: &str, roots: &[String]) -> Marks {
     let mut status = crate::child::git_read(Path::new(&top));
     status.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
     let Ok(said) = crate::child::run(status, STATUS_TIME, STATUS_BYTES) else { return Marks::default() };
+    // As the city's numstat: no program the repository names, no fetch; cut short or failed, no counts.
     let mut diff = crate::child::git_read(Path::new(&top));
-    diff.args(["diff", "--numstat", "-z", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"]);
-    let lines =
-        crate::child::run(diff, STATUS_TIME, STATUS_BYTES).map_or_else(|_| Vec::new(), |d| parse_numstat(&d.out));
+    diff.args(["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"])
+        .args(["--ignore-submodules=dirty", "HEAD", "--"])
+        .env("GIT_NO_LAZY_FETCH", "1");
+    let lines = match crate::child::run(diff, STATUS_TIME, STATUS_BYTES) {
+        Ok(d) if d.ok && (d.out.len() as u64) < STATUS_BYTES => counts(&d.out),
+        _ => Vec::new(),
+    };
     (parse_status(&said.out), lines)
 }
 
-/// `git diff --numstat -z --no-renames`: `added\tremoved\tpath`, each ended by NUL; a binary
-/// file's `-` counts are skipped. E.g. `3\t1\tsrc/a.rs` → (`src/a.rs`, 3, 1).
-fn parse_numstat(out: &str) -> Vec<(String, u32, u32)> {
-    let parse = |record: &str| {
-        let mut parts = record.splitn(3, '\t');
-        let (added, removed, path) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?);
-        path.split('/').all(listable).then(|| (path.to_string(), added, removed))
-    };
-    out.split('\0').filter_map(parse).collect()
+/// Each text file's lines added and removed (`atlas::numstat`); a binary file has none.
+fn counts(out: &str) -> Vec<(String, u32, u32)> {
+    let narrow = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+    let read = ottospace_core::atlas::numstat(out).into_iter();
+    read.filter_map(|(path, n)| n.map(|(added, removed)| (path, narrow(added), narrow(removed)))).collect()
 }
 
 /// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it.
@@ -399,7 +400,7 @@ impl Workspace {
                             .when(on && !focused, |d| d.bg(rgb(theme::RAISED)))
                             .hover(|s| s.bg(rgb(theme::RAISED)))
                             // Named in its git mark's colour, a folder in its strongest file's.
-                            .text_color(rgb(if row.link { theme::MUTED } else { tint.unwrap_or(theme::TEXT) }))
+                            .text_color(rgb(tint.unwrap_or(if row.link { theme::MUTED } else { theme::TEXT })))
                             // Ignored: the whole row faded, icon and mark too.
                             .when(row.ignored, |d| d.opacity(0.45))
                             .child(div().flex_none().w(px(12.)).flex().items_center().children(chevron))
@@ -549,12 +550,6 @@ mod tests {
             [("build.log".into(), true), ("out".into(), false), ("src".into(), false), ("target".into(), true)]
         );
         assert_eq!(said("target"), [("debug".to_string(), true)]);
-    }
-
-    #[test]
-    fn git_numstat_says_each_files_lines_and_skips_binaries_and_escapes() {
-        let out = "3\t1\tsrc/a.rs\0-\t-\tpic.png\00\t7\tgone.md\04\t0\t../escape\0";
-        assert_eq!(parse_numstat(out), [("src/a.rs".to_string(), 3, 1), ("gone.md".into(), 0, 7)]);
     }
 
     #[test]
