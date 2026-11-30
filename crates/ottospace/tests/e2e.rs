@@ -3990,10 +3990,11 @@ fn sessions_that_are_no_tasks_are_listed_and_can_be_adopted() {
     let reply = otto.call(json!({"cmd": "session_hide", "runner": "codex", "id": old}));
     assert_eq!((&reply["sessions_bar"]["count"], &reply["sessions_bar"]["slow_reads"]), (&json!(0), &json!(0)));
 
-    // The adopted session's file last changed `secs` ago.
+    // The adopted session's file last written `secs` ago: a line, as a touch alone is no work.
     let transcript = project.join(format!("{busy}.jsonl"));
     let changed = |secs: u64| {
-        let file = std::fs::File::options().write(true).open(&transcript).unwrap();
+        let mut file = std::fs::File::options().append(true).open(&transcript).unwrap();
+        file.write_all(b"\n").unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
     };
     let task_state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["state"].clone();
@@ -10729,8 +10730,9 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     let codex_argv = bin.join("codex.argv");
 
     // At work elsewhere, or held by a live process: the drawer opens on it, says so, and starts nothing.
-    let now = std::fs::File::options().write(true).open(codex.join(&rollout)).unwrap();
-    now.set_modified(std::time::SystemTime::now()).unwrap();
+    // A write: a touch alone is no work.
+    let mut now = std::fs::File::options().append(true).open(codex.join(&rollout)).unwrap();
+    now.write_all(b"\n").unwrap();
     otto.wait_for("the Codex session at work", |o| {
         let rows = o.call(json!({"cmd": "state"}))["sessions_bar"]["rows"].clone();
         rows.as_array()?.iter().any(|row| row["id"] == busy && row["active"] == true).then_some(())
