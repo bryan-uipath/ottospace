@@ -157,6 +157,10 @@ Design note: `docs/ai/attention/plan.md`.
   An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
   paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
   never reads the user's Dock.
+- `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
+  bytes) is the Mac's load the status bar says with `system_usage`, read only under `OTTOSPACE_E2E`; a
+  test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
+  (its `text` and `rect`) is null while none shows.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).

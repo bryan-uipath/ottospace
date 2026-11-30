@@ -2671,7 +2671,9 @@ export interface Snapshot {
   /**
    * The status bar's segments: the focused pane's folder and branch, or its app (`place`, null on
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
-   * title); the agents of every workspace; how many steps a narrow window shortened them (0 to 3).
+   * title); the agents of every workspace; with `system_usage`, the Mac's load (`usage`: its text,
+   * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); how many
+   * steps a narrow window shortened them (0 to 4).
    */
   status_bar: {
     /** The mode's block at the bar's left, while it names a mode (APP, LIST, SELECT, GO TO, LETTER). */
@@ -2692,6 +2694,7 @@ export interface Snapshot {
       needs_you: number;
       terminal: Rect | null;
     };
+    usage: { text: string; rect: Rect | null } | null;
     shrink: number;
   };
   /**
