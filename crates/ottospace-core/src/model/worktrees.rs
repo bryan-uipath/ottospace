@@ -233,7 +233,7 @@ impl Model {
     }
 
     /// The user's ↵ with a new worktree chosen: the task gets a new kept workspace, named for
-    /// its branch, after the one on show and selected, its conversation in front; the workspace
+    /// its branch, selected, its conversation in front; the workspace
     /// it was asked from stays as it was. Git makes the worktree (`Effect::AddWorktree`), the
     /// workspace's default follows, and its agent starts there (`worktree_made`). A saved
     /// agent: as without.
@@ -249,8 +249,8 @@ impl Model {
             let checkout = self.tasks.get(id).and_then(|task| task.dir()).and_then(|dir| self.checkout_at(dir));
             self.workbooks.set_worktree(book, checkout.map(String::from));
             self.workbooks.bind(book, Some(id));
-            let after = self.spaces.iter().position(|space| space.of == *self.shown_space());
-            self.spaces.insert(after.map_or(self.spaces.len(), |at| at + 1), Space::new(Owner::Task { id }));
+            // Its place on the row is its workspace's in the list (`settle_space_order`).
+            self.spaces.push(Space::new(Owner::Task { id }));
         }
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
         self.making.push(Making { task: id, asked: path.clone(), branch: branch.clone(), bug: false });

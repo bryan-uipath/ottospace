@@ -246,8 +246,8 @@ a click that would put it aside waits too.
   and there is a folder for worktrees (`worktrees_dir`), the drawer offers `new worktree`
   (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
   "↵ will start claude in a new worktree of app on fix-the-zoom". ↵ puts the task in a new
-  workspace at once, named for the branch, after the one on show and selected (the one you were
-  in stays as it was), and asks git for a new branch from the repository's HEAD, named for the
+  workspace at once, named for the branch, selected (the one you were in stays as it was; its
+  place on the row is its place in Workspaces), and asks git for a new branch from the repository's HEAD, named for the
   task's first words (lowercase, `-` between, `-2` after a name a listed checkout has), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
   starts there once it is made, the workspace's default with it. A name a local or remote branch has already:

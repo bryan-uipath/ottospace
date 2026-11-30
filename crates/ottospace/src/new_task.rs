@@ -818,9 +818,12 @@ impl Workspace {
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
                 );
-            // From Home or a session's space ↵ makes a workspace: no name to give it yet.
-            let name =
-                if self.model.joins().is_some() { self.model.space_title(&of) } else { "a new workspace".into() };
+            // From Home or a session's space, or with a new worktree, ↵ makes a workspace: no name to give it yet.
+            let name = if self.model.compose_joined().is_some() {
+                self.model.space_title(&of)
+            } else {
+                "a new workspace".into()
+            };
             let goes = format!("This task goes to {name} · ");
             div().flex().flex_wrap().text_xs().text_color(rgb(theme::COMPOSE)).child(goes).child(switch)
         });

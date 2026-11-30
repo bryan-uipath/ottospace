@@ -10026,14 +10026,18 @@ impl Model {
         }
     }
 
+    /// The workspace the box's ↵ puts its task in, as `joins`; none with a new worktree chosen,
+    /// whose task gets a workspace of its own (`start_in_worktree`).
+    pub fn compose_joined(&self) -> Option<Owner> {
+        self.joins().filter(|_| !self.compose_worktree().is_some_and(|choice| choice.new))
+    }
+
     /// Whether ↵ in the new-task box would start the task in a workspace that holds something
     /// (a pane, a task): the box says so.
     pub fn compose_binds(&self) -> bool {
         // While ↵ would take a row of the dropdown it starts nothing: the box says that instead.
         let starts = !self.enter_completes() && self.compose_plan().is_some_and(|plan| plan.starts);
-        // A new worktree's task gets a workspace of its own (`start_in_worktree`).
-        let own = self.compose_worktree().is_some_and(|choice| choice.new);
-        starts && !own && self.joins().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
+        starts && self.compose_joined().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -15692,13 +15696,12 @@ mod tests {
         assert!(matches!(m.workbooks.space_of(&b), Owner::Workbook { .. }), "B is not bound");
         assert!(m.spaces.iter().any(|space| space.of == a), "A stays as it was");
         // Pinned to task 1's, the view moved to B: the user's Switch brings it to B, which has no
-        // repository, so no new worktree.
+        // repository, so no new worktree. The user's this-checkout choice stays.
         m.update(Action::OpenCompose { text: "Second".into() });
-        m.update(Action::ComposeWorktree { new: Some(true) });
-        assert!(m.compose_worktree);
+        m.update(Action::ComposeWorktree { new: Some(false) });
         go(&mut m, &b);
         m.update(Action::ComposeHere);
-        assert_eq!((m.compose_space(), m.compose_elsewhere(), m.compose_worktree), (Some(b.clone()), false, true));
+        assert_eq!((m.compose_space(), m.compose_elsewhere(), m.compose_worktree), (Some(b.clone()), false, false));
         m.update(Action::ComposeEnter);
         assert_eq!(m.task_space(2), task_space(2));
         assert_ne!(m.task_space(2), m.task_space(1));
@@ -15723,6 +15726,29 @@ mod tests {
     /// offers a new worktree as the other choice". The user's ↵ with it asks git for one named
     /// for the task; the task is in a new workspace at once, selected, and its agent starts
     /// there once it is made, the workspace's default with it.
+    /// A new worktree's workspace is selected, from a workspace or from Home, and takes its
+    /// place on the row as its workspace's in the list (by name here), as a Repos click's does.
+    #[test]
+    fn a_new_worktrees_workspace_is_selected_in_its_lists_place() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        let dirs = repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        let app = m.space().clone();
+        let row = |m: &Model| m.spaces.iter().filter(|s| !s.hidden).map(|s| s.of.clone()).collect::<Vec<_>>();
+        // "aaa-task" is listed before "app".
+        m.update(Action::OpenCompose { text: "aaa task".into() });
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.space(), row(&m)), (&task_space(1), vec![Owner::Home, task_space(1), app.clone()]));
+        // From Home, naming the repository: "bbb" after both.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::OpenCompose { text: "bbb >app".into() });
+        assert!(m.compose_worktree().is_some_and(|choice| choice.new));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.space(), row(&m)), (&task_space(2), vec![Owner::Home, task_space(1), app, task_space(2)]));
+    }
+
     #[test]
     fn the_new_task_box_offers_a_new_worktree_where_the_task_starts_once_it_is_made() {
         let mut m = Model::default();

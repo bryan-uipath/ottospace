@@ -807,10 +807,9 @@ impl Model {
         self.compose_host() == Some(Host::Drawer) && self.compose_space().is_some_and(|of| of != *self.space())
     }
 
-    /// The box now goes to the space on show; where it works back to the default (a new worktree).
+    /// The box now goes to the space on show; the user's choice of where it works stays.
     pub(crate) fn compose_here(&mut self) {
         self.compose_to = Some((self.tabs[self.active].id, self.space().clone()));
-        self.compose_worktree = true;
     }
 
     /// The user closed the box they opened from the conversation's keys: the keys go back to the
