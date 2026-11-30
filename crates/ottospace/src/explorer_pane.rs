@@ -32,7 +32,7 @@ enum Job {
 
 enum Read {
     Listed { pane: PaneId, dir: String, entries: Option<Vec<Entry>>, cut: bool },
-    Marks { pane: PaneId, marks: Vec<(String, Mark)> },
+    Marks { pane: PaneId, marks: Vec<(String, Mark)>, lines: Vec<(String, u32, u32)> },
 }
 
 /// What git ignores in a checkout, as it says it (`dir/` for a whole folder). `None`: not read
@@ -56,7 +56,8 @@ impl Reader {
                 let read = match job {
                     Job::Marks { pane, root, roots } => {
                         ignored.insert(root.clone(), git_ignored(&root, &roots));
-                        Read::Marks { pane, marks: marks(&root, &roots) }
+                        let (marks, lines) = marks(&root, &roots);
+                        Read::Marks { pane, marks, lines }
                     }
                     Job::List { pane, root, dir, roots } => {
                         let kept = ignored.entry(root.clone()).or_insert_with(|| git_ignored(&root, &roots));
@@ -193,19 +194,49 @@ fn git_ignored(root: &str, roots: &[String]) -> Ignored {
     Some(said.out.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect())
 }
 
-/// Git's marks of the checkout at `root`: `git status`, hardened (`child::git_read`), only where
-/// its top folder is one Repos lists (`status_bar::reads_changes`).
-fn marks(root: &str, roots: &[String]) -> Vec<(String, Mark)> {
+/// A checkout's marks by file, and its changed files' lines added and removed.
+type Marks = (Vec<(String, Mark)>, Vec<(String, u32, u32)>);
+
+/// Git's marks of the checkout at `root` (`git status`) and its changed lines since the last
+/// commit (`git diff --numstat HEAD`), hardened (`child::git_read`), only where its top folder is
+/// one Repos lists (`status_bar::reads_changes`).
+fn marks(root: &str, roots: &[String]) -> Marks {
     let Some(top) = Path::new(root).canonicalize().ok().and_then(|top| top.to_str().map(str::to_string)) else {
-        return Vec::new();
+        return Marks::default();
     };
     if !ottospace_core::status_bar::reads_changes(&top, roots) {
-        return Vec::new();
+        return Marks::default();
     }
     let mut status = crate::child::git_read(Path::new(&top));
     status.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
-    let Ok(said) = crate::child::run(status, STATUS_TIME, STATUS_BYTES) else { return Vec::new() };
-    parse_status(&said.out)
+    let Ok(said) = crate::child::run(status, STATUS_TIME, STATUS_BYTES) else { return Marks::default() };
+    // As the city's numstat: no program the repository names, no fetch; cut short or failed, no counts.
+    let mut diff = crate::child::git_read(Path::new(&top));
+    diff.args(["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv"])
+        .args(["--ignore-submodules=dirty", "HEAD", "--"])
+        .env("GIT_NO_LAZY_FETCH", "1");
+    let lines = match crate::child::run(diff, STATUS_TIME, STATUS_BYTES) {
+        Ok(d) if d.ok && (d.out.len() as u64) < STATUS_BYTES => counts(&d.out),
+        _ => Vec::new(),
+    };
+    (parse_status(&said.out), lines)
+}
+
+/// `git diff --numstat -z`: `added\tremoved\tpath` and a NUL, or for a rename `added\tremoved\t`,
+/// NUL, the old path, NUL, the new one (its counts the new path's). A binary file's `-` has none.
+fn counts(out: &str) -> Vec<(String, u32, u32)> {
+    let narrow = |n: &str| n.parse::<u64>().ok().map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    let mut parts = out.split('\0');
+    let mut counts = Vec::new();
+    while let Some(record) = parts.next() {
+        let mut fields = record.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
+        if let (Some(added), Some(removed), false) = (narrow(added), narrow(removed), path.is_empty()) {
+            counts.push((path.to_string(), added, removed));
+        }
+    }
+    counts
 }
 
 /// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it.
@@ -250,7 +281,7 @@ impl Workspace {
         for read in came {
             let action = match read {
                 Read::Listed { pane, dir, entries, cut } => Action::ExplorerListed { pane, dir, entries, cut },
-                Read::Marks { pane, marks } => Action::ExplorerMarks { pane, marks },
+                Read::Marks { pane, marks, lines } => Action::ExplorerMarks { pane, marks, lines },
             };
             self.dispatch(action, Origin::System, window, cx);
             cx.notify();
@@ -337,14 +368,32 @@ impl Workspace {
                             gpui::svg().path(path).size(px(12.)).text_color(rgb(theme::MUTED))
                         });
                         let icon = icon(row.name(), row.dir, row.open, row.link);
-                        let mark = row.mark.map(|mark| {
-                            let (letter, colour) = match mark {
-                                Mark::Modified => ("M", theme::SNEAK),
-                                Mark::Added => ("A", theme::PICK),
-                                Mark::Untracked => ("U", theme::PICK),
-                                Mark::Conflicted => ("!", theme::ERROR),
+                        let tint = row.mark.map(|mark| match mark {
+                            Mark::Modified => theme::SNEAK,
+                            Mark::Added | Mark::Untracked => theme::PICK,
+                            Mark::Conflicted => theme::ERROR,
+                        });
+                        let mark = row.mark.zip(tint).map(|(mark, colour)| {
+                            let letter = match mark {
+                                Mark::Modified => "M",
+                                Mark::Added => "A",
+                                Mark::Untracked => "U",
+                                Mark::Conflicted => "!",
                             };
                             div().flex_none().text_color(rgb(colour)).child(letter)
+                        });
+                        // `+12 −3`: lines added and removed since the last commit (a folder's, those under it).
+                        let lines = row.lines.map(|(added, removed)| {
+                            let count = |n: u32, sign: &str, colour| {
+                                (n > 0).then(|| div().text_color(rgb(colour)).child(format!("{sign}{n}")))
+                            };
+                            div()
+                                .flex_none()
+                                .flex()
+                                .gap_1()
+                                .text_xs()
+                                .children(count(added, "+", theme::PICK))
+                                .children(count(removed, "−", theme::ERROR))
                         });
                         let control = format!("explorer-row:{id}:{at}");
                         div()
@@ -360,7 +409,8 @@ impl Workspace {
                             .when(on && focused, |d| d.bg(rgb(theme::SELECTED)))
                             .when(on && !focused, |d| d.bg(rgb(theme::RAISED)))
                             .hover(|s| s.bg(rgb(theme::RAISED)))
-                            .text_color(rgb(if row.link { theme::MUTED } else { theme::TEXT }))
+                            // Named in its git mark's colour, a folder in its strongest file's.
+                            .text_color(rgb(tint.unwrap_or(if row.link { theme::MUTED } else { theme::TEXT })))
                             // Ignored: the whole row faded, icon and mark too.
                             .when(row.ignored, |d| d.opacity(0.45))
                             .child(div().flex_none().w(px(12.)).flex().items_center().children(chevron))
@@ -373,6 +423,7 @@ impl Workspace {
                                     .text_color(rgb(theme::MUTED))
                                     .child(format!("first {MAX_ENTRIES}"))
                             }))
+                            .children(lines)
                             .children(mark)
                             .child(this.controls.mark(control))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -509,6 +560,13 @@ mod tests {
             [("build.log".into(), true), ("out".into(), false), ("src".into(), false), ("target".into(), true)]
         );
         assert_eq!(said("target"), [("debug".to_string(), true)]);
+    }
+
+    #[test]
+    fn numstat_counts_a_rename_on_its_new_path_and_skips_binaries() {
+        let out = "3\t1\tsrc/a.rs\0-\t-\tpic.png\01\t0\t\0old.txt\0src/new.txt\00\t7\tgone.md\0";
+        let said = [("src/a.rs".to_string(), 3, 1), ("src/new.txt".into(), 1, 0), ("gone.md".into(), 0, 7)];
+        assert_eq!(counts(out), said);
     }
 
     #[test]

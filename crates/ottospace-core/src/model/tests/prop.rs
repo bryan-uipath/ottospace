@@ -1913,7 +1913,8 @@ const MAKERS: &[Make] = &[
         use crate::explorer::Mark;
         let pane = g.explorer_pane();
         let marks = vec![("src/main.rs".into(), Mark::Modified), ("../x".into(), Mark::Untracked)];
-        Action::ExplorerMarks { pane, marks }
+        let lines = vec![("src/main.rs".into(), 3, 1), ("../x".into(), 1, 0)];
+        Action::ExplorerMarks { pane, marks, lines }
     },
     |g| {
         let keys = [

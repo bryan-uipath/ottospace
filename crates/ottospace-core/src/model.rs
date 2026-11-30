@@ -1797,6 +1797,8 @@ pub enum Action {
     ExplorerMarks {
         pane: PaneId,
         marks: Vec<(String, crate::explorer::Mark)>,
+        /// Each changed file's lines added and removed since the last commit.
+        lines: Vec<(String, u32, u32)>,
     },
     /// The palette or a Repos row's menu (`review`): the change of `root` (default: the
     /// checkout on show) from its base, in a list beside the focused pane.
@@ -8038,7 +8040,7 @@ impl Model {
             Action::ViewerPlay { pane, play } => self.viewer_play(pane, play),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ExplorerListed { pane, dir, entries, cut } => self.explorer_listed(pane, dir, entries, cut),
-            Action::ExplorerMarks { pane, marks } => self.explorer_marks(pane, marks),
+            Action::ExplorerMarks { pane, marks, lines } => self.explorer_marks(pane, marks, lines),
             Action::ExplorerKey { key } => self.explorer_key(&key, effects),
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
@@ -12874,7 +12876,7 @@ mod tests {
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
             Action::ExplorerListed { pane: 1, dir: String::new(), entries: None, cut: false },
-            Action::ExplorerMarks { pane: 1, marks: vec![] },
+            Action::ExplorerMarks { pane: 1, marks: vec![], lines: vec![] },
             Action::ExplorerKey { key: "down".into() },
             Action::ExplorerClick { pane: 1, row: 0 },
             Action::ExplorerIgnored { pane: 1 },

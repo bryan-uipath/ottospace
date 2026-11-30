@@ -53,6 +53,8 @@ pub struct Row {
     pub link: bool,
     pub ignored: bool,
     pub mark: Option<Mark>,
+    /// Lines added and removed since the last commit: a file's own, a folder's those under it.
+    pub lines: Option<(u32, u32)>,
     /// A folder open whose listing stops at `MAX_ENTRIES`: it says so.
     pub cut: bool,
 }
@@ -81,6 +83,8 @@ pub struct Explorer {
     pub show_ignored: bool,
     /// Git's marks, by file path.
     pub marks: BTreeMap<String, Mark>,
+    /// Lines added and removed since the last commit, by file path.
+    pub lines: BTreeMap<String, (u32, u32)>,
     /// Vim's count and `g` typed so far (`10`, `g`).
     pub keys: crate::vim::Keys,
     /// A find being typed after `/`, and the row selected when it began (Esc goes back to it).
@@ -97,6 +101,7 @@ impl Default for Explorer {
             selected: None,
             show_ignored: true,
             marks: BTreeMap::new(),
+            lines: BTreeMap::new(),
             keys: crate::vim::Keys::default(),
             find: None,
             found: String::new(),
@@ -121,6 +126,7 @@ impl Explorer {
             let folder = entry.dir && !entry.link;
             let open = folder && self.open.contains(&path);
             let mark = if folder { self.folder_mark(&path) } else { self.marks.get(&path).copied() };
+            let lines = if folder { self.folder_lines(&path) } else { self.lines.get(&path).copied() };
             rows.push(Row {
                 path: path.clone(),
                 depth,
@@ -129,6 +135,7 @@ impl Explorer {
                 link: entry.link,
                 ignored: entry.ignored,
                 mark,
+                lines,
                 cut: open && matches!(self.listings.get(&path), Some(Listing::Read { cut: true, .. })),
             });
             if open {
@@ -141,6 +148,13 @@ impl Explorer {
     fn folder_mark(&self, dir: &str) -> Option<Mark> {
         let under = format!("{dir}/");
         self.marks.range(under.clone()..).take_while(|(path, _)| path.starts_with(&under)).map(|(_, m)| *m).max()
+    }
+
+    /// A folder's lines: the sum of the files' under it.
+    fn folder_lines(&self, dir: &str) -> Option<(u32, u32)> {
+        let under = format!("{dir}/");
+        let files = self.lines.range(under.clone()..).take_while(|(path, _)| path.starts_with(&under));
+        files.map(|(_, n)| *n).reduce(|(a, r), (a2, r2)| (a.saturating_add(a2), r.saturating_add(r2)))
     }
 
     /// The selected row's place among `rows`.
@@ -239,6 +253,17 @@ mod tests {
         e.marks.insert("srcs.rs".into(), Mark::Modified);
         let rows = e.rows();
         assert_eq!((rows[0].mark, rows[1].mark), (Some(Mark::Conflicted), Some(Mark::Modified)));
+    }
+
+    #[test]
+    fn a_folder_sums_the_lines_changed_under_it() {
+        let mut e = Explorer::default();
+        e.listings.insert("".into(), read(vec![entry("src", true), entry("srcs.rs", false), entry("a.md", false)]));
+        e.lines.insert("src/a.rs".into(), (3, 1));
+        e.lines.insert("src/deep/b.rs".into(), (10, 0));
+        e.lines.insert("srcs.rs".into(), (0, 4));
+        let lines: Vec<_> = e.rows().into_iter().map(|row| row.lines).collect();
+        assert_eq!(lines, [Some((13, 1)), None, Some((0, 4))], "src, a.md, srcs.rs");
     }
 
     #[test]

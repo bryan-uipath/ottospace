@@ -1251,8 +1251,10 @@ says so.
   the keyboard. `/` then letters goes to the next name holding them (the status bar shows `/…`),
   ↵ keeps it, Esc goes back; `n` `N` find it again. A click opens as ↵ does.
 - What git ignores is listed faded; **Hide ignored** in its header hides it. `.git` is never listed.
-  Git's marks: `M` changed, `A` added, `U` new, `!` in conflict; a folder carries the strongest
-  under it. Read once (`git status`, hardened as the status bar's) in a checkout Repos lists.
+  Git's marks: `M` changed, `A` added, `U` new, `!` in conflict, the name in the mark's colour;
+  a folder carries the strongest under it. `+12 −3`: lines added and removed since the last
+  commit (tracked files: a new file has its `U` only), a folder's summed under it. Read once (`git status`, `git diff --numstat HEAD`,
+  hardened as the status bar's) in a checkout Repos lists.
 - Folders are read one at a time, off the main thread, as you open them; at most 5,000 names a
   folder (the header says when there were more). A link is listed (↗) and never followed, nor is
   any folder outside the checkout read.
