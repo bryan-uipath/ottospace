@@ -2505,6 +2505,9 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         argv.starts_with("auth status --hostname github.com\npr list --state open --limit 100 --json number,"),
         "{argv}"
     );
+    // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
+    let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
+    assert!(argv.contains(head), "{argv}");
     // A client's click on the mark opens nothing; the user's opens its link.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
@@ -14593,6 +14596,7 @@ fn done_mid_turn_stops_it_and_the_composers_stop_stops_only_the_turn() {
 /// user's workspace of it, and a task "fix login" started there in a new worktree the box made,
 /// its first reply in. Returns the root and home (to remove), `app` and the worktree's path.
 fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
+    use std::os::unix::fs::PermissionsExt;
     let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
     let (bin, record, dir, app) =
         (root.join("bin"), root.join("record"), root.join("fixtures"), root.join("repos/app"));
@@ -14609,6 +14613,11 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     .unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    // On GitHub to gh, which knows no pull request: a done worktree has nothing left to merge.
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let gh = root.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\necho '[]'\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let sessions = root.join("sessions/claude");
     std::fs::create_dir_all(&sessions).unwrap();
@@ -14619,6 +14628,7 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", dir.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];
@@ -14668,6 +14678,17 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     });
     assert_eq!(bar["text"], "Done · fix login · Kept the worktree: 1 uncommitted change", "{bar}");
     assert!(Path::new(&made).join("notes.md").exists());
+    // Kept, its task done: Repos marks it `done`, once its agent has stopped.
+    otto.wait_for("the worktree marked done", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let rows = state["repos_bar"][0]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().any(|row| row["path"] == json!(made) && row["done"] == true).then_some(())
+    });
+    // Its × (the dot's place) asks Delete worktree…'s question; Esc keeps it.
+    otto.user_click(at(otto.control(&format!("repo-delete:{made}")), 0.5, 0.5));
+    let asked = otto.call(json!({"cmd": "state"}));
+    assert_eq!(asked["state"]["confirm"]["delete"], json!(made), "{}", asked["state"]["confirm"]);
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     // Undo, clean it, go on, and Done again: removed, the branch kept.
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
     assert_eq!(task_state(&otto), json!("needs_you"));

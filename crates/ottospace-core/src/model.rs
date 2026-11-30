@@ -11825,6 +11825,14 @@ impl Model {
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
     }
 
+    /// The branch checked out at `path` as last read with its pull requests, if it is the one
+    /// listed now.
+    pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {
+        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
+        let (_, _, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
+        branches.iter().find(|b| b.path == path).filter(|b| b.name == now)
+    }
+
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
     /// or the group whose folder's row it is on.
     pub fn selected_repo(&self) -> Option<String> {

@@ -1725,6 +1725,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
+    done: bool(o.done, `${at}.done`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }

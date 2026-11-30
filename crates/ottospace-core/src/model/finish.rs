@@ -968,6 +968,110 @@ mod tests {
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
+    /// A pull request of `fix-login` from `o/app`, in `state` (`OPEN`, `MERGED`, `CLOSED`), at `oid`.
+    fn pr(state: &str, oid: &str) -> crate::prs::Pr {
+        crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("fix-login".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            head_ref_oid: Some(oid.into()),
+            state: Some(state.into()),
+            ..Default::default()
+        }
+    }
+
+    /// The worktree's branch read at commit `c1`, with its own pull requests (`None`: unread).
+    fn read_prs(m: &mut Model, prs: Option<Vec<crate::prs::Pr>>) {
+        let branch = crate::prs::Branch {
+            path: WORKTREE.into(),
+            name: "fix-login".into(),
+            slug: Some("o/app".into()),
+            tracked: false,
+            oid: Some("c1".into()),
+            prs,
+        };
+        let set = Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![branch] };
+        m.update(set.sent_by(Origin::System));
+    }
+
+    /// The box's worktree, kept by Done (changes), its task done and agent stopped.
+    fn done_and_kept() -> Model {
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        removed(&mut m, Some("Kept the worktree: 3 uncommitted changes"));
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m
+    }
+
+    /// Repos marks the box's worktree `done` once its task is done, its agent stopped and its
+    /// branch read with nothing to merge; never while a terminal is in it, nor one of no task.
+    #[test]
+    fn a_worktree_whose_tasks_are_done_is_marked_done_and_one_of_no_task_never() {
+        let mut m = in_its_worktree();
+        read_prs(&mut m, Some(Vec::new()));
+        assert!(!m.worktree_done(WORKTREE), "its task works there");
+        m.update(Action::TaskDone { id: 1 });
+        removed(&mut m, Some("Kept the worktree: 3 uncommitted changes"));
+        assert!(!m.worktree_done(WORKTREE), "its agent still stopping");
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        assert!(m.worktree_done(WORKTREE));
+        assert!(!m.worktree_done("/code/app"), "the repository's own folder");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let terminals =
+            vec![crate::model::TerminalInfo { pane, cwd: Some(WORKTREE.into()), program: None, shell: None }];
+        m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));
+        assert!(!m.worktree_done(WORKTREE), "a terminal in it");
+        let mut m = idle();
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
+        read_prs(&mut m, Some(Vec::new()));
+        assert!(!m.worktree_done(WORKTREE), "no task's");
+    }
+
+    /// Nothing left to merge, by the branch's own read: unread is unknown, never "none"; an open
+    /// pull request (one of two too), or one closed unmerged, keeps it; merged at its commit marks
+    /// it, merged before a local commit does not.
+    #[test]
+    fn a_done_worktree_is_marked_only_once_its_pull_requests_say_nothing_is_left_to_merge() {
+        let mut m = done_and_kept();
+        assert!(!m.worktree_done(WORKTREE), "unread");
+        let cases = [
+            (vec![], true),
+            (vec![pr("OPEN", "c1")], false),
+            (vec![pr("OPEN", "c1"), pr("OPEN", "c1")], false),
+            (vec![pr("CLOSED", "c1")], false),
+            (vec![pr("MERGED", "c1")], true),
+            (vec![pr("MERGED", "c0")], false),
+            (vec![pr("CLOSED", "c0"), pr("MERGED", "c1")], true),
+        ];
+        for (prs, done) in cases {
+            read_prs(&mut m, Some(prs.clone()));
+            assert_eq!(m.worktree_done(WORKTREE), done, "{prs:?}");
+        }
+        read_prs(&mut m, None);
+        assert!(!m.worktree_done(WORKTREE), "the read failed");
+    }
+
+    /// Only the worktree the box made: at its path on its branch, not removed. One recreated on
+    /// another branch, or after Done removed it, is the user's.
+    #[test]
+    fn a_worktree_at_the_same_path_that_the_box_did_not_make_is_never_marked() {
+        let mut m = done_and_kept();
+        read_prs(&mut m, Some(Vec::new()));
+        assert!(m.worktree_done(WORKTREE));
+        let mut other = app(&[WORKTREE]);
+        other[0].worktrees[0].branch = Some("other".into());
+        m.update(Action::SetRepos { repos: other }.sent_by(Origin::System));
+        assert!(!m.worktree_done(WORKTREE), "another branch at its path");
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) }.sent_by(Origin::System));
+        read_prs(&mut m, Some(Vec::new()));
+        if let Some(made) = m.tasks.list.iter_mut().find(|t| t.id == 1).and_then(|t| t.made.as_mut()) {
+            made.removed = true;
+        }
+        assert!(!m.worktree_done(WORKTREE), "removed, then made again");
+    }
+
     /// A task with no worktree of its own (its repository's checkout): Done touches nothing on disk.
     #[test]
     fn done_never_removes_a_checkout_the_task_did_not_make() {
