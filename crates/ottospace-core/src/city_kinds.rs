@@ -97,6 +97,7 @@ const RULES: &[(&str, FileKind)] = &[
     ("*.csv", Data),
     ("*.tsv", Data),
     ("*.xml", Data),
+    ("*.har", Data),
     ("*.sql", Data),
     ("*.db", Data),
     ("*.sqlite", Data),
