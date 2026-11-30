@@ -595,6 +595,7 @@ impl AssetSource for Assets {
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
+            "icons/editor.svg" => Some(include_bytes!("../assets/icons/editor.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -5034,6 +5035,7 @@ impl Workspace {
                 let ids = [
                     "compose-attach",
                     "compose-pen",
+                    "compose-editor",
                     "compose-sheet",
                     "compose-edge",
                     "compose-tags",

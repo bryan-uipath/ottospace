@@ -717,6 +717,12 @@ mod tests {
         // ⇧↵ too: the row is taken, the draft kept.
         listed.update(Action::ComposeSubmit { open: false });
         assert_eq!((title(&listed), listed.capture.is_some()), (Some("fix >app "), true));
+        // A capture's title in the bar: ⌃G edits no title there, so the line offers none.
+        let mut titled = terminal_and_app();
+        start(&mut titled, None);
+        titled.update(Action::AnnotateLeave { title: true });
+        typed(&mut titled, "fix zoom");
+        assert_eq!(titled.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
         // Esc says no, and so does ×. Typing is no answer: the question goes.
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });

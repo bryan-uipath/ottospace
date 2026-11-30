@@ -4789,7 +4789,7 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
     assert_eq!(reply["compose_plan"]["dir"], "~/notes/2026/");
     // The pane is in the workspace made for it (Home holds none): ↵ starts it there.
     // Once the folder's own rows are read: until then ↵ waits for the list.
-    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
     otto.wait_for("↵ to start the agent there", |o| {
         (o.call(json!({"cmd": "state"}))["compose_status"] == said).then_some(())
     });
@@ -4939,7 +4939,7 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
             (rect(&typed["compose_rects"]["compose-edge"]), rect(&typed["compose_rects"]["compose-tags"]));
         assert!(tags[1] >= edge[1] + edge[3] - 0.5, "the pickers' row {tags:?} is under the edge {edge:?}");
         for (of, row, ids) in [
-            ("edge", edge, &["compose-attach", "picker:@", "compose-start"][..]),
+            ("edge", edge, &["compose-attach", "compose-editor", "picker:@", "compose-start"][..]),
             ("tags", tags, &["picker:#", "picker:>"]),
         ] {
             for id in ids {
@@ -5020,7 +5020,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     let plan = json!({"agent": "codex", "starts": true, "dir": null, "branch": null});
     assert_eq!(reply["compose_plan"], plan);
     // One line says what ↵ does; the tags only on demand.
-    assert_eq!(reply["compose_status"], json!("↵ start · ⌘⇧↵ later · Esc"));
+    assert_eq!(reply["compose_status"], json!("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
     assert_eq!(reply["compose_hint"], Value::Null);
     // Typing goes into it; ⌘⇧↵ files the task for later and the box closes. A task is open now:
     // the drawer goes.
@@ -5035,7 +5035,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     // ⌘N opens it again, empty: what ↵ will do once it has words; ⌘/ shows the tags, again every key.
     let reply = key("cmd-n");
     assert_eq!(reply["compose_host"], "drawer");
-    assert_eq!(reply["compose_status"], "↵ start · ⌘⇧↵ later · Esc");
+    assert_eq!(reply["compose_status"], "↵ start · ⌘⇧↵ later · ⌃G editor · Esc");
     let reply = otto.user_key("cmd-/");
     assert!(
         reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")),
@@ -8963,7 +8963,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     otto.user_key("cmd-n");
     otto.user_key("o n e");
     let here = otto.user_key("cmd-alt-n");
-    assert_eq!(here["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · Esc");
+    assert_eq!(here["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc");
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -9075,7 +9075,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ start · ⌘⇧↵ later · Esc";
+    let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
     assert_eq!(chosen["compose_status"], said);
     let was = space(&chosen)["of"].clone();
 
@@ -16010,7 +16010,7 @@ fn ctrl_g_edits_the_draft_in_the_users_editor_and_sends_nothing() {
 }
 
 /// ⌃G in the new-task box: its line in the editor, in the drawer; saved, the line is the
-/// editor's text as one line, and no task is filed.
+/// editor's text, and no task is filed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ctrl_g_edits_the_new_task_line_in_the_users_editor() {
