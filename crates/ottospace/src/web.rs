@@ -307,16 +307,12 @@ mod cef_pages {
 
     /// Chromium's work, ~120 times a second, from a main run loop timer: outside GPUI's updates.
     /// The work runs AppKit's events; inside an update GPUI could not take them and dropped them
-    /// (every key). Default mode: not inside a menu's or a modal's loop.
+    /// (every key). Default mode: not inside a menu's or a modal's loop, nor a live resize's.
     fn pump() {
         use core_foundation::{date::CFDate, runloop::*};
+        // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
         extern "C" fn work(_: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
-            thread_local!(static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-            // Not again inside itself: a nested loop of Chromium's can run this timer.
-            if !BUSY.replace(true) {
-                do_message_loop_work();
-                BUSY.set(false);
-            }
+            do_message_loop_work();
         }
         let timer = CFRunLoopTimer::new(CFDate::now().abs_time(), 0.008, 0, 0, work, std::ptr::null_mut());
         // SAFETY: a constant of CoreFoundation's. The run loop retains the timer, for the app's life.
