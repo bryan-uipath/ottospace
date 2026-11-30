@@ -16010,7 +16010,7 @@ fn ctrl_g_edits_the_draft_in_the_users_editor_and_sends_nothing() {
 }
 
 /// ⌃G in the new-task box: its line in the editor, in the drawer; saved, the line is the
-/// editor's text as one line, and no task is filed.
+/// editor's text, and no task is filed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ctrl_g_edits_the_new_task_line_in_the_users_editor() {

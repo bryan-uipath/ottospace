@@ -9772,7 +9772,9 @@ impl Model {
         // A workspace with something in it is about to be the task's: said, whatever else is.
         // Not "this workspace" while the box goes to another: its pinned line names that one.
         let takes = if self.compose_binds() && !self.compose_elsewhere() { BINDS_TOO } else { "" };
-        Some(format!("↵ start{takes} · ⌘⇧↵ later · ⌃G editor · Esc"))
+        // ⌃G only where it edits this line: not a capture's title in the bar.
+        let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
+        Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
