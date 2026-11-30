@@ -18286,12 +18286,8 @@ fn a_cmd_click_on_a_path_in_a_terminal_opens_the_viewer_beside_and_reuses_it() {
     assert_eq!((pane_ids(&reply), view(&reply, 2)["shows"].as_str()), (vec![1, 2], Some("text")));
 }
 
-/// A URL a terminal printed opens on the user's ⌘-click alone: a plain click selects, and a
-/// client's ⌘-click opens nothing. A test run opens no browser; it counts.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
-    let otto = Otto::launch("term-links");
+/// Where pane 1, a terminal that printed `see https://example.com/docs now`, draws its link.
+fn printed_link(otto: &Otto) -> [f64; 2] {
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "type", "pane": 1, "text": "printf 'see https://example.com/docs now\\n'\r"}));
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^see https://example.com/docs now$"}));
@@ -18300,21 +18296,53 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
     let row = lines.iter().position(|l| l.as_str().is_some_and(|l| l.starts_with("see "))).unwrap();
     let bounds = rect(&state["bounds"]["1"]);
     let cell = (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap());
-    let on = [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)];
-    let click = |modifiers: &[&str], user: bool| {
-        let event = |action: &str| {
-            let mut event = json!({"cmd": "mouse", "action": action, "x": on[0], "y": on[1], "modifiers": modifiers});
-            if user {
-                event["as"] = json!("user");
-            }
-            event
-        };
-        otto.call(event("down"));
-        otto.call(event("up"))["counts"]["link_opens"].as_u64()
+    [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)]
+}
+
+/// A click at `on` with `modifiers`, the user's or a client's; the reply to its release.
+fn click_with(otto: &Otto, on: [f64; 2], modifiers: &[&str], user: bool) -> Value {
+    let event = |action: &str| {
+        let mut event = json!({"cmd": "mouse", "action": action, "x": on[0], "y": on[1], "modifiers": modifiers});
+        if user {
+            event["as"] = json!("user");
+        }
+        event
     };
+    otto.call(event("down"));
+    otto.call(event("up"))
+}
+
+/// A URL a terminal printed opens on the user's ⌘-click alone: a plain click selects, and a
+/// client's ⌘-click opens nothing. A test run opens no browser; it counts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
+    let otto = Otto::launch("term-links");
+    let on = printed_link(&otto);
+    let click =
+        |modifiers: &[&str], user: bool| click_with(&otto, on, modifiers, user)["counts"]["link_opens"].as_u64();
     assert_eq!(click(&[], true), Some(0), "a plain click");
     assert_eq!(click(&["cmd"], false), Some(0), "a client's ⌘-click");
     assert_eq!(click(&["cmd"], true), Some(1), "the user's ⌘-click");
+}
+
+/// With `web_panes` the user's ⌘-click on a terminal's link opens it in a web pane beside, not in
+/// the browser; a client's opens nothing. Its URL is not in the state: the title is the host.
+/// A test run starts no browser: the pane says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
+    let otto = Otto::launch_with("web-pane", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    let on = printed_link(&otto);
+    let webs = |reply: &Value| -> Vec<Value> {
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "web").map(|p| p["kind"].clone()).collect()
+    };
+    assert_eq!(webs(&click_with(&otto, on, &["cmd"], false)), Vec::<Value>::new(), "a client's ⌘-click");
+    let reply = click_with(&otto, on, &["cmd"], true);
+    assert_eq!(webs(&reply), [json!({"type": "web"})]);
+    assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(0), "not in the browser");
+    assert_eq!(otto.drawn()["titles"]["2"], "example.com");
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's

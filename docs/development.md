@@ -47,6 +47,22 @@ and its own identity.
   both again. A stable identity needs a signing certificate, which the script does not set up.
 - Opened from Finder or the Dock, terminal panes start in `/`, not your home directory.
 
+### With web panes
+
+```sh
+brew install cmake ninja
+scripts/web-bundle      # first run downloads CEF 156 (~135 MB) into ~/.cache/ottospace/cef-156
+open target/web/ottospace.app
+```
+
+`CEF_PATH` names another folder of CEF 156's binaries (an Intel Mac needs one: the download is
+Apple silicon's). Quit an installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
+
+A dev build with `--features web`: Chromium (CEF) draws web panes (`web_panes` flag). Its framework
+and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
+cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
+when the flag is on, its profile in `~/.ottospace/web`. No sandbox yet.
+
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.
 

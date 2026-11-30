@@ -560,6 +560,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "explorer") return { type: "explorer", root: str(o.root, `${at}.root`) };
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
+  if (o.type === "web") return { type: "web" };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -1891,7 +1892,7 @@ function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds") return value;
   if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes") return value;
   throw wrong(at, "a feature", value);
 }
 

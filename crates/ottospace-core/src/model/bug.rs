@@ -39,6 +39,7 @@ impl Model {
                 Kind::Empty => "empty",
                 Kind::Slot { .. } => "slot",
                 Kind::Decision => "decision",
+                Kind::Web { .. } => "web",
             };
             Some(word.to_string())
         };

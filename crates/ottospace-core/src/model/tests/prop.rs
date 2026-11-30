@@ -1349,7 +1349,7 @@ const MAKERS: &[Make] = &[
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
-        Action::LinkOpen { url }
+        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()) }
     },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -3025,6 +3025,13 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
+    // A web pane shows a web page: never a file, a script or another app's link.
+    for pane in &m.panes {
+        if let Kind::Web { url } = &pane.kind {
+            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+    }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
@@ -4378,7 +4385,9 @@ fn check_state(m: &Model) -> Result<(), String> {
     }
     ensure!(round_trips(&m.repos), "the repositories do not read back as written");
     ensure!(round_trips(&m.found), "the sessions do not read back as written");
-    ensure!(m.panes.iter().all(|pane| round_trips(&pane.kind)), "a pane's kind does not read back as written");
+    // A web pane's URL is never written (it may carry a token), and no request reads one back.
+    let reads_back = |pane: &Pane| matches!(pane.kind, Kind::Web { .. }) || round_trips(&pane.kind);
+    ensure!(m.panes.iter().all(reads_back), "a pane's kind does not read back as written");
     ensure!(round_trips(&(m.sidebar, m.collapsed.clone())), "the bar does not read back as written");
     // Elsewhere: each row once and in range; under All every listed one, unless folded.
     let bar = m.sessions_bar();
@@ -4488,6 +4497,8 @@ impl Run {
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        let webs_before = webs(m);
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -5626,6 +5637,9 @@ impl Run {
             ensure!(self.held.said == *wanted, "{by:?}'s line {now:?} over {stood:?} left {:?}", self.held);
         }
         let user = origin == Origin::User;
+        // A web pane opens by the user's ⌘-click on a link alone.
+        let link = user && matches!(action, Action::LinkOpen { .. });
+        ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
