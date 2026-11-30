@@ -744,13 +744,15 @@ impl Model {
         // show stays), the week's card, then triage as one card, each once a run.
         let (weeked, sorted) = self.decisions.as_ref().map_or((true, true), |run| (run.weeked, run.sorted));
         let asks_first = queue.first().is_some_and(|w| w.why.tier() == 0 || shown == Some((w.task, w.ticket)));
-        let week = self.week_card().filter(|_| !asks_first && !weeked);
+        // A setting proposed after the week's card was answered still comes in this run.
+        let fresh = |card: &super::focus::WeekCard| !weeked || matches!(card, super::focus::WeekCard::Setting(_));
+        let week = self.week_card().filter(|card| !asks_first && fresh(card));
         let sort = !asks_first && week.is_none() && self.sortable() && !sorted;
         let sorting = sort.then(|| self.sorting_at(None, 0, Vec::new()));
         if queue.is_empty() && sorting.is_none() && week.is_none() {
             return self.end_decisions(effects);
         }
-        let weeks = usize::from(!weeked && self.week_card().is_some());
+        let weeks = usize::from(self.week_card().is_some_and(|card| fresh(&card)));
         let sorts = usize::from(sorting.is_some() || (!sorted && self.sortable()));
         if let Some(run) = self.decisions.as_mut() {
             // The week's card or triage on show: no question is.

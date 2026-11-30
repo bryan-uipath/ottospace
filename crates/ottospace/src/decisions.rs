@@ -281,8 +281,8 @@ impl Workspace {
             WeekCard::Setting(_) => {
                 let Some(p) = self.model.setting_asks.pending.as_ref() else { return div().into_any_element() };
                 let file = crate::config::settings_text().unwrap_or_default();
-                let keys = serde_json::from_str::<serde_json::Value>(&file).unwrap_or_default();
-                let now = keys.get(&p.key).map_or_else(|| "not set: the default".to_string(), |v| v.to_string());
+                let now = ottospace_core::settings::value_of(&file, &p.key);
+                let now = now.unwrap_or_else(|| "not set: the default".to_string());
                 let mut lines = vec![p.key.clone(), format!("Now: {now}"), format!("Proposed: {}", p.value)];
                 if !p.why.is_empty() {
                     lines.push(format!("“{}”", p.why));

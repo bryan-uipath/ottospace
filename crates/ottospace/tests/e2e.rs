@@ -21879,6 +21879,8 @@ fn a_proposed_setting_is_written_only_by_the_users_enter() {
     assert_eq!(applied["state"]["decisions"], Value::Null, "nothing else waits");
     let written: Value = serde_json::from_str(&file()).unwrap();
     assert_eq!(written["tasks_view"], "project");
+    // Another key's card waiting says nothing of this one: the file has it already.
+    assert_eq!(otto.call(propose("opacity", json!(0.8)))["status"], "pending");
     assert_eq!(otto.call(propose("tasks_view", json!("project")))["status"], "same");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);

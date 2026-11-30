@@ -156,7 +156,7 @@
             "description": "a top-level key of settings.json, one of `settings`' `proposable`"
           },
           "value": {
-            "description": "its whole new value, as the file would hold it: 0.8, \"project\", {\"marks\": true}"
+            "description": "its whole new value, as the file would hold it: 0.8, \"project\", {\"font_size\": 14}"
           },
           "why": {
             "type": "string",

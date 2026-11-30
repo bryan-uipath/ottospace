@@ -613,8 +613,8 @@ value now and yours, and your reason; nothing is written until the user applies 
 ottospace ctl '{"cmd":"settings_propose","key":"opacity","value":0.8,"why":"the city shows behind your terminals"}'
 ```
 
-`value` is the key's whole new value, as the file holds it (for `features`, every flag you want
-kept). It replies `{"ok":true,"status":"pending","revision":1}`, or `same` (the file says it
+`value` is the key's whole new value, as the file holds it (for `terminal`, every field you want
+kept). It needs the `decisions` flag too: the card is there. It replies `{"ok":true,"status":"pending","revision":1}`, or `same` (the file says it
 already). One waits at a time: a newer proposal takes its place. Refused: a key not in
 `proposable`, a value over 400 characters or with characters that do not show (bidi, zero-width),
 a value the file would not take (the reply says which, as the toast would), more than six an

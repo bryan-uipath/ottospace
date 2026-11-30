@@ -85,7 +85,7 @@ const TOOLS: [Tool; 9] = [
             (
                 "value",
                 "any",
-                "its whole new value, as the file would hold it: 0.8, \"project\", {\"marks\": true}",
+                "its whole new value, as the file would hold it: 0.8, \"project\", {\"font_size\": 14}",
                 true,
             ),
             ("why", "string", "one line, shown to the user", false),

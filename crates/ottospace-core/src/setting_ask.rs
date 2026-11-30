@@ -70,7 +70,7 @@ pub struct SettingAsks {
 /// Why `key` set to `value` is refused, or `None`: a key not in `PROPOSABLE`, a value the card
 /// would not show as written (too long, or characters that do not show: bidi, zero-width), or a
 /// key or value the file would not take (`Settings::read`'s line). `value` is JSON text.
-pub fn wrong(key: &str, value: &str) -> Option<String> {
+pub(crate) fn wrong(key: &str, value: &str) -> Option<String> {
     if !PROPOSABLE.contains(&key) {
         return Some(format!("{} is the user's alone: no proposal sets it", crate::capture::plain(key, 64)));
     }

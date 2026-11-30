@@ -2585,8 +2585,10 @@ impl Workspace {
                 }
                 // The user's ↵ on an agent's proposal: the file watcher applies it, as a hand edit.
                 Effect::WriteSetting { key, value } => {
-                    let value = serde_json::from_str(value).unwrap_or(serde_json::Value::Null);
-                    if let Err(why) = config::save_value(key, &value) {
+                    let written = serde_json::from_str(value)
+                        .map_err(|err| err.to_string())
+                        .and_then(|value| config::save_value(key, &value));
+                    if let Err(why) = written {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
@@ -3709,16 +3711,22 @@ impl Workspace {
                     continue;
                 }
                 Request::SettingsPropose { key, value, why } => {
-                    let now = now_ms();
-                    let value = value.to_string();
+                    // A card the user cannot reach is no proposal: Decisions must be on too.
+                    if !self.on(Feature::Decisions) {
+                        let _ = reply.send(control::error(Feature::Decisions.off()));
+                        continue;
+                    }
+                    let (now, value) = (now_ms(), value.to_string());
                     // The file's value of `key` now: the same proposed makes no card.
-                    let file = config::settings_text().unwrap_or_default();
-                    let keys = serde_json::from_str::<serde_json::Value>(&file).unwrap_or_default();
-                    let current = keys.get(&key).map(serde_json::Value::to_string);
+                    let current =
+                        ottospace_core::settings::value_of(&config::settings_text().unwrap_or_default(), &key);
                     let refused = self.model.setting_asks.refusal(&key, &value, now);
-                    let action = Action::SettingPropose { key, value, why, current, now };
-                    self.dispatch(action, Origin::Socket, window, cx);
-                    let pending = self.model.setting_asks.pending.as_ref().filter(|_| refused.is_none());
+                    let asked = (key.clone(), value.clone());
+                    // Sent all the same: a refused proposal counts against the hour.
+                    self.dispatch(Action::SettingPropose { key, value, why, current, now }, Origin::Socket, window, cx);
+                    // Pending only if the card waiting is this one: another key's says nothing of it.
+                    let pending = (self.model.setting_asks.pending.as_ref())
+                        .filter(|p| refused.is_none() && (&p.key, &p.value) == (&asked.0, &asked.1));
                     let message = match (&refused, pending) {
                         (Some(why), _) => control::error(why),
                         (None, Some(p)) => {
@@ -3732,7 +3740,13 @@ impl Workspace {
                     continue;
                 }
                 Request::Settings => {
-                    let text = config::settings_text().unwrap_or_default();
+                    // A file there that cannot be read is not "no file": say so.
+                    let Some(text) =
+                        config::settings_text().or_else(|| config::settings_stamp().is_none().then(String::new))
+                    else {
+                        let _ = reply.send(control::error("settings.json could not be read"));
+                        continue;
+                    };
                     let mut seen = ottospace_core::settings::for_clients(&text);
                     seen["ok"] = true.into();
                     seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();

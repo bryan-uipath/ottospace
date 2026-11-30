@@ -753,7 +753,7 @@ export class Client {
   }
   /**
    * Proposes one setting (`decision_sources`): it writes nothing; a card in Decisions waits for the
-   * user's ↵. `value` is the key's whole new value. Not a key `settings` withholds.
+   * user's ↵. `value` is the key's whole new value. Only a key `settings` lists in `proposable`.
    */
   async settingsPropose(args: { key: string; value: unknown; why?: string }): Promise<SettingsProposeReply> {
     return settingsProposeReply(await this.send({ cmd: "settings_propose", ...args }));
