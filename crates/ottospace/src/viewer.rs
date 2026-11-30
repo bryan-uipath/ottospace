@@ -779,8 +779,12 @@ impl Workspace {
             _ => return said("Reading…".into()),
         };
         let handle = view.map(FileView::handle).unwrap_or_default();
-        let body = self.bars.tracked(&format!("viewer:{id}"), body, &handle, theme::BACKGROUND).size_full();
-        div().absolute().size_full().bg(rgb(theme::BACKGROUND)).child(body).into_any_element()
+        // Under 1, the city behind its tab shows through (`city_behind`); its fades as see-through.
+        let opacity = self.model.pane_opacity(id);
+        let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
+        let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
+        let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
+        pane.child(body).into_any_element()
     }
 
     /// The viewers for the state: what is drawn of each, never its text. A picture's size, a
@@ -1033,7 +1037,8 @@ impl Workspace {
             .absolute()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(theme::BACKGROUND))
+            // See-through at `opacity`, as the text body: the city behind shows round the picture.
+            .when(self.model.pane_opacity(id) == 1., |d| d.bg(rgb(theme::BACKGROUND)))
             .child(checker)
             .child(img(ImageSource::Render(frame)).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)))
             .child(foot)
