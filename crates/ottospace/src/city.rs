@@ -3833,6 +3833,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            changes: Changes::default(),
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
