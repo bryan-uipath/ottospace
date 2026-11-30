@@ -3252,3 +3252,78 @@ fn zooming_out_parks_the_live_window_and_going_back_makes_it_live_again() {
     wait_for("the window live where it was", || hosted().filter(|f| (0..4).all(|i| close(f[i], live[i]))));
     otto.call(json!({"cmd": "leave"}));
 }
+
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn the_users_sneak_turns_an_apps_accessibility_mode_on_and_off_and_never_one_already_on() {
+    for start in ["off", "on"] {
+        // The canary answers `AXManualAccessibility` as an Electron app does, and counts writes.
+        let env = [("CANARY_AX_MANUAL", start)];
+        let name = format!("canary-ax-{start}");
+        let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), &name, "CANARY_SOCKET", &env);
+        let manual = || canary.call(json!({"cmd": "state"}))["manual"].clone();
+        wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
+        let env = [("OTTOSPACE_FEATURES", "ax_mode"), ("OTTOSPACE_E2E_ELECTRON", "1")];
+        let otto = otto_for(&canary, &format!("otto-ax-{start}"), &env);
+        let state = || otto.call(json!({"cmd": "state"}));
+        host_and_park(&otto);
+        // The user's sneak mode on its pane: on, once, unless it was on already.
+        assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}))["mode"], "sneak");
+        let by = wait_or(
+            "the mode's check",
+            || format!("{} / {}", state()["state"]["ax_mode"], manual()),
+            || state()["state"]["ax_mode"]["apps"][0]["by"].as_str().filter(|by| *by != "checking").map(String::from),
+        );
+        if start == "off" {
+            assert_eq!(by, "ottospace");
+            wait_for("the write on", || (manual() == json!({"on": true, "ons": 1, "offs": 0})).then_some(()));
+        } else {
+            assert_eq!((by.as_str(), manual()), ("already", json!({"on": true, "ons": 0, "offs": 0})));
+        }
+        // The mode ends: off, what ottospace wrote; nothing, what was on before it.
+        otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+        assert_eq!(state()["state"]["ax_mode"]["apps"], json!([]));
+        let after = if start == "off" { json!({"on": false, "ons": 1, "offs": 1}) } else { manual() };
+        wait_or("the write off", || manual().to_string(), || (manual() == after).then_some(()));
+        // A client's sneak asks nothing.
+        otto.call(json!({"cmd": "sneak"}));
+        assert_eq!(state()["state"]["ax_mode"]["apps"], json!([]));
+        otto.call(json!({"cmd": "key", "keys": "escape"}));
+    }
+}
+
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn a_killed_ottospace_has_its_guardian_turn_off_the_accessibility_mode_it_turned_on() {
+    let home = support::temp(&format!("otto-apps-ax-guard-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("make the folder");
+    let canary = Proc::launch(
+        env!("CARGO_BIN_EXE_ottospace-canary"),
+        "canary-ax-guard",
+        "CANARY_SOCKET",
+        &[("CANARY_AX_MANUAL", "off")],
+    );
+    let manual = || canary.call(json!({"cmd": "state"}))["manual"].clone();
+    wait_for("the canary window", || global_frame(&canary, 0));
+    let home_str = home.to_str().expect("a plain path");
+    let env = [
+        ("OTTOSPACE_HOME", home_str),
+        ("OTTOSPACE_GUARD", "1"),
+        ("OTTOSPACE_FEATURES", "ax_mode"),
+        ("OTTOSPACE_E2E_ELECTRON", "1"),
+    ];
+    let mut otto = otto_for(&canary, "otto-ax-guard", &env);
+    host_and_park(&otto);
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}));
+    wait_for("the write on", || (manual()["on"] == true).then_some(()));
+    let record = || std::fs::read_to_string(home.join("ax_mode.json")).unwrap_or_default();
+    let pid = otto.child.id();
+    wait_for("the record of it", || record().contains(&format!("\"owner\":{pid}")).then_some(()));
+    // No quit runs: SIGKILL. The guardian writes it off, and forgets it.
+    otto.child.kill().expect("kill -9");
+    let _ = otto.child.wait();
+    wait_or("the guardian's write off", || manual().to_string(), || (manual()["on"] == false).then_some(()));
+    assert_eq!(manual()["offs"], 1);
+    wait_for("the record to be cleared", || (record() == "[]").then_some(()));
+    let _ = std::fs::remove_dir_all(&home);
+}

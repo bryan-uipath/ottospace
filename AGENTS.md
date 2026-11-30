@@ -353,6 +353,14 @@ Design note: `docs/ai/attention/plan.md`.
   user's pick (`user`) or a client's `open_app`, for agent mode's robot and its grants. A read of it,
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
+- `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
+  of a made-up process, for the extended accessibility mode (`ax_mode` flag): its mode on already or
+  not, its tree filling after a write or not; nothing is written to any app. The state's
+  `counts.ax_mode_ons` and `counts.ax_mode_offs` count the writes asked for, and `ax_mode_rects`
+  (null outside a test run) where each pane's accessibility icon was drawn. In an app-window run
+  `OTTOSPACE_E2E_ELECTRON` makes the canary an Electron app's, and the canary with
+  `CANARY_AX_MANUAL` (`on`/`off`) answers `AXManualAccessibility` and counts writes (`manual` in its
+  state). See `docs/ai/pick-and-app-profiles.md`.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
   in Done's seal. `counts.seal_frames` and `counts.seal_spark_frames` count the frames Done's seal,
   fold and land (`seal.rs`), and `counts.repo_pulse_frames` for a Repos

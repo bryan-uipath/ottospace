@@ -84,7 +84,7 @@ ottospace            # opens on the Repos list
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
 | See your projects | Set `projects_dir` to your projects folder (the `projects` flag): Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
 | Close the bar | × in its header |
-| Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field |
+| Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
 
 ## Apps
 

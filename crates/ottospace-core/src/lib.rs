@@ -9,6 +9,7 @@ pub mod apps;
 pub mod ask;
 pub mod atlas;
 pub mod ax;
+pub mod ax_mode;
 pub mod bug;
 pub mod cadence;
 pub mod calendar;

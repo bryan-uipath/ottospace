@@ -305,6 +305,7 @@ impl Workspace {
         if self.activate_drawer(kind, name, window, cx)
             || self.click_listen(kind, name, window, cx)
             || self.click_agent(kind, name, window, cx)
+            || self.click_ax_mode(kind, name, window, cx)
             || self.click_offer(kind, name, window, cx)
             || self.click_slot(kind, name, window, cx)
             || self.click_drawer_rail(kind, name, window, cx)

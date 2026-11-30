@@ -1,6 +1,7 @@
 # Pick on screen, the extended accessibility mode, and app profiles
 
-A design. 2026-11-18, the direction approved by the owner. Not built.
+A design. 2026-11-18, the direction approved by the owner. Slice 1 built 2026-11-29, behind the
+`ax_mode` flag (§6, "Slice 1 as built"); the rest not built.
 
 The user picks things in panes as a task's context. To find "the thing" under a click, ottospace
 reads the app's accessibility tree with the app's fuller mode on, and falls back to the picture.
@@ -252,6 +253,45 @@ Each ships alone, behind a flag.
      ended task removes it; no grant, no reason; after the user's click, no request turns it on.
    - e2e: agent-mode's fixtures, the icon's tooltip names the task.
    - e2e-apps: the canary's mode on while a granted read runs.
+
+## Slice 1 as built (2026-11-29)
+
+- **Core** `ax_mode` (types, profiles, the crash record's parse) and `model/ax_mode.rs` (the settle):
+  an app has an entry only while a reason holds; the one reason is the user's own sneak entry on
+  one of its panes (`Origin::User`; a socket `sneak` adds none), for as long as sneak mode lasts and
+  the pane is there. A new reason asks the shell whether the mode is on already
+  (`Effect::AxModeCheck`); off, it writes it on (`Effect::AxModeWrite`); a reason gone writes off
+  only what ottospace wrote on. The flag off: no reason. The property test holds that an entry
+  exists only while its reason does, that a write on follows only a check that said off, and a
+  write off only what was written on, once.
+- **Family** from the bundle's `Contents/Frameworks` (`Electron Framework.framework`, a Chromium
+  `<Name> Framework.framework`); the platform reads the names, the core decides. Profiles built in:
+  Electron (`AXManualAccessibility`, settle 2.3 s, full at 60 nodes), Chromium
+  (`AXEnhancedUserInterface`, settle 2.3 s, `animates_moves`, full at 80); Zoom and Teams none.
+  User overrides (`app_profiles`) are not built.
+- **Already on**: the attribute reads on, or the main window's tree already has the profile's
+  `full_nodes`; a tree that cannot be read counts as on. Then nothing is ever written.
+- **Filled**: the tree grew by 10 nodes or more within the settle time (`ax_mode::filled`), not the
+  write's return code.
+- **Moves** (`animates_moves`): off before ottospace parks or places one of its windows, on after;
+  only when the window actually moves.
+- **Reset**: writes run in order on one worker thread. A write on is recorded first in
+  `<home>/ax_mode.json` (owner, pid, attribute; under `hosted.lock`), forgotten after its write off.
+  A quit writes off every one before windows are given back; the guardian of a run that died, and
+  the next start, write off those still running and forget them.
+- **The icon**: in each pane header of an app with an entry past its check, blue for ottospace's
+  (tooltip: why and until when; a click turns it off until the user's next sneak entry), dimmed
+  for already on (a click does nothing). The state's `ax_mode.apps`: `pid`, `app`, `by`, `filled`,
+  `reasons`; no text.
+- **Tests**: core unit and property tests; e2e
+  `the_users_sneak_turns_an_apps_accessibility_mode_on_shows_its_icon_and_turns_it_off`
+  (`ax_mode_fixture`); e2e-apps on the canary, which answers `AXManualAccessibility` as Electron
+  does (`CANARY_AX_MANUAL`): on in sneak mode, off after, none when already on, and the guardian's
+  write off after a kill.
+- **To re-verify, not done in this slice**: the parked hit test (`AXUIElementCopyElementAtPosition`
+  returning the menu bar) and Chrome's 300 ms move animation need a hosted Chrome or Electron app;
+  test runs host only the canary, and the owner's own windows are never moved for a test. Slice 2,
+  which walks the tree by frame, re-verifies both with a hosted browser on a CI runner.
 
 ## Open
 

@@ -1,0 +1,252 @@
+//! The extended accessibility mode (`docs/ai/pick-and-app-profiles.md` §3, §5): an Electron or
+//! Chromium app builds its full accessibility tree only once a client asks, by writing one
+//! attribute on the app. ottospace asks only while a reason holds (now: the user's own sneak mode
+//! on one of the app's panes), never writes over a mode already on, and writes off only what it
+//! wrote on. What differs between apps is its profile, asked by capability.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::PaneId;
+
+/// Why a client's step that only the shell may take is refused.
+pub const SHELLS_ALONE: &str = "only ottospace says what an app is and what its accessibility tree did";
+/// Why turning the mode off is refused to anyone but the user.
+pub const USERS_ALONE: &str = "only the user turns an app's accessibility mode off";
+
+/// What an app is built with, from its bundle's frameworks: the core decides, the platform reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Family {
+    AppKit,
+    Electron,
+    Chromium,
+}
+
+/// The family of an app whose bundle holds `frameworks` (folder names under
+/// `Contents/Frameworks`): Electron's own framework first, a Chromium one next.
+pub fn family(frameworks: &[String]) -> Family {
+    let has = |name: &str| frameworks.iter().any(|framework| framework == name);
+    if has("Electron Framework.framework") {
+        Family::Electron
+    } else if frameworks.iter().any(|framework| framework.ends_with(" Framework.framework") && chromium(framework)) {
+        Family::Chromium
+    } else {
+        Family::AppKit
+    }
+}
+
+/// Chrome, Chromium, Edge, Brave, Arc: each ships its engine as `<Name> Framework.framework`.
+fn chromium(framework: &str) -> bool {
+    ["Chrome", "Chromium", "Edge", "Brave", "Arc", "Vivaldi", "Opera"].iter().any(|name| framework.contains(name))
+}
+
+/// The attribute that asks an app for its full tree. A closed set: the crash record names one of
+/// these, never a string read from a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Attribute {
+    #[serde(rename = "AXManualAccessibility")]
+    ManualAccessibility,
+    #[serde(rename = "AXEnhancedUserInterface")]
+    EnhancedUserInterface,
+}
+
+impl Attribute {
+    pub fn name(self) -> &'static str {
+        match self {
+            Attribute::ManualAccessibility => "AXManualAccessibility",
+            Attribute::EnhancedUserInterface => "AXEnhancedUserInterface",
+        }
+    }
+}
+
+/// How an app's mode is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Mode {
+    pub attribute: Attribute,
+    /// How long the tree may take to fill after the write (the spike: 1.96–2.23 s).
+    pub settle_ms: u64,
+    /// The app animates accessibility moves while the mode is on (Chrome, about 300 ms): ottospace
+    /// turns it off before it parks or moves one of its windows, and on again after.
+    pub animates_moves: bool,
+    /// A window tree of this many nodes or more, before any write, is already full: someone else
+    /// (VoiceOver, another tool) has the mode on. Chrome reads 41 off and 96 on; VS Code 13 and 260.
+    pub full_nodes: usize,
+}
+
+const ELECTRON: Mode =
+    Mode { attribute: Attribute::ManualAccessibility, settle_ms: 2300, animates_moves: false, full_nodes: 60 };
+const CHROMIUM: Mode =
+    Mode { attribute: Attribute::EnhancedUserInterface, settle_ms: 2300, animates_moves: true, full_nodes: 80 };
+
+/// Apps that get no write until measured, by bundle id: Zoom's and Teams' trees are their own.
+const UNMEASURED: &[&str] = &["us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams"];
+
+/// The mode of an app (`bundle`, of `family`): by app first, then by family. `None`: nothing to
+/// write (an AppKit app's tree is whole already, or the app is not measured).
+pub fn profile(bundle: Option<&str>, family: Family) -> Option<Mode> {
+    if bundle.is_some_and(|bundle| UNMEASURED.contains(&bundle)) {
+        return None;
+    }
+    match family {
+        Family::Electron => Some(ELECTRON),
+        Family::Chromium => Some(CHROMIUM),
+        Family::AppKit => None,
+    }
+}
+
+/// Nodes a tree must gain after the write to count as filled: a redraw moves a few.
+const GROWN: usize = 10;
+
+/// Whether a tree of `before` nodes before the write, `now` after, filled (the spike: Chrome
+/// 41 → 96, VS Code 13 → 260). It may keep growing: nothing depends on the last count.
+pub fn filled(before: usize, now: usize) -> bool {
+    now >= before + GROWN
+}
+
+/// Why the mode is on for an app. Slice 1 has one: the user's sneak mode on one of its panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    Sneak,
+}
+
+/// Who has an app's mode on, as far as ottospace knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// A reason holds; the shell reads whether the mode is on already. Nothing written yet.
+    Checking,
+    /// It was on before ottospace asked (or that could not be told): ottospace never writes it.
+    Already,
+    /// ottospace wrote it on.
+    Ottospace,
+}
+
+/// One app's mode, by its process.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct App {
+    pub pid: i32,
+    /// Its name, as its panes have it.
+    pub app: String,
+    pub by: By,
+    /// ottospace's write filled the tree: it grew within the settle time.
+    pub filled: bool,
+    pub reasons: Vec<Reason>,
+    #[serde(skip)]
+    pub mode: Mode,
+}
+
+impl App {
+    /// ottospace wrote this app's mode on, and has not written it off.
+    pub fn ours(&self) -> bool {
+        self.by == By::Ottospace
+    }
+}
+
+/// What the shell said of an app pane's process: its pid and its family.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Facts {
+    pub pid: i32,
+    pub family: Family,
+}
+
+/// The mode of every app ottospace has a reason for. In the state as `ax_mode`: apps, who has
+/// the mode on, and why; no text of any app.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct AxMode {
+    pub apps: Vec<App>,
+    /// Each app pane's process, as the shell said when it hosted the window.
+    #[serde(skip)]
+    pub facts: BTreeMap<PaneId, Facts>,
+    /// The app pane the user's own sneak mode started on: its app's reason, while the mode lasts.
+    #[serde(skip)]
+    pub sneak: Option<PaneId>,
+}
+
+impl AxMode {
+    pub fn app(&self, pid: i32) -> Option<&App> {
+        self.apps.iter().find(|app| app.pid == pid)
+    }
+
+    /// The app of `pane`'s process, if a reason holds for it.
+    pub fn of_pane(&self, pane: PaneId) -> Option<&App> {
+        self.facts.get(&pane).and_then(|facts| self.app(facts.pid))
+    }
+
+    /// What ottospace wrote on and must write off: at a quit, every one.
+    pub fn ours(&self) -> Vec<(i32, Attribute)> {
+        self.apps.iter().filter(|app| app.ours()).map(|app| (app.pid, app.mode.attribute)).collect()
+    }
+}
+
+/// The pane-header icon's tooltip for an app's mode.
+pub fn tooltip(app: &App) -> String {
+    match app.by {
+        By::Already => format!("Accessibility already on for {}: not ottospace's", app.app),
+        By::Checking | By::Ottospace => {
+            format!("Accessibility on for {}: you are in sneak mode, until it ends. Click to turn it off", app.app)
+        }
+    }
+}
+
+/// One mode ottospace wrote on, in `<home>/ax_mode.json`: if ottospace ends without a quit, the
+/// guardian, or the next start, writes it off while that process still runs. Numbers and a
+/// closed attribute only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// The ottospace process that wrote it.
+    pub owner: u32,
+    pub pid: i32,
+    pub attribute: Attribute,
+}
+
+/// The record's entries; one that does not read, or names no process, is dropped.
+pub fn parse(text: &str) -> Vec<Entry> {
+    let entries: Vec<serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
+    let entries = entries.into_iter().filter_map(|entry| serde_json::from_value::<Entry>(entry).ok());
+    entries.filter(|entry| entry.pid > 0 && entry.owner > 0).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_apps_profile_is_by_app_then_by_family() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let slack = names(&["Electron Framework.framework", "Squirrel.framework"]);
+        let chrome = names(&["Google Chrome Framework.framework"]);
+        let edge = names(&["Microsoft Edge Framework.framework"]);
+        let other = names(&["Sparkle.framework", "Some Framework.framework"]);
+        assert_eq!(
+            [family(&slack), family(&chrome), family(&edge)],
+            [Family::Electron, Family::Chromium, Family::Chromium]
+        );
+        assert_eq!((family(&other), family(&[])), (Family::AppKit, Family::AppKit));
+        let attribute = |bundle, family| profile(bundle, family).map(|mode| mode.attribute);
+        assert_eq!(
+            attribute(Some("com.tinyspeck.slackmacgap"), Family::Electron),
+            Some(Attribute::ManualAccessibility)
+        );
+        assert_eq!(attribute(Some("com.google.Chrome"), Family::Chromium), Some(Attribute::EnhancedUserInterface));
+        assert_eq!(profile(None, Family::Chromium).map(|mode| mode.animates_moves), Some(true));
+        // Not measured: no write, whatever it is built with.
+        assert_eq!(attribute(Some("com.microsoft.teams2"), Family::Electron), None);
+        assert_eq!(attribute(Some("com.apple.TextEdit"), Family::AppKit), None);
+    }
+
+    #[test]
+    fn the_record_keeps_numbers_and_a_known_attribute_only() {
+        let entry = Entry { owner: 9, pid: 42, attribute: Attribute::ManualAccessibility };
+        assert_eq!(parse(&crate::restore::to_text(&[entry])), [entry]);
+        let text = r#"[{"owner":9,"pid":42,"attribute":"AXManualAccessibility"},
+            {"owner":9,"pid":43,"attribute":"AXSomethingElse"},{"owner":9,"pid":0,"attribute":"AXEnhancedUserInterface"},
+            {"owner":9,"pid":44,"attribute":"AXEnhancedUserInterface"}]"#;
+        let pids: Vec<i32> = parse(text).iter().map(|entry| entry.pid).collect();
+        assert_eq!(pids, [42, 44]);
+        assert_eq!(parse("{,"), []);
+        assert!(filled(41, 96) && filled(13, 260) && !filled(41, 45));
+    }
+}

@@ -28,6 +28,9 @@
 //! With `CANARY_PATTERN` set, the first window draws stripes one pixel wide, of its display's
 //! pixels: columns above, rows below, white on black. A picture of it that is not 1:1 greys them.
 //! The state's `scale`: each window's pixels a point.
+//! With `CANARY_AX_MANUAL` set (`on` or `off`, its start), the app answers `AXManualAccessibility`
+//! as an Electron app does; the state's `manual` says what it holds and how many writes on and
+//! off it took.
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
@@ -286,7 +289,11 @@ fn state(windows: &Windows, cx: &mut App) -> String {
     let visible = ottospace_mac::recovery::screens().main;
     let visible = [visible.x, visible.y, visible.w, visible.h];
     let bars_hidden = ottospace_mac::window::bars_hidden();
-    json!({ "ok": true, "windows": open_windows, "pressed": pressed, "visible": visible, "bars_hidden": bars_hidden })
+    let manual = std::env::var_os("CANARY_AX_MANUAL").map(|_| {
+        let (on, ons, offs) = ottospace_mac::window::manual_accessibility();
+        json!({ "on": on, "ons": ons, "offs": offs })
+    });
+    json!({ "ok": true, "windows": open_windows, "pressed": pressed, "visible": visible, "bars_hidden": bars_hidden, "manual": manual })
         .to_string()
 }
 
@@ -425,6 +432,9 @@ fn main() {
         listen(path, calls);
     }
     Application::new().run(move |cx: &mut App| {
+        if let Ok(start) = std::env::var("CANARY_AX_MANUAL") {
+            ottospace_mac::window::answer_manual_accessibility(start == "on");
+        }
         let windows: Windows = Rc::default();
         open(&windows, None, None, None, cx);
         // File ▸ New Window, ⌘N: the menu item ottospace's "New window" presses.

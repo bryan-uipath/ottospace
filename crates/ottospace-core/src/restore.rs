@@ -89,7 +89,8 @@ pub fn parse(text: &str) -> Vec<Entry> {
     entries.into_iter().filter(Entry::valid).collect()
 }
 
-pub fn to_text(entries: &[Entry]) -> String {
+/// A record's text: its entries as JSON (`hosted.json`, `ax_mode.json`).
+pub fn to_text<T: Serialize>(entries: &[T]) -> String {
     serde_json::to_string(entries).unwrap_or_else(|_| "[]".into())
 }
 

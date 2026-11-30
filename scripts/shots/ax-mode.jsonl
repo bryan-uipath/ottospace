@@ -1,0 +1,18 @@
+# The extended accessibility mode (flag `ax_mode`): the user's sneak mode on an Electron app's
+# pane turns its fuller tree on, and the pane's header shows the accessibility icon (blue:
+# ottospace's). Then one whose mode was on already: the icon dimmed, never written. A test run
+# hosts no window: `app_fixture` makes the pane, `ax_mode_fixture` stands for its process.
+{"env":{"OTTOSPACE_FEATURES":"ax_mode"}}
+{"cmd":"app_fixture","name":"Slack","user":true}
+{"cmd":"ax_mode_fixture","pane":1,"filled":true}
+{"shot":"before"}
+{"cmd":"key","keys":"cmd-ctrl-g","as":"user"}
+{"until":"state.ax_mode.apps.0.filled","is":true}
+{"settle":300}
+{"shot":"on"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"ax_mode_fixture","pane":1,"already":true}
+{"cmd":"key","keys":"cmd-ctrl-g","as":"user"}
+{"until":"state.ax_mode.apps.0.by","is":"already"}
+{"settle":300}
+{"shot":"already"}

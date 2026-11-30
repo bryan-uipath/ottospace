@@ -666,3 +666,102 @@ pub fn show_about(version: &str, build: &str) {
     let app = NSApplication::sharedApplication(mtm);
     unsafe { app.orderFrontStandardAboutPanelWithOptions(&options) };
 }
+
+/// The canary's `AXManualAccessibility`, as an Electron app keeps it: what was last written, and
+/// how many writes on and off came. For the canary only (`answer_manual_accessibility`).
+static MANUAL: AtomicBool = AtomicBool::new(false);
+static MANUAL_ONS: AtomicIsize = AtomicIsize::new(0);
+static MANUAL_OFFS: AtomicIsize = AtomicIsize::new(0);
+/// NSApplication's own methods, for every other attribute.
+static APP_SET: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static APP_SETTABLE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static APP_VALUE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+const MANUAL_NAME: &str = "AXManualAccessibility";
+
+fn is_manual(attribute: *mut AnyObject) -> bool {
+    // SAFETY: AppKit passes the attribute's name, an NSString.
+    let name = unsafe { attribute.cast::<objc2_foundation::NSString>().as_ref() };
+    name.is_some_and(|name| name.to_string() == MANUAL_NAME)
+}
+
+extern "C-unwind" fn manual_set(this: &AnyObject, sel: Sel, value: *mut AnyObject, attribute: *mut AnyObject) {
+    if is_manual(attribute) {
+        // SAFETY: a write of a boolean attribute brings an NSNumber.
+        let on = unsafe { value.cast::<objc2_foundation::NSNumber>().as_ref() }.is_some_and(|n| n.boolValue());
+        MANUAL.store(on, Ordering::SeqCst);
+        let count = if on { &MANUAL_ONS } else { &MANUAL_OFFS };
+        count.fetch_add(1, Ordering::SeqCst);
+        return;
+    }
+    let imp = APP_SET.load(Ordering::SeqCst);
+    if !imp.is_null() {
+        // SAFETY: NSApplication's own `accessibilitySetValue:forAttribute:`.
+        let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject) = unsafe { std::mem::transmute(imp) };
+        f(this, sel, value, attribute);
+    }
+}
+
+extern "C-unwind" fn manual_settable(this: &AnyObject, sel: Sel, attribute: *mut AnyObject) -> objc2::runtime::Bool {
+    if is_manual(attribute) {
+        return objc2::runtime::Bool::YES;
+    }
+    let imp = APP_SETTABLE.load(Ordering::SeqCst);
+    if imp.is_null() {
+        return objc2::runtime::Bool::NO;
+    }
+    // SAFETY: NSApplication's own `accessibilityIsAttributeSettable:`.
+    let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> objc2::runtime::Bool = unsafe { std::mem::transmute(imp) };
+    f(this, sel, attribute)
+}
+
+extern "C-unwind" fn manual_value(this: &AnyObject, sel: Sel, attribute: *mut AnyObject) -> *mut AnyObject {
+    if is_manual(attribute) {
+        let number = objc2_foundation::NSNumber::new_bool(MANUAL.load(Ordering::SeqCst));
+        return Retained::autorelease_return(Retained::into_super(number)).cast();
+    }
+    let imp = APP_VALUE.load(Ordering::SeqCst);
+    if imp.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: NSApplication's own `accessibilityAttributeValue:`.
+    let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> *mut AnyObject = unsafe { std::mem::transmute(imp) };
+    f(this, sel, attribute)
+}
+
+/// Makes this app answer `AXManualAccessibility` as an Electron app does, starting `on`: settable,
+/// read back, and each write counted (`manual_accessibility`). For the canary: a test of
+/// ottospace's writes on and off. False: the app's class has these methods itself.
+pub fn answer_manual_accessibility(on: bool) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    MANUAL.store(on, Ordering::SeqCst);
+    let app = NSApplication::sharedApplication(mtm);
+    let class = AnyObject::class(&app) as *const AnyClass as *mut AnyClass;
+    let base = AnyClass::get(c"NSApplication").map_or(std::ptr::null_mut(), |c| c as *const AnyClass as *mut AnyClass);
+    let original = |sel: Sel, keep: &AtomicPtr<c_void>| {
+        let method = unsafe { class_getInstanceMethod(base, sel) };
+        let imp = (!method.is_null()).then(|| unsafe { method_getImplementation(method) }).flatten();
+        keep.store(imp.map_or(std::ptr::null_mut(), |imp| imp as *mut c_void), Ordering::SeqCst);
+    };
+    original(sel!(accessibilitySetValue:forAttribute:), &APP_SET);
+    original(sel!(accessibilityIsAttributeSettable:), &APP_SETTABLE);
+    original(sel!(accessibilityAttributeValue:), &APP_VALUE);
+    // SAFETY: each function takes the receiver, the selector and the method's arguments.
+    let (set, settable, value): (Imp, Imp, Imp) = unsafe {
+        (
+            std::mem::transmute(manual_set as extern "C-unwind" fn(_, _, _, _)),
+            std::mem::transmute(manual_settable as extern "C-unwind" fn(_, _, _) -> _),
+            std::mem::transmute(manual_value as extern "C-unwind" fn(_, _, _) -> _),
+        )
+    };
+    unsafe {
+        class_addMethod(class, sel!(accessibilitySetValue:forAttribute:), set, c"v@:@@".as_ptr()).as_bool()
+            && class_addMethod(class, sel!(accessibilityIsAttributeSettable:), settable, c"c@:@".as_ptr()).as_bool()
+            && class_addMethod(class, sel!(accessibilityAttributeValue:), value, c"@@:@".as_ptr()).as_bool()
+    }
+}
+
+/// The canary's `AXManualAccessibility` now, and the writes on and off it took.
+pub fn manual_accessibility() -> (bool, isize, isize) {
+    (MANUAL.load(Ordering::SeqCst), MANUAL_ONS.load(Ordering::SeqCst), MANUAL_OFFS.load(Ordering::SeqCst))
+}

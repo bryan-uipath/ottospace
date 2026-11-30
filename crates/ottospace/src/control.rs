@@ -522,6 +522,17 @@ pub enum Request {
         #[serde(default)]
         user: bool,
     },
+    /// For tests (`test_refusal`): `pane` (an `app_fixture` pane) as an Electron app's, of a
+    /// made-up process: its accessibility mode `already` on or not, and its tree filling after a
+    /// write (`filled`) or not. Nothing is written to any app. Never for an agent: no client says
+    /// what another app is.
+    AxModeFixture {
+        pane: PaneId,
+        #[serde(default)]
+        already: bool,
+        #[serde(default)]
+        filled: bool,
+    },
     /// For tests (`test_refusal`): a new window of app pane `pane`'s app, as if just seen (a test
     /// run hosts none): judged by the window rules (`rules::decide`), logged, and offered by the
     /// pane as a real one would be. Its id is in the reply's `offers`. Never for an agent: no
@@ -872,6 +883,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("listen_end is for tests (OTTOSPACE_E2E): only the user, the app or its sound ends a transcript")
         }
         Request::AppFixture { .. } => Some("app_fixture is for tests (OTTOSPACE_E2E): app panes hold real windows"),
+        Request::AxModeFixture { .. } => {
+            Some("ax_mode_fixture is for tests (OTTOSPACE_E2E): ottospace reads what an app is itself")
+        }
         Request::SlotWindows { .. } => {
             Some("slot_windows is for tests (OTTOSPACE_E2E): only ottospace reports windows")
         }

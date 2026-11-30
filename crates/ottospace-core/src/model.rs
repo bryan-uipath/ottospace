@@ -2553,6 +2553,29 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell hosted `pane`'s window: its process and the folder names under its bundle's
+    /// `Contents/Frameworks` (`ax_mode::family`). The shell's alone: the mode is written there.
+    AxFacts {
+        pane: PaneId,
+        pid: i32,
+        frameworks: Vec<String>,
+    },
+    /// The shell's answer to `Effect::AxModeCheck`: `pid`'s mode was on before any write, or that
+    /// could not be told (`already`).
+    AxModeChecked {
+        pid: i32,
+        already: bool,
+    },
+    /// The shell's answer to an `Effect::AxModeWrite` on: `pid`'s tree grew within the settle time.
+    AxModeFilled {
+        pid: i32,
+        filled: bool,
+    },
+    /// The user's click on the accessibility icon in an app pane's header: that app's mode off
+    /// now, until the user's next sneak entry.
+    AxModeOff {
+        pane: PaneId,
+    },
     /// The user's Keep in "Keep this pane as a slot": app pane `pane`, whose window is of process
     /// `pid`, becomes a filled slot. On a slot: its new settings (the dialog's edit).
     SlotMake {
@@ -3205,6 +3228,10 @@ impl Action {
             | Action::AgentMenuClose
             | Action::AgentOfferAccept { .. }
             | Action::AppUsed { .. }
+            | Action::AxFacts { .. }
+            | Action::AxModeChecked { .. }
+            | Action::AxModeFilled { .. }
+            | Action::AxModeOff { .. }
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -3379,6 +3406,9 @@ impl Action {
             | Action::AgentMenuClose
             | Action::AgentOfferAccept { .. }
             | Action::AppUsed { .. } => Some(Feature::AgentMode),
+            Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
+                Some(Feature::AxMode)
+            }
             Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -3401,7 +3431,9 @@ impl Action {
             | Action::OfferAccept { .. }
             | Action::OfferDismiss { .. }
             | Action::OfferList { .. }
-            | Action::OfferGone { .. } => None,
+            | Action::OfferGone { .. }
+            // The facts of a hosted window, kept with the flag off: turned on, it finds them.
+            | Action::AxFacts { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4118,6 +4150,23 @@ pub enum Effect {
         at: crate::ax::Frame,
         focus: bool,
     },
+    /// Read whether `pid`'s mode is on already (the attribute reads on, or a window's tree has
+    /// `full_nodes` or more). Answer with `Action::AxModeChecked`; nothing is written.
+    AxModeCheck {
+        pid: i32,
+        attribute: crate::ax_mode::Attribute,
+        full_nodes: usize,
+    },
+    /// Write `pid`'s mode on or off. On: record it for the crash path (`ax_mode::Entry`), watch
+    /// its tree for `settle_ms` and answer with `Action::AxModeFilled`. Off: drop the record.
+    /// While on with `animates_moves`, a park or move of its windows turns it off around the move.
+    AxModeWrite {
+        pid: i32,
+        attribute: crate::ax_mode::Attribute,
+        on: bool,
+        settle_ms: u64,
+        animates_moves: bool,
+    },
     /// End the app.
     Quit,
     /// The user chose a command in the palette: run it as its menu item does.
@@ -4355,6 +4404,7 @@ mod tab_name;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod agent;
+mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod canvas;
@@ -4863,6 +4913,8 @@ pub struct Model {
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
     #[serde(rename = "agent_mode")]
     pub agent: crate::agent_mode::AgentMode,
+    /// Each app's extended accessibility mode ottospace has a reason for (`ax_mode`).
+    pub ax_mode: crate::ax_mode::AxMode,
     /// Each slot, by its pane: filled or not. In the state: its status, how many windows match
     /// and its matching, never what it selects or a window's title.
     pub slots: std::collections::BTreeMap<PaneId, slots::Run>,
@@ -5097,6 +5149,7 @@ impl Default for Model {
             listen: Listening::default(),
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
+            ax_mode: crate::ax_mode::AxMode::default(),
             slots: Default::default(),
             slot_looks: Vec::new(),
             slot_natural: Default::default(),
@@ -5249,6 +5302,14 @@ impl Model {
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            // What an app is and what its tree did are the shell's: a client's would aim a write
+            // at another process. Turning a mode off is the user's click.
+            Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::ax_mode::SHELLS_ALONE)
+            }
+            Action::AxModeOff { .. } => Some(crate::ax_mode::USERS_ALONE),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
@@ -6027,6 +6088,7 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let out_from = self.out_from();
+        let sneak_was = self.sneak.is_some();
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6083,6 +6145,7 @@ impl Model {
         }
         self.settle_compose_to();
         self.settle_agent(origin);
+        self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
@@ -8532,6 +8595,10 @@ impl Model {
             | Action::AgentMenuClose
             | Action::AgentOfferAccept { .. }
             | Action::AppUsed { .. }) => self.agent_act(action, effects),
+            action @ (Action::AxFacts { .. }
+            | Action::AxModeChecked { .. }
+            | Action::AxModeFilled { .. }
+            | Action::AxModeOff { .. }) => self.ax_mode_act(action, effects),
             action @ (Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -12561,6 +12628,10 @@ mod tests {
         Action::AgentMenuClose,
         Action::AgentOfferAccept { .. },
         Action::AppUsed { .. },
+        Action::AxFacts { .. },
+        Action::AxModeChecked { .. },
+        Action::AxModeFilled { .. },
+        Action::AxModeOff { .. },
         Action::SlotMake { .. },
         Action::SlotDialogOpen { .. },
         Action::SlotDialogSet { .. },
@@ -13030,6 +13101,10 @@ mod tests {
             Action::AgentMenuClose,
             Action::AgentOfferAccept { pane: 1 },
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
+            Action::AxFacts { pane: 1, pid: 1, frameworks: Vec::new() },
+            Action::AxModeChecked { pid: 1, already: false },
+            Action::AxModeFilled { pid: 1, filled: false },
+            Action::AxModeOff { pane: 1 },
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
             Action::SlotDialogOpen { pane: 1, look: crate::slot::Look::default() },
             Action::SlotDialogSet { choice: slots::Choice::By(slots::By::Any) },
@@ -13119,6 +13194,12 @@ mod tests {
                 Some(crate::agent_mode::USERS_ALONE)
             }
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::ax_mode::SHELLS_ALONE)
+            }
+            Action::AxModeOff { .. } if origin != Origin::User => Some(crate::ax_mode::USERS_ALONE),
             _ => None,
         }
     }

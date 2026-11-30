@@ -7,6 +7,7 @@
 use super::*;
 use crate::agent_mode::{AppUse, Level};
 use crate::ax::{Frame, Source};
+use crate::ax_mode::By;
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
@@ -91,6 +92,15 @@ impl Gen<'_> {
     fn app_pane(&mut self) -> PaneId {
         let real: Vec<PaneId> = self.m.agent.panes.keys().copied().collect();
         self.one_of(&real, Self::pane)
+    }
+
+    /// A process an app's mode has an entry for, half the time; else one of a few.
+    fn ax_pid(&mut self) -> i32 {
+        let real: Vec<i32> = self.m.ax_mode.apps.iter().map(|app| app.pid).collect();
+        match real.is_empty() || self.rng.coin() {
+            true => self.rng.pick(&[0, 501, 502, 77]),
+            false => self.rng.pick(&real),
+        }
     }
 
     /// A slot pane half the time, if there is one.
@@ -2406,6 +2416,14 @@ const MAKERS: &[Make] = &[
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
     },
+    |g| {
+        let frameworks = ["Electron Framework.framework", "Google Chrome Framework.framework", "Sparkle.framework"];
+        let frameworks = g.rng.coin().then(|| g.rng.pick(&frameworks).to_string()).into_iter().collect();
+        Action::AxFacts { pane: g.app_pane(), pid: g.ax_pid(), frameworks }
+    },
+    |g| Action::AxModeChecked { pid: g.ax_pid(), already: g.rng.coin() },
+    |g| Action::AxModeFilled { pid: g.ax_pid(), filled: g.rng.coin() },
+    |g| Action::AxModeOff { pane: g.app_pane() },
     SLOT_MAKERS[0],
     SLOT_MAKERS[1],
     SLOT_MAKERS[2],
@@ -2622,6 +2640,23 @@ fn selects_tab(action: &Action) -> bool {
 /// Tabs out: each a tab, not Home's, on a listed display that is not the main window's, one per
 /// display; none with the flag off. The keyboard is on a tab out exactly while the main window
 /// shows another (`away`), and then nothing of the main window's has it: a live app is the tab out's.
+/// An app's accessibility mode has an entry only while a reason holds: the user's own sneak mode,
+/// on, on one of that app's panes, with the flag on; one entry a process.
+fn check_ax_mode(m: &Model) -> Result<(), String> {
+    ensure!(m.ax_mode.apps.len() <= 1, "more than one app has a reason: {:?}", m.ax_mode.apps);
+    for app in &m.ax_mode.apps {
+        ensure!(m.features.on(Feature::AxMode), "{app:?}: on with the flag off");
+        let pane = m.ax_mode.sneak.filter(|_| m.sneak.is_some());
+        let facts = pane.and_then(|pane| m.ax_mode.facts.get(&pane));
+        ensure!(facts.is_some_and(|facts| facts.pid == app.pid), "{app:?} with no sneak on its pane");
+        ensure!(!app.reasons.is_empty(), "{app:?} has no reason");
+    }
+    for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
+        ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");
+    }
+    Ok(())
+}
+
 fn check_out(m: &Model) -> Result<(), String> {
     let on = m.features.on(Feature::MultiMonitor);
     ensure!(on || (m.out.is_empty() && m.away.is_none()), "tabs out with the flag off: {:?}", m.out);
@@ -2981,6 +3016,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    check_ax_mode(m)?;
     check_decisions(m)?;
     check_focus(m)?;
     check_filed(m)?;
@@ -4687,6 +4723,7 @@ impl Run {
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
+        let ax_before = m.ax_mode.apps.clone();
         let proposal_before = m.focus.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
@@ -6255,6 +6292,27 @@ impl Run {
                         m.agent_runs(to) && !m.agent_runs(from),
                         "{from:?} moved to {to:?}, and it runs for neither"
                     );
+                }
+                // A check only for an app that has a new reason; a write on only after a check said
+                // it was off; a write off only of what ottospace wrote on, once.
+                Effect::AxModeCheck { pid, .. } => {
+                    let now = m.ax_mode.app(*pid).map(|app| app.by);
+                    ensure!(now == Some(By::Checking), "{action:?} checked {pid}, now {now:?}");
+                    ensure!(!ax_before.iter().any(|app| app.pid == *pid), "{action:?} checked {pid} again");
+                }
+                Effect::AxModeWrite { pid, on: true, .. } => {
+                    let was = ax_before.iter().find(|app| app.pid == *pid).map(|app| app.by);
+                    ensure!(was == Some(By::Checking), "{action:?} wrote {pid} on, it was {was:?}");
+                    ensure!(
+                        matches!(action, Action::AxModeChecked { already: false, .. }),
+                        "{action:?} wrote {pid} on"
+                    );
+                    ensure!(origin != Origin::Socket, "a client's {action:?} wrote {pid} on");
+                }
+                Effect::AxModeWrite { pid, on: false, .. } => {
+                    let was = ax_before.iter().find(|app| app.pid == *pid);
+                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not ottospace's: {was:?}");
+                    ensure!(m.ax_mode.app(*pid).is_none(), "{action:?} wrote {pid} off and kept it");
                 }
                 Effect::PressApp { pane, path, role, at, .. } => {
                     // Only the user's own letter presses in another app, and only what was labelled.

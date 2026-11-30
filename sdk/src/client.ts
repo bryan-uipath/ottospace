@@ -593,6 +593,14 @@ export class Client {
     return this.snapshot({ cmd: "app_fixture", ...args });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): `pane` (an `appFixture` pane) as an Electron app's, of a made-up
+   * process: its accessibility mode `already` on or not, its tree `filled` after a write or not.
+   * Rejects outside a test run: no client says what another app is.
+   */
+  axModeFixture(args: { pane: number; already?: boolean; filled?: boolean }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "ax_mode_fixture", ...args });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): a new window of app pane `pane`'s app, as if just seen: judged,
    * logged and offered as a real one. Rejects outside a test run.
    */

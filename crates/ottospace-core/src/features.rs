@@ -48,10 +48,11 @@ pub enum Feature {
     CityBehind,
     CityWallNames,
     CityKinds,
+    AxMode,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 19] = [
+pub const ALL: [Feature; 20] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -71,6 +72,7 @@ pub const ALL: [Feature; 19] = [
     Feature::CityBehind,
     Feature::CityWallNames,
     Feature::CityKinds,
+    Feature::AxMode,
 ];
 
 /// Flags whose feature is stable now: a setting of one is ignored, with a warning.
@@ -99,6 +101,7 @@ impl Feature {
             Feature::CityBehind => "city_behind",
             Feature::CityWallNames => "city_wall_names",
             Feature::CityKinds => "city_kinds",
+            Feature::AxMode => "ax_mode",
         }
     }
 
@@ -122,7 +125,8 @@ impl Feature {
             | Feature::Review
             | Feature::CityBehind
             | Feature::CityWallNames
-            | Feature::CityKinds => Stage::Experimental,
+            | Feature::CityKinds
+            | Feature::AxMode => Stage::Experimental,
         }
     }
 
@@ -153,6 +157,7 @@ impl Feature {
             Feature::CityBehind => "Code city behind panes",
             Feature::CityWallNames => "Names drawn in the city",
             Feature::CityKinds => "Roofs by kind of file",
+            Feature::AxMode => "Fuller accessibility trees",
         }
     }
 
@@ -212,6 +217,9 @@ impl Feature {
             Feature::CityKinds => {
                 "A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city)"
             }
+            Feature::AxMode => {
+                "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
+            }
         }
     }
 
@@ -241,6 +249,7 @@ impl Feature {
             Feature::CityBehind => "feature off: city_behind",
             Feature::CityWallNames => "feature off: city_wall_names",
             Feature::CityKinds => "feature off: city_kinds",
+            Feature::AxMode => "feature off: ax_mode",
         }
     }
 }
@@ -377,7 +386,8 @@ mod tests {
                 Feature::Review,
                 Feature::CityBehind,
                 Feature::CityWallNames,
-                Feature::CityKinds
+                Feature::CityKinds,
+                Feature::AxMode
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -399,10 +409,11 @@ mod tests {
                 .with(Feature::Review, true)
                 .with(Feature::CityBehind, true)
                 .with(Feature::CityWallNames, true)
-                .with(Feature::CityKinds, true),
+                .with(Feature::CityKinds, true)
+                .with(Feature::AxMode, true),
             Features::all()
         );
-        let list = " city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " ax_mode,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -521,7 +532,8 @@ mod tests {
                     ("review", false),
                     ("city_behind", false),
                     ("city_wall_names", false),
-                    ("city_kinds", false)
+                    ("city_kinds", false),
+                    ("ax_mode", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -546,7 +558,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, ax_mode"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
