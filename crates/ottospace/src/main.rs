@@ -2629,6 +2629,8 @@ impl Workspace {
                 | Effect::ListenPauseStreams { .. }
                 | Effect::ListenResumeStreams { .. }
                 | Effect::ListenClose { .. } => self.listen_effect(effect, window, cx),
+                // No mic yet: the shell sends no dictation action until its own slice.
+                Effect::MicOpen { .. } | Effect::MicClose { .. } => {}
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to

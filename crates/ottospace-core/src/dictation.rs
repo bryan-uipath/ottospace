@@ -1,0 +1,133 @@
+//! Dictation: the user's words into the box that had the keyboard (`docs/ai/dictation.md`).
+//! Right Option held alone talks and its release inserts; a tap goes hands-free. Pure: the
+//! gesture, the target, the words heard. The words are never in the state.
+
+use serde::Serialize;
+
+use crate::talk::Subject;
+
+/// A client neither opens the user's microphone nor ends what they are saying.
+pub const USERS_ALONE: &str = "only the user dictates";
+/// What was heard, and that the mic closed, is ottospace's to say.
+pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
+/// The key went down with no box to take the words.
+pub const NO_TARGET: &str = "focus the new-task box or a reply to dictate";
+
+/// Shorter is a tap (hands-free); longer is held, and its release inserts.
+pub const HOLD_MS: u64 = 300;
+
+/// Where the words go: fixed when the key goes down, not where the keyboard moves after.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    /// The new-task box.
+    Compose,
+    /// The reply box of the conversation on show.
+    Reply(Subject),
+}
+
+/// Where the gesture has got to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Press {
+    /// The key is down since `since` (ms): its release decides.
+    Held {
+        #[serde(skip)]
+        since: u64,
+    },
+    /// Tapped: listening until a second tap, ✓, or silence.
+    HandsFree,
+    /// Stopped and kept: the mic is closing, its last words still to come (`DictateClosed`).
+    Closing,
+}
+
+/// Why the shell ended it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// Hands-free, and nothing said for a while: the words are kept.
+    Silence,
+    /// ottospace's window lost the keyboard: the words are kept.
+    FocusLost,
+    /// The mic or the recogniser could not go on: said in a notice, the words kept.
+    Failed(String),
+}
+
+/// A dictation on. In the state: its target, gesture and start, never its words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct On {
+    pub id: String,
+    pub target: Target,
+    pub press: Press,
+    #[serde(rename = "started_ms")]
+    pub started: u64,
+    /// Words the recogniser will not change again.
+    #[serde(skip)]
+    settled: String,
+    /// Its guess at the words after them, replaced with each result.
+    #[serde(skip)]
+    volatile: String,
+}
+
+impl On {
+    pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
+        On { id, target, press, started, settled: String::new(), volatile: String::new() }
+    }
+
+    /// A result: `settled` words join those before; `volatile` replaces the last guess.
+    pub fn heard(&mut self, settled: &str, volatile: &str) {
+        self.settled = joined(self.settled.chars().last(), settled, &self.settled);
+        self.volatile = volatile.trim().to_string();
+    }
+
+    /// The settled words, then the guess, as one line. E.g. "fix the" + "bug" → "fix the bug".
+    pub fn words(&self) -> String {
+        joined(self.settled.chars().last(), &self.volatile, &self.settled)
+    }
+
+    /// The settled words alone, drawn plain (the guess is drawn dim).
+    pub fn settled(&self) -> &str {
+        &self.settled
+    }
+
+    /// The guess alone.
+    pub fn volatile(&self) -> &str {
+        &self.volatile
+    }
+}
+
+/// `before` with `words` after it, a space between unless `before` ends in one (`last`) or is
+/// empty. E.g. ("ask", "it now") → "ask it now"; ("ask ", "it") → "ask it".
+pub fn joined(last: Option<char>, words: &str, before: &str) -> String {
+    let words = words.trim();
+    match last {
+        _ if words.is_empty() => before.to_string(),
+        Some(c) if !c.is_whitespace() => format!("{before} {words}"),
+        _ => format!("{before}{words}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settled_words_join_and_the_guess_is_replaced() {
+        let mut on = On::new("d".into(), Target::Compose, Press::HandsFree, 0);
+        on.heard("", "fix");
+        on.heard("", "fix the");
+        assert_eq!(on.words(), "fix the");
+        on.heard("Fix the", "bug");
+        on.heard("bug.", "");
+        assert_eq!((on.settled(), on.volatile()), ("Fix the bug.", ""));
+        on.heard("", " Then ");
+        assert_eq!(on.words(), "Fix the bug. Then");
+    }
+
+    #[test]
+    fn joined_puts_one_space_between() {
+        assert_eq!(joined(None, " ask it ", ""), "ask it");
+        assert_eq!(joined(Some('k'), "it", "ask"), "ask it");
+        assert_eq!(joined(Some(' '), "it", "ask "), "ask it");
+        assert_eq!(joined(Some('k'), "  ", "ask"), "ask");
+    }
+}
