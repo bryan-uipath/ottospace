@@ -1,0 +1,17 @@
+# The File Explorer shows what changed since the last commit: names in their git mark's colour,
+# `+N −M` lines on each changed file and summed on its folders.
+{"tree": "repos/notes", "files": 120}
+{"write": "repos/notes/m0/core/added.md", "text": "made up\nmade up\nmade up\n"}
+{"write": "repos/notes/m0/core/part0/f12.rs", "text": "made up\nmade up\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-x", "as": "user"}
+{"until": "explorers.2.rows", "exists": true}
+{"settle": 500}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"cmd": "key", "keys": "l", "as": "user"}
+{"settle": 500}
+{"cmd": "key", "keys": "j l", "as": "user"}
+{"settle": 800}
+{"shot": "changes"}

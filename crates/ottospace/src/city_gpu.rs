@@ -38,6 +38,9 @@ const STRIDE: u64 = 21 * 4;
 /// How opaque a glass building's faces are (the original city's are 0.92; the owner asked for a
 /// little more see-through): its edges are whole.
 const GLASS: f32 = 0.8;
+/// An unchanged building under the changes layer (`review`): glass this see-through, its colours
+/// most of the way to the ground's, so the changed ones stand out.
+const DIMMED_GLASS: f32 = 0.35;
 
 const SHADER: &str = r#"
 struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
@@ -282,8 +285,21 @@ pub struct Boxes {
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
         let delays = scene.rise_delays();
-        let tint = |i: usize| scene.tints.get(i).copied().flatten();
-        let see_through = |b: &Block| glass && b.kind == Kind::Building;
+        // The changes layer: a changed building in its kind's colour, solid; the rest dimmed glass.
+        let review = !scene.changes.is_empty();
+        let change = |i: usize| scene.changes.get(i).copied().flatten();
+        let ground = 0x111115;
+        let tint = |i: usize| match change(i) {
+            Some(status) => Some((status.colour(), ottospace_core::palette::dim(status.colour(), 0xffffff))),
+            None if review && scene.blocks[i].kind == Kind::Building => {
+                scene.tints.get(i).copied().flatten().map(|(top, edge)| {
+                    let dim = |c: u32| ottospace_core::palette::dim(ottospace_core::palette::dim(c, ground), ground);
+                    (dim(top), dim(edge))
+                })
+            }
+            None => scene.tints.get(i).copied().flatten(),
+        };
+        let see_through = |i: usize, b: &Block| (glass || review) && b.kind == Kind::Building && change(i).is_none();
         // Each building's strata, by block: they come in the blocks' order.
         let mut strata: HashMap<usize, &[Layer]> = HashMap::new();
         for run in scene.layers.chunk_by(|a, b| a.block == b.block) {
@@ -299,8 +315,13 @@ impl Boxes {
             glass: Vec::new(),
         };
         for (i, b) in scene.blocks.iter().enumerate() {
-            let alpha = if see_through(b) { GLASS } else { 1. };
-            let layers = strata.get(&i).copied().filter(|_| b.kind == Kind::Building).unwrap_or_default();
+            let alpha = match see_through(i, b) {
+                true if review => DIMMED_GLASS,
+                true => GLASS,
+                false => 1.,
+            };
+            // Under the changes layer a building is whole: its kind, not its commits.
+            let layers = strata.get(&i).copied().filter(|_| b.kind == Kind::Building && !review).unwrap_or_default();
             // A building's strata in place of its box, each in its commit's colour edged a third of
             // the way to white (its stub in the block's own), rising from the building's floor.
             let slices = layers
@@ -318,7 +339,7 @@ impl Boxes {
             for ((y, colours), above) in parts.into_iter().zip(starts) {
                 boxes.above.push(above);
                 let at = boxes.base.len() as u32;
-                if see_through(b) {
+                if see_through(i, b) {
                     boxes.glass.push(at)
                 } else {
                     boxes.solid.push(at)

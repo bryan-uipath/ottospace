@@ -561,6 +561,17 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
+            "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
+            "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
+            "icons/codicons/file.svg" => Some(include_bytes!("../assets/icons/codicons/file.svg")),
+            "icons/codicons/markdown.svg" => Some(include_bytes!("../assets/icons/codicons/markdown.svg")),
+            "icons/codicons/file-code.svg" => Some(include_bytes!("../assets/icons/codicons/file-code.svg")),
+            "icons/codicons/file-media.svg" => Some(include_bytes!("../assets/icons/codicons/file-media.svg")),
+            "icons/codicons/file-symlink-file.svg" => {
+                Some(include_bytes!("../assets/icons/codicons/file-symlink-file.svg"))
+            }
+            "icons/codicons/chevron-right.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-right.svg")),
+            "icons/codicons/chevron-down.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-down.svg")),
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
@@ -1327,6 +1338,8 @@ struct Workspace {
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
     city_ease: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant)>>,
+    /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
+    city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     city_frames: Cell<usize>,
@@ -2065,6 +2078,7 @@ impl Workspace {
             city_drag: None,
             middle_held: false,
             city_ease: Cell::new(None),
+            city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_frames: Cell::new(0),
             city_spin: None,
@@ -2608,7 +2622,6 @@ impl Workspace {
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
                 Effect::ExplorerMarks { pane, root } => self.read_explorer_marks(*pane, root),
-                Effect::ReadReview { pane, root, bases } => self.read_review(*pane, root, bases),
                 // Finder, only for the user's own menu: never a client's.
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
                 Effect::Reveal { .. } => {}
