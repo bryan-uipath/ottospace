@@ -1,5 +1,5 @@
 # A tab's city behind its panes (`city_behind`), painted as an image (no live layer): a terminal at
-# `opacity` 0.85 and an explorer at it too, the city dimmed under both; at 0.6 (the floor); then opaque (1.0) as today.
+# `opacity` 0.85, an explorer and a file viewer at it too, the city dimmed under all three; at 0.6 (the floor); then opaque (1.0) as today.
 {"env":{"OTTOSPACE_FEATURES":"code_city,city_behind"}}
 {"write":"home/settings.json","text":"{\"opacity\": 0.85}"}
 {"tree":"repos/app","files":1500}
@@ -10,6 +10,9 @@
 {"cmd":"wait","pane":1,"pattern":"^done$"}
 {"cmd":"key","keys":"cmd-shift-x","as":"user"}
 {"until":"explorers.2.rows","exists":true}
+{"write":"repos/app/notes.rs","text":"// Made-up notes for the picture.\nfn main() {\n    let city = \"behind\";\n    println!(\"{city}\");\n}\n"}
+{"cmd":"open_file","path":"{ROOT}/repos/app/notes.rs","beside":2}
+{"until":"state.viewers.3.most","exists":true}
 {"settle":3000}
 {"shot":"over-85"}
 {"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"opacity\": 0.6}"}
