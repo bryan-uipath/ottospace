@@ -1501,7 +1501,8 @@ mod tests {
             .with(crate::features::Feature::CityBehind, false)
             .with(crate::features::Feature::CityWallNames, false)
             .with(crate::features::Feature::CityKinds, false)
-            .with(crate::features::Feature::WebPanes, false);
+            .with(crate::features::Feature::WebPanes, false)
+            .with(crate::features::Feature::CityGoto, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
         assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));
