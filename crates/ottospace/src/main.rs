@@ -5347,6 +5347,7 @@ impl Workspace {
         // forward either, which would only take the app away from the user. Sneak mode waits
         // too: the core keeps the keyboard under the labels.
         if self.model.keys
+            || self.model.quick_look.is_some()
             || matches!(
                 self.model.mode(),
                 Mode::Pick | Mode::Palette | Mode::Compose | Mode::Visual | Mode::Sneak | Mode::Confirm
@@ -5662,6 +5663,26 @@ impl Workspace {
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
         if self.model.bug.is_some() {
             return self.bug_key(event, window, cx);
+        }
+        // Quick Look takes the keyboard: Esc closes, ← → step, ↵ opens it in a pane; other plain
+        // keys reach nothing behind it. ⌘ shortcuts go to their bindings (pane actions wait); sneak
+        // mode's letters go to its labels.
+        if self.model.quick_look.is_some() && self.model.sneak.is_none() {
+            let plain = !(key.modifiers.platform || key.modifiers.control || key.modifiers.alt);
+            let action = match key.key.as_str() {
+                "escape" => Some(Action::QuickLookClose),
+                "left" if plain => Some(Action::QuickLookStep { delta: -1 }),
+                "right" if plain => Some(Action::QuickLookStep { delta: 1 }),
+                "enter" if plain => Some(Action::QuickLookPane),
+                _ => None,
+            };
+            if let Some(action) = action {
+                self.dispatch(action, self.input, window, cx);
+            }
+            if plain || key.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
         }
         // The key reference takes the keyboard: Esc closes it, and no other key reaches the
         // terminal or the picker behind it. (⌘ shortcuts go to their bindings; the core ignores
@@ -10271,6 +10292,7 @@ impl Render for Workspace {
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
+            .children(self.render_quick_look(window, cx))
             // Over the window's own controls: the bug report's frozen picture.
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))

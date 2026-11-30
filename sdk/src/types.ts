@@ -1630,6 +1630,8 @@ export interface Model {
   /** "Copied 3 lines", while it shows. */
   clip: Clip | null;
   keys: boolean;
+  /** A chat's picture over the window (Quick Look), while it shows: its place among its message's pictures. Never a path. Only the user opens one. */
+  quick_look: { at: number; of: number } | null;
   /** The terminal pane in visual mode. */
   visual: PaneId | null;
   ax_overlay: boolean;

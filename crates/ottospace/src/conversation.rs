@@ -1222,12 +1222,13 @@ impl Workspace {
                 let blocks = blocks.unwrap_or_else(|| Rc::new(markdown::parse(text.text(), None)));
                 let plain = markdown::plain(&blocks);
                 let (at, of) = (format!("{key}:{id}"), Links::Chat(subject.clone()));
+                let pictures = self.shown_pictures(&blocks);
                 let body = div()
                     .flex()
                     .flex_col()
                     .gap_1p5()
                     .text_sm()
-                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, cx)))
+                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, &pictures, cx)))
                     .children(streaming.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("…")));
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
@@ -1579,12 +1580,21 @@ impl Workspace {
         div().group("chat-msg").relative().child(body).child(words).into_any_element()
     }
 
-    /// One block of a reply, or of a viewed markdown file.
-    pub(crate) fn block(&self, of: &Links, at: &str, n: usize, block: &Block, cx: &mut Context<Self>) -> AnyElement {
+    /// One block of a reply, or of a viewed markdown file. `pictures`: its message's, drawn
+    /// (`shown_pictures`); a click on one shows them over the window (Quick Look).
+    pub(crate) fn block(
+        &self,
+        of: &Links,
+        at: &str,
+        n: usize,
+        block: &Block,
+        pictures: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let at = format!("{at}.{n}");
         let blocks = |blocks: &[Block], at: &str, cx: &mut Context<Self>| {
             let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, block)| self.block(of, at, i, block, cx)).collect();
+                blocks.iter().enumerate().map(|(i, block)| self.block(of, at, i, block, pictures, cx)).collect();
             div().flex_1().min_w_0().flex().flex_col().gap_1().children(drawn)
         };
         match block {
@@ -1762,7 +1772,11 @@ impl Workspace {
                 Some(Thumb::Ready(image)) => {
                     let (w, h) = crate::picture::size(&image.bytes)
                         .map_or(crate::picture::MAX, |(w, h)| crate::picture::shown(w, h));
-                    img(ImageSource::Image(image.clone())).w(px(w)).h(px(h)).rounded_md().into_any_element()
+                    let picture = img(ImageSource::Image(image.clone())).w(px(w)).h(px(h)).rounded_md();
+                    match pictures.iter().position(|shown| shown == path) {
+                        Some(place) => self.picture_button(&at, path, pictures, place, picture, cx),
+                        None => picture.into_any_element(),
+                    }
                 }
                 _ => muted(format!("[image: {alt}]")).into_any_element(),
             },
@@ -2208,9 +2222,10 @@ impl Workspace {
         let at = format!("ask:{ticket}:{q}");
         let text = question.question.text();
         let (blocks, asked) = question_blocks(text);
+        let pictures = self.shown_pictures(&blocks);
         let draw = |blocks: &[Block], from: usize, cx: &mut Context<Self>| {
             let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, cx)).collect();
+                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &pictures, cx)).collect();
             div().flex().flex_col().gap_1p5().children(drawn)
         };
         let header = (form.tabs() == 0 && !question.header.is_empty()).then(|| {
@@ -2843,6 +2858,114 @@ pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
         ottospace_mac::wake::post();
     });
     Thumb::Reading(read)
+}
+
+impl Workspace {
+    /// A message's pictures that are drawn (read, and in its checkout): what Quick Look steps through.
+    pub(crate) fn shown_pictures(&self, blocks: &[Block]) -> Vec<String> {
+        let mut shown: Vec<String> = Vec::new();
+        images(blocks, &mut |path| {
+            if matches!(self.drawer.thumbs.get(path), Some(Thumb::Ready(_))) && !shown.iter().any(|p| p == path) {
+                shown.push(path.to_string());
+            }
+        });
+        shown
+    }
+
+    /// A drawn picture, clickable: the user's click shows its message's pictures over the window
+    /// from this one (`QuickLookOpen`); with ⌘, it opens in a viewer beside instead.
+    fn picture_button(
+        &self,
+        at: &str,
+        path: &str,
+        pictures: &[String],
+        place: usize,
+        picture: gpui::Img,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let control = format!("chat-picture:{at}");
+        let (path, pictures) = (path.to_string(), pictures.to_vec());
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .flex_none()
+            .cursor_pointer()
+            .rounded_md()
+            .hover(|s| s.opacity(0.85))
+            .child(picture)
+            .child(self.controls.mark(control))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Show it big · ⌘-click: open beside".into()))))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                let action = if e.modifiers().platform {
+                    let path = path.clone();
+                    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+                } else {
+                    Action::QuickLookOpen { pictures: pictures.clone(), at: place }
+                };
+                this.dispatch(action, this.input, window, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+impl Workspace {
+    /// Quick Look: the picture on show over the window, fitted inside a margin, dimmed behind;
+    /// its place among its message's, and Open in Pane. A click outside closes it.
+    pub(crate) fn render_quick_look(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let look = self.model.quick_look.as_ref()?;
+        let path = look.shown()?;
+        let Some(Thumb::Ready(image)) = self.drawer.thumbs.get(path) else { return None };
+        // The window less a margin and the foot's row; never larger than the picture itself.
+        let room = window.viewport_size();
+        let (most_w, most_h) = (f32::from(room.width) - 96., f32::from(room.height) - 140.);
+        let (w, h) = crate::picture::size(&image.bytes).map_or((most_w, most_h), |(w, h)| {
+            let (w, h) = (w as f32, h as f32);
+            let scale = (most_w / w).min(most_h / h).min(1.);
+            (w * scale, h * scale)
+        });
+        let picture = div()
+            .relative()
+            .rounded_md()
+            .overflow_hidden()
+            .shadow_lg()
+            // A click on the picture is not one outside it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(img(ImageSource::Image(image.clone())).w(px(w)).h(px(h)))
+            .child(self.controls.mark("quick-look:picture"));
+        let button = |id: &'static str, label: &'static str, tip: &'static str, action: Action| {
+            crate::ui::button(id, crate::ui::Button::Secondary(label.into()), crate::ui::State::Rest)
+                .child(self.controls.mark(format!("quick-look:{id}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(
+                    cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
+                )
+        };
+        let (at, of) = (look.at, look.pictures.len());
+        let foot = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .when(of > 1, |d| {
+                d.child(button("prev", "←", "Previous picture (←)", Action::QuickLookStep { delta: -1 }))
+                    .child(format!("{} of {of}", at + 1))
+                    .child(button("next", "→", "Next picture (→)", Action::QuickLookStep { delta: 1 }))
+            })
+            .child(button("pane", "Open in Pane", "In a viewer beside, to zoom and keep (↵)", Action::QuickLookPane))
+            .child("esc closes");
+        Some(
+            crate::dialog::backdrop("quick-look", crate::ui::dialog::DIM, Action::QuickLookClose, cx)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .child(picture)
+                .child(foot),
+        )
+    }
 }
 
 /// The local images among `blocks`.
