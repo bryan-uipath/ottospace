@@ -219,7 +219,8 @@ Design note: `docs/ai/attention/plan.md`.
     (null outside a test run) lists each press a label asked for.
   - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
     `place` (`workspace`, `checkout`, `task`), `name` and `detail`, or each `file` (a path in the
-    place's folder); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
+    place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
+    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
     a terminal types the quoted paths). Outside a test run only the user drops files; `type` is a

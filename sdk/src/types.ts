@@ -1380,6 +1380,12 @@ export interface GoToRow {
   name: string | null;
   detail: string | null;
   file: string | null;
+  /** A file's chars the query matched (indices, ascending); null for a place. */
+  hits: number[] | null;
+  /** A file's kind (`code`, `test`, `docs`, `config`, `data`), its swatch's colour; null: none, or a place. */
+  kind: string | null;
+  /** The heading drawn over a file with nothing typed: `recent`, `files`; null: none. */
+  heading: string | null;
 }
 
 /** A terminal a quit would end something in. */

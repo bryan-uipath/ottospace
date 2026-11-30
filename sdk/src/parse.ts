@@ -1986,6 +1986,9 @@ function goToRow(value: unknown, at: string): GoToRow {
     name: orNull(str)(o.name, `${at}.name`),
     detail: orNull(str)(o.detail, `${at}.detail`),
     file: orNull(str)(o.file, `${at}.file`),
+    hits: orNull(list(num))(o.hits, `${at}.hits`),
+    kind: orNull(str)(o.kind, `${at}.kind`),
+    heading: orNull(str)(o.heading, `${at}.heading`),
   };
 }
 

@@ -13294,7 +13294,7 @@ mod tests {
         let Some(palette) = &m.palette else { return Vec::new() };
         let Some(goto) = &palette.goto else { return Vec::new() };
         match &goto.drill {
-            Some(_) => goto.rows.clone(),
+            Some(_) => goto.rows.iter().map(|row| row.path.clone()).collect(),
             None => goto.place_matches(palette.query.text()).into_iter().map(|(_, row)| row.name.clone()).collect(),
         }
     }
