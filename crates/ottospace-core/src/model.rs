@@ -4084,7 +4084,8 @@ pub enum Effect {
     Seal {
         task: TaskId,
     },
-    /// Open the mic for dictation `id`: its words come as `DictateHeard`.
+    /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
+    /// the flag ended may still be closing: the shell closes it first.
     MicOpen {
         id: String,
     },

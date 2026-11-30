@@ -21,21 +21,23 @@ impl Model {
         }
     }
 
-    /// The field `target` names, while it is open: a box closed, or another conversation shown,
-    /// is not it.
+    /// The field `target` names, while it is open: a box closed, another conversation shown, or
+    /// the user's editor on it (⌃G: what it saves replaces the field) is not it.
     pub(super) fn dictate_field(&self, target: &Target) -> Option<&Field> {
         match target {
-            Target::Compose => self.compose.as_ref(),
-            Target::Reply(subject) => {
-                self.shown_draft_chat().filter(|chat| chat.subject == *subject).map(|chat| &chat.draft)
-            }
+            Target::Compose => self.compose.as_ref().filter(|_| !self.edits_compose()),
+            Target::Reply(subject) => (self.shown_draft_chat())
+                .filter(|chat| chat.subject == *subject && !self.edits(subject))
+                .map(|chat| &chat.draft),
         }
     }
 
     pub(crate) fn dictate_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         let press = self.dictation.as_ref().map(|on| on.press);
         match action {
+            // With no box to take the words, nothing: the key may be ⌥ of a chord (⌥B in a terminal).
             Action::DictateKey { down: true, id, at } => match press {
+                None if self.dictate_target().is_none() => {}
                 None => self.dictate_start(id, Press::Held { since: at }, at, effects),
                 Some(Press::HandsFree) => self.dictate_stop(true, effects),
                 Some(_) => {}
@@ -251,10 +253,33 @@ mod tests {
     }
 
     #[test]
-    fn with_no_box_the_status_bar_says_where_to_go() {
+    fn with_no_box_the_key_is_silent_and_the_button_says_where_to_go() {
         let mut m = Model::default();
-        assert_eq!(m.update(key(true, 0)), [Effect::Notice { text: dictation::NO_TARGET.into() }]);
+        // Right ⌥ may be the start of a chord: it says nothing.
+        assert!(m.update(key(true, 0)).is_empty());
+        let toggle = Action::DictateToggle { id: "d1".into(), at: 0 };
+        assert_eq!(m.update(toggle), [Effect::Notice { text: dictation::NO_TARGET.into() }]);
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn the_editor_on_the_box_ends_it_keeping_nothing() {
+        let mut m = composing();
+        m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
+        system(&mut m, heard("it", ""));
+        assert!(m.update(Action::EditorOpen).contains(&close()));
+        system(&mut m, closed());
+        assert_eq!(line(&m), "fix");
+    }
+
+    #[test]
+    fn a_reply_follows_its_conversation_when_it_moves() {
+        let mut m = two_live();
+        let first = Subject::Task(m.tasks.list[0].id);
+        m.update(key(true, 0));
+        let session = Subject::Session { runner: "claude".into(), id: "s1".into() };
+        m.chat_moves(&first, &session);
+        assert_eq!(m.dictation.as_ref().map(|on| on.target.clone()), Some(Target::Reply(session)));
     }
 
     #[test]

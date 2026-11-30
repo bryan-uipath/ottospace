@@ -585,6 +585,12 @@ impl Model {
         self.views.iter_mut().for_each(|(subject, _)| rename(subject));
         self.dials.iter_mut().for_each(|(subject, _)| rename(subject));
         self.switching.iter_mut().for_each(rename);
+        // A dictation into its reply follows it: an adopted session's words still go in.
+        if let Some(on) = &mut self.dictation
+            && let crate::dictation::Target::Reply(subject) = &mut on.target
+        {
+            rename(subject);
+        }
         self.editor_moves(from, to);
     }
 
