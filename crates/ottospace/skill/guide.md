@@ -88,7 +88,7 @@ below. Its rules hold for both.
 | `state.tabs`, `state.active` | Every tab (`id`, `title`, and `space`: whose it is, as in `spaces`) and the index of the one showing; `active` is null while Home is on show (Home has no tab: a fresh start has none). Requests take the index, not the `id` |
 | `spaces`, `badges` | The top row in order, hidden spaces too: each `of` (`{"kind":"home"}` first: Home, which never holds a tab or a pane; `{"kind":"task","id":3}`, `{"kind":"session","runner":..,"id":..}`, `{"kind":"workbook","id":1}`), `hidden`, `selected` (exactly one: the tab on show's, or Home) `tabs` (indexes into `state.tabs`, side by side; Home's is empty), `tasks` (its tasks, the most urgent first; a workspace may hold several), `front` (the task whose conversation the drawer shows there, or null; only the user changes it), `worktree` (its default worktree, a `path` from `state.repos`, where its new terminals and tasks start; null: none. Only the user's click on a Repos row sets one: no request does) and `glyph`, what its item shows before its name: `{"kind":"home"}`, `{"kind":"tasks"}` (its badges), `{"kind":"app","name":..}` (a workspace of no task whose tabs hold one app pane and nothing else: that app's icon) or `{"kind":"name"}`; `kept` (false for a temporary workspace: no task, no default worktree, never renamed, saved into or kept by the user; it has no file, and the user's close discards it. True for every other space. No request keeps or discards one). `badges`: each live task's two letters by id; a task's identity colour is `colour` on the task (an index into a palette of 8) |
 | `tab_panes` | Pane ids of each tab, in tab order |
-| `state.decisions` | Null, or the user's Decisions workspace (`decisions` flag; space `{"kind":"decisions"}`, its one pane `{"type":"decision"}`): `tab`, `pane`, the card on show (`task`, `ticket`; null while triage shows), `changed` (the card on show changed since it was first drawn: the user's next key only says they saw it), `week` (null, or the week's focus card on show: `{"proposal": revision}` or `"carry"`), `sort` (null, or triage on show, flag `decision_sources`: `item`, the filed decision being sorted, null on its card; `claims`, `role`, `done`, `left`), `at` of `of`, and `queue` (each `task`, `ticket`, `priority`, `since`, `area`: the place of this week's focus area it is in, null for none, never its name; the one on show first, then in rank: this week's focus first, then priority, then the longest waiting). Ids and times only: the question is the task's card (`drawer.native`). Only the user opens it, answers, skips, puts off or closes it; a client is refused |
+| `state.decisions` | Null, or the user's Decisions workspace (`decisions` flag; space `{"kind":"decisions"}`, its one pane `{"type":"decision"}`): `tab`, `pane`, the card on show (`task`, `ticket`; null while triage shows), `changed` (the card on show changed since it was first drawn: the user's next key only says they saw it), `week` (null, or the week's focus card on show: `{"proposal": revision}` or `"carry"`; or a setting's, `settings_propose`: `{"setting": revision}`), `sort` (null, or triage on show, flag `decision_sources`: `item`, the filed decision being sorted, null on its card; `claims`, `role`, `done`, `left`), `at` of `of`, and `queue` (each `task`, `ticket`, `priority`, `since`, `area`: the place of this week's focus area it is in, null for none, never its name; the one on show first, then in rank: this week's focus first, then priority, then the longest waiting). Ids and times only: the question is the task's card (`drawer.native`). Only the user opens it, answers, skips, puts off or closes it; a client is refused |
 | `state.focus_edit` | Null, or the week's focus editor while the user has it open (Tasks ▸ This Week's Focus…): `count` rows (Projects entries, and areas no entry stands for), `ticked` (by row, four at most) and `cursor`. Never a row's words. Only the user opens it, ticks or sets |
 | `state.focused` | The pane that splits and keys act on |
 | `state.layout` | The active tab's split tree, or null: `{"leaf":3}` or `{"split":{"axis":"right","ratio":0.5,"a":..,"b":..}}`. `ratio` is the share of the split that `a` (the left or top side) takes |
@@ -602,7 +602,20 @@ It replies `{"ok":true,"values":{..},"withheld":[..],"wrong":[..]}`, not the sta
 sets (`calendar_ics`, `calendar_email`, `agent_commands`), named, never their values. `wrong`: what
 is wrong in it, one line a key, as the user's toast says it. What each key means and its default
 is the MCP `guide` topic `settings` (`docs/reference.md`, Settings). Only the user changes the
-file (⌘,): to suggest a change, say which key and value, and why.
+file.
+
+To change one, propose it (the `decision_sources` flag): a card in Decisions shows the key, its
+value now and yours, and your reason; nothing is written until the user applies it (↵).
+
+```sh
+ottospace ctl '{"cmd":"settings_propose","key":"opacity","value":0.8,"why":"the city shows behind your terminals"}'
+```
+
+`value` is the key's whole new value, as the file holds it (for `features`, every flag you want
+kept). It replies `{"ok":true,"status":"pending","revision":1}`, or `same` (the file says it
+already). One waits at a time: a newer proposal takes its place. Refused: a withheld key, a key
+or value the file would not take (the reply says which, as the toast would), more than six an
+hour. You cannot apply, decline or see the user's answer: read `settings` again later.
 
 Filing a decision for the user (the `decision_sources` flag): a question you need them to
 decide, or something you read (a Slack thread, an issue) that may need them. One key per

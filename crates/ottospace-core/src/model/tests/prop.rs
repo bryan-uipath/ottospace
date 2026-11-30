@@ -464,6 +464,14 @@ impl Gen<'_> {
         })
     }
 
+    /// The waiting setting proposal's revision most of the time, else a stray one.
+    fn setting_revision(&mut self) -> u32 {
+        match self.m.setting_asks.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
+            Some(revision) => revision,
+            None => self.rng.pick(&[0, 1, 2, u32::MAX]),
+        }
+    }
+
     /// The waiting proposal's revision most of the time, else a stray one.
     fn proposal_revision(&mut self) -> u32 {
         match self.m.focus.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
@@ -2179,6 +2187,20 @@ const MAKERS: &[Make] = &[
     |g| Action::FocusEditMove { delta: g.rng.pick(&[-1, 1, 5, i32::MIN]) },
     |g| Action::FocusEditToggle { row: g.rng.maybe(|r| r.below(7)) },
     |g| Action::FocusEditSave { at: g.time() },
+    // A setting: right, wrong, private, or what the file says already.
+    |g| {
+        let (key, value) = g.rng.pick(&[
+            ("opacity", "0.8"),
+            ("opacity", "\"high\""),
+            ("tasks_view", "\"project\""),
+            ("calendar_ics", "\"https://made-up\""),
+            ("nope", "1"),
+        ]);
+        let current = g.rng.maybe(|r| r.pick(&["1", "0.8"]).to_string());
+        Action::SettingPropose { key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
+    },
+    |g| Action::SettingAccept { revision: g.setting_revision() },
+    |g| Action::SettingDecline { revision: g.setting_revision() },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -4780,6 +4802,7 @@ impl Run {
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
+        let setting_before = m.setting_asks.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
@@ -4870,6 +4893,7 @@ impl Run {
             _ => None,
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
+        let setting_before_card = m.setting_asks.pending.clone();
         let effects = m.update(sent);
         check(m)?;
         {
@@ -4882,6 +4906,11 @@ impl Run {
                     Some((On::Week, *revision))
                 }
                 Action::FocusCarry { .. } if m.focus != week_before => Some((On::Week, 0)),
+                Action::SettingAccept { revision } | Action::SettingDecline { revision }
+                    if m.setting_asks.pending != setting_before_card =>
+                {
+                    Some((On::Setting, *revision))
+                }
                 Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
                 _ => None,
             };
@@ -6482,6 +6511,17 @@ impl Run {
                                 | Action::FocusCarry { .. }
                         );
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
+                }
+                // Only the user's ↵ on the setting card writes a setting: the proposal of the revision it names, as it was.
+                Effect::WriteSetting { key, value } => {
+                    let named = match &action {
+                        Action::SettingAccept { revision } => {
+                            setting_before.as_ref().filter(|p| p.revision == *revision)
+                        }
+                        _ => None,
+                    };
+                    let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
+                    ensure!(user && same, "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown");
                 }
                 // Only the user's P, or their Z of it, writes what skips triage; and it is what is held.
                 Effect::SaveTrust { trusted } => {

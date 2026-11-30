@@ -2583,6 +2583,13 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // The user's ↵ on an agent's proposal: the file watcher applies it, as a hand edit.
+                Effect::WriteSetting { key, value } => {
+                    let value = serde_json::from_str(value).unwrap_or(serde_json::Value::Null);
+                    if let Err(why) = config::save_value(key, &value) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveDefaultAgent { agent } => {
                     if let Err(why) = config::save_value("default_agent", &serde_json::json!(agent)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3699,6 +3706,29 @@ impl Workspace {
                 }
                 Request::Calendar { day, days } => {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
+                    continue;
+                }
+                Request::SettingsPropose { key, value, why } => {
+                    let now = now_ms();
+                    let value = value.to_string();
+                    // The file's value of `key` now: the same proposed makes no card.
+                    let file = config::settings_text().unwrap_or_default();
+                    let keys = serde_json::from_str::<serde_json::Value>(&file).unwrap_or_default();
+                    let current = keys.get(&key).map(serde_json::Value::to_string);
+                    let refused = self.model.setting_asks.refusal(&key, &value, now);
+                    let action = Action::SettingPropose { key, value, why, current, now };
+                    self.dispatch(action, Origin::Socket, window, cx);
+                    let pending = self.model.setting_asks.pending.as_ref().filter(|_| refused.is_none());
+                    let message = match (&refused, pending) {
+                        (Some(why), _) => control::error(why),
+                        (None, Some(p)) => {
+                            serde_json::json!({ "ok": true, "status": "pending", "revision": p.revision }).to_string()
+                        }
+                        (None, None) => {
+                            serde_json::json!({ "ok": true, "status": "same", "revision": null }).to_string()
+                        }
+                    };
+                    let _ = reply.send(message);
                     continue;
                 }
                 Request::Settings => {

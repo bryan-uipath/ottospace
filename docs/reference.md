@@ -1780,8 +1780,12 @@ none. Only you set it; agents read it with `week_focus`. An agent may propose it
 from your weekly note, say): Decisions shows it as one card after the agents' questions, exactly as
 it would be set, what changes and where it was read; ↵ sets it, E opens the editor with it ticked,
 N keeps the focus as it is (the same proposal is not shown again this week). A new week asks once:
-"Keep last week's focus?" (↵ keep, E edit, N none). A card that changes while on show (a newer
-proposal, a filer's update, another card in its place) says so, and its next key only says you saw it.
+"Keep last week's focus?" (↵ keep, E edit, N none). An agent may also propose one setting
+(`settings_propose`): after the week's proposal, one card shows the key, its value now, the one
+proposed and the agent's reason; ↵ Apply writes it to `settings.json` (applied as a hand edit is),
+N keeps the file as it is. One waits at a time, and none across a restart. A card that changes
+while on show (a newer proposal, a filer's update, another card in its place) says so, and its next
+key only says you saw it.
 
 ### Projects
 
@@ -2102,7 +2106,9 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `wait`, `task_brief`, `settings` (your `settings.json`, without
 `calendar_ics`, `calendar_email` and `agent_commands`, which it only names) and `guide` (also
-topic `settings`: the [Settings](#settings) table), each one socket request on the
+topic `settings`: the [Settings](#settings) table), and `settings_propose` (with `decision_sources`:
+one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
+never a withheld key), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

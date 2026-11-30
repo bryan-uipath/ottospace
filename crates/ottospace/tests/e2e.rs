@@ -21848,6 +21848,40 @@ fn a_proposed_week_focus_waits_for_the_users_enter() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A proposed setting (`settings_propose`) writes nothing: Decisions shows it as one card; a
+/// client's ↵ writes nothing; the user's ↵ writes the value shown. Refused: a withheld key, a wrong value.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_proposed_setting_is_written_only_by_the_users_enter() {
+    let home = user_folder("setting-propose", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "decisions,decision_sources")];
+    let otto = Otto::launch_with("setting-propose", &env);
+    let propose =
+        |key: &str, value: Value| json!({"cmd": "settings_propose", "key": key, "value": value, "why": "made-up"});
+    let error = |request: Value| otto.raw(&request.to_string())["error"].as_str().unwrap_or_default().to_string();
+    assert!(error(propose("calendar_email", json!("made-up@example.com"))).contains("user's alone"));
+    assert!(error(propose("tasks_view", json!("sideways"))).starts_with("tasks_view:"));
+    let file = || std::fs::read_to_string(home.join("settings.json")).unwrap();
+    let before = file();
+    let pending = otto.call(propose("tasks_view", json!("project")));
+    assert_eq!(pending["status"], "pending");
+    let opened = otto.user_key("cmd-j");
+    assert_eq!(
+        opened["state"]["decisions"]["week"]["setting"], pending["revision"],
+        "{}",
+        opened["state"]["decisions"]
+    );
+    otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert_eq!(file(), before, "a client's ↵ writes nothing");
+    let applied = otto.user_key("enter");
+    assert_eq!(applied["state"]["decisions"], Value::Null, "nothing else waits");
+    let written: Value = serde_json::from_str(&file()).unwrap();
+    assert_eq!(written["tasks_view"], "project");
+    assert_eq!(otto.call(propose("tasks_view", json!("project")))["status"], "same");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Dictation's fixture: a guess, then the words settled, as the mic would give them.
 const DICTATE_FIXTURE: &str =
     "{\"after_ms\":50,\"volatile\":\"made-up\"}\n{\"after_ms\":50,\"settled\":\"made-up words\"}\n";

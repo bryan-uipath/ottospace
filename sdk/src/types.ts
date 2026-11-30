@@ -1721,8 +1721,11 @@ export interface Decisions {
   ticket: number | null;
   /** Triage on show (`decision_sources`): its card (`item` null) or the item being sorted. */
   sort: DecisionSorting | null;
-  /** The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`. */
-  week: { proposal: number } | "carry" | null;
+  /**
+   * The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`; or
+   * an agent's proposal of one setting (`{"setting": revision}`).
+   */
+  week: { proposal: number } | { setting: number } | "carry" | null;
   /** The card on show changed since it was first drawn: the user's next key only says they saw it. */
   changed: boolean;
   at: number;
@@ -2825,6 +2828,13 @@ export interface SettingsReply {
   values: Record<string, unknown>;
   withheld: string[];
   wrong: string[];
+}
+
+/** What a settings proposal came to: a card waiting (its revision), or what the file says already. */
+export interface SettingsProposeReply {
+  ok: true;
+  status: "pending" | "same";
+  revision: number | null;
 }
 
 export interface MarksReply {

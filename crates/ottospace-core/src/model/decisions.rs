@@ -119,6 +119,7 @@ pub struct Run {
 pub enum On {
     Ask(TaskId, u64),
     Week,
+    Setting,
     Sort(Option<u64>),
 }
 
@@ -292,11 +293,11 @@ impl Model {
     pub fn on_show(&self) -> Option<(On, u32)> {
         let run = self.decisions.as_ref()?;
         if let Some(card) = run.week {
-            let revision = match card {
-                super::focus::WeekCard::Proposal(revision) => revision,
-                super::focus::WeekCard::Carry => 0,
-            };
-            return Some((On::Week, revision));
+            return Some(match card {
+                super::focus::WeekCard::Proposal(revision) => (On::Week, revision),
+                super::focus::WeekCard::Carry => (On::Week, 0),
+                super::focus::WeekCard::Setting(revision) => (On::Setting, revision),
+            });
         }
         if let Some(sort) = &run.sort {
             let revision = sort.item.and_then(|id| self.filed.get(id)).map_or(0, |d| d.revision);
@@ -391,6 +392,8 @@ impl Model {
             ("e", WeekCard::Carry) if bare => Action::FocusEditOpen { from: Seed::Last },
             ("n", WeekCard::Proposal(revision)) if bare => Action::FocusDecline { revision },
             ("n", WeekCard::Carry) if bare => Action::FocusCarry { keep: false, at: now },
+            ("enter", WeekCard::Setting(revision)) => Action::SettingAccept { revision },
+            ("n", WeekCard::Setting(revision)) if bare => Action::SettingDecline { revision },
             _ => return Key::Pass,
         };
         Key::Act(action)
@@ -816,6 +819,8 @@ pub(super) fn answers(action: &Action) -> bool {
             | Action::FocusCarry { .. }
             | Action::FocusEditOpen { from: Seed::Proposal(_) | Seed::Last }
             | Action::FocusEditSave { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }
     )
 }
 

@@ -146,6 +146,34 @@
       }
     },
     {
+      "name": "settings_propose",
+      "description": "Proposes one setting to the user: a card in Decisions, written only when they apply it. Not the keys `settings` withholds. Say why in a line.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "a top-level key of settings.json"
+          },
+          "value": {
+            "description": "its whole new value, as the file would hold it: 0.8, \"project\", {\"marks\": true}"
+          },
+          "why": {
+            "type": "string",
+            "description": "one line, shown to the user"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "guide",
       "description": "A part of ottospace's guide: `rules`, `state` (the fields of `ottospace ctl` state), `requests`, `recipes` or `settings` (every key of settings.json).",
       "inputSchema": {
