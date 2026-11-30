@@ -2560,10 +2560,11 @@ pub enum Action {
         pid: i32,
         frameworks: Vec<String>,
     },
-    /// The shell's answer to `Effect::AxModeCheck`: `pid`'s mode was on before any write, or that
-    /// could not be told (`already`).
+    /// The shell's answer to `Effect::AxModeCheck` number `check`: `pid`'s mode was on before any
+    /// write, or that could not be told (`already`). An answer to an older check is dropped.
     AxModeChecked {
         pid: i32,
+        check: u64,
         already: bool,
     },
     /// The shell's answer to an `Effect::AxModeWrite` on: `pid`'s tree grew within the settle time.
@@ -4150,12 +4151,15 @@ pub enum Effect {
         at: crate::ax::Frame,
         focus: bool,
     },
-    /// Read whether `pid`'s mode is on already (the attribute reads on, or a window's tree has
-    /// `full_nodes` or more). Answer with `Action::AxModeChecked`; nothing is written.
+    /// Read whether `pid`'s mode is on already: the attribute reads on, or (with `count`) a
+    /// window's tree has `full_nodes` or more. No `count` for an app ottospace wrote off this run:
+    /// its tree may stay full after. Answer with `Action::AxModeChecked` and `check`; nothing is written.
     AxModeCheck {
         pid: i32,
+        check: u64,
         attribute: crate::ax_mode::Attribute,
         full_nodes: usize,
+        count: bool,
     },
     /// Write `pid`'s mode on or off. On: record it for the crash path (`ax_mode::Entry`), watch
     /// its tree for `settle_ms` and answer with `Action::AxModeFilled`. Off: drop the record.
@@ -6194,6 +6198,8 @@ impl Model {
                 | Action::SneakApp { .. }
                 // As the wheel over a terminal, a scroll in an app ends no mode.
                 | Action::AppWheel { .. }
+                // The accessibility icon is clicked in sneak mode: it ends the app's mode, not sneak's.
+                | Action::AxModeOff { .. }
         );
         if user && !own {
             self.sneak = None;
@@ -13102,7 +13108,7 @@ mod tests {
             Action::AgentOfferAccept { pane: 1 },
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
             Action::AxFacts { pane: 1, pid: 1, frameworks: Vec::new() },
-            Action::AxModeChecked { pid: 1, already: false },
+            Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
             Action::AxModeOff { pane: 1 },
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
@@ -13809,7 +13815,9 @@ mod tests {
                     | Action::SneakType { .. }
                     | Action::SneakBackspace
                     | Action::SneakApp { .. }
-                    | Action::AppWheel { .. } => false,
+                    | Action::AppWheel { .. }
+                    // The accessibility icon ends its app's mode, not sneak's.
+                    | Action::AxModeOff { .. } => false,
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } => false,

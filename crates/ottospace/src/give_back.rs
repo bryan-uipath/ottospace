@@ -171,7 +171,7 @@ fn old_record() -> Option<PathBuf> {
 /// At start: puts back the windows an ottospace that is no longer running left hosted. Returns
 /// how many it moved. Entries whose window could not be verified back stay for the next try.
 pub fn leftovers(only: Option<i32>) -> usize {
-    crate::ax_mode::reset_left(|entry| !running(entry.owner));
+    crate::ax_mode::reset_left(only, |entry| !running(entry.owner));
     left_by(only, |e| !running(e.owner))
 }
 
@@ -243,7 +243,7 @@ pub fn guard(parent: Option<&String>) -> ! {
         std::process::exit(1);
     }
     // The accessibility modes it turned on, off first: Chrome's animate the moves below.
-    crate::ax_mode::reset_left(|entry| entry.owner == parent);
+    crate::ax_mode::reset_left(host_only(), |entry| entry.owner == parent);
     let entries = read();
     let theirs: Vec<Entry> = entries.iter().filter(|e| e.owner == parent).copied().collect();
     let (kept, _) = give_back(&theirs, host_only(), &recovery::screens(), &hosted_elsewhere(&entries));

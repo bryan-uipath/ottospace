@@ -3283,8 +3283,14 @@ fn the_users_sneak_turns_an_apps_accessibility_mode_on_and_off_and_never_one_alr
         // The mode ends: off, what ottospace wrote; nothing, what was on before it.
         otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
         assert_eq!(state()["state"]["ax_mode"]["apps"], json!([]));
-        let after = if start == "off" { json!({"on": false, "ons": 1, "offs": 1}) } else { manual() };
+        let after = match start {
+            "off" => json!({"on": false, "ons": 1, "offs": 1}),
+            _ => json!({"on": true, "ons": 0, "offs": 0}),
+        };
         wait_or("the write off", || manual().to_string(), || (manual() == after).then_some(()));
+        // Held a moment: a late write would show by now.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(manual(), after);
         // A client's sneak asks nothing.
         otto.call(json!({"cmd": "sneak"}));
         assert_eq!(state()["state"]["ax_mode"]["apps"], json!([]));

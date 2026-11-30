@@ -504,7 +504,8 @@ impl Hosted {
     /// Places the window over pane content `rect`, raised by `crop` so its title bar covers the header.
     fn place(&mut self, rect: CGRect, crop: f64) {
         let frame = raised(rect, crop);
-        let moves = (rect != self.placed).then_some(self.ax_moves).flatten();
+        // Every call moves the window: a new rect, or one the app or the user moved away.
+        let moves = self.ax_moves;
         self.ax_moving(moves, false);
         let _ = self.window.set_size(frame.size);
         let _ = self.window.set_position(frame.origin);
@@ -2638,7 +2639,9 @@ impl Workspace {
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
                 Effect::Reveal { .. } => {}
                 Effect::PressApp { pane, path, role, at, .. } => self.press_app(*pane, path, role, *at, window, cx),
-                Effect::AxModeCheck { pid, attribute, full_nodes } => self.ax_mode_check(*pid, *attribute, *full_nodes),
+                Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
+                    self.ax_mode_check(*pid, *check, *attribute, *full_nodes, *count)
+                }
                 Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } => {
                     self.ax_mode_write(*pid, *attribute, *on, *settle_ms, *animates_moves)
                 }
@@ -5097,7 +5100,13 @@ impl Workspace {
 
     /// Adds an app pane for an already-captured window. `None`: the core opened no pane for it,
     /// and the window is back where it was.
-    fn attach(&mut self, hosted: Hosted, action: Action, window: &Window, cx: &mut Context<Self>) -> Option<PaneId> {
+    fn attach(
+        &mut self,
+        mut hosted: Hosted,
+        action: Action,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PaneId> {
         let pid = hosted.pid;
         if !self.known.iter().any(|(p, _)| *p == pid) {
             // Its dialogs open now too: only those that open later are judged (`adopt_new_windows`).
@@ -5111,8 +5120,12 @@ impl Workspace {
             // A pane in a background tab is not drawn, so the layout sync never parks its
             // window. Move it off screen now; it is sized when its tab is first shown.
             let drawn = self.model.shown_panes().contains(id);
+            hosted.ax_moves = self.ax_modes.moves.get(&pid).copied();
             if !drawn {
-                let _ = hosted.window.set_position(display::parking_spot(window.scale_factor() as f64));
+                let spot = display::parking_spot(window.scale_factor() as f64);
+                hosted.ax_moving(hosted.ax_moves, false);
+                let _ = hosted.window.set_position(spot);
+                hosted.ax_moving(hosted.ax_moves, true);
             }
             if hosted.off_screen {
                 self.broke(format!("{}'s window was off screen: it goes back to the middle of the screen", hosted.app));

@@ -330,7 +330,7 @@ fn frame_of(element: &AXUIElement) -> Option<CGRect> {
     Some(CGRect { origin, size })
 }
 
-fn copy_attr(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
+pub(crate) fn copy_attr(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
     copy_attr_or(element, name).ok().flatten()
 }
 
@@ -352,8 +352,13 @@ fn read_value<T>(element: &AXUIElement, name: &str, ty: AXValueType, out: &mut T
 
 fn write_value<T>(element: &AXUIElement, name: &str, ty: AXValueType, value: &mut T) -> Result<(), AXError> {
     let value = unsafe { AXValue::new(ty, NonNull::from(value).cast::<c_void>()) }.ok_or(AXError::Failure)?;
+    write_attr(element, name, &value)
+}
+
+/// Sets attribute `name` of `element` to `value`.
+pub(crate) fn write_attr(element: &AXUIElement, name: &str, value: &CFType) -> Result<(), AXError> {
     let attr = CFString::from_str(name);
-    match unsafe { element.set_attribute_value(&attr, &value) } {
+    match unsafe { element.set_attribute_value(&attr, value) } {
         AXError::Success => Ok(()),
         err => Err(err),
     }

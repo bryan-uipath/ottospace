@@ -15,6 +15,9 @@ pub const SHELLS_ALONE: &str = "only ottospace says what an app is and what its 
 /// Why turning the mode off is refused to anyone but the user.
 pub const USERS_ALONE: &str = "only the user turns an app's accessibility mode off";
 
+/// Electron's own framework, in an Electron app's `Contents/Frameworks`.
+pub const ELECTRON_FRAMEWORK: &str = "Electron Framework.framework";
+
 /// What an app is built with, from its bundle's frameworks: the core decides, the platform reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,7 +31,7 @@ pub enum Family {
 /// `Contents/Frameworks`): Electron's own framework first, a Chromium one next.
 pub fn family(frameworks: &[String]) -> Family {
     let has = |name: &str| frameworks.iter().any(|framework| framework == name);
-    if has("Electron Framework.framework") {
+    if has(ELECTRON_FRAMEWORK) {
         Family::Electron
     } else if frameworks.iter().any(|framework| framework.ends_with(" Framework.framework") && chromium(framework)) {
         Family::Chromium
@@ -136,6 +139,9 @@ pub struct App {
     pub reasons: Vec<Reason>,
     #[serde(skip)]
     pub mode: Mode,
+    /// The check its entry asked (`Effect::AxModeCheck`): only that one's answer counts.
+    #[serde(skip)]
+    pub check: u64,
 }
 
 impl App {
@@ -163,6 +169,13 @@ pub struct AxMode {
     /// The app pane the user's own sneak mode started on: its app's reason, while the mode lasts.
     #[serde(skip)]
     pub sneak: Option<PaneId>,
+    /// The last check asked: each gets the next number.
+    #[serde(skip)]
+    pub checks: u64,
+    /// Processes ottospace wrote off this run: a full tree after is no sign someone else has it on
+    /// (Chrome may keep its tree).
+    #[serde(skip)]
+    pub wrote_off: std::collections::BTreeSet<i32>,
 }
 
 impl AxMode {
@@ -199,6 +212,8 @@ pub struct Entry {
     /// The ottospace process that wrote it.
     pub owner: u32,
     pub pid: i32,
+    /// When that process started (ms since 1970): a later process with its pid is another app's.
+    pub started: u64,
     pub attribute: Attribute,
 }
 
@@ -206,7 +221,7 @@ pub struct Entry {
 pub fn parse(text: &str) -> Vec<Entry> {
     let entries: Vec<serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
     let entries = entries.into_iter().filter_map(|entry| serde_json::from_value::<Entry>(entry).ok());
-    entries.filter(|entry| entry.pid > 0 && entry.owner > 0).collect()
+    entries.filter(|entry| entry.pid > 0 && entry.owner > 0 && entry.started > 0).collect()
 }
 
 #[cfg(test)]
@@ -239,11 +254,13 @@ mod tests {
 
     #[test]
     fn the_record_keeps_numbers_and_a_known_attribute_only() {
-        let entry = Entry { owner: 9, pid: 42, attribute: Attribute::ManualAccessibility };
+        let entry = Entry { owner: 9, pid: 42, started: 7, attribute: Attribute::ManualAccessibility };
         assert_eq!(parse(&crate::restore::to_text(&[entry])), [entry]);
-        let text = r#"[{"owner":9,"pid":42,"attribute":"AXManualAccessibility"},
-            {"owner":9,"pid":43,"attribute":"AXSomethingElse"},{"owner":9,"pid":0,"attribute":"AXEnhancedUserInterface"},
-            {"owner":9,"pid":44,"attribute":"AXEnhancedUserInterface"}]"#;
+        let text = r#"[{"owner":9,"pid":42,"started":7,"attribute":"AXManualAccessibility"},
+            {"owner":9,"pid":43,"started":7,"attribute":"AXSomethingElse"},
+            {"owner":9,"pid":0,"started":7,"attribute":"AXEnhancedUserInterface"},
+            {"owner":9,"pid":45,"attribute":"AXEnhancedUserInterface"},
+            {"owner":9,"pid":44,"started":7,"attribute":"AXEnhancedUserInterface"}]"#;
         let pids: Vec<i32> = parse(text).iter().map(|entry| entry.pid).collect();
         assert_eq!(pids, [42, 44]);
         assert_eq!(parse("{,"), []);

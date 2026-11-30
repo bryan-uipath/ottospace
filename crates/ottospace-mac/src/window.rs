@@ -677,12 +677,11 @@ static APP_SET: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static APP_SETTABLE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static APP_VALUE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
-const MANUAL_NAME: &str = "AXManualAccessibility";
-
 fn is_manual(attribute: *mut AnyObject) -> bool {
     // SAFETY: AppKit passes the attribute's name, an NSString.
     let name = unsafe { attribute.cast::<objc2_foundation::NSString>().as_ref() };
-    name.is_some_and(|name| name.to_string() == MANUAL_NAME)
+    let manual = ottospace_core::ax_mode::Attribute::ManualAccessibility.name();
+    name.is_some_and(|name| name.to_string() == manual)
 }
 
 extern "C-unwind" fn manual_set(this: &AnyObject, sel: Sel, value: *mut AnyObject, attribute: *mut AnyObject) {

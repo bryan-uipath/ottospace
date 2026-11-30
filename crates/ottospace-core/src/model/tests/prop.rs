@@ -2421,7 +2421,12 @@ const MAKERS: &[Make] = &[
         let frameworks = g.rng.coin().then(|| g.rng.pick(&frameworks).to_string()).into_iter().collect();
         Action::AxFacts { pane: g.app_pane(), pid: g.ax_pid(), frameworks }
     },
-    |g| Action::AxModeChecked { pid: g.ax_pid(), already: g.rng.coin() },
+    |g| {
+        let pid = g.ax_pid();
+        let asked = g.m.ax_mode.app(pid).map_or(0, |app| app.check);
+        let check = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
+        Action::AxModeChecked { pid, check, already: g.rng.coin() }
+    },
     |g| Action::AxModeFilled { pid: g.ax_pid(), filled: g.rng.coin() },
     |g| Action::AxModeOff { pane: g.app_pane() },
     SLOT_MAKERS[0],
@@ -2637,9 +2642,6 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
-/// Tabs out: each a tab, not Home's, on a listed display that is not the main window's, one per
-/// display; none with the flag off. The keyboard is on a tab out exactly while the main window
-/// shows another (`away`), and then nothing of the main window's has it: a live app is the tab out's.
 /// An app's accessibility mode has an entry only while a reason holds: the user's own sneak mode,
 /// on, on one of that app's panes, with the flag on; one entry a process.
 fn check_ax_mode(m: &Model) -> Result<(), String> {
@@ -2657,6 +2659,9 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Tabs out: each a tab, not Home's, on a listed display that is not the main window's, one per
+/// display; none with the flag off. The keyboard is on a tab out exactly while the main window
+/// shows another (`away`), and then nothing of the main window's has it: a live app is the tab out's.
 fn check_out(m: &Model) -> Result<(), String> {
     let on = m.features.on(Feature::MultiMonitor);
     ensure!(on || (m.out.is_empty() && m.away.is_none()), "tabs out with the flag off: {:?}", m.out);

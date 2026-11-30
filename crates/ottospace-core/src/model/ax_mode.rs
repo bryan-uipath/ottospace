@@ -42,19 +42,30 @@ impl Model {
                     apps.push(app);
                 }
                 // No reason left: off, if ottospace turned it on. A check on its way is dropped.
-                None if app.ours() => effects.push(write(&app, false)),
+                None if app.ours() => {
+                    self.ax_mode.wrote_off.insert(app.pid);
+                    effects.push(write(&app, false));
+                }
                 None => {}
             }
         }
         for (pid, (app, mode, reasons)) in wanted {
             let Mode { attribute, full_nodes, .. } = mode;
-            effects.push(Effect::AxModeCheck { pid, attribute, full_nodes });
-            apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode });
+            self.ax_mode.checks += 1;
+            let (check, count) = (self.ax_mode.checks, !self.ax_mode.wrote_off.contains(&pid));
+            effects.push(Effect::AxModeCheck { pid, check, attribute, full_nodes, count });
+            apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode, check });
         }
         self.ax_mode.apps = apps;
     }
 
     pub(super) fn ax_mode_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+        // The shell's own news, never the user's hand (as `AppUsed`); a client's is refused.
+        let news =
+            matches!(action, Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. });
+        if news && self.by_user {
+            return;
+        }
         match action {
             Action::AxFacts { pane, pid, frameworks } => {
                 if matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::App { .. })) && pid > 0 {
@@ -62,9 +73,9 @@ impl Model {
                     self.ax_mode.facts.insert(pane, Facts { pid, family });
                 }
             }
-            Action::AxModeChecked { pid, already } => {
+            Action::AxModeChecked { pid, check, already } => {
                 let Some(app) = self.ax_mode.apps.iter_mut().find(|app| app.pid == pid) else { return };
-                if app.by != By::Checking {
+                if app.by != By::Checking || app.check != check {
                     return;
                 }
                 // Already on, or not known: never ottospace's to write, on or off.
@@ -106,7 +117,7 @@ mod tests {
     const SLACK: i32 = 501;
 
     fn electron() -> Vec<String> {
-        vec!["Electron Framework.framework".into()]
+        vec![ax_mode::ELECTRON_FRAMEWORK.into()]
     }
 
     fn app(window: u32, name: &str, bundle: &str) -> Kind {
@@ -133,6 +144,12 @@ mod tests {
         }
     }
 
+    /// The shell's answer to the check `pid`'s entry asked.
+    fn checked(m: &mut Model, pid: i32, already: bool) -> Vec<Effect> {
+        let check = m.ax_mode.app(pid).map_or(0, |app| app.check);
+        m.update(Action::AxModeChecked { pid, check, already }.sent_by(Origin::System))
+    }
+
     fn sneak(m: &mut Model, origin: Origin) -> Vec<Effect> {
         let frame = crate::ax::Frame { x: 0., y: 0., w: 20., h: 20. };
         let target = crate::ax::Target { frame, source: crate::ax::Source::Own { id: "c0".into() }, clip: None };
@@ -143,10 +160,16 @@ mod tests {
     fn the_users_sneak_turns_the_mode_on_and_its_end_turns_it_off() {
         let (mut m, pane) = slack();
         let effects = sneak(&mut m, Origin::User);
-        let check = Effect::AxModeCheck { pid: SLACK, attribute: Attribute::ManualAccessibility, full_nodes: 60 };
+        let check = Effect::AxModeCheck {
+            pid: SLACK,
+            check: 1,
+            attribute: Attribute::ManualAccessibility,
+            full_nodes: 60,
+            count: true,
+        };
         assert!(effects.contains(&check), "{effects:?}");
         assert_eq!(m.ax_mode.of_pane(pane).map(|app| app.by), Some(By::Checking));
-        let effects = m.update(Action::AxModeChecked { pid: SLACK, already: false }.sent_by(Origin::System));
+        let effects = checked(&mut m, SLACK, false);
         assert_eq!(writes(&effects), [(SLACK, true)]);
         m.update(Action::AxModeFilled { pid: SLACK, filled: true }.sent_by(Origin::System));
         assert_eq!(m.ax_mode.of_pane(pane).map(|app| (app.by, app.filled)), Some((By::Ottospace, true)));
@@ -167,13 +190,16 @@ mod tests {
     fn a_mode_already_on_is_never_written_on_or_off() {
         let (mut m, pane) = slack();
         sneak(&mut m, Origin::User);
-        let effects = m.update(Action::AxModeChecked { pid: SLACK, already: true }.sent_by(Origin::System));
+        let effects = checked(&mut m, SLACK, true);
         assert_eq!((writes(&effects), m.ax_mode.of_pane(pane).map(|app| app.by)), (vec![], Some(By::Already)));
         // The icon's click does nothing to it.
         m.update(Action::AxModeOff { pane });
         assert_eq!(writes(&m.update(Action::LeaveSneak)), []);
         // A late answer for an app with no reason left writes nothing either.
-        assert_eq!(writes(&m.update(Action::AxModeChecked { pid: SLACK, already: false }.sent_by(Origin::System))), []);
+        assert_eq!(
+            writes(&m.update(Action::AxModeChecked { pid: SLACK, check: 1, already: false }.sent_by(Origin::System))),
+            []
+        );
     }
 
     #[test]
@@ -185,7 +211,7 @@ mod tests {
         // A client's facts or answers are refused: it cannot point a write at another process.
         for action in [
             Action::AxFacts { pane, pid: 9, frameworks: electron() },
-            Action::AxModeChecked { pid: SLACK, already: false },
+            Action::AxModeChecked { pid: SLACK, check: 1, already: false },
             Action::AxModeFilled { pid: SLACK, filled: true },
         ] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(ax_mode::SHELLS_ALONE));
@@ -193,7 +219,10 @@ mod tests {
         }
         assert_eq!(m.refusal(&Action::AxModeOff { pane }, Origin::Socket), Some(ax_mode::USERS_ALONE));
         assert_eq!(m.refusal(&Action::AxModeOff { pane }, Origin::System), Some(ax_mode::USERS_ALONE));
-        m.update(Action::AxFacts { pane, pid: 9, frameworks: electron() }.sent_by(Origin::Socket));
+        // Nor does one the user's hand sends count: it is the shell's news, ignored.
+        for origin in [Origin::Socket, Origin::User] {
+            m.update(Action::AxFacts { pane, pid: 9, frameworks: electron() }.sent_by(origin));
+        }
         assert_eq!(m.ax_mode.facts.get(&pane).map(|facts| facts.pid), Some(SLACK));
     }
 
@@ -201,9 +230,10 @@ mod tests {
     fn the_icons_click_turns_it_off_until_the_next_sneak_entry() {
         let (mut m, pane) = slack();
         sneak(&mut m, Origin::User);
-        m.update(Action::AxModeChecked { pid: SLACK, already: false }.sent_by(Origin::System));
+        checked(&mut m, SLACK, false);
         let effects = m.update(Action::AxModeOff { pane });
         assert_eq!((writes(&effects), m.ax_mode.apps.len()), (vec![(SLACK, false)], 0));
+        assert!(m.sneak.is_some(), "the icon ends the app's mode, not sneak's");
         // The user's next sneak entry asks again.
         m.update(Action::LeaveSneak);
         let effects = sneak(&mut m, Origin::User);
@@ -214,12 +244,12 @@ mod tests {
     fn its_panes_going_or_the_flag_off_turns_it_off() {
         let (mut m, pane) = slack();
         sneak(&mut m, Origin::User);
-        m.update(Action::AxModeChecked { pid: SLACK, already: false }.sent_by(Origin::System));
+        checked(&mut m, SLACK, false);
         let effects = m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::Socket));
         assert_eq!((writes(&effects), m.ax_mode.facts.len()), (vec![(SLACK, false)], 0));
         let (mut m, _) = slack();
         sneak(&mut m, Origin::User);
-        m.update(Action::AxModeChecked { pid: SLACK, already: false }.sent_by(Origin::System));
+        checked(&mut m, SLACK, false);
         let off = Features::from_settings(&[("ax_mode".to_string(), false)].into_iter().collect());
         let effects = m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!(writes(&effects), [(SLACK, false)]);
@@ -244,6 +274,25 @@ mod tests {
     }
 
     #[test]
+    fn an_old_checks_answer_is_dropped_and_a_tree_ottospace_wrote_off_is_not_counted() {
+        let (mut m, _) = slack();
+        sneak(&mut m, Origin::User);
+        let first = m.ax_mode.app(SLACK).map_or(0, |app| app.check);
+        checked(&mut m, SLACK, false);
+        m.update(Action::LeaveSneak);
+        // Again: the first check's late answer says nothing of the second session.
+        let effects = sneak(&mut m, Origin::User);
+        let asked = effects.iter().find_map(|e| match e {
+            Effect::AxModeCheck { check, count, .. } => Some((*check, *count)),
+            _ => None,
+        });
+        assert_eq!(asked, Some((first + 1, false)), "written off this run: the attribute alone says");
+        let late = Action::AxModeChecked { pid: SLACK, check: first, already: false };
+        assert_eq!(writes(&m.update(late.sent_by(Origin::System))), []);
+        assert_eq!(m.ax_mode.app(SLACK).map(|app| app.by), Some(By::Checking));
+    }
+
+    #[test]
     fn a_chromium_write_says_its_moves_animate() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(3, "Google Chrome", "com.google.Chrome"), axis: Right, beside: None });
@@ -251,7 +300,7 @@ mod tests {
         let frameworks = vec!["Google Chrome Framework.framework".to_string()];
         m.update(Action::AxFacts { pane, pid: 77, frameworks }.sent_by(Origin::System));
         sneak(&mut m, Origin::User);
-        let effects = m.update(Action::AxModeChecked { pid: 77, already: false }.sent_by(Origin::System));
+        let effects = checked(&mut m, 77, false);
         let write = Effect::AxModeWrite {
             pid: 77,
             attribute: Attribute::EnhancedUserInterface,
