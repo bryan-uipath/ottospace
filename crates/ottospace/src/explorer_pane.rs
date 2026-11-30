@@ -332,12 +332,11 @@ impl Workspace {
                         let row = &rows[at];
                         let on = selected == Some(at);
                         let path = row.path.clone();
-                        let chevron = match (row.dir, row.open) {
-                            (true, true) => "▾",
-                            (true, false) => "▸",
-                            _ => "",
-                        };
-                        let icon = icon(row.name(), row.dir, row.link);
+                        let chevron = row.dir.then(|| {
+                            let path = if row.open { CHEVRON_OPEN } else { CHEVRON_CLOSED };
+                            gpui::svg().path(path).size(px(12.)).text_color(rgb(theme::MUTED))
+                        });
+                        let icon = icon(row.name(), row.dir, row.open, row.link);
                         let mark = row.mark.map(|mark| {
                             let (letter, colour) = match mark {
                                 Mark::Modified => ("M", theme::SNEAK),
@@ -364,8 +363,8 @@ impl Workspace {
                             .text_color(rgb(if row.link { theme::MUTED } else { theme::TEXT }))
                             // Ignored: the whole row faded, icon and mark too.
                             .when(row.ignored, |d| d.opacity(0.45))
-                            .child(div().flex_none().w(px(10.)).text_color(rgb(theme::MUTED)).child(chevron))
-                            .child(div().flex_none().w(px(14.)).text_color(rgb(theme::MUTED)).child(icon))
+                            .child(div().flex_none().w(px(12.)).flex().items_center().children(chevron))
+                            .child(gpui::svg().path(icon).flex_none().size(px(14.)).text_color(rgb(theme::MUTED)))
                             .child(crate::cut_text(row.name().to_string()).flex_1())
                             .children(row.cut.then(|| {
                                 div()
@@ -444,21 +443,24 @@ impl Workspace {
     }
 }
 
-/// A row's glyph by what it is: a folder, a link, else the kind of file its name says.
-fn icon(name: &str, dir: bool, link: bool) -> &'static str {
-    if link {
-        return "↗";
-    }
-    if dir {
-        return "▤";
-    }
-    match ottospace_core::viewer::shows(&format!("/{name}")) {
-        ottospace_core::viewer::Shows::Markdown => "¶",
-        ottospace_core::viewer::Shows::Code => "‹›",
-        ottospace_core::viewer::Shows::Image => "◩",
-        ottospace_core::viewer::Shows::Text => "≡",
+/// A row's Codicon by what it is: a folder (open or not), a link, else the kind of file its name says.
+fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static str {
+    match (link, dir, open) {
+        (true, ..) => "icons/codicons/file-symlink-file.svg",
+        (_, true, true) => "icons/codicons/folder-opened.svg",
+        (_, true, false) => "icons/codicons/folder.svg",
+        _ => match ottospace_core::viewer::shows(&format!("/{name}")) {
+            ottospace_core::viewer::Shows::Markdown => "icons/codicons/markdown.svg",
+            ottospace_core::viewer::Shows::Code => "icons/codicons/file-code.svg",
+            ottospace_core::viewer::Shows::Image => "icons/codicons/file-media.svg",
+            ottospace_core::viewer::Shows::Text => "icons/codicons/file.svg",
+        },
     }
 }
+
+/// A folder's chevron, open or closed.
+const CHEVRON_OPEN: &str = "icons/codicons/chevron-down.svg";
+const CHEVRON_CLOSED: &str = "icons/codicons/chevron-right.svg";
 
 #[cfg(test)]
 mod tests {
