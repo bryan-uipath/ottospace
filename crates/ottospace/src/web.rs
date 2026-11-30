@@ -38,7 +38,7 @@ impl Pages {
 
     pub(crate) fn start(&mut self) {}
 
-    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str)>) {}
+    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, bool)>) {}
 
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
@@ -73,6 +73,8 @@ mod cef_pages {
     pub(crate) struct Page {
         browser: Browser,
         frame: Rc<RefCell<Frame>>,
+        /// Told Chromium it is not on show: it paints nothing meanwhile.
+        hidden: bool,
     }
 
     #[derive(Default)]
@@ -186,6 +188,11 @@ mod cef_pages {
                 return Pages::Off("A test run starts no browser");
             }
             let Ok(exe) = std::env::current_exe() else { return Pages::Off("No path to this app") };
+            // `LibraryLoader::new` panics on a framework that is not there: looked for first.
+            let framework = "../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
+            if exe.parent().is_none_or(|dir| dir.join(framework).canonicalize().is_err()) {
+                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+            }
             // Kept loaded for the app's life.
             let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
             if !loader.load() {
@@ -221,28 +228,37 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// Chromium's work on the main thread; true if a page has a frame not drawn yet.
+        /// Chromium's work on the main thread; true if a page painted since the last call.
         pub(crate) fn pump(&mut self) -> bool {
             let Pages::Running(pages) = self else { return false };
             do_message_loop_work();
-            pages.values().any(|page| page.frame.borrow().fresh)
+            // Taken here, not by the draw: a page not on show must not ask for frames forever.
+            pages.values().filter(|page| std::mem::take(&mut page.frame.borrow_mut().fresh)).count() > 0
         }
 
-        /// A page for each web pane in `panes` (pane, url); the page of a pane gone is closed.
-        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str)>) {
+        /// A page for each web pane in `panes` (pane, url, on show); the page of a pane gone is
+        /// closed, and one not on show is hidden: Chromium paints nothing for it meanwhile.
+        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, bool)>) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
-                let kept = panes.iter().any(|(id, _)| id == pane);
+                let kept = panes.iter().any(|(id, ..)| id == pane);
                 if !kept && let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
                 kept
             });
-            for (pane, url) in panes {
+            for (pane, url, shown) in panes {
                 if !pages.contains_key(&pane)
                     && let Some(page) = open(url)
                 {
                     pages.insert(pane, page);
+                }
+                if let Some(page) = pages.get_mut(&pane)
+                    && page.hidden == shown
+                    && let Some(host) = page.browser.host()
+                {
+                    page.hidden = !shown;
+                    host.was_hidden(page.hidden.into());
                 }
             }
         }
@@ -256,11 +272,7 @@ mod cef_pages {
             };
             let Some(page) = pages.get(&pane) else { return unavailable("Chromium did not open the page", url) };
             let (frame, host) = (page.frame.clone(), page.browser.host());
-            let surface_now = {
-                let mut frame = page.frame.borrow_mut();
-                frame.fresh = false;
-                frame.surface.clone()
-            };
+            let surface_now = page.frame.borrow().surface.clone();
             div()
                 .relative()
                 .size_full()
@@ -309,6 +321,6 @@ mod cef_pages {
             None,
             None,
         )?;
-        Some(Page { browser, frame })
+        Some(Page { browser, frame, hidden: false })
     }
 }

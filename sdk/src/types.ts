@@ -195,7 +195,8 @@ export type Feature =
   | "projects"
   | "terminal_tasks"
   | "zoom_out"
-  | "decision_sources";
+  | "decision_sources"
+  | "web_panes";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -297,7 +298,9 @@ export type PaneKind =
   /** A checkout's tree (`File Explorer`): its shape is `state.explorers`. */
   | { type: "explorer"; root: string }
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
-  | { type: "decision" };
+  | { type: "decision" }
+  /** A web page (the `web_panes` flag), read-only. Never its URL. */
+  | { type: "web" };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =

@@ -51,10 +51,12 @@ and its own identity.
 
 ```sh
 brew install cmake ninja
-export CEF_PATH=<dir>   # CEF 156's binaries: `cargo run -p export-cef-dir -- --force <dir>` in a cef-rs checkout at cef-v156.7.0+156.0.31
-scripts/web-bundle
+scripts/web-bundle      # first run downloads CEF 156 (~135 MB) into ~/.cache/ottospace/cef-156
 open target/web/ottospace.app
 ```
+
+`CEF_PATH` names another folder of CEF 156's binaries (an Intel Mac needs one: the download is
+Apple silicon's). Quit an installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 A dev build with `--features web`: Chromium (CEF) draws web panes (`web_panes` flag). Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary

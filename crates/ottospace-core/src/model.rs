@@ -75,8 +75,12 @@ pub enum Kind {
     /// Never made from an action's kind: only `DecisionsOpen`.
     Decision,
     /// A web page, read-only (`web_panes`), drawn by Chromium in a build with the shell's `web`
-    /// feature. Never made from an action's kind: only the user's ⌘-click on a link.
-    Web { url: String },
+    /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
+    /// never in the state (it may carry a token): `{"type":"web"}`.
+    Web {
+        #[serde(skip_serializing)]
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1037,9 +1041,11 @@ pub enum Action {
     PrOpen {
         path: String,
     },
-    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser.
+    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser,
+    /// or with `web_panes` beside `pane`, the terminal clicked.
     LinkOpen {
         url: String,
+        pane: Option<PaneId>,
     },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
@@ -6509,10 +6515,12 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            // With `web_panes` a web page opens in a pane beside the focused one, else in the browser.
-            Action::LinkOpen { url } => match crate::links::target(&url, None) {
+            // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
+            Action::LinkOpen { url, pane } => match crate::links::target(&url, None) {
                 Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
-                    self.open(Kind::Web { url }, Axis::Right, None, effects);
+                    // A pane on show only: one of another tab would switch tabs.
+                    let beside = pane.filter(|pane| self.shown_panes().contains(pane));
+                    self.open(Kind::Web { url }, Axis::Right, beside, effects);
                 }
                 Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
                 _ => {}
@@ -12633,7 +12641,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
-            Action::LinkOpen { url: text() },
+            Action::LinkOpen { url: text(), pane: None },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -20323,7 +20331,7 @@ mod tests {
         let mut m = Model::default();
         // Without `web_panes`: in the browser.
         m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
-        let open = |url: &str| Action::LinkOpen { url: url.into() };
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
         for origin in [Origin::Socket, Origin::System] {
@@ -20339,7 +20347,7 @@ mod tests {
     fn with_web_panes_a_link_opens_in_a_pane_beside_and_only_a_web_page() {
         let mut m = Model::default();
         let from = m.focused;
-        let open = |url: &str| Action::LinkOpen { url: url.into() };
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert!(
             !m.update(open("https://example.com/a")).contains(&Effect::OpenWeb { url: "https://example.com/a".into() })
@@ -20358,6 +20366,24 @@ mod tests {
         m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
         assert_eq!(m.update(open("https://example.com/c")), [Effect::OpenWeb { url: "https://example.com/c".into() }]);
         assert_eq!(webs(&m), 1);
+        // Its URL is never in the state: a link may carry a token.
+        let json = serde_json::to_string(&m.panes).unwrap_or_default();
+        assert!(json.contains(r#"{"type":"web"}"#) && !json.contains("example.com"), "{json}");
+    }
+
+    #[test]
+    fn a_link_opens_beside_the_terminal_clicked_not_the_focused_pane() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let terminal = m.panes.iter().find(|p| p.kind == Kind::Terminal).map(|p| p.id);
+        let empty = m.panes.iter().find(|p| p.kind == Kind::Empty).map(|p| p.id);
+        assert!(terminal.is_some() && empty.is_some(), "{:?}", m.panes);
+        m.focused = empty;
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: terminal });
+        // The focused empty pane stays empty: the page splits from the terminal.
+        assert_eq!(m.pane(empty.unwrap_or_default()).map(|p| p.kind.clone()), Some(Kind::Empty));
+        assert_eq!(m.panes.len(), 3);
     }
 
     #[test]

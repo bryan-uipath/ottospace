@@ -2141,21 +2141,20 @@ impl Workspace {
         };
         // Chromium's work for web panes on this thread, ~120 times a second while it runs. It
         // starts with the app, when the flag is on (`web::Pages::start`).
-        if cfg!(feature = "web") {
-            if this.model.features.on(Feature::WebPanes) {
-                this.web.start();
-            }
+        if this.model.features.on(Feature::WebPanes) {
+            this.web.start();
+        }
+        if this.web.running() {
             cx.spawn(async move |this, cx| {
-                loop {
-                    let running = this.update(cx, |this, cx| {
+                while this
+                    .update(cx, |this, cx| {
                         if this.web.pump() {
-                            cx.notify();
+                            cx.notify()
                         }
-                        this.web.running()
-                    });
-                    let Ok(running) = running else { break };
-                    let wait = if running { 8 } else { 250 };
-                    cx.background_executor().timer(Duration::from_millis(wait)).await;
+                    })
+                    .is_ok()
+                {
+                    cx.background_executor().timer(Duration::from_millis(8)).await;
                 }
             })
             .detach();
@@ -5836,7 +5835,7 @@ impl Workspace {
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            self.dispatch(Action::LinkOpen { url: link.url }, self.input, window, cx);
+            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id) }, self.input, window, cx);
             return;
         }
         // ⌘-click on a text file's path: the viewer beside, reused for the next one.
@@ -6956,7 +6955,10 @@ impl Workspace {
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
-            Kind::Web { url } => url.clone(),
+            // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
+            Kind::Web { url } => {
+                url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
+            }
         }
     }
 
@@ -9934,9 +9936,10 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         terminal::frame_begun();
-        // A web pane closed: its page closes too.
+        // A web pane closed: its page closes too; one not on show is hidden.
+        let shown = self.model.shown_panes();
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
-            Kind::Web { url } => Some((p.id, url.as_str())),
+            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id))),
             _ => None,
         });
         self.web.sync(webs.collect());

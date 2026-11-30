@@ -359,6 +359,14 @@ test("the field of each owner parses: the Apps section's filter too", () => {
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
 });
 
+test("a web pane parses, and its flag: never a URL", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
+  assert.deepEqual(parsed.state.features, ["web_panes"]);
+});
+
 test("a calendar reply parses whole, and with no feed says only that", () => {
   // `a_reply_serializes_as_the_sdk_fixture_says` (ottospace-core) holds this file to the Rust types.
   const fixture: Record<string, unknown> = JSON.parse(readFileSync(join(import.meta.dirname, "calendar.json"), "utf8"));
