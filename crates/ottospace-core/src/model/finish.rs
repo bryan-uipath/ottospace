@@ -1,23 +1,20 @@
-//! How a conversation's task ends (the canvas "Later vs Done"): ✓ Done, the task is finished;
-//! Later, it is put away on hold, to be resumed. While a turn runs the header has no Done: the
-//! composer's Stop stops that turn (the owner: one stop button). Both Done and Later stop its
-//! agent and take it off the drawer's rail.
+//! How a conversation's task ends: ✓ Done, the task is finished, its agent stopped (mid-turn too);
+//! Snooze, the agent keeps working and the task is off the drawer's rail until the next thing that
+//! needs the user: a turn's end, a question, or the agent's exit.
 //! Only the user's own click or key does any of it. Design: `docs/ai/done.md`.
 
 use serde::Serialize;
 
-use super::{Action, Confirm, Effect, Envelope, Model, Origin};
+use super::{Action, Effect, Envelope, Model, Origin};
 use crate::notice::{self, Notice};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
 use crate::transcript::{Entry, View};
 
-/// Why a client's Done, Later, Undo or answer to "Stop it and put it away?" is refused.
+/// Why a client's Done, Snooze or Undo is refused.
 pub const USERS_ALONE: &str = "only the user marks a task done or puts it away";
 /// Why a client's press of "Done · <task>"'s New task here is refused: the notice is the user's.
 pub const NEW_TASK_USERS: &str = "only the user takes New task here";
-/// Why Done does nothing while a turn runs: the composer's Stop is for that.
-pub const TURN_RUNS: &str = "its turn runs: Stop it first";
 /// Why Done kept the task's own worktree, when it was not git that said.
 pub const KEPT_TERMINAL: &str = "Kept the worktree: a terminal is in it";
 pub const KEPT_TASK: &str = "Kept the worktree: another task works in it";
@@ -31,8 +28,12 @@ pub const DONE_MS: u64 = crate::tasks::NOTICE_MS;
 /// The tasks the user put away and the Done that may be taken back.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Finishing {
-    /// Done or Later by the user: off the rail, never in front, until they open it again.
+    /// Done or snoozed by the user (or parked by an older build's Later): off the rail, never in
+    /// front, until they open it again.
     pub(crate) away: Vec<TaskId>,
+    /// Those of `away` snoozed, and whether their agent has worked since: back at the next thing
+    /// that needs the user.
+    pub(crate) snoozed: Vec<(TaskId, bool)>,
     pub offer: Option<DoneOffer>,
     /// The worktrees an Undo asked git to add back, as asked: their answer opens nothing.
     pub(crate) readding: Vec<String>,
@@ -59,16 +60,21 @@ pub struct DoneOffer {
 /// What a task's conversation header offers at its right end, given its agent (`Model::finish`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Buttons {
-    /// Later: always, but while its agent stops.
-    pub later: bool,
-    /// ✓ Done: once its agent idles. Mid-turn the composer's Stop is the one stop.
+    /// ✓ Done: always, but while its agent stops. Mid-turn it stops the turn too.
     pub done: bool,
+    /// Snooze: while its agent runs (working, or idle and waiting on something of its own).
+    pub snooze: bool,
 }
 
 impl Model {
-    /// True if the user put the task away (Done or Later) and has not opened it since.
+    /// True if the user put the task away (Done or Snooze) and has not opened it since.
     pub fn put_away(&self, id: TaskId) -> bool {
         self.finish.away.contains(&id)
+    }
+
+    /// True if the user snoozed the task and it has not needed them since.
+    pub fn snoozed(&self, id: TaskId) -> bool {
+        self.finish.snoozed.iter().any(|(task, _)| *task == id)
     }
 
     /// A native turn runs, or a background task it started does: it goes on when that ends.
@@ -84,21 +90,23 @@ impl Model {
         self.native_turn(subject) || (self.talk_view(subject) != View::Native && self.talk_working(subject))
     }
 
-    /// The header's Later and Done, for a live task that is not done. No Done while its agent
-    /// works (a turn runs, or in a terminal it runs) or stops.
+    /// The header's Snooze and Done, for a live task that is not done. None while its agent stops;
+    /// no Snooze with no agent running, nor on a task held by hand (parked).
     pub fn finish(&self, subject: &Subject) -> Option<Buttons> {
         let task = self.tasks.live(subject.task()?)?;
         if task.state == State::Done {
             return None;
         }
         let ending = self.is_ending(subject);
-        Some(Buttons { later: !ending, done: !ending && !self.works(subject) })
+        let snooze = !ending && self.agent_runs(subject) && task.state != State::Parked;
+        Some(Buttons { done: !ending, snooze })
     }
 
-    /// "Got what you needed? ✓ Done · Later" under the last reply: the shown conversation's agent
+    /// "Got what you needed? Snooze · ✓ Done" under the last reply: the shown conversation's agent
     /// answered and idles, nothing waits on the user, and they have not begun to type.
     pub fn done_offered(&self, subject: &Subject) -> bool {
-        let Some(chat) = self.chat(subject).filter(|_| self.finish(subject).is_some_and(|b| b.done)) else {
+        let offered = self.finish(subject).is_some_and(|b| b.done) && !self.works(subject);
+        let Some(chat) = self.chat(subject).filter(|_| offered) else {
             return false;
         };
         let t = &chat.transcript;
@@ -107,16 +115,7 @@ impl Model {
         quiet && chat.queued.is_none() && said.is_some_and(|item| matches!(item.entry, Entry::Assistant { .. }))
     }
 
-    /// ⌘W: Later on the drawer's task while the keyboard is in the drawer; else the pane closes.
-    pub fn close_key(&self) -> Action {
-        let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys);
-        match talk.and_then(|talk| talk.task.task()).filter(|id| self.finish(&Subject::Task(*id)).is_some()) {
-            Some(id) => Action::TaskLater { id },
-            None => Action::Close { pane: None },
-        }
-    }
-
-    /// ⌘↵ in the conversation: its Done, while Done is offered.
+    /// ⌘↵ in the conversation: its Done, while offered.
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
@@ -160,9 +159,6 @@ impl Model {
             Action::TaskDone { id } => {
                 let subject = Subject::Task(id);
                 let Some(task) = self.tasks.live(id).filter(|t| t.state != State::Done) else { return };
-                if self.works(&subject) {
-                    return effects.push(Effect::Notice { text: TURN_RUNS.into() });
-                }
                 let (before, title) = (task.state, task.title.clone());
                 // The seal plays where it was pressed: the drawer on this task.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
@@ -174,18 +170,18 @@ impl Model {
                     effects.push(Effect::Seal { task: id });
                 }
             }
-            Action::TaskLater { id } => {
+            Action::TaskAwait { id } => {
                 let Some(title) = self.tasks.live(id).filter(|t| t.state != State::Done).map(|t| t.title.clone())
                 else {
                     return;
                 };
-                if self.works(&Subject::Task(id)) {
-                    // The question is ottospace's own UI: a live window would cover it.
-                    self.leave(effects);
-                    self.confirm = Some(Confirm { later: Some((id, title)), ..Confirm::default() });
+                if !self.finish(&Subject::Task(id)).is_some_and(|b| b.snooze) {
                     return;
                 }
-                self.put_task_away(id, State::Parked, false, effects);
+                let worked = self.works(&Subject::Task(id));
+                self.finish.snoozed.push((id, worked));
+                self.set_aside(id, true, effects);
+                effects.push(Effect::Notice { text: format!("Snoozed · {title}: back when it needs you") });
             }
             Action::DoneUndo => {
                 let Some(offer) = self.finish.offer.take() else { return };
@@ -209,13 +205,6 @@ impl Model {
             }
             Action::WorktreeRemoved { task: None, path, kept } => self.worktree_deleted(&path, kept, effects),
             _ => {}
-        }
-    }
-
-    /// Yes to "Stop it and put it away?": as Later on an idle one.
-    pub(super) fn later_confirmed(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
-        if self.tasks.live(id).is_some_and(|t| t.state != State::Done) {
-            self.put_task_away(id, State::Parked, false, effects);
         }
     }
 
@@ -243,11 +232,16 @@ impl Model {
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its
     /// workspace is in front. The drawer folds into the rail on `fold`, or when none is left.
     fn put_task_away(&mut self, id: TaskId, state: State, fold: bool, effects: &mut Vec<Effect>) {
+        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.tasks.set_state(id, state);
+        self.set_aside(id, fold, effects);
+    }
+
+    /// Off the rail, and the next task of its workspace in front. Its agent as it is.
+    fn set_aside(&mut self, id: TaskId, fold: bool, effects: &mut Vec<Effect>) {
         let subject = Subject::Task(id);
         let of = self.task_space(id);
         let was_front = self.front(&of) == Some(id);
-        self.act(Action::TaskStop { id: subject.clone() }, effects);
-        self.tasks.set_state(id, state);
         if !self.finish.away.contains(&id) {
             self.finish.away.push(id);
         }
@@ -270,8 +264,22 @@ impl Model {
     /// or whatever its runner said since. The offer ends with its task.
     pub(super) fn settle_finish(&mut self) {
         // One whose state anyone changed since (a runner's report, a client's) is news: back on the rail.
+        // A snoozed one is news at the next thing that needs the user: a question, its agent's
+        // end, or, once it has worked since, its work over.
+        let mut snoozed = std::mem::take(&mut self.finish.snoozed);
+        snoozed.retain_mut(|(id, worked)| {
+            let subject = Subject::Task(*id);
+            let running = self.tasks.live(*id).is_some_and(|t| t.state == State::Running);
+            *worked |= running;
+            let asks = self.chat(&subject).is_some_and(|chat| !chat.transcript.cards.is_empty());
+            self.put_away(*id) && self.agent_runs(&subject) && !asks && (running || !*worked)
+        });
         let tasks = &self.tasks;
-        self.finish.away.retain(|id| tasks.live(*id).is_some_and(|t| matches!(t.state, State::Done | State::Parked)));
+        let kept = |id: &TaskId, state: State| {
+            matches!(state, State::Done | State::Parked) || snoozed.iter().any(|(task, _)| task == id)
+        };
+        self.finish.away.retain(|id| tasks.live(*id).is_some_and(|t| kept(id, t.state)));
+        self.finish.snoozed = snoozed;
         let gone = self
             .finish
             .offer
@@ -433,6 +441,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Confirm;
     use crate::model::chat::Primary;
     use crate::model::rail::RailItem;
     use crate::model::tests::started;
@@ -468,7 +477,7 @@ mod tests {
     #[test]
     fn done_on_an_idle_task_stops_its_agent_seals_it_and_undo_brings_it_back() {
         let mut m = idle();
-        assert_eq!(m.finish(&ONE), Some(Buttons { later: true, done: true }));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
         assert!(m.done_offered(&ONE), "the quiet offer under the reply");
         assert_eq!((m.rail(), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
@@ -515,71 +524,87 @@ mod tests {
     }
 
     #[test]
-    fn while_a_turn_runs_the_header_has_no_done_and_the_composers_stop_stops_only_the_turn() {
+    fn done_mid_turn_stops_the_turn_and_its_agent() {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
-        assert_eq!(m.finish(&ONE), Some(Buttons { later: true, done: false }));
-        assert_eq!(m.composer_button(), Some(Primary::Stop), "the one stop: the composer's");
-        assert!(!m.done_offered(&ONE));
-        assert_eq!(m.done_key(), None, "⌘↵ marks nothing done mid-turn");
-        // Done sent anyway: it says why, and changes nothing.
-        assert_eq!(m.update(Action::TaskDone { id: 1 }), [Effect::Notice { text: TURN_RUNS.into() }]);
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
+        assert_eq!(m.composer_button(), Some(Primary::Stop));
+        assert!(!m.done_offered(&ONE), "the offer waits for a reply");
+        assert_eq!(m.done_key(), Some(Action::TaskDone { id: 1 }));
+        let effects = m.update(Action::TaskDone { id: 1 });
+        assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");
+        assert_eq!((state(&m, 1), m.put_away(1), m.rail()), (Some(State::Done), true, vec![]));
+    }
+
+    #[test]
+    fn snooze_while_a_turn_runs_keeps_its_agent_and_the_turns_end_brings_it_back() {
+        let mut m = idle();
+        events(&mut m, vec![Event::TurnStarted]);
+        let effects = m.update(Action::TaskAwait { id: 1 });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StopAgent { .. })), "{effects:?}");
+        assert_eq!((m.put_away(1), m.rail(), m.agent_runs(&ONE)), (true, vec![], true));
         assert_eq!(state(&m, 1), Some(State::Running));
-        assert_eq!(m.update(Action::TalkInterrupt), [Effect::AgentInterrupt { task: ONE }]);
-        events(&mut m, vec![Event::TurnFinished { outcome: Outcome::Interrupted }]);
-        assert_eq!((m.agent_runs(&ONE), m.put_away(1)), (true, false), "the conversation goes on");
-        assert_eq!(m.finish(&ONE).map(|b| b.done), Some(true), "the turn over: ✓ Done again");
+        let text = Event::Text { text: Text::new("Merged.") };
+        events(&mut m, vec![text, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert_eq!(
+            (m.put_away(1), m.rail(), state(&m, 1)),
+            (false, vec![RailItem::Task { id: 1 }], Some(State::NeedsYou))
+        );
+    }
+
+    /// Idle, waiting on work of its own (a background review): Snooze waits for its next turn's end.
+    #[test]
+    fn snooze_on_an_idle_agent_waits_for_its_next_turn() {
+        let mut m = idle();
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
+        m.update(Action::TaskAwait { id: 1 });
+        assert_eq!((m.put_away(1), state(&m, 1)), (true, Some(State::NeedsYou)), "no news yet");
+        events(&mut m, vec![Event::TurnStarted]);
+        assert!(m.put_away(1), "at work: still snoozed");
+        replied(&mut m);
+        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
     }
 
     #[test]
-    fn later_on_an_idle_task_puts_it_on_hold_and_its_row_brings_it_back() {
+    fn a_snoozed_task_that_asks_comes_back() {
+        let ask = Event::Permission {
+            ticket: 7,
+            tool: "Bash".into(),
+            label: "Bash".into(),
+            detail: Text::default(),
+            len: 0,
+            cut: false,
+            claim: Text::default(),
+            questions: vec![],
+        };
+        // Mid-turn, and idle: a question in the same step its turn starts.
+        for working in [true, false] {
+            let mut m = idle();
+            if working {
+                events(&mut m, vec![Event::TurnStarted]);
+            }
+            m.update(Action::TaskAwait { id: 1 });
+            events(&mut m, vec![Event::TurnStarted, ask.clone()]);
+            assert_eq!((m.put_away(1), state(&m, 1)), (false, Some(State::NeedsYou)), "working {working}");
+        }
+    }
+
+    #[test]
+    fn a_snoozed_task_whose_agent_ends_comes_back() {
         let mut m = idle();
-        assert_eq!(m.close_key(), Action::TaskLater { id: 1 }, "⌘W in the drawer");
-        assert_eq!(m.update(Action::TaskLater { id: 1 }), [Effect::StopAgent { task: ONE }]);
-        assert_eq!(
-            (state(&m, 1), m.put_away(1), m.rail(), m.confirm.is_none()),
-            (Some(State::Parked), true, vec![], true)
-        );
-        assert_eq!(m.done_notice(), None, "Later offers no Undo: Tasks has it");
-        assert_eq!(m.close_key(), Action::Close { pane: None }, "the drawer folded: ⌘W closes the pane");
+        m.update(Action::TaskAwait { id: 1 });
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
-        // Its row: a task again, in front, its conversation open; nothing starts by the click.
-        let effects = m.update(Action::TaskTalk { id: 1 });
-        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
-        assert_eq!(
-            (state(&m, 1), m.put_away(1), m.rail()),
-            (Some(State::NeedsYou), false, vec![RailItem::Task { id: 1 }])
-        );
+        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "no agent: nothing to wait on");
+        assert_eq!(m.update(Action::TaskAwait { id: 1 }), []);
     }
 
     #[test]
-    fn later_asks_first_while_a_turn_runs() {
-        let mut m = idle();
-        events(&mut m, vec![Event::TurnStarted]);
-        assert_eq!(m.update(Action::TaskLater { id: 1 }), []);
-        let asked = m.confirm.as_ref().map(|c| (c.later.clone(), c.title()));
-        assert_eq!(asked, Some((Some((1, "fix login".into())), "Stop \"fix login\" and put it away?".into())));
-        // Only the user answers; Keep running leaves it as it was.
-        assert_eq!(m.refusal(&Action::QuitConfirm, Origin::Socket), Some(USERS_ALONE));
-        m.update(Action::QuitCancel);
-        assert_eq!((m.confirm.is_none(), state(&m, 1), m.put_away(1)), (true, Some(State::Running), false));
-        m.update(Action::TaskLater { id: 1 });
-        assert_eq!(m.update(Action::QuitConfirm), [Effect::StopAgent { task: ONE }]);
-        assert_eq!((state(&m, 1), m.put_away(1)), (Some(State::Parked), true));
-        // The turn ending by itself while it asks: the question goes, nothing is put away.
-        let mut m = idle();
-        events(&mut m, vec![Event::TurnStarted]);
-        m.update(Action::TaskLater { id: 1 });
-        events(&mut m, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
-        assert_eq!((m.confirm.is_none(), m.put_away(1)), (true, false));
-    }
-
-    #[test]
-    fn only_the_user_marks_done_puts_away_or_takes_back() {
+    fn only_the_user_marks_done_snoozes_or_takes_back() {
         let m = idle();
         for origin in [Origin::Socket, Origin::System] {
             for action in
-                [Action::TaskDone { id: 1 }, Action::TaskLater { id: 1 }, Action::DoneUndo, Action::TalkInterrupt]
+                [Action::TaskDone { id: 1 }, Action::TaskAwait { id: 1 }, Action::DoneUndo, Action::TalkInterrupt]
             {
                 assert!(m.refusal(&action, origin).is_some(), "{action:?} from {origin:?}");
             }
@@ -599,8 +624,7 @@ mod tests {
         assert!(m.done_offered(&ONE));
     }
 
-    /// Three tasks in one workspace: Later on the one in front shows the next, the drawer
-    /// open; Done folds it into the rail, the next in front.
+    /// Three tasks in one workspace: Done on the one in front folds the drawer, the next in front.
     #[test]
     fn in_a_workspace_of_several_the_next_task_comes_in_front() {
         let mut m = Model::default();
@@ -611,10 +635,10 @@ mod tests {
         }
         let front = |m: &Model| m.front(m.space());
         assert_eq!(front(&m), Some(3));
-        m.update(Action::TaskLater { id: 3 });
-        assert_eq!((front(&m), m.drawer_collapsed(), m.put_away(3)), (Some(1), false, true));
+        m.update(Action::TaskDone { id: 3 });
+        assert_eq!((front(&m), m.drawer_collapsed(), m.put_away(3)), (Some(1), true, true));
         m.update(Action::TaskDone { id: 1 });
-        assert_eq!((front(&m), m.drawer_collapsed()), (Some(2), true));
+        assert_eq!(front(&m), Some(2));
         let ids: Vec<RailItem> = m.rail();
         assert_eq!(ids, [RailItem::Task { id: 2 }]);
     }
@@ -623,51 +647,23 @@ mod tests {
     #[test]
     fn the_keyboard_on_its_row_brings_a_task_put_away_back() {
         let mut m = idle();
-        m.update(Action::TaskLater { id: 1 });
-        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::TaskAwait { id: 1 });
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
         m.update(Action::FocusList);
         let at = m.list_rows().iter().position(|row| *row == crate::model::ListRow::Task(1));
         m.list = at;
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!((state(&m, 1), m.put_away(1), m.front(m.space())), (Some(State::NeedsYou), false, Some(1)));
+        assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, false, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
-    }
-
-    /// The × on a task's rail item that is not in front: the one in front stays.
-    #[test]
-    fn later_on_another_tasks_rail_item_leaves_the_one_in_front() {
-        let mut m = Model::default();
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
-        for title in ["one", "two", "three"] {
-            m.update(Action::OpenCompose { text: title.into() });
-            m.update(Action::ComposeSubmit { open: true });
-        }
-        m.update(Action::TaskSetState { id: 1, state: State::NeedsYou }.sent_by(Origin::System));
-        assert_eq!(m.front(m.space()), Some(3));
-        m.update(Action::TaskLater { id: 2 });
-        assert_eq!((m.front(m.space()), m.put_away(2), m.drawer_collapsed()), (Some(3), true, false));
     }
 
     /// A state anyone reports since is news: the task is back on the rail.
     #[test]
     fn a_task_put_away_whose_state_is_reported_comes_back() {
         let mut m = idle();
-        m.update(Action::TaskLater { id: 1 });
+        m.update(Action::TaskDone { id: 1 });
         m.update(Action::TaskSetState { id: 1, state: State::NeedsYou }.sent_by(Origin::System));
         assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
-    }
-
-    /// Later's question is no quit: only ↵ stops the agent; Q and ⌘Q keep it running.
-    #[test]
-    fn only_return_answers_yes_to_later() {
-        use crate::keys::Mods;
-        let cmd = Mods { cmd: true, ..Mods::default() };
-        assert_eq!(Confirm::answer_later("enter", Mods::default(), Origin::User), Some(Action::QuitConfirm));
-        for (key, mods) in [("q", Mods::default()), ("q", cmd), ("escape", Mods::default())] {
-            assert_eq!(Confirm::answer_later(key, mods, Origin::User), Some(Action::QuitCancel), "{key}");
-        }
-        assert_eq!(Confirm::answer_later("q", Mods::default(), Origin::Socket), None);
     }
 
     const ROOT: &str = "/home/.ottospace/worktrees";
@@ -930,7 +926,7 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
     }
 
-    /// Opened again, then put away (Later) before git adds its worktree back: no resume.
+    /// Opened again, then done again before git adds its worktree back: no resume.
     #[test]
     fn a_task_put_away_while_its_worktree_comes_back_does_not_resume() {
         let mut m = in_its_worktree();
@@ -940,7 +936,7 @@ mod tests {
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
         m.update(Action::Tick { now: 99_000 }.sent_by(Origin::System));
         assert!(adds_back(&m.update(Action::TaskTalk { id: 1 })));
-        m.update(Action::TaskLater { id: 1 });
+        m.update(Action::TaskDone { id: 1 });
         assert!(m.put_away(1));
         let back = Action::WorktreeAdded {
             repo: "/code/app".into(),

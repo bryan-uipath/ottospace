@@ -53,7 +53,6 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
-            _ if confirm.later.is_some() => Confirm::answer_later(&key.key, mods, origin),
             _ if confirm.delete.is_some() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
         }
@@ -99,9 +98,6 @@ impl Workspace {
             // "Stop its agent and dismiss?": the task.
             let task = confirm.dismiss.and_then(|id| self.model.tasks.get(id)).map(|task| task.title.clone());
             (confirm.title(), "Its agent is still working.", task.map(|task| muted().child(task)))
-        } else if confirm.later.is_some() {
-            // "Stop "<task>" and put it away?": Later on a task at work. Its conversation is kept.
-            (confirm.title(), "It is working. Its conversation is kept; resume it from Tasks.", None)
         } else if let Some(pane) = confirm.edited {
             // "Close <title>?": an owned window whose app says it has unsaved changes.
             let title = match self.model.pane(pane).map(|pane| &pane.kind) {

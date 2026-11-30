@@ -1425,8 +1425,6 @@ export interface Confirm {
   unlist: string | null;
   /** Not the quit question: "Close this workspace?" for this temporary one, whose terminals in `running` end once its Undo runs out. Only the user answers it. */
   close: number | null;
-  /** Not the quit question: "Stop "<title>" and put it away?" for this task (id, title), whose turn runs: Later. Only the user answers it. */
-  later: [TaskId, string] | null;
   /** Not the quit question: "Close <title>? It has unsaved changes" for this owned app pane. Only the user answers it. */
   edited: PaneId | null;
   /** Not the quit question: "Delete this worktree?" for the linked one at this path. ⌘↵ deletes, ↵ alone does nothing; Esc or any other key keeps it. Only the user answers it. */
@@ -1444,19 +1442,19 @@ export interface Unsent {
 }
 
 /**
- * The open conversation's Later and Done (none while a turn runs: the composer's Stop), and whether the quiet "Got what you
- * needed? ✓ Done · Later" shows under its last reply (`offered`), with where each was drawn.
+ * The open conversation's Snooze (while its agent runs) and ✓ Done, and whether the quiet "Got what you
+ * needed? Snooze · ✓ Done" shows under its last reply (`offered`), with where each was drawn.
  * Only the user's click or key acts on them.
  */
 export interface Finish {
-  later: boolean;
   done: boolean;
+  snooze: boolean;
   offered: boolean;
   rects: {
-    later: Rect | null;
     done: Rect | null;
+    snooze: Rect | null;
     offer_done: Rect | null;
-    offer_later: Rect | null;
+    offer_snooze: Rect | null;
   };
 }
 

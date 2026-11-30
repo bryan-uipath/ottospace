@@ -1144,8 +1144,9 @@ impl Model {
     /// started does (it goes on when that ends), needs you while a request waits or once both are over.
     fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
-        // Done or put away by the user: what its stopping agent says last moves it nowhere.
-        if self.put_away(task) {
+        // Done or put away by the user: what its stopping agent says last moves it nowhere. A
+        // snoozed one's agent goes on: its state is news.
+        if self.put_away(task) && !self.snoozed(task) {
             return;
         }
         let transcript = &chat.transcript;
@@ -1990,8 +1991,8 @@ mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
-        // Still at work: no Done offered.
-        assert!(m.finish(&one).is_some_and(|b| !b.done));
+        // Still at work: the header's Done stops it, the offer under the reply waits.
+        assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
         assert!(!m.done_offered(&one));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };

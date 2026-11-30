@@ -2251,7 +2251,7 @@ const MAKERS: &[Make] = &[
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
     |g| Action::TaskDone { id: g.task() },
-    |g| Action::TaskLater { id: g.task() },
+    |g| Action::TaskAwait { id: g.task() },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
@@ -3065,6 +3065,15 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
+    // A snoozed task is put away with its agent running; once it has worked, only while it works.
+    for (id, worked) in m.finish.snoozed.iter().copied() {
+        let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
+        let alive = m.agent_runs(&Subject::Task(id));
+        ensure!(
+            m.put_away(id) && alive && (running || !worked),
+            "snoozed task {id}: worked {worked}, running {running}"
+        );
+    }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
     ensure!(offered.is_none_or(|id| m.put_away(id)), "Done of task {offered:?} offered back, not put away");
     // A dismissed notice is kept only of a kind that stays until fixed, one of each.
@@ -3638,8 +3647,6 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
-            // "Stop it and put it away?" while its turn runs.
-            None if let Some((id, _)) = &confirm.later => m.works(&Subject::Task(*id)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -7823,6 +7830,42 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An agent sent a message at the clock's end: when its `Sent` mood ends overflowed.
+#[test]
+fn seed_212_a_message_sent_at_the_clocks_end_does_not_overflow() {
+    let known = Known {
+        names: Names { agents: vec!["claude".into(), "codex".into()], skills: vec![] },
+        paths: vec![],
+        entries: vec!["~/My Notes/".into(), "/src/export".into()],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskFromLine { line: "zoom  flicker  p0  $code-review".into(), known, open: true }
+            .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(3), session: None, at: 72 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Snooze on a task held from Tasks while its agent ran: it stayed parked, snoozed, never woke.
+#[test]
+fn seed_140_a_held_task_is_not_snoozed() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskHold { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A capture started over the new-task box with one long line: the bar's title kept the box's
 /// field, 20,000 characters, not a title's 500 (only a box of several lines was made one).
 #[test]
@@ -8432,34 +8475,6 @@ fn split(axis: Axis, kind: Kind) -> Envelope {
 
 /// A task's read of an app pane lights the dial's Apps station (`app_used`): the check let only
 /// the agent's events move a dial (seed 501).
-
-/// Seed 3284: Later on a task whose agent works in a terminal asks first; the check of the
-/// question knew no Later.
-#[test]
-fn seed_3284_later_asks_while_its_terminal_agent_works() {
-    replay(&[
-        Action::TaskFromLine {
-            line: ">/src/export,/src/export,  fix  zoom  \r\n/p@z  ".into(),
-            known: Known {
-                names: Names { agents: vec![], skills: vec!["p1".into(), "deploy".into()] },
-                paths: vec![PathFound { typed: "/p@z".into(), resolved: "/code/app/p@z".into() }],
-                entries: vec![],
-            },
-            open: true,
-        }
-        .sent_by(Origin::User),
-        Action::SetAgents {
-            claude: vec!["'ß".into()],
-            codex: vec![],
-            default: Some("\r\nS,".into()),
-            shows: View::Native,
-        }
-        .sent_by(Origin::User),
-        Action::TaskSetState { id: 1, state: State::Running }.sent_by(Origin::User),
-        Action::TaskLater { id: 1 }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
 #[test]
 fn an_app_read_moves_the_dial() {
     replay(&[

@@ -1,19 +1,25 @@
-# Done, Later
+# Done, Snooze
 
 The owner's design (the canvas "Later vs Done", 2026-11-17): a clear way to end a task's
-conversation.
+conversation. Since 2026-11-29 two choices: "I'm completely done", and "keep working but come
+back to me with the next thing that needs my input". Later (stop the agent, park the task) is
+gone: it did not say how long, or whether it comes back.
 
-- **Later** (header button, the dim × on a rail item's hover, ⌘W with the keyboard in the drawer):
-  the agent stops, the task is `parked` (Later in Tasks), off the rail. Asks first while a turn
-  runs: "Stop "<task>" and put it away?". Its row brings it back (`NeedsYou`, in front).
-- **While a turn runs** the header has no Done (the owner: one stop button): the composer's Stop
-  (`TalkInterrupt`, Esc Esc) stops that turn alone. Done shows once the agent idles.
+- **Snooze** (header and the offer, while the agent runs; `TaskAwait`): off the rail and out of
+  front, its agent left running (`Finishing::snoozed`, with whether it has worked since). Back on
+  the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked
+  since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
+  background review), it waits for the next turn. Not kept in `layout.json`: after a restart it is
+  on the rail. Its row in Tasks brings it back sooner.
 - **✓ Done** (header, ⌘↵ in the conversation, the offer under the last reply): the task is
-  `done`, its idle agent stopped, the drawer folds into its rail, the task leaves the rail. Its
-  workspace stays on the top row. The notice bar says `Done · <task>` with Undo for 6 s
-  (`finish::DONE_MS`, as every other Undo): Undo gives its state back and puts it in front. Not while a turn runs.
-- **The offer**: "Got what you needed? ✓ Done · Later" under the last reply, while the agent is
+  `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
+  folds into its rail, the task leaves the rail. Its workspace stays on the top row. The notice
+  bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
+  its state back and puts it in front.
+- **The offer**: "Got what you needed? Snooze · ✓ Done" under the last reply, while the agent is
   alive and idle, no card waits, the draft is empty and its last word is a reply.
+- ⌘W in the drawer closes the focused pane, as anywhere. A task parked by an older build's Later
+  stays under Later in Tasks; its row brings it back.
 
 ## Its worktree, and the workspace after
 

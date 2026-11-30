@@ -319,7 +319,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    A saved agent cannot be started yet: the drawer says so too.
 4. **The drawer.** Its header: the task's badge and title (hover it for the model, the
    permission mode, how long the agent has run and its folder), the folder itself only when it
-   is not the task's repository; Brief (when it has captures); Stop ends the agent (in the terminal view; drawn natively, "Stop the Agent" in the palette or the menu);
+   is not the task's repository; Brief (when it has captures); "Stop the Agent" (the palette or the menu) ends the agent;
    → (⌘⇧R) collapses the drawer into its rail and the agent goes on. ⌘L moves the keyboard in
    and out. At its foot, muted, the model in short, a permission mode that lets the agent
    act without asking (`auto`, `accept edits`; `bypass` in the warning colour), and, at the
@@ -333,11 +333,15 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    so. It stays once the agent ended. Under the header of a native conversation, its
    [dial](#the-agents-lights). Drag its left edge to make it wider or narrower. Opening a conversation, or a click on a tab, while a new
    task is half written puts the line aside: the box gets it back when it opens again.
-5. **Done, Later.** At the header's right: **Later**, then a green **✓ Done**, once the agent
-   idles. While a turn runs there is no Done: Stop in its place (or Esc Esc) stops that turn,
-   the one stop button; in the terminal view, its Stop. Done (also ⌘↵ in the
-   conversation) makes the task done and stops its agent; the drawer folds into its rail and the
-   task leaves the rail, its workspace stays on the top row. In about 0.8 s, no sound: the drawer
+5. **Snooze, Done.** At the header's right: **Snooze** (while the agent runs), then a green
+   **✓ Done**. Two choices: keep working and come back to me, or I'm completely done. Snooze
+   takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
+   work of its own, such as a background review); it is back on the rail, needing you, at the
+   next thing that needs you: its turn ends, it asks a question, or it exits. ↵ or a click on its
+   row in Tasks brings it back sooner. Done (also ⌘↵ in the conversation) makes the task done and
+   stops its agent, mid-turn too; the composer's Stop (or Esc Esc) stops only the turn. The
+   drawer folds into its rail and the task leaves the rail, its workspace stays on the top row.
+   In about 0.8 s, no sound: the drawer
    seals into a green ring with a tick that draws itself and a few sparks, slides into the rail,
    and the task's rail item pops with a ✓ on its corner before it goes. With Reduce Motion the
    tick shows still and the drawer fades, no sparks. A toast says
@@ -349,14 +353,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    workspace whose folder it was falls back to its repository, so the next task there starts in
    it (a new worktree offered as usual). The repository's own checkout and a worktree the task
    did not make are never touched. Done tasks are under Done today in Tasks, below the open
-   ones; a click there makes it a task again and goes on with its session. Later
-   (also the dim × on a rail item's hover, and ⌘W while the keyboard is in the drawer) stops the
-   agent and parks the task under Later in Tasks, off the rail; the next task of the workspace
-   comes in front. While a turn runs it asks first: Stop "<task>" and put it away? (↵ stops, Esc
-   keeps it running). A click on its row brings it back. Under the last reply, once the agent
-   answered and idles, a quiet line offers the same: "Got what you needed? ✓ Done · Later"; it
-   goes once you type, or the agent starts again. Only yours: a socket client's click, label
-   or key on any of them is refused.
+   ones; a click there makes it a task again and goes on with its session. Under the last reply,
+   once the agent answered and idles, a quiet line offers the same: "Got what you needed?
+   Snooze · ✓ Done"; it goes once you type, or the agent starts again. Only yours: a socket
+   client's click, label or key on any of them is refused.
 6. **Dismissing.** A dismissed task leaves the top row and the drawer (the drawer shows
    nothing, not another conversation); its tabs go to the workspace selected last. Dismissing a task whose agent
    runs asks first: Stop its agent and dismiss?

@@ -9927,9 +9927,9 @@ impl Workspace {
                 true => drop(this.dispatch(Action::ZoomOut, this.input, window, cx)),
                 false => cx.propagate(),
             }))
-            // ⌘W: the focused pane closes; with the keyboard in the drawer, Later on its task.
+            // ⌘W: the focused pane closes.
             .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
-                this.dispatch(this.model.close_key(), this.input, window, cx);
+                this.dispatch(Action::Close { pane: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
                 this.dispatch(Action::FocusDir { dir: Dir::Left }, this.input, window, cx);
