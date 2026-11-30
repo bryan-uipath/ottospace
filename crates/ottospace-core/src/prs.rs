@@ -285,7 +285,7 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
 
 /// Whether a repository's pull requests are read again now: while the Repos section is open,
 /// every `EVERY_MS`; on its opening (`opened`), if the last read is older than `OPENED_MS`.
-/// Never while it is closed. `last`, `now`: ms.
+/// Never while it is closed and no chat is open on a task in the repository. `last`, `now`: ms.
 pub fn due(open: bool, opened: bool, last: Option<u64>, now: u64) -> bool {
     let age = last.map(|at| now.saturating_sub(at));
     open && age.is_none_or(|age| age >= if opened { OPENED_MS } else { EVERY_MS })

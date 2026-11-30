@@ -6811,8 +6811,9 @@ impl Workspace {
         }
     }
 
-    /// Pull requests: asked for while the Repos section is open (`prs::due`), and what gh said, to
-    /// the core. `"repos_prs": "off"`: none read, and none shown.
+    /// Pull requests: asked for while the Repos section is open (`prs::due`), else the open chat's
+    /// repository's (its header's mark), and what gh said, to the core. `"repos_prs": "off"`: none
+    /// read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
         if setting == ottospace_core::prs::Setting::Off {
@@ -6824,9 +6825,15 @@ impl Workspace {
             return;
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
-        let open = self.model.sidebar == Some(Section::Repos);
-        let repos = self.model.repos.iter().filter(|_| open).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
-        self.prs.ask(open, repos, now_ms());
+        let listed = self.model.sidebar == Some(Section::Repos);
+        let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
+        let chat = talk.and_then(|subject| self.chat_checkout(&subject));
+        let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
+        let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
+        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
+        let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
+        let chat = chat.map(String::from);
+        self.prs.ask(listed, chat.as_deref(), repos, now_ms());
         let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
         for prs::Read { repo, result } in reads {
             match result {
@@ -7457,7 +7464,7 @@ impl Workspace {
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
-            let pr = self.pr_marker(&checkout.path, cx);
+            let pr = self.pr_marker("repo-pr", &checkout.path, cx);
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be.
@@ -7654,7 +7661,8 @@ impl Workspace {
     /// and `#131`, green while open and muted for a draft, then a green tick (ready to merge), an
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
-    fn pr_marker(&self, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header.
+    fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
         let (summary, card) = (pr.summary(), pr.card());
@@ -7670,7 +7678,7 @@ impl Workspace {
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let path = path.to_string();
         let marker = div()
-            .id(ElementId::Name(format!("repo-pr:{path}").into()))
+            .id(ElementId::Name(format!("{of}:{path}").into()))
             .flex()
             .items_center()
             .gap_1()
@@ -7683,7 +7691,7 @@ impl Workspace {
             .child(icon)
             .child(number)
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
-            .child(self.controls.mark(format!("repo-pr:{path}")))
+            .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation(); // not a click on the row

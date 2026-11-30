@@ -2463,6 +2463,15 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let otto = Otto::launch_with("prs", &env);
     // Read when the section opens; never before.
     assert!(!root.join("gh.argv").exists(), "gh ran with the Repos section closed");
+    // A chat open on a task in a worktree reads its repository's too: its header marks the
+    // pull request, and only the user's click opens it.
+    otto.call(json!({"cmd": "task_new", "line": "review >app-ready"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let mark = format!("talk-pr:{}", dir("app-ready"));
+    let frame = otto.wait_for("the chat's pull request", |o| o.control_opt(&mark));
+    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
     otto.call(json!({"cmd": "section", "section": "repos"}));
     let marked = |o: &Otto| {
         let s = o.drawn();
@@ -2499,8 +2508,8 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     // A client's click on the mark opens nothing; the user's opens its link.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
-    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
+    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 1);
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 2);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
