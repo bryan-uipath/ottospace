@@ -14365,6 +14365,59 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     let _ = std::fs::remove_dir_all(&picture);
 }
 
+/// ottospace's shared folder: made at start, private, a new file kept. A reply's
+/// picture there is drawn by its full path and opens in Quick Look; one elsewhere on the disk is
+/// text.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_picture_in_the_shared_folder_is_drawn_in_the_chat_and_one_elsewhere_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("shared-picture", &[], &[]);
+    let (shared, elsewhere) = (root.join("home/shared"), root.join("elsewhere"));
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    // Made-up PNGs: a signature and a header that says 64 by 48, no picture.
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 48];
+    let png = [&header[..], &[7u8; 64]].concat();
+    let (shown, outside) = (shared.join("chart.png"), elsewhere.join("secret.png"));
+    for file in [&shown, &outside] {
+        std::fs::write(file, &png).unwrap();
+    }
+    let words = format!("The chart:\n\n![chart]({})\n\n![secret]({})", shown.display(), outside.display());
+    let words = serde_json::to_string(&words).unwrap();
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":{words}}}]}}}}"#
+    );
+    std::fs::write(root.join("fixtures/turn1.jsonl"), format!("{}\n", [init, said, done.into()].join("\n"))).unwrap();
+    let otto = launch_env("shared-picture", &env);
+    otto.wait_for("the folder private", |_| {
+        (std::fs::metadata(&shared).ok()?.permissions().mode() & 0o777 == 0o700).then_some(())
+    });
+    assert!(shown.exists(), "a new one stays");
+    assert_eq!(std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777, 0o700);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "draw the chart >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    // The shared one is a thumbnail; the one elsewhere never becomes one, however long it waits.
+    let pictures = otto.wait_for("its thumbnail", |o| {
+        let found: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with("chat-picture:")).collect();
+        (!found.is_empty()).then_some(found)
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let drawn = otto.controls().into_iter().filter(|(id, _)| id.starts_with("chat-picture:")).count();
+    assert_eq!((pictures.len(), drawn), (1, 1));
+    let shown = otto.user_click(at(pictures[0].1, 0.5, 0.5));
+    assert_eq!(shown["state"]["quick_look"], json!({"at": 0, "of": 1}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Quick Look: a reply's two pictures are thumbnails. The user's click shows one over the window,
 /// → ← step and stop at the ends, Esc closes; ↵ (Open in Pane) puts it in a viewer and the overlay
 /// goes; a client's click opens none, and the state never names a picture.

@@ -448,7 +448,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    Esc clears it. Links show their address on hover and open only on your click: `http`/`https`
    in the browser, a file inside the task's repository revealed in Finder; anything else is
    text. Nothing is fetched: an image on the web is a link, a local image in the repository a
-   thumbnail. Click a thumbnail to see it big over the window (Quick Look): ← → go through that
+   thumbnail, and so is one in `~/.ottospace/shared/` by its full path: where an agent puts a picture
+   to show you (the guide tells it; made at start, private, what is older than 7 days removed). Click a thumbnail to see it big over the window (Quick Look): ← → go through that
    message's pictures, ↵ or Open in Pane opens it in a viewer beside, Esc or a click outside closes;
    ⌘-click opens it beside at once. Only your click opens one. The composer at the bottom: ↵ sends, ⇧↵ or ⌥↵ starts a new line (long lines wrap; it grows
    to 8 rows, then scrolls, and ↑ ↓ move a row), Esc leaves; while a

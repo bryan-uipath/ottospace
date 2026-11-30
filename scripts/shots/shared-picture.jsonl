@@ -1,0 +1,10 @@
+# A picture an agent saved in ottospace's shared folder, drawn in the chat; one elsewhere stays text.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"show the new top row >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"settle":300}
+{"shot":"reply"}
