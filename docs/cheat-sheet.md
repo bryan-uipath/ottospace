@@ -60,6 +60,7 @@ ottospace            # opens on the Repos list
 | See a checkout as a 3D city, the file its agents are at lit (`code_city` flag) | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
 | Name a building or district of the city | Point at it |
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
+| Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |
 | See the city behind a terminal, explorer or file viewer (`city_behind` flag) | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Save the tab into its workspace, else as a new one | ⌘⇧S |

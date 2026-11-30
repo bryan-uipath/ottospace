@@ -220,6 +220,10 @@ pub struct Settings {
     /// (`city_filter`).
     #[serde(default)]
     pub city_exclude: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    /// How the code city draws folders, by checkout, as `city_exclude` names them:
+    /// `{"~/notes": {"archives": "small"}}` (`city_filter::small`).
+    #[serde(default)]
+    pub city_draw: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, CityDraw>>>,
     /// How opaque terminals' and explorers' backgrounds are over their tab's city
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
@@ -269,6 +273,16 @@ pub enum NotifyFor {
     #[default]
     All,
     Links,
+}
+
+/// How the code city draws a folder (`city_draw`): `city`, as any other, or `small`: less
+/// ground, low and muted, still opening as the camera nears.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CityDraw {
+    #[default]
+    City,
+    Small,
 }
 
 /// How opaque a pane's background may be over the city behind its tab.
@@ -463,6 +477,10 @@ impl Settings {
         }
         if let Some(exclude) = settings.city_exclude.as_ref() {
             crate::city_filter::check_setting(exclude)?;
+        }
+        if let Some(draw) = settings.city_draw.as_ref() {
+            let folders = draw.iter().map(|(key, folders)| (key.clone(), folders.keys().cloned().collect()));
+            crate::city_filter::check_setting(&folders.collect())?;
         }
         if let Some(colours) = settings.city_folder_colors.as_ref() {
             crate::city_colours::FolderColours::new(colours)?;
@@ -763,6 +781,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_folder_colors: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
+        city_draw: _,
         // Told to the core again on each good read.
         opacity: _,
         // Told to the core again on each good read, as Features… writes them.
@@ -1295,6 +1314,17 @@ mod tests {
             let (settings, wrong) = read(&serde_json::json!({ "calendar_email": bad }).to_string());
             assert!(settings.calendar_email.is_none() && wrong.len() == 1, "{bad:?}");
             assert!(wrong[0].starts_with("calendar_email: ") && !wrong[0].contains("s3"), "{wrong:?}");
+        }
+    }
+
+    /// `city_draw` names folders as `city_exclude` does, each `city` or `small`; anything else refused.
+    #[test]
+    fn city_draw_names_folders_inside_the_checkout_small_or_city() {
+        let (ok, wrong) = Settings::read(r#"{"city_draw": {"~/notes": {"archives": "small", "src": "city"}}}"#);
+        assert_eq!((ok.city_draw.map(|c| c["~/notes"]["archives"]), wrong.len()), (Some(CityDraw::Small), 0));
+        for bad in [r#"{"city_draw": {"*": {"../x": "small"}}}"#, r#"{"city_draw": {"*": {"a": "pile"}}}"#] {
+            let (bad, wrong) = Settings::read(bad);
+            assert!(bad.city_draw.is_none() && wrong.len() == 1 && wrong[0].starts_with("city_draw: "), "{wrong:?}");
         }
     }
 
