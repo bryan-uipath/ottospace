@@ -138,6 +138,12 @@ does not make it inert (zsh's prompt takes no comments by default, and `# a; rm 
 `rm`). The command's own words can only raise its risk (`dictation::floor`: `rm`, `sudo`, `push`,
 `--force`, `reset --hard` are red; `;`, `|`, `$(`, a redirect at least amber). `⇧` + Right ⌥ types
 as said. `translate_runner` other than `claude` is refused: Codex's wire cannot turn tools off.
+The translator runs from an empty folder of its own with `--setting-sources user`: no repository's
+hooks or `CLAUDE.md` load. Its answer must be exactly one JSON object (a code fence round it is
+allowed); its command is kept as given, refused if it holds a line break. Green only for a known
+reader with nothing joined; anything unknown is amber. The card takes ↵ and Esc only while its
+terminal has the keyboard and no dictation is on; any other key drops it; a held ↵'s repeats reach
+nothing; a program in front of the shell gets no command.
 
 **The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with its
 tools off: it answers in text and can run nothing. A runner whose wire cannot turn tools off does

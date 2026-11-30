@@ -97,16 +97,19 @@ impl Model {
             // A card over a terminal still there; one before it gives way.
             Action::DictateCard { pane, words, ask } => {
                 if self.dictate_open(&Target::Terminal(pane)) {
-                    let stage = if ask { Stage::Ask } else { Stage::Translating };
+                    let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
+                    self.dictate_cards += 1;
                     if !ask {
-                        effects.push(Effect::Translate { pane, words: words.clone() });
+                        effects.push(Effect::Translate { pane, card: id, words: words.clone() });
                     }
-                    self.dictate_card = Some(Card { pane, words, stage });
+                    self.dictate_card = Some(Card { id, pane, words, stage });
                 }
             }
             Action::DictateCardKey { enter } => self.dictate_card_key(enter, effects),
-            Action::DictateTranslated { pane, answer } => {
-                if let Some(card) = self.dictate_card.as_mut().filter(|card| card.pane == pane) {
+            Action::DictateCardDrop => self.dictate_card = None,
+            // Only for the card it was asked for: one dropped and another made since takes none.
+            Action::DictateTranslated { pane, card: id, answer } => {
+                if let Some(card) = self.dictate_card.as_mut().filter(|card| card.pane == pane && card.id == id) {
                     if card.stage == Stage::Translating {
                         card.stage = match answer.and_then(|answer| Proposal::parse(&answer)) {
                             Ok(proposal) if proposal.command.is_empty() => {
@@ -182,12 +185,12 @@ impl Model {
     /// its own. After a failure ↵ types as said. Esc drops the card.
     fn dictate_card_key(&mut self, enter: bool, effects: &mut Vec<Effect>) {
         let Some(card) = self.dictate_card.take() else { return };
-        let (pane, words) = (card.pane, card.words.clone());
+        let (id, pane, words) = (card.id, card.pane, card.words.clone());
         match (card.stage, enter) {
             (Stage::Ask, true) => {
                 effects.push(Effect::SaveTranslate { on: true });
-                effects.push(Effect::Translate { pane, words: words.clone() });
-                self.dictate_card = Some(Card { pane, words, stage: Stage::Translating });
+                effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Translating });
             }
             (Stage::Ask, false) => {
                 effects.push(Effect::SaveTranslate { on: false });
@@ -195,14 +198,14 @@ impl Model {
             }
             // A red one asks again: a stray ↵ inserts nothing that deletes.
             (Stage::Proposed(proposal), true) if proposal.risk == dictation::Risk::Delete => {
-                self.dictate_card = Some(Card { pane, words, stage: Stage::Confirm(proposal) })
+                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Confirm(proposal) })
             }
             (Stage::Proposed(proposal) | Stage::Confirm(proposal), true) => {
                 effects.push(Effect::TypeCommand { pane, text: proposal.command })
             }
             (Stage::Failed(_), true) => effects.push(Effect::DictateType { pane, words, as_said: true }),
             // Still translating: ↵ waits for it.
-            (stage @ Stage::Translating, true) => self.dictate_card = Some(Card { pane, words, stage }),
+            (stage @ Stage::Translating, true) => self.dictate_card = Some(Card { id, pane, words, stage }),
             (_, false) => {}
         }
     }
@@ -382,30 +385,34 @@ mod tests {
         // Never asked: the question, nothing sent until yes.
         assert_eq!(system(&mut m, card(true)), []);
         assert_eq!(stage(&m), Some(Stage::Ask));
-        let translate = Effect::Translate { pane: 1, words: "show the log".into() };
-        assert_eq!(m.update(enter.clone()), [Effect::SaveTranslate { on: true }, translate.clone()]);
+        let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into() };
+        assert_eq!(m.update(enter.clone()), [Effect::SaveTranslate { on: true }, translate(0)]);
         // A client's answer is refused; the shell's is the card's.
-        let answer = |command: &str, risk: &str| Action::DictateTranslated {
+        let answer = |card, command: &str, risk: &str| Action::DictateTranslated {
             pane: 1,
+            card,
             answer: Ok(format!(r#"{{"command": "{command}", "risk": "{risk}"}}"#)),
         };
-        assert!(m.update(answer("ls", "read").sent_by(Origin::Socket)).is_empty());
+        assert!(m.update(answer(0, "ls", "read").sent_by(Origin::Socket)).is_empty());
         assert_eq!(stage(&m), Some(Stage::Translating));
-        system(&mut m, answer("git log --oneline", "read"));
+        system(&mut m, answer(0, "git log --oneline", "read"));
         assert_eq!(m.update(enter.clone()), [Effect::TypeCommand { pane: 1, text: "git log --oneline".into() }]);
         assert!(m.dictate_card.is_none());
 
         // Asked already: straight to the translator; a red command (here by its own words, the
         // translator said it reads) goes in on a second ↵ only.
-        assert_eq!(system(&mut m, card(false)), [translate]);
-        system(&mut m, answer("git push --force", "read"));
+        assert_eq!(system(&mut m, card(false)), [translate(1)]);
+        // The first card's answer, late: not this one's.
+        system(&mut m, answer(0, "ls", "read"));
+        assert_eq!(stage(&m), Some(Stage::Translating));
+        system(&mut m, answer(1, "git push --force", "read"));
         assert_eq!(m.update(enter.clone()), []);
         assert!(matches!(stage(&m), Some(Stage::Confirm(_))));
         assert_eq!(m.update(enter.clone()), [Effect::TypeCommand { pane: 1, text: "git push --force".into() }]);
 
         // A failure: ↵ types as said; Esc drops; no to the question types as said and is kept.
         system(&mut m, card(false));
-        system(&mut m, Action::DictateTranslated { pane: 1, answer: Err("timed out".into()) });
+        system(&mut m, Action::DictateTranslated { pane: 1, card: 2, answer: Err("timed out".into()) });
         let as_said = Effect::DictateType { pane: 1, words: "show the log".into(), as_said: true };
         assert_eq!(m.update(enter.clone()), [as_said.clone()]);
         system(&mut m, card(true));

@@ -2563,9 +2563,13 @@ pub enum Action {
     DictateCardKey {
         enter: bool,
     },
-    /// The shell's: the translator's answer for the card over `pane`, or why there is none.
+    /// Another key typed into the card's terminal, or a program came in front of its shell: the
+    /// card goes, inserting nothing.
+    DictateCardDrop,
+    /// The shell's: the translator's answer for card `card` over `pane`, or why there is none.
     DictateTranslated {
         pane: PaneId,
+        card: u64,
         answer: Result<String, String>,
     },
     /// The user's level for an app pane (default: the focused one): what the task of its
@@ -3348,6 +3352,7 @@ impl Action {
             | Action::DictateClosed { .. }
             | Action::DictateCard { .. }
             | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => false,
         }
     }
@@ -3442,6 +3447,7 @@ impl Action {
             | Action::DictateClosed { .. }
             | Action::DictateCard { .. }
             | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
@@ -4112,6 +4118,7 @@ pub enum Effect {
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
+        card: u64,
         words: String,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
@@ -4965,6 +4972,9 @@ pub struct Model {
     pub dictation: Option<crate::dictation::On>,
     /// The command card over a terminal, if one is: its pane and stage, never its words or command.
     pub dictate_card: Option<crate::dictation::Card>,
+    /// The next card's id: an answer for one gone never lands on a newer one.
+    #[serde(skip)]
+    pub dictate_cards: u64,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
@@ -5206,6 +5216,7 @@ impl Default for Model {
             listen: Listening::default(),
             dictation: None,
             dictate_card: None,
+            dictate_cards: 0,
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
             slots: Default::default(),
@@ -8653,6 +8664,7 @@ impl Model {
             | Action::DictateClosed { .. }
             | Action::DictateCard { .. }
             | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
@@ -12705,6 +12717,7 @@ mod tests {
         Action::DictateClosed { .. },
         Action::DictateCard { .. },
         Action::DictateCardKey { .. },
+        Action::DictateCardDrop,
         Action::DictateTranslated { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
@@ -13184,7 +13197,8 @@ mod tests {
             Action::DictateClosed { id: text() },
             Action::DictateCard { pane: 1, words: text(), ask: true },
             Action::DictateCardKey { enter: true },
-            Action::DictateTranslated { pane: 1, answer: Err(text()) },
+            Action::DictateCardDrop,
+            Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },

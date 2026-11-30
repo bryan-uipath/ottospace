@@ -1228,6 +1228,8 @@ struct Workspace {
     sneak_spent: bool,
     /// The key that left the overview is still down: its repeats are typed nowhere.
     zoom_spent: bool,
+    /// The key that worked the command card is held: its repeats go nowhere.
+    dictate_card_spent: bool,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
     /// Scrolls held for an app pane the wheel entered, and counts.
@@ -2058,6 +2060,7 @@ impl Workspace {
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
+            dictate_card_spent: false,
             sneak_reads: sneak_apps::Reads::default(),
             wheel: app_wheel::Wheel::default(),
             input: Origin::User,
@@ -2659,8 +2662,10 @@ impl Workspace {
                 Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
                     self.dictate_effect(effect, window, cx)
                 }
-                Effect::Translate { pane, words } => self.dictate_translate(*pane, words.clone(), window, cx),
-                Effect::TypeCommand { pane, text } => self.dictate_paste(*pane, text),
+                Effect::Translate { pane, card, words } => {
+                    self.dictate_translate(*pane, *card, words.clone(), window, cx)
+                }
+                Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
@@ -5672,12 +5677,14 @@ impl Workspace {
         self.row_menu_spent = false;
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
-        // The command card over the focused terminal takes ↵ and Esc.
-        let plain = key.modifiers == Modifiers::default();
-        if plain
-            && matches!(key.key.as_str(), "enter" | "escape")
-            && self.dictate_card_key(key.key == "enter", window, cx)
-        {
+        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        if self.dictate_card_spent && event.is_held {
+            return cx.stop_propagation();
+        }
+        self.dictate_card_spent = false;
+        // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
+        if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
+            self.dictate_card_spent = key.key == "enter";
             return cx.stop_propagation();
         }
         if key.key == "escape" && self.dictate_escape(window, cx) {

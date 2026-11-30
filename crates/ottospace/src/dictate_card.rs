@@ -20,29 +20,50 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// What is read of its answer.
 const ANSWER_MAX: u64 = 16 * 1024;
 
-/// Runs `command` with `input` on its stdin, its answer back within `TIMEOUT`.
+/// Runs `command` with `input` on its stdin, its answer back within `TIMEOUT`, one deadline for
+/// all of it. In a process group of its own: past the deadline the group goes, the shell, the
+/// CLI and anything they started.
 fn answer(mut command: Command, input: &str) -> Result<String, String> {
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    use std::os::unix::process::CommandExt;
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
     let mut child = command.spawn().map_err(|why| format!("the translator did not start: {why}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.as_bytes());
-    }
+    let group = child.id() as libc::pid_t;
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let input = input.to_string();
+    // Written and read on their own threads: a full pipe never holds the deadline up.
+    std::thread::spawn(move || stdin.map(|mut stdin| stdin.write_all(input.as_bytes())));
+    let (send, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = stdout.map(|stdout| stdout.take(ANSWER_MAX).read_to_string(&mut out));
+        let _ = send.send(out);
+    });
     let started = Instant::now();
+    let gone = || {
+        // SAFETY: a signal to the group this child leads.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    };
+    let out = match read.recv_timeout(TIMEOUT) {
+        Ok(out) => out,
+        Err(_) => {
+            gone();
+            let _ = child.wait();
+            return Err("the translator took too long".into());
+        }
+    };
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) if status.success() => return Ok(out),
             Ok(Some(_)) => return Err("the translator failed".into()),
             Ok(None) if started.elapsed() > TIMEOUT => {
-                let _ = child.kill();
+                gone();
+                let _ = child.wait();
                 return Err("the translator took too long".into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(why) => return Err(format!("the translator: {why}")),
         }
     }
-    let mut out = String::new();
-    child.stdout.take().map(|stdout| stdout.take(ANSWER_MAX).read_to_string(&mut out));
-    Ok(out)
 }
 
 /// `words` said in `folder` at `shell`'s prompt, to the translator: its raw answer. Waits: off the
@@ -56,12 +77,13 @@ fn translate(words: &str, folder: &str, shell: &str) -> Result<String, String> {
     let settings = config::live().dictation.clone().unwrap_or_default();
     let argv = ottospace_agents::translate::claude(settings.model()).ok_or("dictation.translate_model is no model")?;
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
-    // As an agent runs: the user's login shell finds `claude`; the arguments are positional.
+    // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
+    // an empty folder of its own, never the pane's: no repository's `.claude` (its hooks) or
+    // `CLAUDE.md` loads. The pane's folder goes as a fact in the input.
+    let empty = std::env::temp_dir().join("ottospace-translate");
+    std::fs::create_dir_all(&empty).map_err(|why| format!("the translator's folder: {why}"))?;
     let mut command = Command::new(crate::terminal::login_shell());
-    command.args(["-lic", script, "ottospace-translate"]).args(&args).envs(path);
-    if std::path::Path::new(folder).is_dir() {
-        command.current_dir(folder);
-    }
+    command.args(["-lic", script, "ottospace-translate"]).args(&args).envs(path).current_dir(empty);
     answer(command, &input)
 }
 
@@ -94,7 +116,14 @@ impl Workspace {
     }
 
     /// `Effect::Translate`: the words to the translator, off the main thread; its answer to the card.
-    pub(crate) fn dictate_translate(&mut self, pane: PaneId, words: String, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn dictate_translate(
+        &mut self,
+        pane: PaneId,
+        card: u64,
+        words: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let terminal = self.terminals.get(&pane);
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
@@ -102,7 +131,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dispatch(Action::DictateTranslated { pane, answer }, Origin::System, window, cx);
+                this.dispatch(Action::DictateTranslated { pane, card, answer }, Origin::System, window, cx);
                 cx.notify();
             });
         })
@@ -112,27 +141,39 @@ impl Workspace {
     /// `Effect::SaveTranslate`: the user's answer kept as `dictation.translate`, the rest of
     /// `dictation` as it is.
     pub(crate) fn dictate_save_translate(&mut self, on: bool) {
-        let now = config::live().dictation.clone().unwrap_or_default();
-        let mut keys = serde_json::Map::new();
-        keys.insert("translate".into(), on.into());
-        if let Some(runner) = now.translate_runner {
-            keys.insert("translate_runner".into(), runner.into());
-        }
-        if let Some(model) = now.translate_model {
-            keys.insert("translate_model".into(), model.into());
-        }
-        if let Err(why) = config::save_value("dictation", &serde_json::Value::Object(keys)) {
+        if let Err(why) = config::save_dictation_translate(on) {
             self.broke(format!("{}{why}", Self::NOT_WRITTEN));
         }
     }
 
-    /// The card over the focused terminal takes ↵ and Esc (true): nothing reaches the shell.
-    pub(crate) fn dictate_card_key(&mut self, enter: bool, window: &Window, cx: &mut Context<Self>) -> bool {
-        let here = self.model.dictate_card.as_ref().is_some_and(|card| self.model.focused == Some(card.pane));
-        if here {
-            self.dispatch(Action::DictateCardKey { enter }, self.input, window, cx);
+    /// A key for the card's terminal while it has the keyboard (no overlay, no dictation on):
+    /// ↵ and Esc are the card's (true: they go no further); any other key drops it and goes on.
+    pub(crate) fn dictate_card_key(&mut self, key: &str, plain: bool, window: &Window, cx: &mut Context<Self>) -> bool {
+        let card = self.model.dictate_card.as_ref().map(|card| card.pane);
+        if card.is_none() || card != self.model.keyboard_terminal() || self.model.dictation.is_some() {
+            return false;
         }
-        here
+        match key {
+            "enter" | "escape" if plain => {
+                self.dispatch(Action::DictateCardKey { enter: key == "enter" }, self.input, window, cx);
+                true
+            }
+            _ => {
+                self.dispatch(Action::DictateCardDrop, self.input, window, cx);
+                false
+            }
+        }
+    }
+
+    /// `Effect::TypeCommand`: into `pane` only while its shell is still in front (a program
+    /// started meanwhile would take it as its input).
+    pub(crate) fn dictate_type_command(&mut self, pane: PaneId, text: &str) {
+        let at_prompt =
+            self.terminals.get(&pane).is_some_and(|terminal| terminal.is_shell && terminal.front_pid().is_none());
+        match at_prompt {
+            true => self.dictate_paste(pane, text),
+            false => self.error = Some("not typed: the shell is no longer at its prompt".into()),
+        }
     }
 
     /// The card floating over `pane`'s foot: what was heard, the command and why, its badge, the
@@ -149,8 +190,8 @@ impl Workspace {
                 .gap_1()
                 .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Turn spoken requests into commands?"))
                 .child(muted(format!(
-                    "Your words, this folder's path and your shell go to Claude Code ({}), with no tools. \
-                     Nothing runs until you press ↵ at the prompt.",
+                    "Your words, this folder's path and your shell go to Claude Code ({}), with no tools \
+                     and your own Claude Code settings. Nothing runs until you press ↵ at the prompt.",
                     config::live().dictation.clone().unwrap_or_default().model()
                 )))
                 .child(keys("↵ yes · esc type as said")),

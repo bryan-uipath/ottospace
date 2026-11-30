@@ -2423,11 +2423,13 @@ const MAKERS: &[Make] = &[
     |g| Action::DictateClosed { id: g.dictate_id() },
     |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
     |g| Action::DictateCardKey { enter: g.rng.coin() },
+    |_| Action::DictateCardDrop,
     |g| {
         let pane = g.m.dictate_card.as_ref().map(|card| card.pane).unwrap_or_else(|| g.pane());
+        let card = g.m.dictate_card.as_ref().map_or(0, |card| card.id);
         let answers = [r#"{"command":"git status","risk":"read"}"#, r#"{"command":"rm -rf x","risk":"delete"}"#, "no"];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
-        Action::DictateTranslated { pane, answer }
+        Action::DictateTranslated { pane, card, answer }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },

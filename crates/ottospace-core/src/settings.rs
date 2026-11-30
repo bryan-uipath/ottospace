@@ -907,6 +907,18 @@ pub fn with_value(text: &str, key: &str, value: &serde_json::Value) -> Result<St
     Ok(format!("{bom}{}", spliced.unwrap_or_else(fresh)))
 }
 
+/// `text` with `dictation.translate` set to `on`: the other `dictation` keys, and every other key,
+/// as the file has them now.
+pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> {
+    let mut keys = match object(text)?.remove("dictation") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(keys)) => keys,
+        Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
+    };
+    keys.insert("translate".into(), on.into());
+    with_value(text, "dictation", &serde_json::Value::Object(keys))
+}
+
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
 /// e.g. `{"features": {"marks": true}}` and `apps_section` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {

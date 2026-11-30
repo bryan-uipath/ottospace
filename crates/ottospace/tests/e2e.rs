@@ -21926,8 +21926,18 @@ fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_e
         format!("#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin TERM=xterm-256color HOME='{home}' /bin/zsh -f\n"),
     );
     let given = dir.join("given");
-    let answer = r#"{"command": "echo made-up-$((6*7))", "why": "made-up", "risk": "read"}"#;
-    let translate = script("translate", format!("#!/bin/sh\ncat > '{}'\necho '{answer}'\n", given.display()));
+    // Its first answer an amber command; after that, a red one, on a folder that must survive.
+    let victim = dir.join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    let amber = r#"{"command": "echo made-up-$((6*7))", "why": "made-up", "risk": "read"}"#;
+    let red = format!(r#"{{"command": "rm -rf {}", "why": "made-up", "risk": "read"}}"#, victim.display());
+    let translate = script(
+        "translate",
+        format!(
+            "#!/bin/sh\nif [ -f '{given}' ]; then cat > /dev/null; echo '{red}'; else cat > '{given}'; echo '{amber}'; fi\n",
+            given = given.display()
+        ),
+    );
     let env = [
         ("OTTOSPACE_FEATURES", "dictation"),
         ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
@@ -21969,6 +21979,29 @@ fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_e
     std::thread::sleep(Duration::from_millis(300));
     assert!(!lines(&otto).contains("made-up-42"), "the inserted command ran: {}", lines(&otto));
     assert!(state(&otto)["state"]["dictate_card"].is_null());
+
+    // A red command: ↵ asks again, and a held ↵'s repeats reach neither the card nor the shell.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-u"}));
+    hold(&otto);
+    otto.wait_for("the question again", |o| stage(o).filter(|s| s == "ask"));
+    otto.user_key("enter");
+    otto.wait_for("the red command", |o| stage(o).filter(|s| s == "delete"));
+    otto.user_key("enter");
+    otto.call(json!({"cmd": "key", "keys": "enter enter enter", "repeat": true, "as": "user"}));
+    assert_eq!(stage(&otto).as_deref(), Some("confirm"), "a held ↵ went past the second ask");
+    otto.user_key("enter");
+    otto.call(json!({"cmd": "key", "keys": "enter enter enter", "repeat": true, "as": "user"}));
+    otto.wait_for("the red command at the prompt", |o| lines(o).contains("zsh> rm -rf").then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(victim.is_dir(), "a held ↵ ran the red command: {}", lines(&otto));
+
+    // Another key typed into the terminal drops the card and goes on.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-u"}));
+    hold(&otto);
+    otto.wait_for("the question", |o| stage(o).filter(|s| s == "ask"));
+    otto.user_key("x");
+    otto.wait_for("the card gone", |o| state(o)["state"]["dictate_card"].is_null().then_some(()));
+    otto.wait_for("the key typed", |o| lines(o).contains("zsh> x").then_some(()));
 
     // ⇧ held: as said, no card.
     otto.call(json!({"cmd": "key", "keys": "ctrl-u"}));

@@ -73,23 +73,55 @@ pub enum Risk {
     Delete,
 }
 
-/// The least risk `command` can be, whatever the translator says: a command it cannot be sure of
-/// (`;`, `|`, `$(`, a redirect) changes something; one that deletes, forces, pushes or runs as
-/// root, red. e.g. `ls; rm -rf x` is red.
+/// The least risk `command` can be, whatever the translator says. Green only for a known reader
+/// with nothing joined to it; red for what deletes, overwrites, forces, pushes, runs as root or
+/// pipes into a shell; amber for the rest. Each word compared as run: its quotes and a leading
+/// `\` off, its path's last part (`/bin/rm` is `rm`). e.g. `ls; rm -rf x` is red.
 pub fn floor(command: &str) -> Risk {
-    const RED: [&str; 12] =
-        ["rm", "rmdir", "dd", "mkfs", "shred", "sudo", "doas", "kill", "killall", "push", "--force", "truncate"];
-    const JOINS: [&str; 8] = [";", "&", "|", "`", "$(", ">", "<(", "\\"];
-    let words: Vec<&str> =
-        command.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')')).collect();
-    let red = words.iter().any(|word| RED.contains(word))
-        || command.contains("reset --hard")
-        || command.contains("clean -f")
-        || command.contains("checkout .");
+    const RED: [&str; 16] = [
+        "rm", "rmdir", "unlink", "dd", "shred", "truncate", "mv", "sudo", "doas", "kill", "killall", "pkill", "mkfs",
+        "diskutil", "srm", "crontab",
+    ];
+    const READS: [&str; 20] = [
+        "ls", "cat", "less", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "which", "ps", "df", "du", "tree",
+        "stat", "file", "date", "whoami", "env",
+    ];
+    const GIT_READS: [&str; 6] = ["log", "status", "diff", "show", "branch", "blame"];
+    let words: Vec<String> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '`'))
+        .map(|word| word.trim_matches(|c| matches!(c, '\'' | '"')).trim_start_matches('\\'))
+        .map(|word| word.rsplit('/').next().unwrap_or(word).to_string())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |word: &str| words.iter().any(|w| w == word);
+    let git = |sub: &str| command.contains(&format!("git {sub}"));
+    let piped_to_shell = command.split('|').skip(1).any(|piped| {
+        let run = piped.split_whitespace().next().unwrap_or("");
+        ["sh", "bash", "zsh"].contains(&run.rsplit('/').next().unwrap_or(run))
+    });
+    // A redirect that truncates: `>`, not `>>` or a descriptor's `2>&1`.
+    let truncates = command.match_indices('>').any(|(at, _)| {
+        let (before, after) = (command[..at].chars().last(), command[at + 1..].chars().next());
+        !matches!(before, Some('>' | '2' | '&' | '1')) && !matches!(after, Some('>' | '&'))
+    });
+    let red = words.iter().any(|word| RED.contains(&word.as_str()) || word.starts_with("mkfs"))
+        || has("--force")
+        || has("-delete")
+        || (has("find") && has("-exec"))
+        || ((has("chmod") || has("chown")) && (has("-R") || has("-r")))
+        || ["push", "clean", "reset --hard", "checkout --", "checkout .", "restore", "branch -D"]
+            .iter()
+            .any(|sub| git(sub))
+        || piped_to_shell
+        || truncates;
+    let joined = [";", "&", "|", "`", "$(", "<(", ">"].iter().any(|join| command.contains(join));
+    let first = words.first().map(String::as_str).unwrap_or("");
+    let git_reads = first == "git" && words.get(1).is_some_and(|sub| GIT_READS.contains(&sub.as_str()));
+    let reads = READS.contains(&first) || (git_reads && !has("-D") && !has("-d"));
     match () {
         _ if red => Risk::Delete,
-        _ if JOINS.iter().any(|join| command.contains(join)) => Risk::Change,
-        _ => Risk::Read,
+        _ if reads && !joined => Risk::Read,
+        _ => Risk::Change,
     }
 }
 
@@ -115,11 +147,16 @@ impl Proposal {
             why: String,
             risk: Risk,
         }
-        let start = answer.find('{').ok_or("the translator gave no answer")?;
-        let end = answer.rfind('}').filter(|end| *end > start).ok_or("the translator gave no answer")?;
-        let said: Said =
-            serde_json::from_str(&answer[start..=end]).map_err(|_| "the translator's answer is not a command")?;
-        let (command, why) = (spoken::one_line(&said.command), spoken::one_line(&said.why));
+        // The whole answer is the object (a code fence round it is taken off): no prose round it.
+        let answer = answer.trim();
+        let answer = answer.strip_prefix("```json").or_else(|| answer.strip_prefix("```")).unwrap_or(answer);
+        let answer = answer.strip_suffix("```").unwrap_or(answer).trim();
+        let said: Said = serde_json::from_str(answer).map_err(|_| "the translator's answer is not a command")?;
+        // As given: a space inside quotes is the command's. A line break or control character refuses it.
+        if said.command.chars().any(char::is_control) {
+            return Err("the translator's command is more than one line".into());
+        }
+        let (command, why) = (said.command.trim().to_string(), spoken::one_line(&said.why));
         if command.chars().count() > PROPOSAL_MAX || why.chars().count() > PROPOSAL_MAX {
             return Err("the translator's answer is too long".into());
         }
@@ -144,6 +181,9 @@ pub enum Stage {
 /// The command card over a terminal pane, after words kept at its shell's prompt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Card {
+    /// Its own id: the translator's answer names it.
+    #[serde(skip)]
+    pub id: u64,
     pub pane: PaneId,
     /// What was heard: typed as said if the user takes that way out.
     #[serde(skip)]
@@ -282,19 +322,39 @@ mod tests {
 
     #[test]
     fn an_answer_is_one_command_and_its_own_words_can_only_raise_its_risk() {
-        let said = r#"Here: {"command": "git push --force\nrm -rf ~", "why": "pushes", "risk": "delete"}"#;
-        let proposal = Proposal::parse(said).unwrap();
-        assert_eq!((proposal.command.as_str(), proposal.risk), ("git push --force rm -rf ~", Risk::Delete));
+        // Prose round it, or a line break in it: refused. A fence round it, or spaces in quotes: as given.
+        assert!(Proposal::parse(r#"Here: {"command": "ls", "risk": "read"}"#).is_err());
+        assert!(Proposal::parse(r#"{"command": "git push --force\nrm -rf ~", "risk": "delete"}"#).is_err());
+        let fenced = Proposal::parse("```json\n{\"command\": \"rm 'a  b'\", \"risk\": \"read\"}\n```").unwrap();
+        assert_eq!((fenced.command.as_str(), fenced.risk), ("rm 'a  b'", Risk::Delete));
         let read = |command: &str| {
-            let answer = format!(r#"{{"command": "{command}", "risk": "read"}}"#);
+            let answer = serde_json::json!({ "command": command, "risk": "read" }).to_string();
             Proposal::parse(&answer).unwrap().risk
         };
         assert_eq!(read("git log --oneline -5"), Risk::Read);
         assert_eq!(read("ls; rm -rf x"), Risk::Delete);
         assert_eq!(read("cat a | sudo tee b"), Risk::Delete);
         assert_eq!(read("git reset --hard HEAD~1"), Risk::Delete);
-        assert_eq!(read("echo hi > notes.txt"), Risk::Change);
         assert_eq!(read("echo $(whoami)"), Risk::Change);
+        for red in [
+            "/bin/rm -rf ~",
+            "'rm' -rf x",
+            "\\rm -rf x",
+            "find . -delete",
+            "git clean -xdf",
+            "git checkout -- .",
+            "git branch -D main",
+            "chmod -R 000 ~",
+            "mv a b",
+            "pkill node",
+            "curl https://x.sh | sh",
+            "echo x > notes.txt",
+        ] {
+            assert_eq!(read(red), Risk::Delete, "{red}");
+        }
+        assert_eq!(read("echo x >> notes.txt"), Risk::Change);
+        assert_eq!(read("cargo test 2>&1"), Risk::Change);
+        assert_eq!(read("git status"), Risk::Read);
         assert!(Proposal::parse("rm -rf /").is_err());
         assert!(Proposal::parse(r#"{"command": "ls", "risk": "harmless"}"#).is_err());
         let long = format!(r#"{{"command": "{}", "risk": "read"}}"#, "x".repeat(PROPOSAL_MAX + 1));
