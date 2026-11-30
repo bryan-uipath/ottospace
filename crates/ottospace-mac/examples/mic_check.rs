@@ -18,7 +18,7 @@ fn main() {
         let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt();
         let mut level = into.lock().unwrap();
         *level = (level.0.max(rms), level.1 + 1);
-    })
+    }, || println!("the input changed"))
     .expect("the microphone");
     println!("rate {}", mic.rate);
     let recogniser = ottospace_mac::speech::Recogniser::new(None, mic.rate, |heard| println!("{heard:?}"))

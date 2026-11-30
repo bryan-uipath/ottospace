@@ -16,7 +16,10 @@ use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
 use serde::Deserialize;
 
-use crate::dictate_live::{Closing, LiveMic};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::dictate_live::{self, Closing, LiveMic};
 use crate::listen_meter::{self, Meter};
 use crate::{Mark, Workspace, mark, ui};
 
@@ -27,8 +30,8 @@ const SILENCE: Duration = Duration::from_secs(8);
 
 /// The real mic of a dictation, from its open to the recogniser's last word.
 pub(crate) enum Sound {
-    /// Being opened, off the main thread.
-    Starting(String),
+    /// Being opened, off the main thread; its flag set when it closes meanwhile (the key let go).
+    Starting(String, Arc<AtomicBool>),
     Open(LiveMic),
     Closing(Closing),
 }
@@ -144,11 +147,14 @@ impl Workspace {
                         self.dictate_later(Action::DictateHeard { id: id.clone(), settled, volatile }, window, cx);
                     }
                 }
+                // Still opening: nothing heard from now is kept, and its end closes it (`dictate_opened`).
+                if let Some(Sound::Starting(starting, stop)) = &self.dictate_sound
+                    && starting == id
+                {
+                    stop.store(true, Ordering::Relaxed);
+                    return;
+                }
                 match self.dictate_sound.take() {
-                    // Still opening: its end closes it (`dictate_opened`).
-                    Some(Sound::Starting(starting)) if starting == *id => {
-                        self.dictate_sound = Some(Sound::Starting(starting))
-                    }
                     // The recogniser's last words, then the close (`dictate_take`).
                     Some(Sound::Open(live)) if live.id == *id => {
                         self.dictate_sound = Some(Sound::Closing(live.close(cx)))
@@ -165,12 +171,11 @@ impl Workspace {
 
     /// Opens the mic for dictation `id`, off the main thread (the permission's question waits).
     fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        self.dictate_sound = Some(Sound::Starting(id.clone()));
-        self.dictate_ears = Some(Ears { since: now, meter: Meter::new(now), sound: now });
+        let stop = Arc::new(AtomicBool::new(false));
+        self.dictate_sound = Some(Sound::Starting(id.clone(), stop.clone()));
         cx.spawn_in(window, async move |this, cx| {
             let opening = id.clone();
-            let opened = cx.background_executor().spawn(async move { LiveMic::open(opening) }).await;
+            let opened = cx.background_executor().spawn(async move { LiveMic::open(opening, stop) }).await;
             let _ = this.update_in(cx, |this, window, cx| this.dictate_opened(id, opened, window, cx));
         })
         .detach();
@@ -178,18 +183,29 @@ impl Workspace {
 
     /// The mic for `id` opened, or why not. Kept only while its dictation still listens.
     fn dictate_opened(&mut self, id: String, opened: Result<LiveMic, String>, window: &Window, cx: &mut Context<Self>) {
-        if !matches!(&self.dictate_sound, Some(Sound::Starting(starting)) if *starting == id) {
+        // Let go of already (the flag turned off): closed, nothing waits for it.
+        if !matches!(&self.dictate_sound, Some(Sound::Starting(starting, _)) if *starting == id) {
+            if let Ok(live) = opened {
+                drop(live.close(cx));
+            }
             return;
         }
         let on = self.model.dictation.as_ref().filter(|on| on.id == id);
         let listening = on.is_some_and(|on| on.press != Press::Closing);
         self.dictate_sound = None;
         match opened {
-            Ok(live) if listening => self.dictate_sound = Some(Sound::Open(live)),
-            // Closed while it opened: what it heard meanwhile, then the close.
+            // The clock and the silence count from here: not the permission's question.
+            Ok(live) if listening => {
+                let now = Instant::now();
+                self.dictate_ears = Some(Ears { since: now, meter: Meter::new(now), sound: now });
+                self.dictate_sound = Some(Sound::Open(live));
+            }
+            // Closed while it opened: what it heard before, then the close.
             Ok(live) => self.dictate_sound = Some(Sound::Closing(live.close(cx))),
             Err(why) => {
-                self.error = Some(why);
+                if why != dictate_live::STOPPED {
+                    self.error = Some(why);
+                }
                 self.dictate_ears = None;
                 let next = match listening {
                     true => Action::DictateEnded { id, why: Ended::Failed },
@@ -209,6 +225,7 @@ impl Workspace {
             Some(Sound::Closing(closing)) => (closing.id.clone(), closing.take()),
             _ => return,
         };
+        let news = taken.level.is_some() || !taken.said.is_empty() || taken.failed.is_some() || taken.finished;
         let now = Instant::now();
         if let Some(ears) = &mut self.dictate_ears {
             if let Some(level) = taken.level {
@@ -233,11 +250,34 @@ impl Workspace {
             self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
         } else if open && (taken.failed.is_some() || taken.finished) {
             self.error = Some(taken.failed.unwrap_or_else(|| "the recogniser stopped".into()));
+            // Its one `Finished` came already: closed here, so the core's `MicClose` closes at once.
+            if taken.finished
+                && let Some(Sound::Open(live)) = self.dictate_sound.take()
+            {
+                drop(live.close(cx));
+            }
             self.dispatch(Action::DictateEnded { id, why: Ended::Failed }, Origin::System, window, cx);
         } else if open && quiet && hands_free {
             self.dispatch(Action::DictateEnded { id, why: Ended::Silence }, Origin::System, window, cx);
         }
-        cx.notify();
+        if news {
+            cx.notify();
+        }
+    }
+
+    /// The flag turned off (`SetFeatures`, no window): the core let go of the dictation; its mic
+    /// closes, nothing waits for its words.
+    pub(crate) fn dictate_flag_off(&mut self, effects: &[Effect], cx: &gpui::App) {
+        for effect in effects {
+            let Effect::MicClose { id } = effect else { continue };
+            self.dictate_feed.take_if(|feed| feed.id == *id);
+            match self.dictate_sound.take() {
+                Some(Sound::Open(live)) => drop(live.close(cx)),
+                Some(Sound::Starting(_, stop)) => stop.store(true, Ordering::Relaxed),
+                _ => {}
+            }
+            self.dictate_ears = None;
+        }
     }
 
     /// `action` as the shell's, after the effects of this step: never inside a dispatch.

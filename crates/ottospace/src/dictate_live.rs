@@ -3,7 +3,7 @@
 //! What it says and the sound's level wait here, on the audio and recogniser threads, until the
 //! shell's loop takes them (`wake::post`). Never in a test run: there the words are a fixture.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ottospace_mac::mic::Mic;
@@ -13,6 +13,8 @@ use crate::{listen_live, listen_meter};
 
 /// The level wakes the loop at most this often (ms); words and the end wake it at once.
 const LEVEL_EVERY_MS: u64 = 50;
+/// Why an open let go of before it finished says nothing: the user's own stop.
+pub(crate) const STOPPED: &str = "stopped while opening";
 
 /// What came since the loop last looked.
 #[derive(Default)]
@@ -61,9 +63,10 @@ enum Fed {
 
 impl LiveMic {
     /// Opens the mic and the recogniser for dictation `id`, or says why not. The model missing:
-    /// the system is asked to download it, and this start fails saying so. Off the main thread:
-    /// the permission's question and the recogniser wait on the system.
-    pub(crate) fn open(id: String) -> Result<LiveMic, String> {
+    /// the system is asked to download it, and this start fails saying so. `stop` set meanwhile
+    /// (the key let go): nothing heard after it is kept. Off the main thread: the permission's
+    /// question and the recogniser wait on the system.
+    pub(crate) fn open(id: String, stop: Arc<AtomicBool>) -> Result<LiveMic, String> {
         if !listen_live::ready()? {
             std::thread::spawn(|| drop(listen_live::install()));
             return Err("Apple's speech model is downloading: dictate again once it is in".into());
@@ -72,21 +75,37 @@ impl LiveMic {
         let fed = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
         let (into, feed) = (taken.clone(), fed.clone());
         let posted = AtomicU64::new(0);
-        let mic = Mic::open(move |samples, _| {
-            match feed.lock().as_deref_mut() {
-                Ok(Fed::To(recogniser)) => recogniser.feed(samples),
-                Ok(Fed::Waiting(waiting)) => waiting.extend_from_slice(samples),
-                Err(_) => {}
-            }
-            if let Ok(mut taken) = into.lock() {
-                taken.level = Some(listen_meter::rms(samples));
-            }
-            let now = crate::now_ms();
-            if now.saturating_sub(posted.load(Ordering::Relaxed)) >= LEVEL_EVERY_MS {
-                posted.store(now, Ordering::Relaxed);
+        let gone = taken.clone();
+        if stop.load(Ordering::Relaxed) {
+            return Err(STOPPED.into());
+        }
+        let stopped = stop.clone();
+        let mic = Mic::open(
+            move |samples, _| {
+                if stopped.load(Ordering::Relaxed) {
+                    return;
+                }
+                match feed.lock().as_deref_mut() {
+                    Ok(Fed::To(recogniser)) => recogniser.feed(samples),
+                    Ok(Fed::Waiting(waiting)) => waiting.extend_from_slice(samples),
+                    Err(_) => {}
+                }
+                if let Ok(mut taken) = into.lock() {
+                    taken.level = Some(listen_meter::rms(samples));
+                }
+                let now = crate::now_ms();
+                if now.saturating_sub(posted.load(Ordering::Relaxed)) >= LEVEL_EVERY_MS {
+                    posted.store(now, Ordering::Relaxed);
+                    ottospace_mac::wake::post();
+                }
+            },
+            move || {
+                if let Ok(mut taken) = gone.lock() {
+                    taken.failed = Some("the microphone changed: dictate again".into());
+                }
                 ottospace_mac::wake::post();
-            }
-        })
+            },
+        )
         .map_err(|why| why.to_string())?;
         let into = taken.clone();
         let heard = move |said: speech::Heard| {

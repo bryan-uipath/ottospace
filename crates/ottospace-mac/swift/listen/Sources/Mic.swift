@@ -5,11 +5,23 @@
 import AVFoundation
 import Foundation
 
-/// Samples: `n` Float32 at `rate` Hz, on the audio thread.
+/// Samples: `n` Float32 at `rate` Hz, on the audio thread. `n` -1: the input changed (another
+/// device) and the engine stopped: no more come.
 public typealias MicSamples = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<Float>?, Int, Double) -> Void
 
 final class Mic {
     let engine = AVAudioEngine()
+    /// Held around each callback, and by `stop`: none runs after it, none after `active` is false.
+    let lock = NSLock()
+    var active = true
+    var changed: NSObjectProtocol?
+
+    /// `body` while open, under the lock.
+    func whileActive(_ body: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        if active { body() }
+    }
 }
 
 /// Whether the user lets this app hear the microphone, asking them the first time (it waits for
@@ -52,15 +64,28 @@ public func ottospace_mic_start(
     }
     rate?.pointee = format.sampleRate
     let raw = UInt(bitPattern: context)
-    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak mic] buffer, _ in
         guard let channel = buffer.floatChannelData else { return }
-        samples(UnsafeMutableRawPointer(bitPattern: raw), channel[0], Int(buffer.frameLength), format.sampleRate)
+        mic?.whileActive {
+            samples(UnsafeMutableRawPointer(bitPattern: raw), channel[0], Int(buffer.frameLength), format.sampleRate)
+        }
+    }
+    // Another input (a headset plugged in): the engine stops itself. Said once, then nothing.
+    mic.changed = NotificationCenter.default.addObserver(
+        forName: .AVAudioEngineConfigurationChange, object: mic.engine, queue: nil
+    ) { [weak mic] _ in
+        guard let mic else { return }
+        mic.whileActive {
+            samples(UnsafeMutableRawPointer(bitPattern: raw), nil, -1, 0)
+            mic.active = false
+        }
     }
     mic.engine.prepare()
     do {
         try mic.engine.start()
     } catch {
         input.removeTap(onBus: 0)
+        mic.changed.map(NotificationCenter.default.removeObserver)
         why?.pointee = 3
         return nil
     }
@@ -72,6 +97,10 @@ public func ottospace_mic_start(
 public func ottospace_mic_stop(_ handle: UnsafeMutableRawPointer?) {
     guard let handle else { return }
     let mic = Unmanaged<Mic>.fromOpaque(handle).takeRetainedValue()
+    mic.lock.lock()
+    mic.active = false
+    mic.lock.unlock()
+    mic.changed.map(NotificationCenter.default.removeObserver)
     mic.engine.inputNode.removeTap(onBus: 0)
     mic.engine.stop()
 }
