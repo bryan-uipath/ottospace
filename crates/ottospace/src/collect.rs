@@ -105,15 +105,6 @@ pub enum Filed {
     Bug(core_bug::Brief),
 }
 
-impl Filed {
-    fn task(&self) -> TaskId {
-        match self {
-            Filed::Capture(brief) => brief.task,
-            Filed::Bug(brief) => brief.task,
-        }
-    }
-}
-
 /// A brief as the bar shows it: what it says, where its files are, its pictures.
 pub struct Shown {
     pub brief: Filed,
@@ -630,7 +621,11 @@ impl Workspace {
     /// plain file of a size this build writes is read, and only if it is this task's.
     pub(crate) fn brief_of(&mut self, task: TaskId) -> Option<&Shown> {
         let name = self.model.tasks.get(task)?.materials_dir()?.to_string();
-        if self.briefs.get(&task).is_none_or(|shown| shown.name != name) {
+        // A bug report's picture is written after its brief: read again until it is there.
+        let waits = |shown: &Shown| {
+            matches!(&shown.brief, Filed::Bug(bug) if bug.annotated.is_some()) && shown.pictures.is_empty()
+        };
+        if self.briefs.get(&task).is_none_or(|shown| shown.name != name || waits(shown)) {
             self.briefs.remove(&task);
             // A brief that could not be read is not read again at every action.
             if self.no_brief.contains(&name) {
@@ -639,8 +634,13 @@ impl Workspace {
             let dir = task_dir(task, &name)?;
             // Not a link, a pipe or a device: reading one could wait for ever.
             let read = read_plain(&dir.join("brief.json"), MAX_BRIEF_BYTES);
-            // A bug report's brief is its own kind: its one picture, its marks.
-            if let Some(bug) = read.as_ref().and_then(|bytes| serde_json::from_slice::<core_bug::Brief>(bytes).ok()) {
+            let brief = read.as_ref().and_then(|bytes| serde_json::from_slice::<Brief>(bytes).ok());
+            // Not a capture's: a bug report's is its own kind, its one picture and its marks.
+            let bug = match brief {
+                Some(_) => None,
+                None => read.and_then(|bytes| serde_json::from_slice::<core_bug::Brief>(&bytes).ok()),
+            };
+            if let Some(bug) = bug {
                 if bug.task != task {
                     self.no_brief.insert(name);
                     return None;
@@ -653,7 +653,6 @@ impl Workspace {
                 self.briefs.insert(task, shown);
                 return self.briefs.get(&task);
             }
-            let brief = read.and_then(|bytes| serde_json::from_slice::<Brief>(&bytes).ok());
             // A note's label is ours, whatever the file says: its title is untrusted.
             let brief =
                 brief.map(|brief| Brief { note: brief.note.map(|note| capture::Captured::of(note.content)), ..brief });
@@ -694,10 +693,9 @@ impl Workspace {
                 let path = dir.as_ref().map(|dir| dir.join("brief.md").to_string_lossy().into_owned());
                 control::error(&format!("task {id} is a bug report: read {}", path.unwrap_or_default()))
             }
-            Some(Shown { brief: Filed::Capture(brief), dir, .. }) => {
+            Some(Shown { brief: Filed::Capture(kept), dir, .. }) => {
                 // Each capture's pictures by their whole path, made from its number: the picture
                 // is the capture, and a reader opens it from wherever it runs.
-                let kept = brief;
                 let mut brief = serde_json::json!(kept);
                 let materials = brief["materials"].as_array_mut().into_iter().flatten().zip(&kept.materials);
                 for (material, kept) in materials {
@@ -1252,7 +1250,7 @@ impl Workspace {
     /// being annotated are, which pictures are encoded, and where the draft's files go.
     pub(crate) fn capture_snapshot(&self) -> serde_json::Value {
         let bar = self.model.capture.as_ref();
-        let shown = self.model.brief.filter(|_| bar.is_none()).and_then(|id| self.briefs.get(&id));
+        let shown = self.model.brief.filter(|_| bar.is_none()).and_then(|id| self.briefs.get_key_value(&id));
         // The box's own ✎ draft opens no bar.
         let open = self.model.bar_draft().is_some() || shown.is_some();
         let mut encoded: Vec<u32> = self.shots.iter().filter(|(_, shot)| shot.png.is_some()).map(|(n, _)| *n).collect();
@@ -1265,7 +1263,7 @@ impl Workspace {
             // Pictures asked for and not taken yet: the pane is being drawn beside the bar.
             "pending": self.pending.len(),
             "dir": bar.and_then(|bar| draft_dir(&bar.draft)),
-            "brief": shown.map(|shown| serde_json::json!({ "task": shown.brief.task(), "dir": shown.dir })),
+            "brief": shown.map(|(task, shown)| serde_json::json!({ "task": task, "dir": shown.dir })),
         })
     }
 }
