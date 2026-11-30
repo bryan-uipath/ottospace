@@ -1243,8 +1243,8 @@ right click opens a pane of the checkout's tree: the tab's checkout, else its sp
 worktree, a workspace's default). Only a checkout the Repos section lists; elsewhere a notice
 says so.
 
-- Folders first, then files, by name as a person sorts them (`f2` before `f10`); a glyph by kind
-  (folder, markdown, code, picture, text, link).
+- Folders first, then files, by name as a person sorts them (`f2` before `f10`); a Codicon by kind
+  (folder open or closed, markdown, code, picture, text, link).
 - Vim's keys: `j` `k` (↑ ↓) move, a count repeats (`5j`), `gg` `G` go to the first and last row
   (`3G`: the third); `l` (→) opens a folder (or goes into it), `h` (←) closes it (or goes to its
   parent); `o` (↵) opens a file in the viewer beside (the same viewer for the next one) and keeps
