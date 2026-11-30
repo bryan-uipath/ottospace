@@ -1110,10 +1110,17 @@ impl Workspace {
     /// once it is idle (the user's click: the same as on its row).
     fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
         let ready = self.model.take_over_ready(subject);
-        let tip = if ready {
-            "Track it as a task and go on with it here"
+        // Not ready: the line says how, not only the dim button's hover.
+        let (line, tip) = if ready {
+            (
+                "Read-only: another terminal ran it. Take over to go on here.",
+                "Track it as a task and go on with it here",
+            )
         } else {
-            "Possible once it is idle in the other terminal"
+            (
+                "Read-only: another terminal runs it. Quit it there to take over here.",
+                "Possible once it is idle in the other terminal",
+            )
         };
         let subject = subject.clone();
         let take = self.talk_button("chat-take-over", "Take over", tip).when(!ready, |b| b.opacity(0.4)).on_click(
@@ -1141,7 +1148,7 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .child(div().flex_1().child("Read-only: another terminal runs it. Nothing is sent from here."))
+            .child(div().flex_1().child(line))
             .child(take)
     }
 
@@ -2467,8 +2474,8 @@ impl Workspace {
                 if chat.armed { "esc again stops" } else { "↵ queues · ⌘↵ sends now · esc esc stops" },
             ),
             _ if chat.queued.is_some() => ("Starting the agent…", "your message goes once it runs"),
-            // Another terminal writes it: nothing is typed here.
-            _ if chat.transcript.watched && !chat.transcript.live => ("", "Read-only: another terminal runs it"),
+            // Another terminal writes it: nothing is typed here, and the banner above says so.
+            _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.shown_draft_chat().is_some() => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
