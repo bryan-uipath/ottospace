@@ -1808,7 +1808,8 @@ of one folder and size share one picture, and a folder's files are read once for
 In the city a folder is a district, a plinth standing on its parent's, its top edge lit,
 a street apart from its neighbours and a shade lighter per tier (a folder with one
 child is none of its own: `src/main/java` is one district), a file a building on it, of glass (its faces see-through, its edges whole), in its folder's
-colour, its ground sized by its lines and its height by the commits of the past year that
+colour, its ground sized by its lines (a data file's, `*.json`, `*.har`, a picture: its lines to 64, then 64 more a
+doubling, so 40,000 lines weigh as 640 and a capture does not outweigh the code beside it) and its height by the commits of the past year that
 touched it: a stack of slabs on a stub of its folder's colour, one slab a commit, the newest at
 the base, each in its kind of change (a conventional commit's type: `feat` cyan, `fix` red,
 `refactor` violet, `docs` green, `test` amber; with no type, old violet to new cyan), brighter

@@ -26,6 +26,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"until":"drawer.native.chats.1.transcript.cards","len":1}   wait on the state ("is", "exists")
   {"sleep_ms":700}            wait (motion while recording)
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
+                              "repeat":30000: its text that many times (a big file)
   {"tree":"repos/big","files":2000}   a made-up git repository there: nested folders, most files small
   {"commit":"repos/app"}      a git repository there (made if none), all of it committed: what a diff is from
                               "branch":"feature": on a new branch from there (a change from its base)
@@ -575,7 +576,7 @@ def run_scenario(binary, scenario, out, record=False):
                     raise Failed(f"write outside the instance: {step['write']}")
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path + ".new", "w") as f:
-                    f.write(step["text"])
+                    f.write(step["text"] * step.get("repeat", 1))
                 os.replace(path + ".new", path)
             elif "tree" in step:
                 made_up_tree(os.path.join(inst.root, step["tree"]), step["files"])
