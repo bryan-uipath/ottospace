@@ -80,52 +80,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  web:
-    # The build with web panes (Chromium inside): its own artifact, for `osi install --web`.
-    # Not published to main-latest: osi takes it from main's run. Gated as `build`.
-    if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'pr-build') && (github.event.action != 'labeled' || github.event.label.name == 'pr-build'))
-    runs-on: macos-26
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    env:
-      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.COMMIT }}
-          persist-credentials: false
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version
-      # CMake and Ninja build CEF's C++ wrapper.
-      - name: CMake and Ninja
-        run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: web
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # CEF's archive, downloaded and checked by scripts/web-bundle: kept by its name there.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ottospace/cef-156
-          key: cef-${{ hashFiles('scripts/web-bundle') }}
-      - name: Package
-        env:
-          OTTOSPACE_COMMIT: ${{ env.COMMIT }}
-        run: scripts/package.sh --web dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ottospace-aarch64-apple-darwin-web
-          path: dist/
-          if-no-files-found: error
-          # ~200 MB each: kept briefly.
-          retention-days: 5
-          # The zip is compressed already.
-          compression-level: 0
-
   publish-main:
     # The only job with a write token. It runs no code from the repository: it uploads what
     # `build` made.
