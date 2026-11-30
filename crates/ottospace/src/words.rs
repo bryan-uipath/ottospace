@@ -1,7 +1,7 @@
 //! The words at the end of a list row (Open, Adopt, Snooze, Pin, Rename…), shown on hover or
 //! while list mode selects the row.
 
-use gpui::{AnyView, Context, Div, ElementId, Stateful, Window, div, prelude::*, px, rgb, svg};
+use gpui::{AnyView, Context, Div, ElementId, Stateful, Svg, Window, div, prelude::*, px, rgb, svg};
 use ottospace_core::theme;
 
 use crate::{Tooltip, Workspace};
@@ -41,6 +41,31 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let icon = svg().path(icon).size(px(12.)).text_color(rgb(theme::TEXT));
+        self.icon_button(control, tip, icon, click, cx)
+    }
+
+    /// An icon word always shown: muted until the pointer is over `group` (its row).
+    pub fn quiet_icon_word(
+        &self,
+        control: String,
+        (icon, tip): (&'static str, &'static str),
+        group: &'static str,
+        click: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let icon = svg().path(icon).size(px(12.)).text_color(rgb(theme::MUTED));
+        let icon = icon.group_hover(group, |s| s.text_color(rgb(theme::TEXT)));
+        self.icon_button(control, tip, icon, click, cx)
+    }
+
+    fn icon_button(
+        &self,
+        control: String,
+        tip: &'static str,
+        icon: Svg,
+        click: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         self.row_button(control, tip, click, cx).size(px(18.)).flex().items_center().justify_center().child(icon)
     }
 

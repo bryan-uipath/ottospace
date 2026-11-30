@@ -7838,7 +7838,7 @@ impl Workspace {
                 this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
             };
             let tip = ("icons/go.svg", "Go to its own folder's workspace");
-            self.icon_word(format!("repo-go:{}", repo.path), tip, click, cx).flex_none()
+            self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, "repo-name", click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
         let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
