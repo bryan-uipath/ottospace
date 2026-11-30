@@ -14981,7 +14981,8 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     otto.user_key("down");
     otto.user_key("enter");
     assert_eq!(panes(&otto)[theirs.to_string()], json!({"level": "see"}));
-    says(ask("app_read", theirs, Some(&first)), "no window");
+    // A look: task 2's read of it may still be under the limit of one a second.
+    says(ask("app_look", theirs, Some(&first)), "no picture");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 

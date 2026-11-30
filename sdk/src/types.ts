@@ -714,6 +714,8 @@ export interface WorkspaceReply {
     title: string;
     panes: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
   }[];
+  /** The app panes of every other workspace: every task may read them too. */
+  elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
   /** The `agent_mode` flag. */
   agent_mode: boolean;
 }
@@ -1777,7 +1779,7 @@ export interface Offer {
   window: number;
 }
 
-/** What the task of a workspace may do in an app pane: `act` grants what `see` does, presses later. */
+/** What every task may do in an app pane: `act` grants what `see` does, presses later. */
 export type AgentLevel = "off" | "see" | "act";
 
 /** An app pane's agent mode grant: its level, for every task. */

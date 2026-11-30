@@ -36,7 +36,10 @@ Decided, and built:
   workspace's (`pane_access`).
 - **The user's pick is kept** over a restart (`layout.json`) and in a tab mark, Off included, and
   read back it is the pane's again once a window of the same app fills it, whoever fills it. No
-  offer, no click to accept. An older record's `task` is ignored.
+  offer, no click to accept. An older record's `task` is ignored. A slot's pick waits the same way
+  while its window is away.
+- **`workspace` lists the rest** (`elsewhere`): every other workspace's app panes with their
+  grants, so an agent with only the MCP tools can find a pane to read.
 - **Gone:** the offer (`AgentOfferAccept`, the header's "Let … see this?"), the level picked ahead
   (`AgentMode.ahead`), `by_user` and `from_record` (a pane's origin no longer matters).
 - **Accepted by the owner:** every hosted window is readable by every task's agent, and a level

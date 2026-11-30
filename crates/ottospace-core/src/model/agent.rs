@@ -24,10 +24,17 @@ impl Model {
                 self.agent.chosen.insert(*pane, waiting.level);
             }
         }
-        // A kept level waits only while its pane does: empty, for its window.
-        let empty = |model: &Model, pane: &PaneId| model.pane(*pane).is_some_and(|pane| pane.kind == Kind::Empty);
+        // A pick on a slot whose window went waits for the next one, as a restored pane's does.
+        let chosen: Vec<(PaneId, Level)> = self.agent.chosen.iter().map(|(pane, level)| (*pane, *level)).collect();
+        for (pane, level) in chosen {
+            if let Some(Kind::Slot { name, bundle }) = self.pane(pane).map(|pane| &pane.kind) {
+                let waiting = agent_mode::Waiting { level, bundle: bundle.clone(), name: name.clone() };
+                self.agent.restored.insert(pane, waiting);
+            }
+        }
+        // A kept level waits only while its pane does: empty or a slot, for its window.
         let restored = std::mem::take(&mut self.agent.restored);
-        self.agent.restored = restored.into_iter().filter(|(pane, _)| empty(self, pane)).collect();
+        self.agent.restored = restored.into_iter().filter(|(pane, _)| self.waits_for_window(*pane)).collect();
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
         // The flag off hides the robot and grants nothing; the picks are kept.
@@ -42,6 +49,11 @@ impl Model {
         if self.agent.menu.is_some_and(|menu| !self.agent.panes.contains_key(&menu.pane)) {
             self.agent.menu = None;
         }
+    }
+
+    /// Whether `pane` waits for a window: empty, or a slot.
+    fn waits_for_window(&self, pane: PaneId) -> bool {
+        self.pane(pane).is_some_and(|pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. }))
     }
 
     /// Whether `pane` holds a window of the app a restored record waited for.
@@ -92,14 +104,14 @@ impl Model {
         }
     }
 
-    /// The panes `panes` rebuilt from `record` (in `shown` order): each empty app pane whose record
+    /// The panes `panes` rebuilt from `record` (in `shown` order): each empty or slot pane whose record
     /// keeps a level waits for its window, to take it (`settle_agent`).
     pub(crate) fn wait_for_kept(&mut self, panes: &[PaneId], record: &crate::marks::TabRecord) {
         for (pane, kept) in panes.iter().zip(record.shown()) {
             let picked = kept.extra.get(agent_mode::KEY).cloned();
             let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
             if let (Some(picked), crate::marks::RecordKind::App { bundle, name, .. }) = (picked, &kept.kind)
-                && self.pane(*pane).is_some_and(|open| open.kind == Kind::Empty)
+                && self.waits_for_window(*pane)
             {
                 let waiting = agent_mode::Waiting { level: picked.level, bundle: bundle.clone(), name: name.clone() };
                 self.agent.restored.insert(*pane, waiting);
@@ -174,7 +186,10 @@ impl Model {
             panes: panes.into_iter().filter_map(view).collect(),
         });
         let (tabs, name) = (tabs.collect(), self.space_title(&space));
-        Ok(WorkspaceView { task, space, name, tabs, agent_mode: self.features.on(Feature::AgentMode) })
+        let others = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space != space);
+        let apps = others.flat_map(|(_, panes)| panes).filter(|id| self.agent.panes.contains_key(id));
+        let elsewhere = apps.filter_map(view).collect();
+        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: self.features.on(Feature::AgentMode) })
     }
 
     /// The pane the menu, a level or the key is for: the one named, else the focused one.
@@ -220,9 +235,6 @@ impl Model {
             return effects.push(Effect::Notice { text: agent_mode::FOCUS_APP.into() });
         };
         self.agent.chosen.insert(pane, level);
-        if let Some(grant) = self.agent.panes.get_mut(&pane) {
-            grant.level = level;
-        }
         self.mark_level(pane);
     }
 

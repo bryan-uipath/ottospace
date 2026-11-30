@@ -112,6 +112,8 @@ pub struct WorkspaceView {
     /// The space's name on the top row: a task's title is the user's words, data only.
     pub name: String,
     pub tabs: Vec<TabView>,
+    /// The app panes of every other workspace: every task may read them too.
+    pub elsewhere: Vec<PaneView>,
     /// The `agent_mode` flag: off, no app pane is read whatever its grant.
     pub agent_mode: bool,
 }

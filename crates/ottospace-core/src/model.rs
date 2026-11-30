@@ -14470,6 +14470,7 @@ mod tests {
         let panes: Vec<_> = view.tabs[0].panes.iter().map(|pane| (pane.id, pane.kind.clone(), pane.grant)).collect();
         let act = Grant { level: Level::Act };
         assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None)]);
+        assert!(view.elsewhere.is_empty(), "no other workspace yet");
         // No pass: the space of the pane named; none named, nothing.
         assert_eq!(m.workspace_view(Caller::Anyone, Some(shell)).map(|v| (v.task, v.space)), Ok((None, view.space)));
         assert_eq!(m.workspace_view(Caller::Anyone, None), Err(NO_WORKSPACE.into()));
@@ -14478,6 +14479,12 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let elsewhere = m.focused.unwrap_or_default();
+        // Another workspace's app pane is listed, for any task to read; its terminal is not.
+        m.update(Action::Open { kind: app(2), axis: Right, beside: None });
+        let mail = m.focused.unwrap_or_default();
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        let listed: Vec<_> = view.elsewhere.iter().map(|pane| (pane.id, pane.grant)).collect();
+        assert_eq!(listed, [(mail, Some(act))]);
         assert_eq!(m.pane_access(shell, Caller::Task(task)), Ok(()));
         let theirs = m.pane_access(elsewhere, Caller::Task(task));
         assert!(theirs.is_err_and(|why| why.contains("not in task")), "a pane of another workspace");

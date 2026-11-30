@@ -3113,8 +3113,9 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
         // A pick is kept only for a pane with a grant; a restored one waits only in an empty pane.
         ensure!(m.agent.chosen.keys().all(|pane| known.contains(pane)), "a pick {:?} of no app pane", m.agent.chosen);
-        let empty = |pane: &PaneId| m.pane(*pane).is_some_and(|pane| pane.kind == Kind::Empty);
-        ensure!(m.agent.restored.keys().all(empty), "a kept level waits on a pane that is not empty");
+        let waits =
+            |pane: &PaneId| m.pane(*pane).is_some_and(|pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. }));
+        ensure!(m.agent.restored.keys().all(waits), "a kept level waits on a pane that is not empty or a slot");
     }
     if !m.features.on(Feature::AppsSection) {
         ensure!(!shown(Section::Apps), "the Apps section with it off");

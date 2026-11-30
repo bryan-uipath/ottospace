@@ -47,7 +47,7 @@ pub(crate) fn sweep_looks() {
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
 pub(crate) struct Looks {
-    folders: HashMap<PaneId, (TaskId, PathBuf, u32)>,
+    folders: HashMap<(PaneId, TaskId), (PathBuf, u32)>,
     robot: Option<[f32; 4]>,
 }
 
@@ -363,7 +363,7 @@ impl Workspace {
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
                 .update(cx, |this, _| {
-                    let tracked = this.looks.folders.get(&pane).is_some_and(|(of, at, _)| *of == task && *at == folder);
+                    let tracked = this.looks.folders.get(&(pane, task)).is_some_and(|(at, _)| *at == folder);
                     if !tracked {
                         let _ = std::fs::remove_dir_all(&folder);
                     }
@@ -387,19 +387,17 @@ impl Workspace {
         .detach();
     }
 
-    /// The folder of looks for `pane` and `task`, under the materials folder: one name a pane, a
-    /// word nobody can guess in it; and the next picture's number in it. The first picture
-    /// written makes it, 0700. Another task's folder of the pane goes.
+    /// The folder of looks for `pane` and `task`, under the materials folder: one a pane and
+    /// task (every task may look at a pane), a word nobody can guess in its name; and the next
+    /// picture's number in it. The first picture written makes it, 0700.
     fn look_dir(&mut self, pane: PaneId, task: TaskId) -> Option<(PathBuf, u32)> {
-        if let Some((_, dir, count)) = self.looks.folders.get_mut(&pane).filter(|(of, _, _)| *of == task) {
+        if let Some((dir, count)) = self.looks.folders.get_mut(&(pane, task)) {
             *count += 1;
             return Some((dir.clone(), *count));
         }
         let word = crate::collect::new_word()?;
         let dir = crate::config::materials_dir()?.join(format!("agent-{}-{task}-{word}", std::process::id()));
-        if let Some((_, old, _)) = self.looks.folders.insert(pane, (task, dir.clone(), 1)) {
-            let _ = std::fs::remove_dir_all(old);
-        }
+        self.looks.folders.insert((pane, task), (dir.clone(), 1));
         Some((dir, 1))
     }
 
@@ -410,10 +408,10 @@ impl Workspace {
         if let Some(robot) = robot {
             self.looks.robot = Some(rect(robot));
         }
-        let gone: Vec<PaneId> =
-            self.looks.folders.iter().filter(|(pane, _)| !self.still_sees(**pane)).map(|(p, _)| *p).collect();
-        for pane in gone {
-            if let Some((_, dir, _)) = self.looks.folders.remove(&pane) {
+        let gone: Vec<(PaneId, TaskId)> =
+            self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
+        for key in gone {
+            if let Some((dir, _)) = self.looks.folders.remove(&key) {
                 let _ = std::fs::remove_dir_all(dir);
             }
         }

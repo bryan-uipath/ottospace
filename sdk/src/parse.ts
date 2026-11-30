@@ -1006,6 +1006,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
     space: owner(o.space, "space"),
     name: str(o.name, "name"),
     tabs: list(tab)(o.tabs, "tabs"),
+    elsewhere: list(pane)(o.elsewhere, "elsewhere"),
     agent_mode: bool(o.agent_mode, "agent_mode"),
   };
 }
