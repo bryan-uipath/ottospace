@@ -2896,7 +2896,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     // The week's card on show: no question or triage with it, and the card is the one waiting.
     if let Some(card) = run.week {
         ensure!(run.task.is_none() && run.sort.is_none(), "the week's card with another on show");
-        ensure!(m.week_card() == Some(card), "week card {card:?} on show, {:?} waiting", m.week_card());
+        let next = m.next_week_card(run.weeked);
+        ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
         ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
@@ -2921,9 +2922,9 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     );
     ensure!(m.tab_of(run.pane) == Some(run.tab), "its card is in tab {:?}", m.tab_of(run.pane));
     let triage = usize::from(run.sort.is_some() || (!run.sorted && m.sortable()));
-    let week = usize::from(run.week.is_some() || (!run.weeked && m.week_card().is_some()));
-    // The week's card and triage, dealt with in this run, count as one done each.
-    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted);
+    let week = m.week_cards(run.weeked);
+    // The week's card and triage, dealt with in this run, count as one done each; each setting's too.
+    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
     let of = done + queue.len() + triage + week;
     ensure!(run.at == done + 1 && run.of == of, "{} of {}, not of {of}", run.at, run.of);
     ensure!(tabs[0].title == format!("Decisions · {} of {}", run.at, run.of), "its tab reads {:?}", tabs[0].title);

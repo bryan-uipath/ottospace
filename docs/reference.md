@@ -1783,7 +1783,8 @@ N keeps the focus as it is (the same proposal is not shown again this week). A n
 "Keep last week's focus?" (↵ keep, E edit, N none). An agent may also propose one setting
 (`settings_propose`): after the week's proposal, one card shows the key, its value now, the one
 proposed and the agent's reason; ↵ Apply writes it to `settings.json` (applied as a hand edit is),
-N keeps the file as it is. One waits at a time, and none across a restart. A card that changes
+N keeps the file as it is. One waits at a time, and none across a restart. While agents'
+proposals wait, the status bar says so beside needs you (`· 2 proposed`); ⌘J opens them. A card that changes
 while on show (a newer proposal, a filer's update, another card in its place) says so, and its next
 key only says you saw it.
 

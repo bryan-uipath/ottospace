@@ -98,10 +98,13 @@ impl Model {
             Action::SettingAccept { revision } if self.setting_on_show(revision) => {
                 if let Some(p) = self.setting_asks.take(revision) {
                     effects.push(Effect::WriteSetting { key: p.key, value: p.value });
+                    self.setting_done();
                 }
             }
             Action::SettingDecline { revision } if self.setting_on_show(revision) => {
-                self.setting_asks.take(revision);
+                if self.setting_asks.take(revision).is_some() {
+                    self.setting_done();
+                }
             }
             Action::FocusEditClose => self.focus_edit = None,
             Action::FocusEditMove { delta } => {
@@ -154,6 +157,13 @@ impl Model {
         self.on_show() == Some((super::decisions::On::Week, revision))
     }
 
+    /// A setting's card answered: one more done in the run's "n of m".
+    fn setting_done(&mut self) {
+        if let Some(run) = self.decisions.as_mut() {
+            run.settings_done += 1;
+        }
+    }
+
     /// Decisions shows the setting card at `revision`.
     fn setting_on_show(&self, revision: u32) -> bool {
         self.on_show() == Some((super::decisions::On::Setting, revision))
@@ -176,11 +186,36 @@ impl Model {
             return None;
         }
         // The week's proposal, then a setting's, then "keep last week's?".
-        let setting = self.setting_asks.pending.as_ref().map(|p| WeekCard::Setting(p.revision));
         match &self.focus.pending {
             Some(p) => Some(WeekCard::Proposal(p.revision)),
-            None => setting.or_else(|| self.focus.wants_carry().then_some(WeekCard::Carry)),
+            None => self.setting_card().or_else(|| self.focus.wants_carry().then_some(WeekCard::Carry)),
         }
+    }
+
+    /// An agent's proposal of one setting waiting, as its card (`decision_sources`).
+    pub fn setting_card(&self) -> Option<WeekCard> {
+        let on = self.features.on(crate::features::Feature::DecisionSources);
+        self.setting_asks.pending.as_ref().filter(|_| on).map(|p| WeekCard::Setting(p.revision))
+    }
+
+    /// The card a Decisions run shows next in the week's place: after the week's own card was
+    /// answered in it (`weeked`), only a setting's.
+    pub(crate) fn next_week_card(&self, weeked: bool) -> Option<WeekCard> {
+        if weeked { self.setting_card() } else { self.week_card() }
+    }
+
+    /// Agents' proposals waiting for the user (the week's focus, a setting): the status bar says
+    /// how many beside needs you, as triage's to sort.
+    pub fn proposals_waiting(&self) -> usize {
+        let on = self.features.on(crate::features::Feature::DecisionSources);
+        usize::from(on && self.focus.pending.is_some()) + usize::from(self.setting_card().is_some())
+    }
+
+    /// How many cards wait in the week's place for a run: the week's own (unless answered in it,
+    /// `weeked`) and a setting's, each one card of "n of m".
+    pub(crate) fn week_cards(&self, weeked: bool) -> usize {
+        let own = self.week_card().is_some_and(|card| !matches!(card, WeekCard::Setting(_)));
+        usize::from(own && !weeked) + usize::from(self.setting_card().is_some())
     }
 
     /// The areas a seed ticks: none there (a proposal gone) is `None`.
@@ -428,6 +463,24 @@ mod tests {
         m.update(Action::DecisionsOpen);
         key(&mut m, "n");
         assert!(m.setting_asks.pending.is_none(), "declined: nothing written, the card gone");
+    }
+
+    /// The week's proposal and a setting's are two cards of "n of m", the week's first.
+    #[test]
+    fn a_week_proposal_and_a_setting_are_two_cards() {
+        let mut m = Model::in_workspace();
+        projects(&mut m, &["atlas"]);
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        propose(&mut m, &[("Login", &["atlas"])], 1);
+        propose_setting(&mut m, "opacity", "0.8", 1);
+        assert_eq!(m.proposals_waiting(), 2);
+        m.update(Action::DecisionsOpen);
+        let shown = |m: &Model| m.decisions.as_ref().map(|r| (r.week, r.at, r.of));
+        assert_eq!(shown(&m), Some((Some(super::WeekCard::Proposal(1)), 1, 2)));
+        key(&mut m, "n");
+        assert_eq!(shown(&m), Some((Some(super::WeekCard::Setting(1)), 2, 2)));
+        key(&mut m, "n");
+        assert_eq!((shown(&m), m.proposals_waiting()), (None, 0));
     }
 
     #[test]

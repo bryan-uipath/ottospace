@@ -105,6 +105,9 @@ pub struct Run {
     /// The week's card was answered or left in this run: it does not come again.
     #[serde(skip)]
     pub(crate) weeked: bool,
+    /// Setting cards answered in this run: each one done in "n of m".
+    #[serde(skip)]
+    pub(crate) settings_done: usize,
     /// The card on show changed since it was first drawn (a newer proposal, its filer's update):
     /// the next key only says the user saw it (`DecisionsSeen`), nothing is taken.
     pub changed: bool,
@@ -578,7 +581,7 @@ impl Model {
         let sort = (!asks_first && week.is_none() && sortable).then(|| self.sorting_at(None, 0, Vec::new()));
         let first = queue.first().filter(|_| week.is_none() && sort.is_none());
         let (task, ticket) = first.map(|first| (first.task, first.ticket)).unzip();
-        let of = queue.len() + usize::from(sortable) + usize::from(self.week_card().is_some());
+        let of = queue.len() + usize::from(sortable) + self.week_cards(false);
         let done = Vec::new();
         let (held, sorted, weeked, changed, seen) = (false, false, false, false, None);
         self.decisions = Some(Run {
@@ -596,6 +599,7 @@ impl Model {
             held,
             sorted,
             weeked,
+            settings_done: 0,
             changed,
             seen,
         });
@@ -684,16 +688,22 @@ impl Model {
         }
         // The week's card on show stays while it waits (a newer proposal takes its place); answered,
         // it does not come again this run.
-        if self.decisions.as_ref().is_some_and(|run| run.week.is_some()) {
-            let card = self.week_card();
-            let queue = self.decision_queue();
-            let sorts = usize::from(self.sortable());
+        if let Some(prev) = self.decisions.as_ref().and_then(|run| run.week) {
+            use super::focus::WeekCard::Setting;
+            let weeked = self.decisions.as_ref().is_some_and(|run| run.weeked);
+            let card = self.next_week_card(weeked);
+            // The week's own card left (answered): it does not come again this run. A setting's
+            // leaving is counted where it is answered (`settings_done`).
+            // A newer revision, or the week's other card, is no answer.
+            let own = |card: Option<super::focus::WeekCard>| card.is_some_and(|card| !matches!(card, Setting(_)));
+            let weeked = weeked || (own(Some(prev)) && !own(card));
+            let card = if weeked { self.setting_card() } else { card };
+            let (queue, sorts, weeks) = (self.decision_queue(), usize::from(self.sortable()), self.week_cards(weeked));
             if let Some(run) = self.decisions.as_mut() {
-                run.week = card;
-                run.weeked |= card.is_none();
+                (run.week, run.weeked) = (card, weeked);
                 if card.is_some() {
-                    let done = run.done.len() + usize::from(run.sorted);
-                    (run.at, run.of) = (done + 1, done + queue.len() + 1 + sorts);
+                    let done = run.done.len() + usize::from(run.sorted) + usize::from(run.weeked) + run.settings_done;
+                    (run.at, run.of) = (done + 1, done + queue.len() + weeks + sorts);
                     run.queue = queue;
                     return self.title_decisions();
                 }
@@ -702,10 +712,9 @@ impl Model {
         // Triage on show stays while items wait: nothing moves under the person.
         if self.settle_sort() {
             let queue = self.decision_queue();
-            let weeks =
-                usize::from(self.decisions.as_ref().is_some_and(|run| !run.weeked) && self.week_card().is_some());
+            let weeks = self.week_cards(self.decisions.as_ref().is_some_and(|run| run.weeked));
             if let Some(run) = self.decisions.as_mut() {
-                let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted);
+                let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
                 (run.at, run.of) = (done + 1, done + queue.len() + 1 + weeks);
                 run.queue = queue;
             }
@@ -745,14 +754,13 @@ impl Model {
         let (weeked, sorted) = self.decisions.as_ref().map_or((true, true), |run| (run.weeked, run.sorted));
         let asks_first = queue.first().is_some_and(|w| w.why.tier() == 0 || shown == Some((w.task, w.ticket)));
         // A setting proposed after the week's card was answered still comes in this run.
-        let fresh = |card: &super::focus::WeekCard| !weeked || matches!(card, super::focus::WeekCard::Setting(_));
-        let week = self.week_card().filter(|card| !asks_first && fresh(card));
+        let week = self.next_week_card(weeked).filter(|_| !asks_first);
         let sort = !asks_first && week.is_none() && self.sortable() && !sorted;
         let sorting = sort.then(|| self.sorting_at(None, 0, Vec::new()));
         if queue.is_empty() && sorting.is_none() && week.is_none() {
             return self.end_decisions(effects);
         }
-        let weeks = usize::from(self.week_card().is_some_and(|card| fresh(&card)));
+        let weeks = self.week_cards(weeked);
         let sorts = usize::from(sorting.is_some() || (!sorted && self.sortable()));
         if let Some(run) = self.decisions.as_mut() {
             // The week's card or triage on show: no question is.
@@ -760,7 +768,7 @@ impl Model {
             (run.task, run.ticket) = first.map(|first| (first.task, first.ticket)).unzip();
             (run.sort, run.week) = (sorting, week);
             // The week's card and triage, dealt with in this run, count as one done each.
-            let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted);
+            let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
             (run.at, run.of) = (done + 1, done + queue.len() + weeks + sorts);
             run.queue = queue;
         }

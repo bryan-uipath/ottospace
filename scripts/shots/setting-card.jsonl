@@ -3,6 +3,8 @@
 {"env":{"OTTOSPACE_FEATURES":"decisions,decision_sources"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"settings_propose","key":"tasks_view","value":"project","why":"Most of your open tasks have a #project: grouped by project they read as your week."}
+{"settle":300}
+{"shot":"waiting"}
 {"cmd":"key","keys":"cmd-j","as":"user"}
 {"until":"state.decisions.week"}
 {"settle":300}
