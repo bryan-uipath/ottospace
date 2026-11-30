@@ -191,8 +191,6 @@ pub struct Confirm {
     /// Not the quit question: "Close this workspace?" for this temporary one, whose terminals
     /// in `running` would end once its Undo runs out.
     pub close: Option<WorkbookId>,
-    /// Not the quit question: "Stop "<title>" and put it away?" for this task, whose turn runs.
-    pub later: Option<(TaskId, String)>,
     /// Not the quit question: "Close <title>? It has unsaved changes" for this owned app pane.
     pub edited: Option<PaneId>,
     /// Not the quit question: "Delete the worktree of <branch>?" for the linked one at this path.
@@ -220,17 +218,6 @@ impl Confirm {
         }
     }
 
-    /// What a key does to "Stop "<task>" and put it away?": ↵ alone stops it (no Q, no ⌘Q: it is
-    /// no quit); Esc, or any other key of the user's, keeps it running. A client's other key: `None`.
-    pub fn answer_later(key: &str, mods: Mods, origin: Origin) -> Option<Action> {
-        match (key, origin) {
-            ("enter", _) if mods == Mods::default() => Some(Action::QuitConfirm),
-            ("escape", _) if mods == Mods::default() => Some(Action::QuitCancel),
-            (_, Origin::User) => Some(Action::QuitCancel),
-            _ => None,
-        }
-    }
-
     /// What a key does to "Delete this worktree?": it cannot be undone, so the user's ⌘↵ deletes
     /// and ↵ alone does nothing (a ↵ meant for a terminal never deletes a folder); Esc, or any other
     /// key of theirs, keeps it. A client's: `None`, refused (`repos::DELETE_USERS`).
@@ -249,7 +236,6 @@ impl Confirm {
     pub fn answers(&self) -> [Answer; 2] {
         let (no, yes) = match () {
             _ if self.dismiss.is_some() => ("Cancel", "Stop and dismiss"),
-            _ if self.later.is_some() => ("Keep running", "Stop, resume later"),
             _ if self.edited.is_some() => ("Cancel", "Close"),
             _ if self.unlist.is_some() => ("Cancel", "Unlist"),
             _ if self.close.is_some() => ("Cancel", "Close workspace"),
@@ -270,9 +256,6 @@ impl Confirm {
     pub fn title(&self) -> String {
         if self.dismiss.is_some() {
             return "Stop its agent and dismiss?".into();
-        }
-        if let Some((_, title)) = &self.later {
-            return format!("Stop \"{title}\" and put it away?");
         }
         if self.unlist.is_some() {
             return "Unlist this repository?".into();
@@ -2270,15 +2253,15 @@ pub enum Action {
     TaskStop {
         id: Subject,
     },
-    /// ✓ Done in a task's conversation header, ⌘↵ in it, or its offer under the last reply: the
-    /// task is done, its agent stopped, it leaves the rail; the toast's Undo brings it back.
-    /// Not while a turn runs: Cancel (`TalkInterrupt`) is in its place. Only the user's.
+    /// ✓ Done in a task's conversation header (mid-turn too), ⌘↵ in it while it idles, or its offer
+    /// under the last reply: the task is done, its agent stopped, it leaves the rail; the toast's
+    /// Undo brings it back. Only the user's.
     TaskDone {
         id: TaskId,
     },
-    /// Later in the header, × on its rail item, ⌘W in the drawer: its agent stops, the task is on
-    /// hold in Tasks, off the rail, to be resumed. Asks first while a turn runs. Only the user's.
-    TaskLater {
+    /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
+    /// back on the rail at the next thing that needs the user. Only the user's.
+    TaskAwait {
         id: TaskId,
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
@@ -3165,7 +3148,7 @@ impl Action {
             | Action::SessionRead { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
@@ -3727,7 +3710,7 @@ impl Action {
             | Action::SessionMissing { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
@@ -5658,8 +5641,8 @@ impl Model {
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
-            // Done, Later and its Undo are the user's; so is the answer to "Stop it and put it away?".
-            Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+            // Done, Snooze and Done's Undo are the user's.
+            Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
@@ -5674,11 +5657,6 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.delete.is_some()) =>
             {
                 Some(repos::DELETE_USERS)
-            }
-            Action::QuitConfirm | Action::QuitCancel
-                if self.confirm.as_ref().is_some_and(|confirm| confirm.later.is_some()) =>
-            {
-                Some(finish::USERS_ALONE)
             }
             // "Stop its agent and dismiss?" is the user's to answer yes to.
             Action::QuitConfirm | Action::QuitCancel
@@ -6537,8 +6515,6 @@ impl Model {
     fn settle_confirm(&mut self) {
         // A pane that closed is not asked about; with none left there is no question. Never a
         // quit: the user has not answered.
-        let later_works =
-            self.confirm.as_ref().and_then(|c| c.later.as_ref()).is_some_and(|(id, _)| self.works(&Subject::Task(*id)));
         // The quit question's agents and drafts, as they are now.
         let rows = self.confirm.as_ref().is_some_and(Confirm::quits).then(|| (self.quit_agents(), self.unsent()));
         let deletable = self.confirm.as_ref().and_then(|c| c.delete.as_deref()).is_some_and(|p| self.deletable(p));
@@ -6548,8 +6524,6 @@ impl Model {
             // "Stop its agent and dismiss?" goes when that agent stopped some other way.
             let asks = match confirm.dismiss {
                 Some(id) => self.agent_runs(&Subject::Task(id)),
-                // "Stop it and put it away?" goes once its turn is over: Later then needs no question.
-                None if confirm.later.is_some() => later_works,
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
                 None if let Some(pane) = confirm.edited => self.edited.contains(&pane),
                 // "Unlist this repository?" goes once it is not listed.
@@ -8002,13 +7976,6 @@ impl Model {
                 self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
                 self.row_move(id, moved, |tasks| tasks.dismiss(id));
             }
-            // Yes to "Stop it and put it away?".
-            Action::QuitConfirm
-                if let Some((id, _)) = self.confirm.as_ref().and_then(|confirm| confirm.later.clone()) =>
-            {
-                self.confirm = None;
-                self.later_confirmed(id, effects);
-            }
             // Yes to "Close <title>?": the pane closes, and its window with it.
             Action::QuitConfirm if let Some(pane) = self.confirm.as_ref().and_then(|confirm| confirm.edited) => {
                 self.confirm = None;
@@ -8335,7 +8302,7 @@ impl Model {
             }
             Action::LocalDay { day } => self.local_day = day,
             action @ (Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             Action::TalkStart => {
@@ -12544,7 +12511,7 @@ mod tests {
         Action::SessionRead { .. },
         Action::TaskStop { .. },
         Action::TaskDone { .. },
-        Action::TaskLater { .. },
+        Action::TaskAwait { .. },
         Action::DoneUndo,
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
@@ -13014,7 +12981,7 @@ mod tests {
             Action::SessionRead { runner: "claude".into(), id: String::new(), found: None },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
-            Action::TaskLater { id: 1 },
+            Action::TaskAwait { id: 1 },
             Action::DoneUndo,
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None },
@@ -13825,7 +13792,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -21224,7 +21191,6 @@ mod tests {
         let asked = [
             (Confirm::default(), "Cancel", "Quit"),
             (Confirm { dismiss: Some(1), ..Confirm::default() }, "Cancel", "Stop and dismiss"),
-            (Confirm { later: Some((1, "fix".into())), ..Confirm::default() }, "Keep running", "Stop, resume later"),
             (Confirm { edited: Some(1), ..Confirm::default() }, "Cancel", "Close"),
             (Confirm { unlist: Some("/code/app".into()), ..Confirm::default() }, "Cancel", "Unlist"),
             (Confirm { close: Some(1), ..Confirm::default() }, "Cancel", "Close workspace"),
@@ -21666,7 +21632,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),

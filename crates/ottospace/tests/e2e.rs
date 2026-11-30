@@ -10414,8 +10414,8 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     // A click on its space on the top row: it stays, its chat open.
     assert_eq!(otto.user_click(at(otto.control("space:2"), 0.5, 0.5))["state"]["talk"]["open"], true);
 
-    // Stop ends it, once its process is gone: the task needs the user.
-    otto.user_click(at(otto.control("talk:talk-stop"), 0.5, 0.5));
+    // Stop the Agent ends it, once its process is gone: the task needs the user.
+    stop_the_agent(&otto);
     let stopped = otto.wait_for("its process gone", |o| {
         Some(o.call(json!({"cmd": "state"}))).filter(|s| s["state"]["agents"] == json!([]))
     });
@@ -10773,7 +10773,7 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     let reads = |o: &Otto| o.call(json!({"cmd": "state"}))["sessions_bar"]["reads"].as_u64().unwrap_or(0);
     let read = reads(&otto);
     otto.wait_for("a read that sees the agent's process", |o| (reads(o) > read + 1).then_some(()));
-    otto.user_click(at(otto.control("talk:talk-stop"), 0.5, 0.5));
+    stop_the_agent(&otto);
     // Nothing starts on the session until its process is gone.
     otto.wait_for("its process gone", |o| {
         (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(())
@@ -10788,7 +10788,7 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     // The Tasks section closed, so nothing is listed: the task's session is read for the
     // resume, which goes on in the folder it started in, not the repository.
     std::fs::remove_file(bin.join("claude.argv")).unwrap();
-    otto.user_click(at(otto.control("talk:talk-stop"), 0.5, 0.5));
+    stop_the_agent(&otto);
     otto.wait_for("its process gone", |o| {
         (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(())
     });
@@ -10861,7 +10861,7 @@ fn a_session_opened_before_the_section_closed_resumes_or_says_why_not() {
     otto.wait_for("its agent running", |o| {
         (o.call(json!({"cmd": "state"}))["state"]["agents"] != json!([])).then_some(())
     });
-    otto.user_click(at(otto.control("talk:talk-stop"), 0.5, 0.5));
+    stop_the_agent(&otto);
     otto.wait_for("its process gone", |o| {
         (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(())
     });
@@ -14354,7 +14354,7 @@ fn rail_of(o: &Otto) -> Vec<Value> {
 fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     let (root, _record, otto) = finish_launch("done");
     let shown = finish(&otto);
-    assert_eq!((&shown["later"], &shown["done"], &shown["offered"]), (&json!(true), &json!(true), &json!(true)));
+    assert_eq!((&shown["snooze"], &shown["done"], &shown["offered"]), (&json!(true), &json!(true), &json!(true)));
     assert_eq!((task_state(&otto), rail_of(&otto)), (json!("needs_you"), vec![json!(1)]));
     // The offer goes once the user types, and comes back with an empty composer.
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
@@ -14488,54 +14488,70 @@ fn dones_seal_has_no_sparks_with_reduce_motion() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// While a turn runs the header has no Done: the composer's Stop stops the turn alone (the one
-/// stop button). Later (⌘W in the drawer)
-/// asks first then; a client cannot answer for the user; Keep running leaves it. Idle, Later and
-/// a rail item's × park it at once; its row brings it back. ⌘W outside the drawer still closes a pane.
+/// Snooze while a turn runs: a client's click is refused; the user's takes the task off the rail
+/// with its agent still working, and the turn's end brings it back, needing you.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn later_asks_while_a_turn_runs_and_the_composers_stop_stops_only_the_turn() {
-    let (root, record, otto) = finish_launch("later");
-    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
-    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map(Vec::len);
-    let before = panes(&otto);
+fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
+    let mut fixtures = finish_fixtures();
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let text = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Merged."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    fixtures.retain(|(file, _)| *file != "turn2.jsonl");
+    fixtures.push(("turn2.jsonl", [r#"{"_sleep":4}"#.to_string(), text, done.into()].join("\n")));
+    let (root, _record, env) = native_setup("snooze", &fixtures, &[]);
+    let otto = launch_env("snooze", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    otto.wait_for("the first reply", |o| (finish(o)["offered"] == true).then_some(()));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("g o enter");
-    otto.wait_for("no Done mid-turn", |o| (finish(o)["done"] == false).then_some(()));
-    let mid = finish(&otto);
-    assert_eq!((&mid["offered"], &mid["later"], &mid["rects"]["done"]), (&json!(false), &json!(true), &Value::Null));
+    let mid = otto.wait_for("mid-turn", |o| Some(finish(o)).filter(|f| f["offered"] == false));
+    assert_eq!((&mid["snooze"], &mid["done"]), (&json!(true), &json!(true)), "{mid}");
+    let snooze = at(rect(&mid["rects"]["snooze"]), 0.5, 0.5);
+    let reply = otto.click(snooze, 1);
+    assert_eq!(reply["notice"], "only the user marks a task done or puts it away", "{reply}");
+    otto.user_click(snooze);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![]));
+    assert_eq!(state["drawer"]["native"]["chats"]["1"]["native"], true, "its agent runs on");
+    otto.wait_for("back when the turn ends", |o| (rail_of(o) == vec![json!(1)]).then_some(()));
+    assert_eq!(task_state(&otto), json!("needs_you"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// While a turn runs the composer's Stop stops the turn alone; the header's ✓ Done stops the turn
+/// and its agent and makes the task done. ⌘W in the drawer closes the focused pane, as anywhere.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn done_mid_turn_stops_it_and_the_composers_stop_stops_only_the_turn() {
+    let (root, record, otto) = finish_launch("done-mid-turn");
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map(Vec::len);
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("g o enter");
+    let mid = otto.wait_for("mid-turn", |o| Some(finish(o)).filter(|f| f["offered"] == false));
+    assert_eq!((&mid["snooze"], &mid["done"]), (&json!(true), &json!(true)), "{mid}");
     assert!(otto.control_opt("talk:talk-cancel").is_none(), "one stop button: the composer's");
-    // ⌘W in the drawer: the question, no pane closed.
-    otto.user_key("cmd-w");
-    let confirm = otto.call(json!({"cmd": "state"}))["state"]["confirm"].clone();
-    assert_eq!(confirm["later"], json!([1, "fix login"]), "{confirm}");
-    assert_eq!(panes(&otto), before);
-    let theirs = otto.call(json!({"cmd": "key", "keys": "enter"}));
-    assert_eq!(theirs["notice"], "only the user marks a task done or puts it away", "{theirs}");
-    otto.user_key("escape");
-    assert_eq!(
-        (task_state(&otto), otto.call(json!({"cmd": "state"}))["state"]["confirm"].clone()),
-        (json!("running"), Value::Null)
-    );
-    // The composer's Stop: the turn stops, the conversation and its agent stay; Done is back.
+    // The composer's Stop: the turn stops, the conversation and its agent stay.
     otto.user_click(at(otto.control("talk:chat-stop"), 0.5, 0.5));
-    otto.wait_for("the turn's end", |o| (finish(o)["done"] == true).then_some(()));
+    otto.wait_for("the turn's end", |o| (task_state(o) == "needs_you").then_some(()));
     assert!(stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());
     let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
-    assert_eq!((&chat["native"], task_state(&otto)), (&json!(true), json!("needs_you")), "{chat}");
-    // Idle: Later at once, parked, off the rail.
-    otto.user_click(at(rect(&finish(&otto)["rects"]["later"]), 0.5, 0.5));
-    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("parked"), vec![]));
-    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["confirm"], Value::Null);
-    // Its row: a task again, its conversation open; the rail's × parks it again.
-    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
-    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("needs_you"), vec![json!(1)]));
-    let x = otto.control("drawer-rail:later:1");
-    otto.click(at(x, 0.5, 0.5), 1);
-    assert_eq!(task_state(&otto), json!("needs_you"), "a client's × parks nothing");
-    otto.user_click(at(x, 0.5, 0.5));
-    assert_eq!((task_state(&otto), rail_of(&otto)), (json!("parked"), vec![]));
-    // The drawer folded: ⌘W closes the focused pane, as ever.
+    assert_eq!(chat["native"], true, "{chat}");
+    // Another turn, and ✓ Done mid-turn: done, its agent stopped, off the rail.
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("a g a i n enter");
+    otto.wait_for("at work again", |o| (task_state(o) == "running").then_some(()));
+    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.wait_for("done", |o| (task_state(o) == "done").then_some(()));
+    assert_eq!(rail_of(&otto), Vec::<Value>::new());
+    // ⌘W closes the focused pane, as ever.
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     let split = panes(&otto);
     otto.user_key("cmd-w");
@@ -18959,6 +18975,14 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
         assert!(std::fs::read(dir.join("report.png")).unwrap().starts_with(b"\x89PNG"));
     }
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
+    // Brief in its conversation's header shows the report; `task_brief` names its file.
+    let id = task["id"].clone();
+    otto.user_click(at(otto.control("talk:talk-brief"), 0.5, 0.5));
+    let shown = otto.call(json!({"cmd": "state"}));
+    assert_eq!((&shown["state"]["brief"], &shown["capture"]["brief"]["task"]), (&id, &id), "{}", shown["capture"]);
+    let reply = otto.raw(&json!({"cmd": "task_brief", "id": id}).to_string());
+    let said = reply["error"].as_str().unwrap_or_default();
+    assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
 }
 
 /// A city's first picture rises (or, where a frame of the rise is too slow, fades in) over the
@@ -20662,7 +20686,7 @@ fn a_face_opens_its_sub_agents_own_calls_and_esc_goes_back() {
     let drilled = otto.wait_for("its own calls", |o| (rows(o) == 1).then(|| dial(o)));
     assert_eq!(drilled["drilled"], 1, "{drilled}");
     otto.control("talk:talk-back");
-    assert!(otto.control_opt("talk:talk-later").is_none(), "no actions in a sub-agent's view");
+    assert!(otto.control_opt("talk:talk-snooze").is_none(), "no actions in a sub-agent's view");
     otto.user_key("escape");
     otto.wait_for("back", |o| (dial(o)["drilled"] == 0 && rows(o) == 10).then_some(()));
     // "+2": the list of all five; a row drills in as a face does.

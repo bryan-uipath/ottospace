@@ -439,13 +439,13 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   and only the user does that (the user is asked first). A dismissed task leaves the top row
   and the drawer, and its tabs go to the workspace selected last (one is made if there is none; a
 tab that holds nothing is closed); `task_undo` brings them back to its space.
-- Done and Later are the user's alone, in the drawer's header (`drawer.finish`: `later`, `done`
-  (false while a turn runs), `offered` and their `rects`), the quiet "Got what you needed? ✓ Done ·
-  Later" under the last reply, a rail item's ×, ⌘W and ⌘↵ in the drawer: a click, label or key of
-  yours on them is refused ("only the user marks a task done or puts it away"), and so is your
-  answer to "Stop "<task>" and put it away?" (`state.confirm.later`). Done makes the task `done`
-  and stops its idle agent; Later stops it and parks the task (`parked`). Either takes it off the
-  drawer's rail and out of `spaces[].front`; its workspace stays on the top row. A toast
+- Snooze and Done are the user's alone, in the drawer's header (`drawer.finish`: `snooze` (while
+  its agent runs), `done`, `offered` and their `rects`), the quiet "Got what you needed? Snooze ·
+  ✓ Done" under the last reply, and ⌘↵ in the drawer: a click, label or key of yours on them is
+  refused ("only the user marks a task done or puts it away"). Done makes the task `done` and
+  stops its agent, mid-turn too; Snooze leaves its agent running and brings the task back at the
+  next thing that needs the user (its turn's end, a question, its exit). Either takes it off the
+  drawer's rail and out of `spaces[].front`; Done's workspace stays on the top row. A toast
   says `Done · <task>` with `undo` for six seconds (and its card's `new_task`, the rect of its New
   task here: the user's too, yours is refused with "only the user takes New task here").
   A worktree the new-task box made for the task (`made` on the task: `repo`, `branch`, `path`,
@@ -832,7 +832,7 @@ ottospace ctl "{\"cmd\":\"task_brief\",\"id\":$OTTOSPACE_TASK}"
 state. Without `id` it is the task of the agent asking, if ottospace started it; else the task
 of the tab `tab` (`$OTTOSPACE_TAB`), else the task of the tab on show, else the task in the
 drawer. An agent whose process has ended is refused ("no running agent's"): the user starts it
-again. It fails with "has no materials" for a task nothing was captured for. `brief` holds:
+again. It fails with "has no materials" for a task nothing was captured for. For a bug report it fails with "is a bug report: read <path>": read that `brief.md`. `brief` holds:
 
 - `ask`: the user's own words: `title`, `priority`, `project`, `repo`, `agent`, `paths`, `skills`.
   `title_generated` true: nobody typed the title (the task was filed from captures alone); it

@@ -2028,7 +2028,6 @@ function confirm(value: unknown, at: string): Confirm {
     dismiss: orNull(num)(o.dismiss, `${at}.dismiss`),
     unlist: orNull(str)(o.unlist, `${at}.unlist`),
     close: orNull(num)(o.close, `${at}.close`),
-    later: orNull(later)(o.later, `${at}.later`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
     agents: list(str)(o.agents, `${at}.agents`),
@@ -2054,24 +2053,19 @@ function made(value: unknown, at: string): { repo: string; branch: string; path:
   };
 }
 
-function later(value: unknown, at: string): [number, string] {
-  if (!Array.isArray(value) || value.length !== 2) throw wrong(at, "[id, title]", value);
-  return [num(value[0], `${at}[0]`), str(value[1], `${at}[1]`)];
-}
-
 function finish(value: unknown, at: string): Finish {
   const o = fields(value, at);
   const r = fields(o.rects, `${at}.rects`);
   const at2 = `${at}.rects`;
   return {
-    later: bool(o.later, `${at}.later`),
     done: bool(o.done, `${at}.done`),
+    snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
     rects: {
-      later: orNull(rect)(r.later, `${at2}.later`),
       done: orNull(rect)(r.done, `${at2}.done`),
+      snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_later: orNull(rect)(r.offer_later, `${at2}.offer_later`),
+      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
     },
   };
 }
