@@ -326,6 +326,9 @@ Design note: `docs/ai/attention/plan.md`.
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
     double tap returns as the return key, without bringing the window forward. The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
+  - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key
+    (`dictation` flag). Outside a test run only the user opens their microphone; a test run never
+    opens one (`OTTOSPACE_DICTATE_FIXTURE`).
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change
     (`stall.rs`, `ottospace_mac::window::redraw`); the state's `counts.redraws` counts the kicks.
@@ -343,6 +346,10 @@ Design note: `docs/ai/attention/plan.md`.
     key codes 0 to 50 (`a`, `7`, `/`; not `A`). A `cmd-` shortcut, by the flag alone, is pressed as
     without `repeat` while `key_repeating()` says held. `escape`, `backspace` and arrows answer
     "no key to hold down".
+- `OTTOSPACE_DICTATE_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is what dictation's
+  mic hears: timed lines (`{"after_ms":50,"settled":"made-up words","volatile":"guess"}`) replayed
+  while it is open, the rest at its close. With none, a start fails with "no microphone in a test
+  run": never the mic. The state's `dictation` (target, press, start) never carries the words.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a

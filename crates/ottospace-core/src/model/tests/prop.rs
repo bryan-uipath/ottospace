@@ -13,6 +13,7 @@ use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound};
+use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::ics::Show;
@@ -61,6 +62,7 @@ const PICKED: &str = "PICKEDTITLE";
 /// In the title of every window an app pane offers: never in the state.
 const OFFERED: &str = "OFFEREDTITLE";
 const LISTEN_IDS: &[&str] = &["t1", "t2", ""];
+const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
     &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
@@ -626,6 +628,12 @@ impl Gen<'_> {
     fn listen_id(&mut self) -> String {
         let on = self.m.listen.on.as_ref().map(|on| on.id.clone());
         self.one_of(&Vec::from_iter(on), |g| g.name(LISTEN_IDS))
+    }
+
+    /// The dictation on's id, mostly; else another.
+    fn dictate_id(&mut self) -> String {
+        let on = self.m.dictation.as_ref().map(|on| on.id.clone());
+        self.one_of(&Vec::from_iter(on), |g| g.name(DICTATE_IDS))
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -2261,7 +2269,7 @@ const MAKERS: &[Make] = &[
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
     |g| Action::TaskDone { id: g.task() },
-    |g| Action::TaskLater { id: g.task() },
+    |g| Action::TaskAwait { id: g.task() },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
@@ -2414,6 +2422,15 @@ const MAKERS: &[Make] = &[
         let names = ["2026-11-16-0900-zoom.md", "2026-11-16-1000-chrome.md", "x.md"];
         Action::ListenOpenPast { name: g.rng.coin().then(|| g.rng.pick(&names).to_string()) }
     },
+    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |_| Action::DictateCancel,
+    |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
+    |g| {
+        let why = g.rng.pick(&[Ended::Silence, Ended::FocusLost, Ended::Failed]);
+        Action::DictateEnded { id: g.dictate_id(), why }
+    },
+    |g| Action::DictateClosed { id: g.dictate_id() },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },
@@ -3044,6 +3061,16 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
+    // A dictation on has its flag on; one that keeps its words, its box open.
+    if let Some(on) = &m.dictation {
+        ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
+        ensure!(
+            !on.keep || m.dictate_field(&on.target).is_some(),
+            "dictation {:?} into {:?}, closed",
+            on.id,
+            on.target
+        );
+    }
     check_cards(m)?;
     check_slots(m)?;
     // With the overlays on, the panes' room never depends on the sidebar or the drawer being open.
@@ -3105,6 +3132,15 @@ fn check(m: &Model) -> Result<(), String> {
         let done = m.tasks.get(id).is_some_and(|t| t.state == State::Done);
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
+    }
+    // A snoozed task is put away with its agent running; once it has worked, only while it works.
+    for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
+        let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
+        let alive = m.agent_runs(&Subject::Task(id));
+        ensure!(
+            m.put_away(id) && alive && (running || !worked),
+            "snoozed task {id}: worked {worked}, running {running}"
+        );
     }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
     ensure!(offered.is_none_or(|id| m.put_away(id)), "Done of task {offered:?} offered back, not put away");
@@ -3679,8 +3715,6 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
-            // "Stop it and put it away?" while its turn runs.
-            None if let Some((id, _)) = &confirm.later => m.works(&Subject::Task(*id)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -4769,6 +4803,7 @@ impl Run {
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
+        let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
@@ -5998,6 +6033,16 @@ impl Run {
                     ensure!(on == Some(id) && listen_before.is_none(), "{origin:?}'s {action:?} opened {id:?}");
                 }
                 // Ended by the user, the shell or a flag: never by a client.
+                // The mic opens for the user's start alone, with none on; closes once, for the one on.
+                Effect::MicOpen { id } => {
+                    let on = m.dictation.as_ref().map(|on| &on.id);
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} opened the mic");
+                    ensure!(dictate_before.is_none() && on == Some(id), "{action:?} opened the mic for {id:?}");
+                }
+                Effect::MicClose { id } => {
+                    let open = dictate_before.as_ref().is_some_and(|(on, press)| on == id && *press != Press::Closing);
+                    ensure!(open, "{action:?} closed the mic of {id:?}, not open");
+                }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
                     // Or with its pane, in a workspace the user closed (`closed_with`).
@@ -6589,7 +6634,11 @@ impl Run {
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     ensure!(
-                        (user && matches!(action, Action::RepoRemove { .. } | Action::QuitConfirm))
+                        (user
+                            && matches!(
+                                action,
+                                Action::RepoRemove { .. } | Action::QuitConfirm | Action::TaskAwait { .. }
+                            ))
                             || answered
                             || cloned,
                         "{origin:?} is told {text:?}"
@@ -7888,6 +7937,42 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An agent sent a message at the clock's end: when its `Sent` mood ends overflowed.
+#[test]
+fn seed_212_a_message_sent_at_the_clocks_end_does_not_overflow() {
+    let known = Known {
+        names: Names { agents: vec!["claude".into(), "codex".into()], skills: vec![] },
+        paths: vec![],
+        entries: vec!["~/My Notes/".into(), "/src/export".into()],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskFromLine { line: "zoom  flicker  p0  $code-review".into(), known, open: true }
+            .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(3), session: None, at: 72 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Snooze on a task held from Tasks while its agent ran: it stayed parked, snoozed, never woke.
+#[test]
+fn seed_140_a_held_task_is_not_snoozed() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskHold { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A capture started over the new-task box with one long line: the bar's title kept the box's
 /// field, 20,000 characters, not a title's 500 (only a box of several lines was made one).
 #[test]
@@ -8497,34 +8582,6 @@ fn split(axis: Axis, kind: Kind) -> Envelope {
 
 /// A task's read of an app pane lights the dial's Apps station (`app_used`): the check let only
 /// the agent's events move a dial (seed 501).
-
-/// Seed 3284: Later on a task whose agent works in a terminal asks first; the check of the
-/// question knew no Later.
-#[test]
-fn seed_3284_later_asks_while_its_terminal_agent_works() {
-    replay(&[
-        Action::TaskFromLine {
-            line: ">/src/export,/src/export,  fix  zoom  \r\n/p@z  ".into(),
-            known: Known {
-                names: Names { agents: vec![], skills: vec!["p1".into(), "deploy".into()] },
-                paths: vec![PathFound { typed: "/p@z".into(), resolved: "/code/app/p@z".into() }],
-                entries: vec![],
-            },
-            open: true,
-        }
-        .sent_by(Origin::User),
-        Action::SetAgents {
-            claude: vec!["'ß".into()],
-            codex: vec![],
-            default: Some("\r\nS,".into()),
-            shows: View::Native,
-        }
-        .sent_by(Origin::User),
-        Action::TaskSetState { id: 1, state: State::Running }.sent_by(Origin::User),
-        Action::TaskLater { id: 1 }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
 #[test]
 fn an_app_read_moves_the_dial() {
     replay(&[
@@ -10951,6 +11008,20 @@ fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
         }
         .sent_by(Origin::System),
         Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The slot dialog's title words over an open editor: the words have the keys, not the editor.
+#[test]
+fn seed_1133_a_slot_dialogs_title_words_take_the_keys_from_the_editor() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::EditorOpen.sent_by(Origin::User),
+        slot_dialog_open(2, "{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":10,\"title\":\"PICKEDTITLE a\u{200b}@z'\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":10}").sent_by(Origin::User),
+        Action::SlotDialogSet { choice: crate::model::slots::Choice::Test(crate::slot::Test::StartsWith) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

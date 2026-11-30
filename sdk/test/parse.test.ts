@@ -57,6 +57,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       agents: [],
       features: [],
       listen: null,
+      dictation: null,
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see", task: 2 } }, default: "act", menu: null, ahead: { "4": { level: "see" } } },
       ax_mode: { apps: [{ pid: 501, app: "Slack", by: "ottospace", filled: true, reasons: ["sneak"] }] },
@@ -323,10 +324,10 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       line: null,
       note: null,
       finish: {
-        later: true,
         done: true,
+        snooze: true,
         offered: false,
-        rects: { later: [0, 0, 40, 20], done: [44, 0, 50, 20], offer_done: null, offer_later: null },
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -366,9 +367,9 @@ test("the field of each owner parses: the Apps section's filter too", () => {
 test("a web pane parses, and its flag: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "dictation"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["web_panes"]);
+  assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {

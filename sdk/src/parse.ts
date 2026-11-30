@@ -27,6 +27,7 @@ import type {
   Feature,
   FileKind,
   Finish,
+  Dictation,
   Listen,
   ListenLine,
   Slot,
@@ -1896,7 +1897,7 @@ function feature(value: unknown, at: string): Feature {
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode") return value;
   if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2029,7 +2030,6 @@ function confirm(value: unknown, at: string): Confirm {
     dismiss: orNull(num)(o.dismiss, `${at}.dismiss`),
     unlist: orNull(str)(o.unlist, `${at}.unlist`),
     close: orNull(num)(o.close, `${at}.close`),
-    later: orNull(later)(o.later, `${at}.later`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
     agents: list(str)(o.agents, `${at}.agents`),
@@ -2055,24 +2055,19 @@ function made(value: unknown, at: string): { repo: string; branch: string; path:
   };
 }
 
-function later(value: unknown, at: string): [number, string] {
-  if (!Array.isArray(value) || value.length !== 2) throw wrong(at, "[id, title]", value);
-  return [num(value[0], `${at}[0]`), str(value[1], `${at}[1]`)];
-}
-
 function finish(value: unknown, at: string): Finish {
   const o = fields(value, at);
   const r = fields(o.rects, `${at}.rects`);
   const at2 = `${at}.rects`;
   return {
-    later: bool(o.later, `${at}.later`),
     done: bool(o.done, `${at}.done`),
+    snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
     rects: {
-      later: orNull(rect)(r.later, `${at2}.later`),
       done: orNull(rect)(r.done, `${at2}.done`),
+      snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_later: orNull(rect)(r.offer_later, `${at2}.offer_later`),
+      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
     },
   };
 }
@@ -2289,6 +2284,7 @@ function model(value: unknown, at: string): Model {
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
     listen: orNull(listen)(o.listen, `${at}.listen`),
+    dictation: orNull(dictation)(o.dictation, `${at}.dictation`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
@@ -2443,6 +2439,16 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
     };
   };
   return { today: list(past)(o.today, `${at}.today`), open: orNull(str)(o.open, `${at}.open`) };
+}
+
+function dictation(value: unknown, at: string): Dictation {
+  const o = fields(value, at);
+  const target = o.target === "compose" ? ("compose" as const) : { reply: subject(fields(o.target, `${at}.target`).reply, `${at}.target.reply`) };
+  return {
+    target,
+    press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
+    started_ms: num(o.started_ms, `${at}.started_ms`),
+  };
 }
 
 function listen(value: unknown, at: string): Listen {

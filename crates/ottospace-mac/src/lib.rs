@@ -21,6 +21,7 @@ pub mod oslog;
 pub mod pasteboard;
 pub mod process;
 pub mod recovery;
+pub mod right_option;
 pub mod speech;
 pub mod status_item;
 pub mod time;

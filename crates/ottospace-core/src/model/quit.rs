@@ -71,7 +71,6 @@ impl Confirm {
         self.dismiss.is_none()
             && self.unlist.is_none()
             && self.close.is_none()
-            && self.later.is_none()
             && self.edited.is_none()
             && self.delete.is_none()
     }
@@ -392,7 +391,7 @@ mod tests {
     fn a_drafts_row_goes_to_it_even_for_a_task_put_away() {
         let (mut m, one) = live();
         let id = one.task().unwrap_or_default();
-        m.update(Action::TaskLater { id });
+        m.update(Action::TaskDone { id });
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         draft(&mut m, &one, "fix it");
         assert!(m.put_away(id));

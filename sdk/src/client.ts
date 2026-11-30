@@ -676,6 +676,13 @@ export class Client {
     return this.snapshot({ cmd: "modifier_flags", ...args });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
+   * (the `dictation` flag). Rejects outside a test run.
+   */
+  optionKey(args: { down: boolean; at?: number }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "option_key", ...args });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): the displays changed, as macOS says when one is plugged in or
    * taken away. The app kicks its window to draw again (`counts.redraws`). Rejects outside a test run.
    */

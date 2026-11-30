@@ -585,6 +585,12 @@ impl Model {
         self.views.iter_mut().for_each(|(subject, _)| rename(subject));
         self.dials.iter_mut().for_each(|(subject, _)| rename(subject));
         self.switching.iter_mut().for_each(rename);
+        // A dictation into its reply follows it: an adopted session's words still go in.
+        if let Some(on) = &mut self.dictation
+            && let crate::dictation::Target::Reply(subject) = &mut on.target
+        {
+            rename(subject);
+        }
         self.editor_moves(from, to);
     }
 
@@ -1144,8 +1150,9 @@ impl Model {
     /// started does (it goes on when that ends), needs you while a request waits or once both are over.
     fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
-        // Done or put away by the user: what its stopping agent says last moves it nowhere.
-        if self.put_away(task) {
+        // Done or put away by the user: what its stopping agent says last moves it nowhere. A
+        // snoozed one's agent goes on: its state is news.
+        if self.put_away(task) && !self.snoozed(task) {
             return;
         }
         let transcript = &chat.transcript;
@@ -1261,7 +1268,7 @@ fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::model) mod tests {
     use crate::model::chat::Key;
     use crate::model::tests::started;
     use crate::model::{Action, Effect, Model, Origin};
@@ -1275,7 +1282,7 @@ mod tests {
         m.update(Action::TaskAdd { title: title.into(), priority: 3, state: State::Triaged, tab: None, assign });
     }
 
-    fn two_live() -> Model {
+    pub(in crate::model) fn two_live() -> Model {
         let mut m = Model::default();
         for title in ["fix login", "write docs"] {
             add(&mut m, title);
@@ -1990,8 +1997,8 @@ mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
-        // Still at work: no Done offered.
-        assert!(m.finish(&one).is_some_and(|b| !b.done));
+        // Still at work: the header's Done stops it, the offer under the reply waits.
+        assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
         assert!(!m.done_offered(&one));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };

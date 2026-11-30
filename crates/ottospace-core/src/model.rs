@@ -191,8 +191,6 @@ pub struct Confirm {
     /// Not the quit question: "Close this workspace?" for this temporary one, whose terminals
     /// in `running` would end once its Undo runs out.
     pub close: Option<WorkbookId>,
-    /// Not the quit question: "Stop "<title>" and put it away?" for this task, whose turn runs.
-    pub later: Option<(TaskId, String)>,
     /// Not the quit question: "Close <title>? It has unsaved changes" for this owned app pane.
     pub edited: Option<PaneId>,
     /// Not the quit question: "Delete the worktree of <branch>?" for the linked one at this path.
@@ -220,17 +218,6 @@ impl Confirm {
         }
     }
 
-    /// What a key does to "Stop "<task>" and put it away?": ↵ alone stops it (no Q, no ⌘Q: it is
-    /// no quit); Esc, or any other key of the user's, keeps it running. A client's other key: `None`.
-    pub fn answer_later(key: &str, mods: Mods, origin: Origin) -> Option<Action> {
-        match (key, origin) {
-            ("enter", _) if mods == Mods::default() => Some(Action::QuitConfirm),
-            ("escape", _) if mods == Mods::default() => Some(Action::QuitCancel),
-            (_, Origin::User) => Some(Action::QuitCancel),
-            _ => None,
-        }
-    }
-
     /// What a key does to "Delete this worktree?": it cannot be undone, so the user's ⌘↵ deletes
     /// and ↵ alone does nothing (a ↵ meant for a terminal never deletes a folder); Esc, or any other
     /// key of theirs, keeps it. A client's: `None`, refused (`repos::DELETE_USERS`).
@@ -249,7 +236,6 @@ impl Confirm {
     pub fn answers(&self) -> [Answer; 2] {
         let (no, yes) = match () {
             _ if self.dismiss.is_some() => ("Cancel", "Stop and dismiss"),
-            _ if self.later.is_some() => ("Keep running", "Stop, resume later"),
             _ if self.edited.is_some() => ("Cancel", "Close"),
             _ if self.unlist.is_some() => ("Cancel", "Unlist"),
             _ if self.close.is_some() => ("Cancel", "Close workspace"),
@@ -270,9 +256,6 @@ impl Confirm {
     pub fn title(&self) -> String {
         if self.dismiss.is_some() {
             return "Stop its agent and dismiss?".into();
-        }
-        if let Some((_, title)) = &self.later {
-            return format!("Stop \"{title}\" and put it away?");
         }
         if self.unlist.is_some() {
             return "Unlist this repository?".into();
@@ -2270,15 +2253,15 @@ pub enum Action {
     TaskStop {
         id: Subject,
     },
-    /// ✓ Done in a task's conversation header, ⌘↵ in it, or its offer under the last reply: the
-    /// task is done, its agent stopped, it leaves the rail; the toast's Undo brings it back.
-    /// Not while a turn runs: Cancel (`TalkInterrupt`) is in its place. Only the user's.
+    /// ✓ Done in a task's conversation header (mid-turn too), ⌘↵ in it while it idles, or its offer
+    /// under the last reply: the task is done, its agent stopped, it leaves the rail; the toast's
+    /// Undo brings it back. Only the user's.
     TaskDone {
         id: TaskId,
     },
-    /// Later in the header, × on its rail item, ⌘W in the drawer: its agent stops, the task is on
-    /// hold in Tasks, off the rail, to be resumed. Asks first while a turn runs. Only the user's.
-    TaskLater {
+    /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
+    /// back on the rail at the next thing that needs the user. Only the user's.
+    TaskAwait {
         id: TaskId,
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
@@ -2535,6 +2518,36 @@ pub enum Action {
     /// The user's click on a row of Today: that transcript read-only in the drawer; none: back.
     ListenOpenPast {
         name: Option<String>,
+    },
+    /// Right Option, alone, down or up (`dictation`): down starts one in the box with the keyboard,
+    /// or stops a hands-free one; up after `dictation::HOLD_MS` stops and keeps, sooner goes
+    /// hands-free. `id` and `at` are the shell's.
+    DictateKey {
+        down: bool,
+        id: String,
+        at: u64,
+    },
+    /// The box's mic button, or its ✓: starts one hands-free, else stops and keeps.
+    DictateToggle {
+        id: String,
+        at: u64,
+    },
+    /// Esc, or another key while Right Option is down: stops, keeping nothing.
+    DictateCancel,
+    /// The shell's: words heard for `id`. `settled` join those before; `volatile` is the guess after.
+    DictateHeard {
+        id: String,
+        settled: String,
+        volatile: String,
+    },
+    /// The shell's: it stopped `id` (silence, the window's focus, a failure); the words are kept.
+    DictateEnded {
+        id: String,
+        why: crate::dictation::Ended,
+    },
+    /// The shell's: the mic of `id` closed and its last words came: a kept one is inserted now.
+    DictateClosed {
+        id: String,
     },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
@@ -3165,7 +3178,7 @@ impl Action {
             | Action::SessionRead { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
@@ -3334,7 +3347,14 @@ impl Action {
             | Action::ZoomEnter { .. }
             | Action::ZoomCamera { .. }
             | Action::ZoomPlace { .. }
-            | Action::ZoomTidy => false,
+            | Action::ZoomTidy
+            // Words go into the box that already has the keyboard.
+            | Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. } => false,
         }
     }
 
@@ -3420,6 +3440,12 @@ impl Action {
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. } => Some(Feature::Transcripts),
+            Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. } => Some(Feature::Dictation),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -3725,7 +3751,7 @@ impl Action {
             | Action::SessionMissing { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
@@ -4073,6 +4099,15 @@ pub enum Effect {
     /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
     Seal {
         task: TaskId,
+    },
+    /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
+    /// the flag ended may still be closing: the shell closes it first.
+    MicOpen {
+        id: String,
+    },
+    /// Close it: its last words, then `DictateClosed`.
+    MicClose {
+        id: String,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -4428,6 +4463,7 @@ pub mod canvas;
 pub mod chat;
 pub mod city;
 mod clone;
+mod dictate;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -4931,6 +4967,9 @@ pub struct Model {
     editor_note: Option<(String, u64)>,
     /// The transcript on, if one is. In the state: its status and times, never its text.
     pub listen: Listening,
+    /// The dictation on, if one is (`dictation`). In the state: its target, gesture and start,
+    /// never its words.
+    pub dictation: Option<crate::dictation::On>,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
@@ -5172,6 +5211,7 @@ impl Default for Model {
             editing: None,
             editor_note: None,
             listen: Listening::default(),
+            dictation: None,
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
             ax_mode: crate::ax_mode::AxMode::default(),
@@ -5338,6 +5378,16 @@ impl Model {
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+            // What was heard, and that the mic closed, only the shell says.
+            Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::dictation::SHELLS_ALONE)
+            }
+            // Only the user opens their microphone, or ends what they are saying.
+            Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                Some(crate::dictation::USERS_ALONE)
+            }
             // A notice is said to the user: no client takes it off the bar.
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
@@ -5665,8 +5715,8 @@ impl Model {
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
-            // Done, Later and its Undo are the user's; so is the answer to "Stop it and put it away?".
-            Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+            // Done, Snooze and Done's Undo are the user's.
+            Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
@@ -5681,11 +5731,6 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.delete.is_some()) =>
             {
                 Some(repos::DELETE_USERS)
-            }
-            Action::QuitConfirm | Action::QuitCancel
-                if self.confirm.as_ref().is_some_and(|confirm| confirm.later.is_some()) =>
-            {
-                Some(finish::USERS_ALONE)
             }
             // "Stop its agent and dismiss?" is the user's to answer yes to.
             Action::QuitConfirm | Action::QuitCancel
@@ -6114,6 +6159,7 @@ impl Model {
         }
         let out_from = self.out_from();
         let sneak_was = self.sneak.is_some();
+        let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6181,8 +6227,11 @@ impl Model {
         self.keep_path_rows();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
-        // A line anyone but the user changed is theirs until it is empty or gone.
-        let changed = origin != Origin::User && self.compose_line() != line.as_ref();
+        // Last: a step above may have closed its box or conversation.
+        self.settle_dictation(&mut effects);
+        // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
+        // are the user's own.
+        let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         effects
     }
@@ -6544,8 +6593,6 @@ impl Model {
     fn settle_confirm(&mut self) {
         // A pane that closed is not asked about; with none left there is no question. Never a
         // quit: the user has not answered.
-        let later_works =
-            self.confirm.as_ref().and_then(|c| c.later.as_ref()).is_some_and(|(id, _)| self.works(&Subject::Task(*id)));
         // The quit question's agents and drafts, as they are now.
         let rows = self.confirm.as_ref().is_some_and(Confirm::quits).then(|| (self.quit_agents(), self.unsent()));
         let deletable = self.confirm.as_ref().and_then(|c| c.delete.as_deref()).is_some_and(|p| self.deletable(p));
@@ -6555,8 +6602,6 @@ impl Model {
             // "Stop its agent and dismiss?" goes when that agent stopped some other way.
             let asks = match confirm.dismiss {
                 Some(id) => self.agent_runs(&Subject::Task(id)),
-                // "Stop it and put it away?" goes once its turn is over: Later then needs no question.
-                None if confirm.later.is_some() => later_works,
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
                 None if let Some(pane) = confirm.edited => self.edited.contains(&pane),
                 // "Unlist this repository?" goes once it is not listed.
@@ -8009,13 +8054,6 @@ impl Model {
                 self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
                 self.row_move(id, moved, |tasks| tasks.dismiss(id));
             }
-            // Yes to "Stop it and put it away?".
-            Action::QuitConfirm
-                if let Some((id, _)) = self.confirm.as_ref().and_then(|confirm| confirm.later.clone()) =>
-            {
-                self.confirm = None;
-                self.later_confirmed(id, effects);
-            }
             // Yes to "Close <title>?": the pane closes, and its window with it.
             Action::QuitConfirm if let Some(pane) = self.confirm.as_ref().and_then(|confirm| confirm.edited) => {
                 self.confirm = None;
@@ -8342,7 +8380,7 @@ impl Model {
             }
             Action::LocalDay { day } => self.local_day = day,
             action @ (Action::TaskDone { .. }
-            | Action::TaskLater { .. }
+            | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             Action::TalkStart => {
@@ -8621,6 +8659,12 @@ impl Model {
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
+            action @ (Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }) => self.dictate_act(action, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -12550,7 +12594,7 @@ mod tests {
         Action::SessionRead { .. },
         Action::TaskStop { .. },
         Action::TaskDone { .. },
-        Action::TaskLater { .. },
+        Action::TaskAwait { .. },
         Action::DoneUndo,
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
@@ -12668,6 +12712,12 @@ mod tests {
         Action::ListenPicker { .. },
         Action::ListenPast { .. },
         Action::ListenOpenPast { .. },
+        Action::DictateKey { .. },
+        Action::DictateToggle { .. },
+        Action::DictateCancel,
+        Action::DictateHeard { .. },
+        Action::DictateEnded { .. },
+        Action::DictateClosed { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13019,7 +13069,7 @@ mod tests {
             Action::SessionRead { runner: "claude".into(), id: String::new(), found: None },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
-            Action::TaskLater { id: 1 },
+            Action::TaskAwait { id: 1 },
             Action::DoneUndo,
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None },
@@ -13142,6 +13192,12 @@ mod tests {
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
+            Action::DictateKey { down: true, id: text(), at: 0 },
+            Action::DictateToggle { id: text(), at: 0 },
+            Action::DictateCancel,
+            Action::DictateHeard { id: text(), settled: text(), volatile: text() },
+            Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
+            Action::DictateClosed { id: text() },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -13763,6 +13819,14 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                        Some(crate::dictation::USERS_ALONE)
+                    }
+                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::dictation::SHELLS_ALONE)
+                    }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -13828,7 +13892,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -21299,7 +21363,6 @@ mod tests {
         let asked = [
             (Confirm::default(), "Cancel", "Quit"),
             (Confirm { dismiss: Some(1), ..Confirm::default() }, "Cancel", "Stop and dismiss"),
-            (Confirm { later: Some((1, "fix".into())), ..Confirm::default() }, "Keep running", "Stop, resume later"),
             (Confirm { edited: Some(1), ..Confirm::default() }, "Cancel", "Close"),
             (Confirm { unlist: Some("/code/app".into()), ..Confirm::default() }, "Cancel", "Unlist"),
             (Confirm { close: Some(1), ..Confirm::default() }, "Cancel", "Close workspace"),
@@ -21668,6 +21731,14 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
+                        Some(crate::dictation::USERS_ALONE)
+                    }
+                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::dictation::SHELLS_ALONE)
+                    }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -21733,7 +21804,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskLater { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
