@@ -914,6 +914,32 @@ mod tests {
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
+    /// Repos marks a worktree `done` once every task that worked there is done and nothing is in
+    /// it; never one no task worked in, nor the repository's own folder.
+    #[test]
+    fn a_worktree_whose_tasks_are_done_is_marked_done_and_one_of_no_task_never() {
+        let mut m = in_its_worktree();
+        assert!(!m.worktree_done(WORKTREE), "its task works there");
+        // Git kept it (changes): done, still listed.
+        m.update(Action::TaskDone { id: 1 });
+        removed(&mut m, Some("Kept the worktree: 3 uncommitted changes"));
+        assert!(!m.worktree_done(WORKTREE), "its agent still stopping");
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        assert!(m.worktree_done(WORKTREE));
+        assert!(!m.worktree_done("/code/app"), "the repository's own folder");
+        // A terminal in it: not marked.
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let terminals =
+            vec![crate::model::TerminalInfo { pane, cwd: Some(WORKTREE.into()), program: None, shell: None }];
+        m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));
+        assert!(!m.worktree_done(WORKTREE));
+        // Of no task: never.
+        let mut m = idle();
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
+        assert!(!m.worktree_done(WORKTREE));
+    }
+
     /// A task with no worktree of its own (its repository's checkout): Done touches nothing on disk.
     #[test]
     fn done_never_removes_a_checkout_the_task_did_not_make() {

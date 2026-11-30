@@ -14611,6 +14611,12 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
     });
     assert_eq!(bar["text"], "Done · fix login · Kept the worktree: 1 uncommitted change", "{bar}");
     assert!(Path::new(&made).join("notes.md").exists());
+    // Kept, its task done: Repos marks it `done`, once its agent has stopped.
+    otto.wait_for("the worktree marked done", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let rows = state["repos_bar"][0]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().any(|row| row["path"] == json!(made) && row["done"] == true).then_some(())
+    });
     // Undo, clean it, go on, and Done again: removed, the branch kept.
     otto.user_click(at(rect(&bar["offer_rect"]), 0.5, 0.5));
     assert_eq!(task_state(&otto), json!("needs_you"));

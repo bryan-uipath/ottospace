@@ -1076,6 +1076,8 @@ export interface CheckoutRow {
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
   pulsing: boolean;
+  /** A linked worktree whose tasks are all done, nothing in it: marked `done`, for the user's Delete worktree…. */
+  done: boolean;
   /** Where the row was laid out, scrolled out of view or not. Null while the section is not drawn. */
   row: Rect | null;
 }

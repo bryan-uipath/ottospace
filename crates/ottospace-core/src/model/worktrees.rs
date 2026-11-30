@@ -446,6 +446,15 @@ impl Model {
         self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
     }
 
+    /// A listed linked worktree whose tasks are all done or dismissed, nothing in it now: Repos
+    /// marks it `done`, for the user's Delete worktree…. One no task worked in is never marked:
+    /// it may be the user's own (e.g. `~/code/app-web`).
+    pub fn worktree_done(&self, path: &str) -> bool {
+        let made = |t: &crate::tasks::Task| t.made.as_ref().is_some_and(|m| !m.removed && m.path == path);
+        let worked = self.tasks.list.iter().any(|t| made(t) || self.task_worktree(t.id) == Some(path));
+        worked && self.linked_worktree(path).is_some() && self.worktree_busy(path).is_none()
+    }
+
     /// The user may be asked to delete it: a listed linked worktree, nothing in it, not being
     /// deleted, nor removed by a Done.
     pub(crate) fn deletable(&self, path: &str) -> bool {

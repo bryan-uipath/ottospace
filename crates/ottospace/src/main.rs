@@ -4061,6 +4061,8 @@ impl Workspace {
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
+                // Its tasks are all done, nothing in it: marked `done` (`worktree_done`).
+                row["done"] = self.model.worktree_done(&checkout.path).into();
                 let drawn = drawn(Mark::Checkout(index));
                 // A folded row draws no dot: no pulse plays on it.
                 let pulsing = dot.pulse.is_some() && drawn.is_some();
@@ -7480,17 +7482,22 @@ impl Workspace {
             let pr = self.pr_marker("repo-pr", &checkout.path, cx);
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
-            // The repository's own folder says so, where a pull request would be.
+            // The repository's own folder says so, where a pull request would be; a worktree
+            // whose tasks are all done, `done`, for the user's Delete worktree….
+            let done = self.model.worktree_done(&checkout.path);
             let default = (checkout.default && pr.is_none()).then(|| row_meta("default"));
-            let tip = match checkout.default {
-                true => format!("{} · the repository's own folder", checkout.path),
-                false => checkout.path.clone(),
+            let finished = (done && pr.is_none()).then(|| row_meta("done"));
+            let tip = match (checkout.default, done) {
+                (true, _) => format!("{} · the repository's own folder", checkout.path),
+                (false, true) => format!("{} · its tasks are done: right-click for Delete worktree…", checkout.path),
+                (false, false) => checkout.path.clone(),
             };
             sidebar_row(("repo", index), selected)
                 .group("repo-row")
                 .child(self.activity_dot(dot))
                 .child(cut_text(checkout.branch).flex_1())
                 .children(default)
+                .children(finished)
                 .children(pr.map(|(marker, _)| marker.flex_none()))
                 .children(badge.map(|badge| badge.flex_none()))
                 .children(terminal.map(|words| words.top(px(3.5)).right(px(room - 2.))))
