@@ -2253,14 +2253,14 @@ pub enum Action {
     TaskStop {
         id: Subject,
     },
-    /// ✓ Done in a task's conversation header, ⌘↵ in it, or its offer under the last reply: the
-    /// task is done, its agent stopped, it leaves the rail; the toast's Undo brings it back.
-    /// Not while a turn runs: Cancel (`TalkInterrupt`) is in its place. Only the user's.
+    /// ✓ Done in a task's conversation header (mid-turn too), ⌘↵ in it while it idles, or its offer
+    /// under the last reply: the task is done, its agent stopped, it leaves the rail; the toast's
+    /// Undo brings it back. Only the user's.
     TaskDone {
         id: TaskId,
     },
-    /// Snooze in the header, or ⌘↵, while its agent works: off the rail, its agent left running;
-    /// back on the rail when it stops working or asks. Only the user's.
+    /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
+    /// back on the rail at the next thing that needs the user. Only the user's.
     TaskAwait {
         id: TaskId,
     },
@@ -5583,7 +5583,7 @@ impl Model {
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
-            // Done, Later and its Undo are the user's; so is the answer to "Stop it and put it away?".
+            // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),

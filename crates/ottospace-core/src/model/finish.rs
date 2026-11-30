@@ -31,9 +31,8 @@ pub struct Finishing {
     /// Done or snoozed by the user (or parked by an older build's Later): off the rail, never in
     /// front, until they open it again.
     pub(crate) away: Vec<TaskId>,
-    /// Those of `away` snoozed, and whether their agent has worked since: back at the next thing
-    /// that needs the user.
-    pub(crate) snoozed: Vec<(TaskId, bool)>,
+    /// Those of `away` snoozed: back at the next thing that needs the user.
+    pub(crate) snoozed: Vec<Snooze>,
     pub offer: Option<DoneOffer>,
     /// The worktrees an Undo asked git to add back, as asked: their answer opens nothing.
     pub(crate) readding: Vec<String>,
@@ -43,6 +42,15 @@ pub struct Finishing {
     pub(crate) fell_back: Vec<(TaskId, Vec<crate::workbook::WorkbookId>)>,
     /// Done tasks opened again whose worktree git adds back: their session goes on once it is.
     pub(crate) resume: Vec<TaskId>,
+}
+
+/// A task the user snoozed. `worked`: its agent has worked since; `mark`: the first item of its
+/// conversation after the snooze, so a reply in it is news even when a whole turn came at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Snooze {
+    pub(crate) task: TaskId,
+    pub(crate) worked: bool,
+    mark: u64,
 }
 
 /// "Done · <task>" on the toast, with Undo, until `until` (ms since 1970).
@@ -74,7 +82,7 @@ impl Model {
 
     /// True if the user snoozed the task and it has not needed them since.
     pub fn snoozed(&self, id: TaskId) -> bool {
-        self.finish.snoozed.iter().any(|(task, _)| *task == id)
+        self.finish.snoozed.iter().any(|snooze| snooze.task == id)
     }
 
     /// A native turn runs, or a background task it started does: it goes on when that ends.
@@ -91,14 +99,16 @@ impl Model {
     }
 
     /// The header's Snooze and Done, for a live task that is not done. None while its agent stops;
-    /// no Snooze with no agent running, nor on a task held by hand (parked).
+    /// no Snooze with no agent running, on a task held by hand (parked), nor while it asks: that
+    /// needs the user now.
     pub fn finish(&self, subject: &Subject) -> Option<Buttons> {
         let task = self.tasks.live(subject.task()?)?;
         if task.state == State::Done {
             return None;
         }
         let ending = self.is_ending(subject);
-        let snooze = !ending && self.agent_runs(subject) && task.state != State::Parked;
+        let asks = self.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty());
+        let snooze = !ending && self.agent_runs(subject) && task.state != State::Parked && !asks;
         Some(Buttons { done: !ending, snooze })
     }
 
@@ -115,11 +125,13 @@ impl Model {
         quiet && chat.queued.is_none() && said.is_some_and(|item| matches!(item.entry, Entry::Assistant { .. }))
     }
 
-    /// ⌘↵ in the conversation: its Done, while offered.
+    /// ⌘↵ in the conversation: its Done, while its agent idles. Mid-turn ⌘↵ sends now: a second
+    /// press must not stop the turn it just went into; the header's Done does.
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
-        self.finish(&talk.task)?.done.then_some(Action::TaskDone { id })
+        let idle = !self.works(&talk.task);
+        (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
     }
 
     /// The seal of the user's Done plays on while its task is done and put away: an Undo, or the
@@ -162,7 +174,7 @@ impl Model {
                 let (before, title) = (task.state, task.title.clone());
                 // The seal plays where it was pressed: the drawer on this task.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
-                self.put_task_away(id, State::Done, true, effects);
+                self.put_task_away(id, State::Done, effects);
                 let kept = self.remove_worktree(id, effects);
                 let until = self.now.saturating_add(DONE_MS);
                 self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept });
@@ -178,9 +190,11 @@ impl Model {
                 if !self.finish(&Subject::Task(id)).is_some_and(|b| b.snooze) {
                     return;
                 }
-                let worked = self.works(&Subject::Task(id));
-                self.finish.snoozed.push((id, worked));
-                self.set_aside(id, true, effects);
+                let subject = Subject::Task(id);
+                let worked = self.works(&subject);
+                let last = self.chat(&subject).and_then(|chat| chat.transcript.items().last().map(|item| item.id));
+                self.finish.snoozed.push(Snooze { task: id, worked, mark: last.map_or(0, |id| id + 1) });
+                self.set_aside(id, effects);
                 effects.push(Effect::Told { text: format!("Snoozed · {title}: back when it needs you") });
             }
             Action::DoneUndo => {
@@ -188,7 +202,9 @@ impl Model {
                 if self.tasks.live(offer.task).is_none_or(|t| t.state != State::Done) {
                     return;
                 }
-                self.tasks.set_state(offer.task, offer.before);
+                // Done mid-turn stopped its agent: the turn is over, the task needs the user.
+                let before = if offer.before == State::Running { State::NeedsYou } else { offer.before };
+                self.tasks.set_state(offer.task, before);
                 self.finish.away.retain(|id| *id != offer.task);
                 self.readd_worktree(offer.task, effects);
                 self.set_front(offer.task);
@@ -230,28 +246,27 @@ impl Model {
     }
 
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its
-    /// workspace is in front. The drawer folds into the rail on `fold`, or when none is left.
-    fn put_task_away(&mut self, id: TaskId, state: State, fold: bool, effects: &mut Vec<Effect>) {
+    /// workspace is in front; the drawer folds into the rail.
+    fn put_task_away(&mut self, id: TaskId, state: State, effects: &mut Vec<Effect>) {
         self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
         self.tasks.set_state(id, state);
-        self.set_aside(id, fold, effects);
+        self.set_aside(id, effects);
     }
 
-    /// Off the rail, and the next task of its workspace in front. Its agent as it is.
-    fn set_aside(&mut self, id: TaskId, fold: bool, effects: &mut Vec<Effect>) {
+    /// Off the rail, the next task of its workspace in front, the drawer folded. Its agent as it is.
+    fn set_aside(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let subject = Subject::Task(id);
         let of = self.task_space(id);
         let was_front = self.front(&of) == Some(id);
         if !self.finish.away.contains(&id) {
             self.finish.away.push(id);
         }
-        // Another task's rail ×: the one in front stays.
         let next = self.members(&of).into_iter().filter(|t| !self.put_away(*t)).min_by_key(|t| self.urgency(*t));
         if let Some(next) = next.filter(|_| was_front) {
             self.set_front(next);
         }
         let shown = self.talk.as_ref().is_some_and(|talk| talk.task == subject);
-        if shown && (fold || next.is_none()) {
+        if shown {
             self.talk_keys(false, effects);
             if let Some(talk) = &mut self.talk {
                 talk.open = false;
@@ -267,16 +282,31 @@ impl Model {
         // A snoozed one is news at the next thing that needs the user: a question, its agent's
         // end, or, once it has worked since, its work over.
         let mut snoozed = std::mem::take(&mut self.finish.snoozed);
-        snoozed.retain_mut(|(id, worked)| {
-            let subject = Subject::Task(*id);
-            let running = self.tasks.live(*id).is_some_and(|t| t.state == State::Running);
-            *worked |= running;
-            let asks = self.chat(&subject).is_some_and(|chat| !chat.transcript.cards.is_empty());
-            self.put_away(*id) && self.agent_runs(&subject) && !asks && (running || !*worked)
+        let mut woke = Vec::new();
+        snoozed.retain_mut(|snooze| {
+            let subject = Subject::Task(snooze.task);
+            let running = self.tasks.live(snooze.task).is_some_and(|t| t.state == State::Running);
+            let chat = self.chat(&subject).map(|chat| &chat.transcript);
+            let replied = chat.is_some_and(|t| {
+                t.items()
+                    .rev()
+                    .take_while(|item| item.id >= snooze.mark)
+                    .any(|item| matches!(item.entry, Entry::Assistant { .. }))
+            });
+            snooze.worked |= running || replied;
+            let asks = chat.is_some_and(|t| !t.cards.is_empty());
+            let sleeps =
+                self.put_away(snooze.task) && self.agent_runs(&subject) && !asks && (running || !snooze.worked);
+            if !sleeps {
+                woke.push(snooze.task);
+            }
+            sleeps
         });
+        // Woken, whatever its state says now (a report of done or parked with its agent still on).
         let tasks = &self.tasks;
         let kept = |id: &TaskId, state: State| {
-            matches!(state, State::Done | State::Parked) || snoozed.iter().any(|(task, _)| task == id)
+            !woke.contains(id)
+                && (matches!(state, State::Done | State::Parked) || snoozed.iter().any(|snooze| snooze.task == *id))
         };
         self.finish.away.retain(|id| tasks.live(*id).is_some_and(|t| kept(id, t.state)));
         self.finish.snoozed = snoozed;
@@ -530,10 +560,33 @@ mod tests {
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
         assert_eq!(m.composer_button(), Some(Primary::Stop));
         assert!(!m.done_offered(&ONE), "the offer waits for a reply");
-        assert_eq!(m.done_key(), Some(Action::TaskDone { id: 1 }));
+        assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");
         assert_eq!((state(&m, 1), m.put_away(1), m.rail()), (Some(State::Done), true, vec![]));
+        // Undo: its turn was stopped with it, so it needs the user, not running.
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::DoneUndo);
+        assert_eq!((state(&m, 1), m.put_away(1)), (Some(State::NeedsYou), false));
+    }
+
+    /// The shell reads a short turn whole, in one step: its reply still wakes a snooze.
+    #[test]
+    fn a_snoozed_idle_agents_whole_turn_in_one_step_brings_it_back() {
+        let mut m = idle();
+        m.update(Action::TaskAwait { id: 1 });
+        replied(&mut m);
+        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
+    }
+
+    /// A state reported while snoozed (done, by a client) ends the snooze: never away with its agent on.
+    #[test]
+    fn a_state_reported_while_snoozed_ends_it() {
+        let mut m = idle();
+        events(&mut m, vec![Event::TurnStarted]);
+        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::System));
+        assert_eq!((m.put_away(1), m.snoozed(1)), (false, false));
     }
 
     #[test]
@@ -577,6 +630,11 @@ mod tests {
             claim: Text::default(),
             questions: vec![],
         };
+        // A question waiting: no Snooze, it needs the user now.
+        let mut m = idle();
+        events(&mut m, vec![Event::TurnStarted, ask.clone()]);
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }));
+        assert_eq!(m.update(Action::TaskAwait { id: 1 }), []);
         // Mid-turn, and idle: a question in the same step its turn starts.
         for working in [true, false] {
             let mut m = idle();

@@ -3066,7 +3066,7 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
     // A snoozed task is put away with its agent running; once it has worked, only while it works.
-    for (id, worked) in m.finish.snoozed.iter().copied() {
+    for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
         let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
         let alive = m.agent_runs(&Subject::Task(id));
         ensure!(
@@ -6531,7 +6531,11 @@ impl Run {
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     ensure!(
-                        (user && matches!(action, Action::RepoRemove { .. } | Action::QuitConfirm))
+                        (user
+                            && matches!(
+                                action,
+                                Action::RepoRemove { .. } | Action::QuitConfirm | Action::TaskAwait { .. }
+                            ))
                             || answered
                             || cloned,
                         "{origin:?} is told {text:?}"
