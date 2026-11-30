@@ -5928,14 +5928,11 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "sneak");
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "list");
 
-    // A client's label on a rail icon opens no section, nor does its × close one: only the user
-    // opens or dismisses a side overlay. The user's opens Tasks, where the task has a row.
+    // A client's label on a rail icon opens its section, where the task has a row; its × closes it.
     let reply = sneak_to(&otto, "rail:tasks");
-    assert_eq!((&reply["sneak"], &reply["state"]["sidebar"]), (&Value::Null, &json!("repos")), "{reply}");
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    assert_eq!((&reply["sneak"], &reply["state"]["sidebar"]), (&Value::Null, &json!("tasks")), "{reply}");
     assert!(sneak(&otto).1.contains_key("task:1"));
-    assert_eq!(sneak_to(&otto, "bar:close")["state"]["sidebar"], "tasks");
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    assert_eq!(sneak_to(&otto, "bar:close")["state"]["sidebar"], Value::Null);
 
     // A client's label on the task's row or node on the home screen opens its space: its tab is
     // the first, Home having none.
@@ -6257,11 +6254,10 @@ fn a_request_from_the_socket_does_not_end_sneak_mode() {
     assert_eq!(now.get("pane:1"), labels.get("pane:1"));
     assert!(!now.contains_key("pane:2") && now.iter().all(|(id, label)| labels.get(id) == Some(label)), "{now:?}");
 
-    // A label typed with `key` is input to the mode: it activates, and the mode ends. The click is
-    // the client's, so it opens no side overlay.
+    // A label typed with `key` is input to the mode: it activates, and the mode ends.
     let reply = otto.call(json!({"cmd": "key", "keys": letters(&now["rail:tasks"])}));
     let chosen = (&reply["mode"], &reply["sneak"], &reply["state"]["sidebar"]);
-    assert_eq!(chosen, (&json!("normal"), &Value::Null, &Value::Null));
+    assert_eq!(chosen, (&json!("normal"), &Value::Null, &json!("tasks")));
     let (_, labels) = sneak(&otto);
     let reply = otto.call(json!({"cmd": "key", "keys": letters(&labels["close:2"])}));
     assert_eq!((&reply["mode"], pane_ids(&reply)), (&json!("normal"), vec![1]));

@@ -9,8 +9,8 @@
 //!   leaving it for a pane. Esc in a conversation stays the agent's.
 //! - The user's opening of the sidebar gives its list the keyboard; Esc or the toggle gives it back
 //!   to the conversation it came from, else to the focused pane (it never left it).
-//! - A client may open, switch or close either; the shell logs each it opens. A timer or a
-//!   restore opens neither, but the first launch's Repos.
+//! - A client or a timer may open, switch or close either by asking (a section, the list, a
+//!   draft); the shell logs each it opens. Its other steps open neither by the way.
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
@@ -58,6 +58,16 @@ impl Model {
     /// kept for every task (`layout.json`'s `drawer.wide`).
     pub fn talk_pulled(&self) -> bool {
         self.talk_wide
+    }
+
+    /// An action that asks for an overlay: what it opens stays open. A draft only a client's: a
+    /// timer's waits behind the rail.
+    pub(super) fn opens_overlay(action: &Action, origin: Origin) -> bool {
+        match action {
+            Action::ToggleSection { .. } | Action::FocusList => true,
+            Action::OpenCompose { .. } => origin != Origin::System,
+            _ => false,
+        }
     }
 
     /// The view an overlay rule compares the step with.
@@ -127,9 +137,9 @@ impl Model {
 
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
-        // A timer's or a restore's step opens neither, but its toggle (the first launch's Repos). A
-        // client's stays as it put them.
-        if before.origin == Origin::System && !matches!(before.action, Action::ToggleSection { .. }) {
+        // A client's or a timer's step opens neither by the way (a close that leaves the fresh start's
+        // box): only one that asks (a section, the list, a draft; the first launch's Repos).
+        if before.origin != Origin::User && !Self::opens_overlay(&before.action, before.origin) {
             if !before.sidebar && self.sidebar.is_some() {
                 self.close_overlay_sidebar();
             }

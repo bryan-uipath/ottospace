@@ -4871,8 +4871,8 @@ impl Run {
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
-        // No timer or restore opens an overlay over the user's work, but its toggle (the first launch's Repos).
-        if origin == Origin::System && !matches!(action, Action::ToggleSection { .. }) {
+        // No client or timer opens an overlay over the user's work by the way: only by asking for one.
+        if origin != Origin::User && !Model::opens_overlay(&action, origin) {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
         }

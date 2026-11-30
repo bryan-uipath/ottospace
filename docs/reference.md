@@ -1490,9 +1490,9 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
   `compose_centred` says it.
 - ⌘⇧N's quick note is that box with its pills (see ⌘⇧N in [Keys](#keys)). The state's
   `quick_pills` lists them by kind.
-- A client (an agent on the socket) may open, switch or close one too (`section`, its ⌘N,
-  `compose`); each it opens is in the event log (`overlay_opened`). A needs-you change or a
-  restore opens neither, and only your click outside dismisses them.
+- A client (an agent on the socket) may open, switch or close one too, by asking (`section`,
+  its ⌘N, `compose`); each it opens is in the event log (`overlay_opened`). Its other steps, a
+  needs-you change or a restore open neither by the way, and only your click outside dismisses them.
 - An app you are in: its window is above ottospace and may cover part of an open overlay. The
   part that shows takes clicks; opening the sidebar takes the keyboard back and parks the app.
 - Each slides out of its rail and, closed, back into it (none under Reduce Motion). Sliding back
