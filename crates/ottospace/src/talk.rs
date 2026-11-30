@@ -876,7 +876,7 @@ impl Workspace {
                     .child(title.replace('\n', " "))
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
-            .children(self.drawer_pull_button(cx))
+            .child(self.drawer_pull_button(cx))
             .child(close);
         // Chat · Terminal at the left, the actions at the right.
         let controls = div()
@@ -936,7 +936,7 @@ impl Workspace {
             .child(back)
             .child(muted("›".into()))
             .child(kind)
-            .children(self.drawer_pull_button(cx))
+            .child(self.drawer_pull_button(cx))
             .child(self.drawer_collapse("talk:talk-close", cx));
         let task = div().flex_1().min_w_0().truncate().child(format!("Task: {}", face.about));
         let task = div().h(px(18.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(task);

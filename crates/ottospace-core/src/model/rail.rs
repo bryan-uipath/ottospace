@@ -393,7 +393,7 @@ mod tests {
         m.update(Action::TalkToggle);
         assert!(m.drawer_collapsed() && !m.welcome_shown() && m.drawer_opens());
         let theirs = Action::OpenCompose { text: String::new() };
-        assert_eq!(m.refusal(&theirs, Origin::Socket), Some(DRAWER_USERS));
+        assert_eq!(m.refusal(&theirs, Origin::Socket), Some(crate::model::overlay::OVERLAY_USERS));
         m.update(theirs.clone().sent_by(Origin::Socket));
         assert!(m.drawer_collapsed() && m.compose.is_none());
         m.update(Action::TalkToggle);
@@ -408,11 +408,11 @@ mod tests {
         assert!(m.compose.is_none());
         m.update(theirs.clone());
         assert!(!m.drawer_collapsed() && m.compose.is_some());
-        // Not collapsed by the user: a client's ⌘N opens the box as before.
+        // Not collapsed by the user: still the user's to open, as an overlay.
         m.update(Action::CloseCompose);
         assert_eq!(
             (m.drawer_collapsed(), m.folded, m.refusal(&theirs, Origin::Socket), m.compose.is_some()),
-            (true, None, None, false)
+            (true, None, Some(crate::model::overlay::OVERLAY_USERS), false)
         );
         // Review: the fresh start's box collapsed, then a pane opened: ⌘⇧R still opens the box.
         let mut m = Model::default();

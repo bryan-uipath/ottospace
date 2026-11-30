@@ -1,6 +1,5 @@
-# The quick note box (⌘⇧N, `overlay_panels`): centred over the panes, a pill for the made-up
+# The quick note box (⌘⇧N): centred over the panes, a pill for the made-up
 # meeting on now and one for the workspace in front; × on the meeting's leaves it out.
-{"until":"state.features","is":["overlay_panels"]}
 {"until":"calendar.updated"}
 {"click":"top:new_workspace"}
 {"cmd":"key","keys":"cmd-d","as":"user"}

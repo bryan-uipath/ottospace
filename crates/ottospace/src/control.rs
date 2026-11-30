@@ -90,9 +90,12 @@ pub enum Request {
         pane: PaneId,
     },
     Leave,
-    /// Toggles a rail section: `{"cmd":"section","section":"apps"}`.
+    /// Toggles a rail section: `{"cmd":"section","section":"apps"}`. `"as":"user"` (tests only):
+    /// the user's own toggle, which opens the sidebar overlay a client's may not.
     Section {
         section: Section,
+        #[serde(default, rename = "as")]
+        by: Option<By>,
     },
     /// Opens the pane picker: `{"cmd":"picker","axis":"down"}`.
     Picker {
@@ -846,6 +849,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::Key { by, repeat, .. } if by.is_some() || *repeat => {
             Some("`as` and `repeat` are for tests (OTTOSPACE_E2E): a client's key is never the user's")
         }
+        Request::Section { by: Some(_), .. } => {
+            Some("`as` is for tests (OTTOSPACE_E2E): a client's section is never the user's")
+        }
         Request::RepoAdd { .. } => Some(
             "repo_add is for tests (OTTOSPACE_E2E): only the user adds a directory to their settings, with the Repos section's +",
         ),
@@ -931,7 +937,7 @@ pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'stati
         | Request::FocusSet { .. } => Feature::DecisionSources,
         // `ax_tree` says so itself: an app-window test run reads it with the flag off.
         Request::AppRead { .. } | Request::AppLook { .. } => Feature::AgentMode,
-        Request::Section { section } => section.feature()?,
+        Request::Section { section, .. } => section.feature()?,
         _ => return None,
     };
     (!features.on(feature)).then(|| feature.off())
@@ -1159,6 +1165,7 @@ mod tests {
             r#"{"cmd":"key","keys":"cmd-q","as":"user"}"#,
             r#"{"cmd":"key","keys":"q","repeat":true}"#,
             r#"{"cmd":"key","keys":"enter","as":"user","repeat":true}"#,
+            r#"{"cmd":"section","section":"tasks","as":"user"}"#,
         ];
         for line in user {
             assert!(test_refusal(&parse(line), false).expect(line).contains("never the user's"));

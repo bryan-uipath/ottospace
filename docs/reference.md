@@ -138,10 +138,10 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘L | The keyboard into the drawer's conversation, or back to the workspace |
 | ⌃G | In the composer or the new-task box: its text in your editor (`$VISUAL`, else `$EDITOR`, else `vi`, as Open Settings runs it), in the drawer: the editor takes the conversation's place (the drawer widens to 60 columns if it is narrower). Save and quit: the text is back in the composer (one trailing newline dropped; the new-task line takes it as one line), nothing sent; quit with an error, or save nothing new: as it was. ⌃G again while it runs goes back to it. A permission card that arrives meanwhile shows under the editor, which keeps the keyboard: click the card to answer it (`a`, `d`), ⌃G to go back. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette). Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in your editor](#compose-in-your-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused, and so are its ⌘N, the + buttons and `compose` while you collapsed the drawer |
-| ⌘⌥R | With the `overlay_panels` [flag](#features) on: pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
+| ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
 | ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
-| ⌘⇧N | With the `overlay_panels` [flag](#features) on: a quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
+| ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | Next task: the space and chat of the first task that needs you. With the `decisions` [flag](#features) on, what needs you next: [Decisions](#decisions) while a card waits, else the next task |
 | ⌃⌥⌘Space | Capture, from any app: the pane in use (a hosted app you are in, else the focused pane) is frozen as a picture to draw on, and a draft opens in the drawer on the right, with the new-task line as its title. A live app is parked first; "↩ back to …" in the bar returns to it. On the picture: drag circles, ⇧-drag draws a box, ⌥-drag a freehand line, a click places a note to type (↵ keeps it). ⌘Z and ⇧⌘Z go over the steps; a click on a shape's line selects it and ⌫ removes it. ↵ goes to the title, Esc leaves the picture; a click on another pane captures that one too. In the title ↵ adds the task and starts its agent, ⌘⇧↵ adds it for later; × or Esc cancels, after a question if anything was captured. The workspace stays in use beside the drawer, and ⌘N goes to the draft's title. See [Capture](#capture) |
 | ⌘⌃V | With the `agent_mode` [flag](#features) on: the robot's menu on the focused app pane (Off, See, See and act): what the task of its workspace may do there. ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
@@ -171,8 +171,8 @@ Typed text replaces the selection. Movement and deletion go by whole characters 
 A line wider than the field scrolls with the cursor. The picker's filter holds 200 characters.
 While the quit question is over a field, nothing edits it.
 
-**The new-task box.** ⌘N and the Tasks section's `+` open it in the drawer,
-beside the workspace (centred over the panes with `overlay_panels`). Top to bottom: the line,
+**The new-task box.** ⌘N and the Tasks section's `+` open it centred over the panes
+([Overlay panels](#overlay-panels)); with nothing open, in the drawer. Top to bottom: the line,
 its question as the placeholder; inside its field what it will point at (a folder taken from a
 path's dropdown, the quick note's pills) and its bottom edge: + (attach files, ⌘O), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
 picker and Start ↵; under the field, the project's and the repository's pickers. Each picker shows what ↵ will use, by name, no mark: `web`, `app · main` (where
@@ -1470,6 +1470,39 @@ Up to 100000 characters come back (the new-task line: its own limit); more, the 
 and a toast says so. Control characters other than a line break go, as a paste's do; a tab
 is four spaces.
 
+## Overlay panels
+
+The sidebar and the drawer float over the panes from their rails, with a
+short slide in (none under Reduce Motion) and a shadow: the panes, and every hosted window, lie as
+with both collapsed, so opening either moves nothing. Each is for a quick look or a jump:
+- The sidebar closes on ⌘⇧L or its rail cell, Esc in its list, a click outside it (not on a rail),
+  the keyboard leaving it for a pane, or a row that goes somewhere (a task, a repository, a tab,
+  a workspace, a mark). Opening it gives its list the keyboard; Esc or ⌘⇧L gives it back to the
+  conversation it came from, else to the pane.
+- The drawer folds into its rail on ⌘⇧R, →| or its rail item, a click outside it, or the keyboard
+  leaving it for a pane. Esc in a conversation is still the agent's. A capture's draft keeps it open.
+- Both may be open at once, each over its own side; one click outside both closes both.
+- ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
+  "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
+  takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,
+  and ⌘⇧R brings it back in the drawer. Under Reduce Motion it goes at once. With nothing open
+  at all, the box stays the drawer's; a client's box is the drawer's too. The state's
+  `compose_centred` says it.
+- ⌘⇧N's quick note is that box with its pills (see ⌘⇧N in [Keys](#keys)). The state's
+  `quick_pills` lists them by kind.
+- Only you open or dismiss one: a client's `section`, ⌘⇧L, ⌘⌃E, ⌘N, a new task or a needs-you
+  change opens neither (what it puts in the drawer waits behind the rail), and its dismissal is
+  refused ("only the user opens or dismisses a side overlay").
+- An app you are in: its window is above ottospace and may cover part of an open overlay. The
+  part that shows takes clicks; opening the sidebar takes the keyboard back and parks the app.
+- Each slides out of its rail and, closed, back into it (none under Reduce Motion). Sliding back
+  it takes no click: one there goes to the pane under it.
+- The state's `overlays` gives each one's rect (`sidebar`, `drawer`), also while it slides back;
+  null once closed.
+
+A `settings.json` that still sets the old `overlay_panels` flag gets a warning, not an error: the
+setting does nothing.
+
 ## Toasts
 
 What ottospace has to say about itself (a settings file it cannot read, a file not saved, a
@@ -1641,7 +1674,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `slots` | Experimental | off | Slots: A pane that keeps its place and waits for a window you name (⋯ on an app pane's header) |
 | `agent_mode` | Experimental | off | Agent mode (⌘⌃V): Let a workspace's task see an app pane, from the robot in its header |
 | `multi_monitor` | Experimental | off | Multi-monitor (⌘⇧O): Fold a tab out to its own window on another display |
-| `overlay_panels` | Experimental | off | Overlay panels: The sidebar and the drawer float over the panes, moving nothing, and close after use |
 | `decisions` | Experimental | off | Decisions (⌘J): A workspace that shows what waits on you, one question at a time |
 | `code_city` | Experimental | off | Code city: An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time |
 | `session_waits` | Experimental | off | Waiting sessions: An agent CLI you started in a terminal pane needs you when its turn ends, at once when it asks |
@@ -1675,34 +1707,6 @@ then does nothing (a toast says so). A preference is a normal setting.
   [Slots](#slots) (design: [slots.md](ai/slots.md)).
 - `multi_monitor` off: ⌘⇧O does nothing, no Fold Tab item, no tab is out; one out folds back in
   (design: [multi-monitor.md](ai/multi-monitor.md)).
-- `overlay_panels` (an experiment, off): the sidebar and the drawer take width from the panes, as
-  described elsewhere in this page. On, both float over the panes from their rails instead, with a
-  short slide in (none under Reduce Motion) and a shadow: the panes, and every hosted window, lie as
-  with both collapsed, so opening either moves nothing. Each is for a quick look or a jump:
-  - The sidebar closes on ⌘⇧L or its rail cell, Esc in its list, a click outside it (not on a rail),
-    the keyboard leaving it for a pane, or a row that goes somewhere (a task, a repository, a tab,
-    a workspace, a mark). Opening it gives its list the keyboard; Esc or ⌘⇧L gives it back to the
-    conversation it came from, else to the pane.
-  - The drawer folds into its rail on ⌘⇧R, →| or its rail item, a click outside it, or the keyboard
-    leaving it for a pane. Esc in a conversation is still the agent's. A capture's draft keeps it open.
-  - Both may be open at once, each over its own side; one click outside both closes both.
-  - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
-    "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
-    takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,
-    and ⌘⇧R brings it back in the drawer. Under Reduce Motion it goes at once. With nothing open
-    at all, the box stays the drawer's; a client's box is the drawer's too. The state's
-    `compose_centred` says it.
-  - ⌘⇧N's quick note is that box with its pills (see ⌘⇧N in [Keys](#keys)). The state's
-    `quick_pills` lists them by kind.
-  - Only you open or dismiss one: a client's `section`, ⌘⇧L, ⌘⌃E, ⌘N, a new task or a needs-you
-    change opens neither (what it puts in the drawer waits behind the rail), and its dismissal is
-    refused ("only the user opens or dismisses a side overlay").
-  - An app you are in: its window is above ottospace and may cover part of an open overlay. The
-    part that shows takes clicks; opening the sidebar takes the keyboard back and parks the app.
-  - Each slides out of its rail and, closed, back into it (none under Reduce Motion). Sliding back
-    it takes no click: one there goes to the pane under it.
-  - The state's `overlays` gives each one's rect (`sidebar`, `drawer`), also while it slides back;
-    null once closed.
 - `decisions` off: ⌘J is the next task only, no Decisions command or menu item, and one open
   closes. On, see [Decisions](#decisions) (design: [attention/decisions.md](ai/attention/decisions.md)).
 - `code_city` off: every empty place draws the lattice, and no file list is read. On, see

@@ -1,4 +1,4 @@
-//! The side overlays in the shell (`overlay_panels`, `ottospace_core::model::overlay`): the open
+//! The side overlays in the shell (`ottospace_core::model::overlay`): the open
 //! sidebar and the open drawer drawn over the panes at their rails, sliding in, with a shadow.
 //! The panes are laid out as with both collapsed, so nothing under them moves. A live app's
 //! window is above ottospace and may cover one: the part that shows still takes clicks.
@@ -119,9 +119,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>, f32, f32) {
-        // The flag turned off: the panels are in the layout again, nothing slides back over them.
-        let calm = crate::dial::calm() || !self.model.overlays();
-        let section = self.model.sidebar.filter(|_| self.model.overlays());
+        let calm = crate::dial::calm();
+        let section = self.model.sidebar;
         let (left, right) = (section.is_some(), drawer.is_some());
         let ((l, left_moves), (r, right_moves)) = (
             self.slides.left.step(left, calm || (!left && self.slides.section.is_none()), SLIDE_MS),
@@ -179,7 +178,7 @@ impl Workspace {
     /// and both rails, the user's click dismisses them (the core says what closes). The click goes
     /// on to what is under it. Over an overlay nothing here is hovered: it never arrives.
     pub(crate) fn overlay_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.model.overlays() && (self.model.sidebar.is_some() || !self.model.drawer_collapsed());
+        let open = self.model.sidebar.is_some() || !self.model.drawer_collapsed();
         // ⌥-click is the new-task box's reference to what is under it (`compose_point`), not outside it.
         let alt = event.modifiers.alt;
         if !open || alt || event.button != MouseButton::Left || self.on_rails(event.position, window) {

@@ -983,7 +983,8 @@ mod tests {
         assert!(matches!(&r.layout, Some(Node::Split { ratio, .. }) if (ratio - 0.4).abs() < 0.01), "{:?}", r.layout);
         assert_eq!((r.panes.len(), r.pane(1).and_then(|pane| pane.cwd.as_deref())), (3, Some("/code/app")));
         assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 3);
-        assert_eq!((r.tab_panes()[3].len(), r.sidebar), (0, Some(Section::Tasks)));
+        // The section the file had open stays shut: a restore (no user's act) opens no overlay.
+        assert_eq!((r.tab_panes()[3].len(), r.sidebar), (0, None));
         // Written again, it names the workspace; read again, the same: no second one is made.
         let again = parse(&write(&r.layout_file(&[], &[], 0))).unwrap();
         let kinds: Vec<&str> = again.spaces.iter().map(|space| space.kind.as_str()).collect();
@@ -1097,7 +1098,10 @@ mod tests {
         let (r, _) = restored(&m, file.clone(), &[], false);
         assert_eq!((r.members(&of), r.front(&of), r.tab_task()), (vec![1, 2, 3], Some(2), Some(2)));
         assert_eq!(r.talk.as_ref().map(|talk| &talk.task), Some(&Subject::Task(2)));
-        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&file));
+        // As the file was, but the drawer: a restore (no user's act) opens no overlay.
+        let mut folded = file.clone();
+        folded.drawer.open = false;
+        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&folded));
         // A task of the file that is gone, or in two spaces, is left out.
         let mut odd = file;
         odd.spaces[2].tasks = vec![3, 2, 3, 8, 1, 2];
@@ -1143,16 +1147,20 @@ mod tests {
         let (tab, book) = (|title: &str, of| (title.to_string(), of), Owner::Workbook { id: 1 });
         let task = tab("fix zoom", Owner::Task { id: 1 });
         assert_eq!(titles(&r), [tab("Tab 1", book.clone()), tab("Tab 2", book), task, tab("Home", Owner::Home)]);
-        assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, Some(Section::Tasks)));
-        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&m.layout_file(&cwds, &[], 0)));
+        // The section stays shut: a restore (no user's act) opens no overlay.
+        assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, None));
+        // As written, but the section and the drawer, shut.
+        let mut shut = m.layout_file(&cwds, &[], 0);
+        (shut.section, shut.drawer.open) = (None, false);
+        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&shut));
         // The split's ratio, and each terminal's directory.
         let first = r.tabs[0].layout.as_ref();
         assert!(matches!(first, Some(Node::Split { ratio, .. }) if (ratio - 0.5).abs() > 0.01), "{first:?}");
         let dirs: Vec<Option<&str>> = r.panes.iter().take(2).map(|pane| pane.cwd.as_deref()).collect();
         assert_eq!(dirs, [Some("/code/app"), Some("/code/web")]);
-        // The drawer shows the task's conversation, without the keyboard and with no agent.
+        // The drawer holds the task's conversation, folded behind its rail, with no agent.
         let talk = r.talk.as_ref().unwrap();
-        assert_eq!((&talk.task, talk.open, talk.keys), (&Subject::Task(1), true, false));
+        assert_eq!((&talk.task, talk.open, talk.keys), (&Subject::Task(1), false, false));
         assert!(r.agents.is_empty());
         // The view the user picked for its conversation comes back with it.
         let mut picked = workspace();
@@ -1269,9 +1277,10 @@ mod tests {
         assert_eq!((r.tabs[r.active].title.as_str(), &r.tabs[r.active].space), ("Tab 2", &Owner::Workbook { id: 1 }));
     }
 
-    /// ⌘T's tab (one empty pane) and the open section come back as they were.
+    /// ⌘T's tab (one empty pane) comes back as it was; the open section does not: a restore (no
+    /// user's act) opens no overlay.
     #[test]
-    fn an_empty_tab_and_the_open_section_come_back() {
+    fn an_empty_tab_comes_back_and_the_open_section_does_not() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
         m.update(Action::ToggleSection { section: Section::Apps });
@@ -1279,7 +1288,7 @@ mod tests {
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!(r.sidebar, Some(Section::Apps));
+        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Apps), None));
     }
 
     #[test]
