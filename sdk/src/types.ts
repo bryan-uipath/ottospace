@@ -2497,7 +2497,7 @@ export interface Snapshot {
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
   compose_plan: { agent: string; starts: boolean; dir: string | null; branch: string | null } | null;
-  /** The one line under the box: what ↵ does, then the other keys (`↵ start · ⌘⇧↵ later · Esc`; who and where are the pickers'). Null while the box is closed. */
+  /** The one line under the box: what ↵ does, then the other keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`; who and where are the pickers'). Null while the box is closed. */
   compose_status: string | null;
   /** Images pasted in the new-task box: how many, never their names. */
   compose_images: number;

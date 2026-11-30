@@ -170,7 +170,7 @@ Key Counts forgets it.
 | Add a task for later | ⌘N, type a line, ⌘⇧↵ |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
-| See what ↵ will do, and the tags | The pickers say who and where; the line under them its keys (`↵ start · ⌘⇧↵ later · Esc`); "?" or ⌘/ shows the tags, ⌘/ again every key |
+| See what ↵ will do, and the tags | The pickers say who and where; the line under them its keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`); "?" or ⌘/ shows the tags, ⌘/ again every key |
 | Start a task where the box was opened | It always is: switch space with the box open and it says "This task goes to A · Switch to B"; ↵ starts it in A, Switch (or ⌘N) sends it to B |
 | Use the bar while writing a task | Click as usual: a rail icon or a fold leaves the box as it is; a click on a tab or a pane puts the line aside until the next ⌘N; a switch of space keeps the box open, pinned where it was opened |
 | Write a message in your editor | ⌃G in the composer or the new-task box: `$VISUAL`/`$EDITOR` opens in the drawer on the text. Save and quit puts it back (not sent; ↵ sends); quit with an error keeps it as it was. A permission card meanwhile shows under the editor: click it to answer, ⌃G back |

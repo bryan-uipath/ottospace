@@ -531,6 +531,7 @@ impl Workspace {
             // The box's "?" and its +.
             ("compose-sheet", _, _) => Action::ComposeSheet,
             ("compose-pen", _, _) => Action::ComposePen,
+            ("compose-editor", _, _) => Action::EditorOpen,
             ("snapshot", n, _) => {
                 let Ok(material) = n.parse() else { return true };
                 Action::CaptureRemove { material }
