@@ -81,10 +81,12 @@ impl Model {
         }
     }
 
-    /// Git's marks for explorer `pane`'s files, as the shell read them.
-    pub(super) fn explorer_marks(&mut self, pane: PaneId, marks: Vec<(String, Mark)>) {
+    /// Git's marks and changed lines for explorer `pane`'s files, as the shell read them.
+    pub(super) fn explorer_marks(&mut self, pane: PaneId, marks: Vec<(String, Mark)>, lines: Vec<(String, u32, u32)>) {
         if let Some(explorer) = self.explorers.get_mut(&pane) {
             explorer.marks = marks.into_iter().filter(|(path, _)| path.split('/').all(listable)).collect();
+            let lines = lines.into_iter().filter(|(path, ..)| path.split('/').all(listable));
+            explorer.lines = lines.map(|(path, added, removed)| (path, (added, removed))).collect();
         }
     }
 
@@ -426,7 +428,7 @@ mod tests {
     fn d_on_a_changed_file_opens_its_diff_and_elsewhere_does_nothing() {
         let (mut m, id) = opened();
         let marks = vec![("build.rs".to_string(), Mark::Modified)];
-        m.update(Action::ExplorerMarks { pane: id, marks }.sent_by(Origin::System));
+        m.update(Action::ExplorerMarks { pane: id, marks, lines: vec![] }.sent_by(Origin::System));
         key(&mut m, "down");
         assert_eq!(m.explorer_selection(id), Some(("/code/app/build.rs".into(), false)));
         let effects = key(&mut m, "D");
@@ -444,7 +446,7 @@ mod tests {
         let (mut off, pane) = opened();
         off.update(Action::SetFeatures { features: crate::features::Features::default() });
         let marks = vec![("build.rs".to_string(), Mark::Modified)];
-        off.update(Action::ExplorerMarks { pane, marks }.sent_by(Origin::System));
+        off.update(Action::ExplorerMarks { pane, marks, lines: vec![] }.sent_by(Origin::System));
         key(&mut off, "down");
         key(&mut off, "D");
         assert_eq!(off.panes.len(), 2);
