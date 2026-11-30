@@ -90,7 +90,8 @@ pub struct Empty {
     pub backdrop: Backdrop,
 }
 
-const ALL: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::NewTask];
+/// Every hint, in the order every list keeps.
+pub const ALL: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::NewTask];
 /// `ALL` but the explorer: a place with no checkout.
 const NO_FOLDER: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::NewTask];
 
