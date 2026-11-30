@@ -102,9 +102,22 @@ fn spot(c: &Candidate) -> Option<Rect> {
 /// the view, clear of `avoid` and of every name before it. `kept`: the keys named in the last
 /// picture.
 pub fn place(candidates: &[Candidate], view: [f32; 2], avoid: &[Rect], kept: &[usize]) -> Vec<(usize, Rect)> {
+    place_first(candidates, view, avoid, kept, &|_| false)
+}
+
+/// `place`, the things `first` says (a review's changed files, by key) before any other, the
+/// largest first among them.
+pub fn place_first(
+    candidates: &[Candidate],
+    view: [f32; 2],
+    avoid: &[Rect],
+    kept: &[usize],
+    first: &dyn Fn(usize) -> bool,
+) -> Vec<(usize, Rect)> {
     let mut order: Vec<&Candidate> = candidates.iter().filter(|c| sized(c.bounds, view)).collect();
     let weight = |c: &Candidate| extent(c.bounds) * if kept.contains(&c.key) { KEPT } else { 1. };
-    order.sort_by(|a, b| weight(b).total_cmp(&weight(a)).then(a.key.cmp(&b.key)));
+    let ahead = |c: &Candidate| first(c.key);
+    order.sort_by(|a, b| ahead(b).cmp(&ahead(a)).then(weight(b).total_cmp(&weight(a))).then(a.key.cmp(&b.key)));
     let mut placed: Vec<(usize, Rect)> = Vec::new();
     for c in order {
         if placed.len() == MOST {
@@ -188,6 +201,16 @@ mod tests {
                 assert!(!overlaps(*a, *b), "{a:?} {b:?}");
             }
         }
+    }
+
+    /// Of two names that would overlap, a changed file's goes first, though the other is larger.
+    #[test]
+    fn a_changed_file_is_named_before_a_larger_one() {
+        let (big, small) = (thing(1, Tier::File, 100., 100., 90.), thing(2, Tier::File, 110., 110., 50.));
+        let keys = |first: &dyn Fn(usize) -> bool| {
+            place_first(&[big, small], VIEW, &[], &[], first).into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+        };
+        assert_eq!((keys(&|_| false), keys(&|k| k == 2)), (vec![1], vec![2]));
     }
 
     #[test]

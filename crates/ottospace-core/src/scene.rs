@@ -126,6 +126,9 @@ pub struct Scene {
     pub shown: Vec<bool>,
     /// The colour a closed box glows in for a lit file it hides (`lod::Tree::apply`). Empty: none.
     pub glow: Vec<Option<u32>>,
+    /// Each block's change from its checkout's base (`review::block_changes`): the changes layer
+    /// lights these and dims the rest to glass. Empty: no layer.
+    pub changes: Vec<Option<crate::review::Status>>,
     /// The strata a building is drawn as, in place of its box (`Layer`), by block. Shared with
     /// its layout: a camera move copies none.
     pub layers: Arc<[Layer]>,
@@ -472,6 +475,7 @@ impl Layout {
                 caps: Vec::new(),
                 shown: Vec::new(),
                 glow: Vec::new(),
+                changes: Vec::new(),
                 layers,
             };
         };
@@ -488,6 +492,7 @@ impl Layout {
             caps: Vec::new(),
             shown: Vec::new(),
             glow: Vec::new(),
+            changes: Vec::new(),
             layers,
         }
     }

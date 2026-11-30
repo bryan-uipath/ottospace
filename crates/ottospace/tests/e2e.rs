@@ -19506,6 +19506,78 @@ fn a_double_click_on_the_city_opens_a_file_or_a_folder() {
     assert!(["src", "docs"].iter().any(|d| cwd.as_deref() == Some(&in_app(d))), "{panes:?}");
 }
 
+/// The changes layer (`review`): an emptied tab's city of a checkout on a branch lights its change
+/// from the base by kind (a removed file has no building), never a path in the state; the user's
+/// click on a lit building opens its diff, a client's opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
+    let root = support::temp(&format!("ottospace-e2e-city-changes-{}", std::process::id()));
+    let app = root.join("repos/app");
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for (file, lines) in [("src/a.rs", 40), ("src/b.rs", 60), ("docs/c.md", 20), ("README.md", 30)] {
+        std::fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        std::fs::write(app.join(file), "made-up line\n".repeat(lines)).unwrap();
+    }
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up SECRET\n".repeat(40)).unwrap();
+    std::fs::write(app.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
+    std::fs::remove_file(app.join("docs/c.md")).unwrap();
+    commit("the change");
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-changes", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "code_city,review"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("city-changes", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let lit = otto.wait_for("the change lit", |o| {
+        Some(city(o)).filter(|c| c["changes"]["lit"]["added"] == 1 && c["changes"]["lit"]["modified"] == 1)
+    });
+    let changes = &lit["changes"];
+    // The removed file is listed, and has no building.
+    assert_eq!(changes["listed"], json!({"added": 1, "modified": 1, "renamed": 0, "removed": 1}), "{changes}");
+    assert_eq!((&changes["glows"], &changes["cursor"]), (&json!(0), &Value::Null), "{changes}");
+    assert!(!lit.to_string().contains("new.rs") && !lit.to_string().contains("SECRET"), "no path or line: {lit}");
+    let spot = changes["spots"].as_array().unwrap().iter().find(|s| s["kind"] == "modified").unwrap().clone();
+    let p = [spot["at"][0].as_f64().unwrap(), spot["at"][1].as_f64().unwrap()];
+    let click = |user: bool| {
+        for action in ["down", "up"] {
+            let mut event = json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1]});
+            if user {
+                event["as"] = json!("user");
+            }
+            otto.call(event);
+        }
+    };
+    click(false);
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().is_empty(), "a client's");
+    click(true);
+    let path = app.join("src/a.rs").to_string_lossy().into_owned();
+    let view = otto.wait_for("a.rs's diff", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let pane =
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == json!({"type": "file", "path": path}))?;
+        let view = s["state"]["viewers"][pane["id"].as_u64()?.to_string()].clone();
+        (view["read"]["status"] == "diff").then_some(view)
+    });
+    assert_eq!(
+        (&view["diff"], &view["read"]["added"], &view["read"]["removed"]),
+        (&json!(true), &json!(40), &json!(40))
+    );
+}
+
 /// On a live layer a turn's first frame draws its overlays with the turned camera, before its
 /// picture: the names, placed by the picture's own camera, wait for the next one, not left behind.
 #[test]
