@@ -594,6 +594,7 @@ impl AssetSource for Assets {
             "icons/fold-in.svg" => Some(include_bytes!("../assets/icons/fold-in.svg")),
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
+            "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -7836,8 +7837,8 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; under the pointer, + (a worktree) and
-    /// the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
+    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         n: usize,
@@ -7863,6 +7864,16 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
+        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        let go = {
+            let path = path.clone();
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
+                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+            };
+            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
+        };
         // Folded: one dot for its checkouts, none while all are idle.
         let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
         // Its name drags it to another place: one the settings name as itself.
@@ -7879,8 +7890,10 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
                 words::words("repo-name", selected)
+                    .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()

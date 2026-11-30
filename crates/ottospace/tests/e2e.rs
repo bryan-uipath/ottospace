@@ -8985,6 +8985,33 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The owner: "an arrow at the repo's header … opens the workspace of the default worktree".
+/// The user's click on →, with the repository folded: its own folder's workspace, as its row's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_repos_arrow_goes_to_its_own_folders_workspace() {
+    let root = support::temp(&format!("ottospace-e2e-repo-go-{}", std::process::id()));
+    let repos = root.join("repos");
+    fake_repo(&repos.join("app"));
+    let repos = repos.canonicalize().unwrap();
+    fake_worktree(&repos, "app", "app-2", "fix/zoom");
+    let path = |name: &str| repos.join(name).to_string_lossy().into_owned();
+    let home = user_folder("repo-go", &json!({"repos": repos_in(&repos)}).to_string());
+    let otto = Otto::launch_with("repo-go", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let space = |reply: &Value| -> Value {
+        let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
+        spaces.iter().find(|s| s["selected"] == true).cloned().unwrap_or_default()
+    };
+
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.user_click(at(otto.control(&format!("repo-fold:{}", path("app"))), 0.25, 0.5));
+    assert!(otto.control_opt(&format!("repo:{}", path("app"))).is_none(), "not folded");
+    let went = otto.user_click(at(otto.control(&format!("repo-go:{}", path("app"))), 0.5, 0.5));
+    assert_eq!(space(&went)["worktree"], json!(path("app")), "{}", space(&went));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
