@@ -217,9 +217,10 @@ impl Workspace {
     pub(crate) fn dictate_ring(&self, reply: bool) -> Option<Div> {
         self.dictating(reply).filter(|on| on.press != Press::Closing).map(|_| {
             let edge = px(-1.);
+            let line = div().absolute().inset_0().rounded(px(crate::dialog::INNER_RADIUS)).border_2();
+            // Noted outside its line: the ring's whole box.
             let ring = div().absolute().top(edge).left(edge).right(edge).bottom(edge);
-            let ring = ring.rounded(px(crate::dialog::INNER_RADIUS)).border_2();
-            ring.border_color(rgb(theme::RECORDING)).child(mark(&self.marks, Mark::DictateRing))
+            ring.child(line.border_color(rgb(theme::RECORDING))).child(mark(&self.marks, Mark::DictateRing))
         })
     }
 
