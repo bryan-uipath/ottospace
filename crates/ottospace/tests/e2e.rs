@@ -21757,7 +21757,7 @@ fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     // The mic: hands-free, the box ringed, the strip in its bottom row, the status bar's line; no mic meanwhile.
     otto.user_click(centre(&rest["dictate_rects"]["mic"]));
     let on = otto.wait_for("the strip", |otto| Some(otto.drawn()).filter(|s| !s["dictate_rects"]["keep"].is_null()));
-    assert_eq!(on["dictation"]["press"], "hands_free", "{}", on["dictation"]);
+    assert_eq!(on["state"]["dictation"]["press"], "hands_free", "{}", on["state"]["dictation"]);
     let parts = &on["dictate_rects"];
     for part in ["ring", "strip", "cancel", "status"] {
         assert!(!parts[part].is_null(), "no {part}: {parts}");
@@ -21771,9 +21771,9 @@ fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     otto.user_click(centre(&parts["keep"]));
     let line = otto.wait_for("the kept words", |otto| {
         let state = otto.drawn();
-        state["dictation"].is_null().then(|| state)
+        state["state"]["dictation"].is_null().then(|| state)
     });
-    assert_eq!(line["compose"], "fix made-up words");
+    assert_eq!(line["state"]["compose"], "fix made-up words");
     let parts = &line["dictate_rects"];
     assert!(parts["ring"].is_null() && parts["strip"].is_null() && parts["status"].is_null(), "{parts}");
     assert!(!parts["mic"].is_null(), "{parts}");

@@ -4,10 +4,10 @@
 {"cmd":"split","kind":"empty"}
 {"cmd":"compose","text":"fix "}
 {"shot":"mic"}
-{"click":"dictate-mic"}
-{"until":"dictation.press","is":"hands_free"}
+{"click":{"rect":"dictate_rects.mic"}}
+{"until":"state.dictation.press","is":"hands_free"}
 {"sleep_ms":1200}
 {"shot":"listening"}
-{"click":"dictate-keep"}
+{"click":{"rect":"dictate_rects.keep"}}
 {"settle":500}
 {"shot":"kept"}
