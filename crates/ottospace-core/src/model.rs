@@ -5298,8 +5298,6 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
-            // No client opens an overlay over the user's work, or dismisses theirs.
-            _ if self.overlay_refusal(action, origin).is_some() => self.overlay_refusal(action, origin),
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
@@ -8478,7 +8476,9 @@ impl Model {
             }
             // A press on the panes while the box's ✎ marks up is a mark, not a click outside.
             Action::OverlayDismiss if self.pen_marking() => {}
-            Action::OverlayDismiss => self.overlay_dismiss(effects),
+            // A click outside: only the user's; a client closes the sidebar by its toggle.
+            Action::OverlayDismiss if self.by_user => self.overlay_dismiss(effects),
+            Action::OverlayDismiss => {}
             // Reopened as it was collapsed: the transcript, or the box (its line back).
             Action::TalkToggle
                 if self.by_user && self.folded == Some(rail::Folded::Transcript) && self.listen_item() =>
@@ -9225,9 +9225,11 @@ impl Model {
         (self.known.paths, self.known.entries, self.known_line) = (Vec::new(), Vec::new(), None);
         (self.known_typing, self.known_place) = (None, None);
         self.compose_reset();
-        // An empty box takes back the line a conversation put aside, with what it pointed at.
+        // An empty box takes back the line a conversation put aside, with what it pointed at; a
+        // client's takes back only its own.
         if kept
             && text.is_empty()
+            && self.compose_kept.as_ref().is_some_and(|kept| self.by_user || kept.theirs)
             && let Some(kept) = self.compose_kept.take()
         {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
@@ -13670,7 +13672,6 @@ mod tests {
                 sneak(&mut m, 3);
                 let refused = match action {
                     _ if origin == Origin::User => None,
-                    _ if m.overlay_refusal(action, origin).is_some() => m.overlay_refusal(action, origin),
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
@@ -15486,9 +15487,7 @@ mod tests {
         for action in
             [Action::CloseCompose, Action::ComposeEscape, Action::ComposeEnter, Action::ComposeSubmit { open: false }]
         {
-            // The user's box over the panes: a client's close is the overlay's refusal first.
-            let refused = m.overlay_refusal(&action, Origin::Socket).or(Some(spaces::BOX_TYPING));
-            assert_eq!(m.refusal(&action, Origin::Socket), refused, "{action:?}");
+            assert_eq!(m.refusal(&action, Origin::Socket), Some(spaces::BOX_TYPING), "{action:?}");
         }
         m.update(Action::NewTab.sent_by(Origin::Socket));
         assert_eq!((line(&m), m.tasks.list.len(), m.active), ("mine", 0, 0));
@@ -17474,7 +17473,7 @@ mod tests {
         m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
         m.put_compose_aside();
         assert_eq!(m.compose_picked, Picked::default());
-        m.open_box(String::new(), true, &mut Vec::new());
+        m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((line(&m), m.compose_choices().and_then(|c| c.place)), ("fix zoom", Some("app".into())));
     }
 
@@ -17484,9 +17483,9 @@ mod tests {
     fn a_choice_with_no_words_is_kept_and_guarded() {
         let mut m = composing();
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
-        assert_eq!(m.refusal(&Action::CloseCompose, Origin::Socket), Some(overlay::OVERLAY_USERS));
+        assert_eq!(m.refusal(&Action::CloseCompose, Origin::Socket), Some(spaces::BOX_TYPING));
         m.put_compose_aside();
-        m.open_box(String::new(), true, &mut Vec::new());
+        m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_choices().map(|c| c.agent), Some("codex".into()));
     }
 
@@ -21576,7 +21575,6 @@ mod tests {
                 let user = origin == Origin::User;
                 let refused = match action {
                     _ if user => None,
-                    _ if m.overlay_refusal(action, origin).is_some() => m.overlay_refusal(action, origin),
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),

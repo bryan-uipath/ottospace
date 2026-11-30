@@ -2352,7 +2352,14 @@ impl Workspace {
         let answering = matches!(action, Action::DecisionsAsk { .. }).then(|| self.model.decision_card()).flatten();
         // The centred box: where it was, for its ghost once it leaves.
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
+        let shut = (self.model.sidebar.is_none(), self.model.drawer_collapsed());
         let effects = self.model.update(action.sent_by(origin));
+        // A client's or the system's step that opened an overlay over the user's panes: logged, not refused.
+        let opened =
+            [("sidebar", shut.0 && self.model.sidebar.is_some()), ("drawer", shut.1 && !self.model.drawer_collapsed())];
+        for (side, _) in opened.into_iter().filter(|(_, opened)| *opened && origin != Origin::User) {
+            event_log::event("overlay_opened", serde_json::json!({ "side": side, "by": format!("{origin:?}") }));
+        }
         self.fly_after(boxed, entered);
         if answering.is_some() && self.model.decision_card().is_some_and(|card| Some(card) != answering) {
             if let Some(pane) = self.model.decisions.as_ref().map(|run| run.pane) {
@@ -3418,14 +3425,6 @@ impl Workspace {
                 // A draft in the bar has the line: this text has no box to go to.
                 Request::Compose { .. } if self.model.capture.is_some() => {
                     failure = Some(ottospace_core::capture_model::DRAFT_OPEN.into());
-                    None
-                }
-                // The drawer the user collapsed: only they open it.
-                Request::Compose { .. }
-                    if self.model.refusal(&Action::OpenCompose { text: String::new() }, Origin::Socket)
-                        == Some(ottospace_core::model::rail::DRAWER_USERS) =>
-                {
-                    failure = Some(ottospace_core::model::rail::DRAWER_USERS.into());
                     None
                 }
                 Request::Compose { text } => {

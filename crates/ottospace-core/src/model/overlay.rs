@@ -1,7 +1,7 @@
 //! Overlay panels: the open sidebar and the open drawer float
 //! over the panes instead of taking width from them. The panes are laid out as if both were
 //! collapsed into their rails, so opening either moves and resizes nothing, hosted windows
-//! included. Each is ephemeral: only the user opens one, and it closes after use.
+//! included. Each is ephemeral: it closes after use.
 //!
 //! - The sidebar closes on its toggle (⌘⇧L, its rail cell, ←), Esc in its list, a click outside it,
 //!   the keyboard leaving it, or a move it made: a tab, a space or a pane chosen from it.
@@ -9,14 +9,11 @@
 //!   leaving it for a pane. Esc in a conversation stays the agent's.
 //! - The user's opening of the sidebar gives its list the keyboard; Esc or the toggle gives it back
 //!   to the conversation it came from, else to the focused pane (it never left it).
-//! - No client or timer opens either: what one shows in the drawer's place waits behind the rail.
-//!   But a client's draft (`compose`, ⌘N): the drawer opens with its box, for the user to file.
+//! - A client may open, switch or close either; the shell logs each it opens. A timer or a
+//!   restore opens neither, but the first launch's Repos.
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
-
-/// Why a client's opening of a side overlay, or its dismissal, is refused.
-pub const OVERLAY_USERS: &str = "only the user opens or dismisses a side overlay";
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
 pub const WIDE_USERS: &str = "only the user pulls the drawer out or back";
@@ -61,22 +58,6 @@ impl Model {
     /// kept for every task (`layout.json`'s `drawer.wide`).
     pub fn talk_pulled(&self) -> bool {
         self.talk_wide
-    }
-
-    /// A client's step that would open, switch or close an overlay: refused with `OVERLAY_USERS`.
-    pub(super) fn overlay_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
-        let boxed = self.compose_host() == Some(super::Host::Drawer);
-        let opens = match action {
-            Action::ToggleSection { .. } | Action::OverlayDismiss => true,
-            Action::FocusList => self.sidebar.is_none(),
-            Action::CloseSidebar => self.sidebar.is_some(),
-            // A client's draft opens the drawer with its box (`settle_overlays`); a timer's opens none.
-            Action::OpenCompose { .. } => origin == Origin::System && self.drawer_collapsed(),
-            // The user's box over the panes: a client's Esc or × would fold the drawer under them.
-            Action::ComposeEscape | Action::CloseCompose => boxed,
-            _ => false,
-        };
-        opens.then_some(OVERLAY_USERS)
     }
 
     /// The view an overlay rule compares the step with.
@@ -146,15 +127,17 @@ impl Model {
 
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
-        if before.origin != Origin::User {
-            // A client's or a timer's step opens neither: what it put in the drawer waits behind the rail.
+        // A timer's or a restore's step opens neither, but its toggle (the first launch's Repos). A
+        // client's stays as it put them.
+        if before.origin == Origin::System && !matches!(before.action, Action::ToggleSection { .. }) {
             if !before.sidebar && self.sidebar.is_some() {
                 self.close_overlay_sidebar();
             }
-            let draft = before.origin == Origin::Socket && matches!(before.action, Action::OpenCompose { .. });
-            if before.collapsed && !self.drawer_collapsed() && !draft {
+            if before.collapsed && !self.drawer_collapsed() {
                 self.fold_drawer(effects);
             }
+        }
+        if before.origin != Origin::User {
             return;
         }
         let left = |target: Target| matches!(target, Target::List(_) | Target::Rail(_));
@@ -484,31 +467,33 @@ mod tests {
     }
 
     #[test]
-    fn no_client_or_timer_opens_either_or_dismisses_them() {
+    fn a_clients_empty_draft_leaves_the_users_folded_line_kept() {
         let mut m = workspace();
+        m.update(Action::OpenCompose { text: "mine".into() });
         m.update(Action::TalkToggle);
         assert!(m.drawer_collapsed());
+        m.update(Action::OpenCompose { text: String::new() }.sent_by(Origin::Socket));
+        assert!(m.compose_line().is_some_and(|l| l.is_empty()) && m.compose_kept.as_ref().is_some_and(|k| !k.theirs));
+        let tasks = m.tasks.list.len();
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.list.len(), tasks, "a client filed the user's line");
+    }
+
+    /// A client opens, switches and closes the sidebar; so does the system's toggle.
+    #[test]
+    fn a_client_opens_switches_and_closes_the_sidebar() {
         for origin in [Origin::Socket, Origin::System] {
-            for theirs in [
-                Action::ToggleSection { section: Section::Repos },
-                Action::FocusList,
-                Action::TaskTalk { id: 1 },
-                Action::RailSelect { item: rail::RailItem::Task { id: 1 } },
-            ] {
-                m.update(theirs.clone().sent_by(origin));
-                assert!(m.sidebar.is_none() && m.drawer_collapsed(), "{theirs:?} {origin:?}");
-            }
-            assert_eq!(m.refusal(&Action::ToggleSection { section: Section::Repos }, origin), Some(OVERLAY_USERS));
-        }
-        // Nor dismisses the user's: its click outside, its toggle of the open section, its close.
-        m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::TalkToggle);
-        for theirs in [Action::OverlayDismiss, Action::ToggleSection { section: Section::Repos }, Action::CloseSidebar]
-        {
-            m.update(theirs.clone().sent_by(Origin::Socket));
-            assert!(m.sidebar.is_some() && !m.drawer_collapsed(), "{theirs:?}");
+            let mut m = workspace();
+            m.update(Action::TalkToggle);
+            m.update(Action::ToggleSection { section: Section::Repos }.sent_by(origin));
+            assert_eq!(m.sidebar, Some(Section::Repos), "{origin:?}");
+            m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(origin));
+            assert_eq!(m.sidebar, Some(Section::Tasks), "{origin:?}");
+            m.update(Action::CloseSidebar.sent_by(origin));
+            assert!(m.sidebar.is_none(), "{origin:?}");
         }
         // A needs-you change of the task in front, or its agent's news: the user's drawer stays as left.
+        let mut m = workspace();
         m.update(Action::TalkToggle);
         m.update(Action::TaskSetState { id: 1, state: crate::tasks::State::NeedsYou }.sent_by(Origin::System));
         assert!(m.drawer_collapsed());

@@ -157,6 +157,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
     match event {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
         "quit" => &["hosted"],
+        "overlay_opened" => &["side", "by"],
         "displays" => &["count", "sizes"],
         "window_display" => &["display", "size"],
         "stall" => &["stalled_ms", "n"],
@@ -417,6 +418,7 @@ mod tests {
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
             ("quit", json!({ "hosted": 1 })),
+            ("overlay_opened", json!({ "side": "sidebar", "by": "Socket" })),
             ("calendar_fetch", json!({ "try": 1 })),
             ("calendar_read", json!({ "bytes": 1_557_023, "vevents": 1858, "held": 150, "ms": 4137, "parse_ms": 5 })),
             (
@@ -477,7 +479,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 26, "{text}");
+        assert_eq!(text.lines().count(), 27, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

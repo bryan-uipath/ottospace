@@ -4871,15 +4871,10 @@ impl Run {
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
-        // No client or timer opens an overlay over the user's work.
-        if origin != Origin::User {
+        // No timer or restore opens an overlay over the user's work, but its toggle (the first launch's Repos).
+        if origin == Origin::System && !matches!(action, Action::ToggleSection { .. }) {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
-            // But a client's draft: the drawer opens with its box.
-            let draft = origin == Origin::Socket && matches!(action, Action::OpenCompose { .. });
-            ensure!(
-                !collapsed_was || m.drawer_collapsed() || draft,
-                "{action:?} from {origin:?} opened the drawer overlay"
-            );
+            ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.

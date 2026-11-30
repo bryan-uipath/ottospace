@@ -182,6 +182,14 @@ impl Workspace {
         if open { place.into_any_element() } else { Inert(place.into_any_element()).into_any_element() }
     }
 
+    /// Whether an open overlay is drawn at `position`: what is under it there is hidden.
+    pub(crate) fn over_overlay(&self, position: Point<Pixels>) -> bool {
+        let marks = self.marks.borrow();
+        [true, false].into_iter().any(|left| {
+            self.slides.open(left) && marks.get(&Mark::Overlay(left)).is_some_and(|b| b.contains(&position))
+        })
+    }
+
     /// A press anywhere in the window, before what is under it takes it: outside both overlays
     /// and both rails, the user's click dismisses them (the core says what closes). The click goes
     /// on to what is under it. Over an overlay nothing here is hovered: it never arrives.
@@ -192,11 +200,7 @@ impl Workspace {
         if !open || alt || event.button != MouseButton::Left || self.on_rails(event.position, window) {
             return;
         }
-        let marks = self.marks.borrow();
-        let over = [true, false].into_iter().any(|left| {
-            self.slides.open(left) && marks.get(&Mark::Overlay(left)).is_some_and(|b| b.contains(&event.position))
-        });
-        drop(marks);
+        let over = self.over_overlay(event.position);
         // The centred new-task box is the drawer's: a click in it is no click outside.
         // So is one in its dropdown, which may hang past it.
         let listed = self.model.dropdown().is_some() || self.model.picker_menu().is_some();

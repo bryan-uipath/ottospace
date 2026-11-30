@@ -9655,12 +9655,8 @@ fn the_drawer_reopens_what_it_collapsed_and_a_clients_draft_opens_the_box() {
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("refold", &env);
-    // The drawer's own refusal, or the overlays' (a client's step that would open it).
-    let said = |reply: &Value| {
-        let text = reply.to_string();
-        text.contains("only the user collapses or opens the drawer")
-            || text.contains("only the user opens or dismisses a side overlay")
-    };
+    // The drawer's own refusal.
+    let said = |reply: &Value| reply.to_string().contains("only the user collapses or opens the drawer");
     // The fresh start's box: ⌘⇧R collapses it, and ⌘⇧R or a client's ⌘N (its draft) opens it.
     assert_eq!(otto.drawn()["drawer"]["collapsed"], false);
     assert_eq!(otto.user_key("cmd-shift-r")["drawer"]["collapsed"], true);
@@ -10071,16 +10067,16 @@ fn quick_note_files_for_later_with_its_pills_and_note_gives_them() {
     assert_eq!(now["state"]["talk"]["task"], started.expect("filed")["id"], "its conversation");
 }
 
-/// No client opens an overlay over the user's work, or dismisses the user's.
+/// A client opens, switches and closes the sidebar, and its draft opens the drawer; only the user's
+/// click outside dismisses them.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn overlay_panels_a_socket_client_cannot_open_or_dismiss_them() {
+fn overlay_panels_a_socket_client_opens_and_closes_them() {
     let otto = Otto::launch_with("overlay-clients", &OVERLAYS);
     overlay_panes(&otto);
-    let theirs = otto.raw(&json!({"cmd": "section", "section": "tasks"}).to_string());
-    assert_eq!(theirs["error"], "only the user opens or dismisses a side overlay");
-    assert!(otto.drawn()["state"]["sidebar"].is_null());
-    assert!(otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}))["state"]["sidebar"].is_null());
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "tasks"}))["state"]["sidebar"], "tasks");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos"}))["state"]["sidebar"], "repos");
+    assert!(otto.call(json!({"cmd": "section", "section": "repos"}))["state"]["sidebar"].is_null());
     // But a client's ⌘N, its draft: the drawer opens with the box, for the user to file or close.
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["drawer"]["collapsed"], false);
     assert_eq!(otto.user_key("escape")["drawer"]["collapsed"], true);
@@ -10092,10 +10088,8 @@ fn overlay_panels_a_socket_client_cannot_open_or_dismiss_them() {
     let far = rect(&otto.drawn()["bounds"][pane_ids(&otto.drawn())[1].to_string()]);
     otto.mouse("down", at(far, 0.5, 0.5));
     assert_eq!(otto.mouse("up", at(far, 0.5, 0.5))["state"]["sidebar"], "repos");
-    // Nor its toggle of the open section.
-    let closes = otto.raw(&json!({"cmd": "section", "section": "repos"}).to_string());
-    assert_eq!(closes["error"], "only the user opens or dismisses a side overlay");
-    assert_eq!(otto.drawn()["state"]["sidebar"], "repos");
+    // Its toggle of the open section closes it.
+    assert!(otto.call(json!({"cmd": "section", "section": "repos"}))["state"]["sidebar"].is_null());
 }
 
 /// The owner: "a nice animation out but not a nice animation back in". Closed, each overlay plays its

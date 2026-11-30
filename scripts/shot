@@ -360,7 +360,14 @@ class Instance:
             if not (isinstance(r, list) and len(r) == 4):
                 raise Failed(f"no rect at {ident['rect']}: {r}")
             return r[0] + r[2] * at[0], r[1] + r[3] * at[1]
-        found = self.controls()
+        # The same rect twice: an overlay sliding in (140 ms) moves what it holds.
+        found, last = self.controls(), None
+        for _ in range(10):
+            if ident in found and found[ident] == last:
+                break
+            last = found.get(ident)
+            time.sleep(0.05)
+            found = self.controls()
         if ident not in found:
             raise Failed(f"no control {ident} on screen: {sorted(found)}")
         x, y, w, h = found[ident]
