@@ -108,16 +108,20 @@ impl UsageReader {
         let (done, reads) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut sampler = ottospace_mac::usage::Sampler::default();
+            // The CPU's baseline: the first sample sent says it, so the segment does not widen after.
+            sampler.sample();
             let mut sent = None;
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
                 let usage = sampler.sample();
-                // A share that moved within its load draws the same text only by chance: compare what is drawn.
-                if sent.as_ref() != Some(&usage.parts()) {
-                    sent = Some(usage.parts());
+                // Only what is drawn changing is sent.
+                let parts = Some(usage.parts());
+                if sent != parts {
+                    sent = parts;
                     if done.send(usage).is_err() {
                         return;
                     }
-                    ottospace_mac::wake::post();
+                    // A routine result: the loop runs once, nothing said to have happened.
+                    ottospace_mac::wake::nudge();
                 }
             }
         });
@@ -253,8 +257,15 @@ impl Workspace {
         };
         let meeting_width =
             |short: bool| meeting.as_ref().map_or(0., |m| width(window, &Self::meeting_line(m, short)) + ICON);
-        let usage = self.status_usage.text();
-        let usage_width = if usage.is_empty() { 0. } else { width(window, &usage) + GAP };
+        // As drawn: each figure, a dot between, 6 points either side of each dot; and its gap.
+        let parts = self.status_usage.parts();
+        let usage_width = match parts.len() {
+            0 => 0.,
+            n => {
+                let figures: f32 = parts.iter().map(|(text, _)| width(window, text)).sum();
+                figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
+            }
+        };
         let widths = Widths {
             usage: usage_width,
             folder: place_width(false),
@@ -481,10 +492,7 @@ impl Workspace {
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
-            "usage": (!self.status_usage.text().is_empty()).then(|| serde_json::json!({
-                "text": self.status_usage.text(),
-                "rect": drawn(Mark::StatusUsage),
-            })),
+            "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({ "text": self.status_usage.text(), "rect": rect })),
             "shrink": fit.steps(),
         })
     }

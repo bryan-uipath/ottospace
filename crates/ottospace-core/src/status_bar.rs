@@ -241,7 +241,8 @@ impl Usage {
     pub fn parts(&self) -> Vec<(String, Level)> {
         let share = |label: &str, used: Option<u8>| used.map(|n| (format!("{label} {n}%"), load(n)));
         let disk = self.disk.map(|(free, total)| {
-            let used = 100 - (free.min(total) * 100).checked_div(total).unwrap_or(0);
+            // From the bytes used, not the free share rounded: 84.9% used is calm. No size: full.
+            let used = (u128::from(total - free.min(total)) * 100).checked_div(u128::from(total)).unwrap_or(100);
             (format!("{} free", bytes_text(free)), load(used as u8))
         });
         [share("CPU", self.cpu), share("GPU", self.gpu), share("Mem", self.memory), disk]
@@ -522,8 +523,10 @@ mod tests {
         assert_eq!(busy.text(), "CPU 85% · Mem 95% · 40 GB free", "a GPU not read is left out");
         let loads: Vec<Level> = busy.parts().into_iter().map(|(_, load)| load).collect();
         assert_eq!(loads, [Level::Amber, Level::Red, Level::Red], "4% free is full");
-        assert_eq!(Usage { disk: Some((90, 1_000)), ..Usage::default() }.parts()[0].1, Level::Amber, "9% free");
         assert_eq!(Usage { disk: Some((0, 0)), ..Usage::default() }.parts()[0].1, Level::Red, "no size: full");
+        let at = |free: u64| Usage { disk: Some((free, 1_000)), ..Usage::default() }.parts()[0].1;
+        assert_eq!((at(151), at(150), at(51), at(50)), (Level::Calm, Level::Amber, Level::Amber, Level::Red));
+        assert_eq!(Usage { disk: Some((u64::MAX, u64::MAX)), ..Usage::default() }.parts()[0].1, Level::Calm);
         assert_eq!(Usage::default().text(), "");
     }
 

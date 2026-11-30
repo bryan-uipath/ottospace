@@ -12011,7 +12011,7 @@ fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window(
     assert_eq!(shown["shrink"], 0, "{shown}");
     otto.call(json!({"cmd": "window_width", "width": 340}));
     let narrow = otto.wait_for("the narrow bar", |o| Some(bar(o)).filter(|b| b["shrink"].as_u64() >= Some(1)));
-    assert_eq!(narrow["usage"]["rect"], Value::Null, "left out first: {narrow}");
+    assert_eq!(narrow["usage"], Value::Null, "left out first: {narrow}");
 }
 
 #[test]

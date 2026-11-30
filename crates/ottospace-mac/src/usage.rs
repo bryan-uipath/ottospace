@@ -10,6 +10,8 @@ use ottospace_core::status_bar::Usage;
 
 unsafe extern "C" {
     fn mach_host_self() -> u32;
+    fn mach_port_deallocate(task: u32, port: u32) -> i32;
+    static mach_task_self_: u32;
     fn host_statistics(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
     fn host_statistics64(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
     fn sysctlbyname(name: *const c_char, old: *mut c_void, len: *mut usize, new: *const c_void, newlen: usize) -> i32;
@@ -66,21 +68,38 @@ struct VmStats {
 }
 
 /// Samples the load; CPU is the share busy since the sample before, so the first says none.
-#[derive(Default)]
 pub struct Sampler {
-    /// The CPU's ticks: busy and all, at the last sample.
-    ticks: Option<(u64, u64)>,
+    /// The host's port, taken once: each `mach_host_self` adds a reference to it.
+    host: u32,
+    /// The CPU's ticks at the last sample: user, system, idle, nice, summed over the cores.
+    ticks: Option<[u32; 4]>,
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        // SAFETY: no arguments; the port is released on drop.
+        Self { host: unsafe { mach_host_self() }, ticks: None }
+    }
+}
+
+impl Drop for Sampler {
+    fn drop(&mut self) {
+        // SAFETY: the reference `default` took.
+        unsafe { mach_port_deallocate(mach_task_self_, self.host) };
+    }
 }
 
 impl Sampler {
     pub fn sample(&mut self) -> Usage {
-        let ticks = cpu_ticks();
-        let cpu = match (self.ticks, ticks) {
-            (Some((busy0, all0)), Some((busy, all))) if all > all0 => Some(share(busy - busy0, all - all0)),
-            _ => None,
-        };
+        let ticks = cpu_ticks(self.host);
+        let cpu = self.ticks.zip(ticks).and_then(|(before, now)| {
+            // Each counter is 32 bits and wraps: its change, taken past a wrap.
+            let [user, system, idle, nice] = std::array::from_fn(|n| u64::from(now[n].wrapping_sub(before[n])));
+            let all = user + system + idle + nice;
+            (all > 0).then(|| share(user + system + nice, all))
+        });
         self.ticks = ticks.or(self.ticks);
-        Usage { cpu, gpu: gpu(), memory: memory(), disk: disk() }
+        Usage { cpu, gpu: gpu(), memory: memory(self.host), disk: disk() }
     }
 }
 
@@ -88,22 +107,21 @@ fn share(part: u64, whole: u64) -> u8 {
     (part.min(whole) * 100).checked_div(whole).unwrap_or(0) as u8
 }
 
-/// User, system and nice ticks, and all of them with idle, summed over the cores.
-fn cpu_ticks() -> Option<(u64, u64)> {
+/// User, system, idle and nice ticks, summed over the cores.
+fn cpu_ticks(host: u32) -> Option<[u32; 4]> {
     let mut info = [0u32; 4];
     let mut count = 4;
     // SAFETY: `info` holds the HOST_CPU_LOAD_INFO_COUNT integers asked for.
-    let ok = unsafe { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, info.as_mut_ptr().cast(), &mut count) };
-    let [user, system, idle, nice] = info.map(u64::from);
-    (ok == 0).then_some((user + system + nice, user + system + idle + nice))
+    let ok = unsafe { host_statistics(host, HOST_CPU_LOAD_INFO, info.as_mut_ptr().cast(), &mut count) };
+    (ok == 0).then_some(info)
 }
 
 /// Used as Activity Monitor counts it: app memory (internal less purgeable), wired and compressed.
-fn memory() -> Option<u8> {
+fn memory(host: u32) -> Option<u8> {
     let mut stats = VmStats::default();
     let mut count = (size_of::<VmStats>() / size_of::<i32>()) as u32;
     // SAFETY: `stats` is `vm_statistics64`, `count` its size in integers.
-    let ok = unsafe { host_statistics64(mach_host_self(), HOST_VM_INFO64, (&raw mut stats).cast(), &mut count) };
+    let ok = unsafe { host_statistics64(host, HOST_VM_INFO64, (&raw mut stats).cast(), &mut count) };
     let mut total = 0u64;
     let mut len = size_of::<u64>();
     // SAFETY: `hw.memsize` is a 64-bit integer.
@@ -158,6 +176,11 @@ fn gpu() -> Option<u8> {
 
 /// The startup disk's room for important use (counting what macOS can purge, as Finder does), and its size.
 fn disk() -> Option<(u64, u64)> {
+    // A thread of its own has no pool: what Foundation autoreleases is let go here.
+    objc2::rc::autoreleasepool(|_| disk_room())
+}
+
+fn disk_room() -> Option<(u64, u64)> {
     let url = NSURL::fileURLWithPath(&NSString::from_str("/"));
     // SAFETY: Foundation's own keys.
     let keys = unsafe { [NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeTotalCapacityKey] };
@@ -170,13 +193,20 @@ fn disk() -> Option<(u64, u64)> {
 mod tests {
     use super::*;
 
-    /// Each figure is read and in range; the CPU from the second sample. A VM may have no GPU's statistics.
+    /// Each figure is read and in range; the CPU from the second sample, once the counters moved
+    /// (they can stand still for a second). A VM may have no GPU's statistics.
     #[test]
     fn a_sample_reads_the_cpu_memory_and_disk() {
         let mut sampler = Sampler::default();
         assert_eq!(sampler.sample().cpu, None, "no ticks before");
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let usage = sampler.sample();
+        let mut usage = sampler.sample();
+        for _ in 0..30 {
+            if usage.cpu.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            usage = sampler.sample();
+        }
         eprintln!("{usage:?} {}", usage.text());
         assert!(usage.cpu.is_some_and(|n| n <= 100) && usage.memory.is_some_and(|n| (1..=100).contains(&n)));
         assert!(usage.gpu.is_none_or(|n| n <= 100));
