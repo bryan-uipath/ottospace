@@ -378,7 +378,7 @@ impl Workspace {
         // The folder taken from the dropdown: the agent runs there. × leaves the path in the line.
         let folder = self.model.compose_folder().map(|folder| {
             let text = format!("runs in {}", ottospace_core::transcript::clean(folder));
-            let x = off("compose-folder-clear".into(), None, Action::ComposeFolderClear);
+            let x = off("compose-folder-clear".into(), Some("compose-folder-clear".into()), Action::ComposeFolderClear);
             ui::chip(text, None).id("compose-folder").child(x).into_any_element()
         });
         let images = self.image_chips(self.model.compose_images(), "compose-image", cx);

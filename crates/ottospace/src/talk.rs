@@ -536,14 +536,42 @@ impl Workspace {
                 let Ok(material) = n.parse() else { return true };
                 Action::CaptureRemove { material }
             }
+            // The file panel only for the user's letter: a client opens no panel over their work.
             ("compose-attach", _, _) => {
-                self.pick_files(window, cx);
+                if self.input == Origin::User {
+                    self.pick_files(window, cx);
+                }
                 return true;
             }
+            // A tag's cap types its mark, as its click; `p1` has no label.
+            ("compose", _, _) if let Some(mark) = name.strip_prefix("tag:").and_then(|key| key.chars().next()) => {
+                Action::ComposeTag { mark }
+            }
+            // The ×s of what the line points at, as their clicks: a quick note's pill, a pasted image,
+            // the folder its agent runs in, the quick note's project.
+            ("pill", _, _) => {
+                let pills = self.model.quick_pills().unwrap_or_default();
+                let named = pills.iter().map(|pill| pill.kind()).find(|kind| serde_json::json!(kind) == name);
+                let Some(kind) = named else { return true };
+                Action::QuickPill { kind }
+            }
+            ("compose-image", n, _) => {
+                let image = n.parse::<usize>().ok().and_then(|n| self.model.compose_images().get(n));
+                let Some(image) = image else { return true };
+                Action::ImageRemove { id: image.id().into() }
+            }
+            ("compose-folder-clear", _, _) => Action::ComposeFolderClear,
+            ("quick-project-off", _, _) => Action::ComposePick { mark: '#', name: None },
             // The box's pickers: a list opens, as a click does; this checkout or a new worktree.
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             ("pick", "worktree", _) => Action::ComposeWorktree { new: None },
-            ("compose-start", _, _) => Action::ComposeEnter,
+            // As its click: an open picker's list closes first, its row not taken.
+            ("compose-start", _, _) => {
+                if self.model.picker_menu().is_some() {
+                    self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
+                }
+                Action::ComposeEnter
+            }
             _ => return false,
         };
         self.dispatch(action, self.input, window, cx);

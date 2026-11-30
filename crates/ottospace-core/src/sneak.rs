@@ -33,10 +33,31 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
     }
 }
 
-/// A control that ends something: a pane's, a tab's or a mark's ×. Its label always has two letters, so one
-/// stray key cannot close a shell. `id` is the shell's name for the control, e.g. `tab-close:2`.
+/// A control that ends something: a pane's, a tab's or a mark's ×, the box's × (it drops the line) or
+/// the × of what its line points at (a snapshot, an image, a pill, its folder, its project).
+/// Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
+/// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
-    id.starts_with("close:") || id.starts_with("tab-close:") || id.starts_with("mark-remove:")
+    matches!(id, "drawer:close" | "compose-folder-clear" | "quick-project-off")
+        || ["close:", "tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
+            .iter()
+            .any(|of| id.starts_with(of))
+}
+
+/// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
+/// its line, and the next one would press a label (Start) instead.
+pub const BOX_USERS: &str = "only the user starts sneak mode over the new-task box: their keys type its line";
+
+/// A control of the new-task box a label can press while its line has the keyboard: the rest of
+/// the window is under or behind it. e.g. `pick:worktree` (this checkout or a new worktree).
+pub fn in_compose(id: &str) -> bool {
+    // A tag's cap with one mark types it (`#`); `p1` only says what a priority looks like.
+    let cap = id.strip_prefix("compose:tag:").is_some_and(|key| key.chars().count() == 1);
+    let fixed = ["compose-attach", "compose-pen", "compose-sheet", "compose-start", "pick:worktree", "drawer:close"];
+    let off = ["compose-folder-clear", "quick-project-off"];
+    cap || fixed.contains(&id)
+        || off.contains(&id)
+        || ["picker:", "snapshot:", "compose-image:", "pill:"].iter().any(|of| id.starts_with(of))
 }
 
 fn own_id(target: &Target) -> Option<&str> {
@@ -226,6 +247,16 @@ mod tests {
         assert_eq!(sneak.type_letter('p'), Typed::Narrowed);
         assert_eq!((sneak.typed.as_str(), sneak.visible().count()), ("p", 12));
         assert_eq!(sneak.type_letter('s'), Typed::Chosen("c19".into()));
+    }
+
+    #[test]
+    fn over_the_box_its_caps_and_its_xs_have_labels_and_each_x_two_letters() {
+        let box_ids = ["compose:tag:#", "compose:tag:$", "pill:meeting", "compose-image:0", "compose-folder-clear"];
+        assert!(box_ids.iter().all(|id| in_compose(id)));
+        // `p1` is an example, not a control; a chat's image is no box's.
+        assert!(!in_compose("compose:tag:p1") && !in_compose("talk-image:0") && !in_compose("compose-edge"));
+        let xs = ["snapshot:0", "compose-image:0", "pill:meeting", "compose-folder-clear", "quick-project-off"];
+        assert!(xs.iter().all(|id| destructive(id)) && !destructive("compose:tag:#"));
     }
 
     #[test]

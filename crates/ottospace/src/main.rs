@@ -5036,8 +5036,8 @@ impl Workspace {
             // Where dictation's mic, strip, ring and status line were drawn; never the words.
             // Null outside a test run.
             "dictate_rects": self.dictate_rects(),
-            // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`): sneak
-            // mode does not label them while the line has the keyboard. Null outside a test run.
+            // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`).
+            // Null outside a test run.
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
                 let ids = [
                     "compose-attach",

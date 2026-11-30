@@ -5888,10 +5888,12 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "select_space", "index": 0}));
     // The top row's + is the user's: a client's label on it makes no workspace.
     assert_eq!(sneak_to(&otto, "top:new_workspace")["workbooks"], json!([]));
-    // ⌘N opens the box, a top-bar button the picker. Neither lets sneak mode start.
+    // ⌘N opens the box, a top-bar button the picker. Over the box only the user's ⌘; starts sneak
+    // mode (their keys type its line); over the picker nobody's does.
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["mode"], "compose");
     let refused = otto.raw(r#"{"cmd":"sneak"}"#);
-    assert!(refused["error"].as_str().is_some_and(|e| e.contains("normal, list or talk")), "{refused}");
+    assert_eq!(refused["error"], ottospace_core::sneak::BOX_USERS, "{refused}");
+    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "compose", "a client's key starts none");
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     assert_eq!(sneak_to(&otto, "top:split_down")["state"]["picker"]["axis"], "down");
     assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
@@ -9032,6 +9034,77 @@ fn a_repos_arrow_goes_to_its_own_folders_workspace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The user's ⌘; over the new-task box: labels on its controls alone, a label flips the worktree,
+/// and Esc gives the line back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back() {
+    let root = support::temp(&format!("ottospace-e2e-box-sneak-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let home = user_folder("box-sneak", &json!({"repos": repos_in(&root.join("repos"))}).to_string());
+    // A made-up PNG for ⌘V: its signature and a header that says 64 by 64, then bytes of no picture.
+    let png = root.join("made-up.png");
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
+    std::fs::write(&png, [&header[..], &[7u8; 64]].concat()).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_CLIPBOARD_IMAGE", png.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("box-sneak", &env);
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    let new = otto.user_key("F i x")["compose_worktree"]["new"].as_bool().expect("a worktree offered");
+
+    // ⌘;: labels on the box's controls alone, none on the rail or the panes behind it.
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert!(labels.keys().all(|id| ottospace_core::sneak::in_compose(id)), "{labels:?}");
+    // The worktree's label flips this checkout and a new worktree, as its click does.
+    let chosen = otto.user_key(&letters(&labels["pick:worktree"]));
+    assert_eq!((&chosen["mode"], &chosen["compose_worktree"]["new"]), (&json!("compose"), &json!(!new)), "{chosen}");
+
+    // Esc: the line has the keys again, its words as they were.
+    sneak_labels(&otto.user_key("cmd-;"));
+    otto.user_key("escape");
+    let typed = otto.user_key("e s");
+    assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("Fixes")), "{typed}");
+
+    // A pasted image's ×: two letters, and the image goes, as its click.
+    assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert_eq!(labels["compose-image:0"].len(), 2, "{labels:?}");
+    assert_eq!(otto.user_key(&letters(&labels["compose-image:0"]))["compose_images"], 0);
+
+    // Start's label with a picker's list open: as its click, the list closes, its row not taken, and the task is made.
+    let listed = otto.user_key("tab tab tab");
+    assert!(!listed["compose_picker"].is_null(), "{}", listed["compose_picker"]);
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    let started = otto.user_key(&letters(&labels["compose-start"]));
+    let titles: Vec<&Value> =
+        started["state"]["tasks"]["list"].as_array().unwrap().iter().map(|t| &t["title"]).collect();
+    assert_eq!((&started["compose_host"], titles), (&Value::Null, vec![&json!("Fixes")]), "{started}");
+
+    // The tags' sheet: a cap's label types its mark, as its click; the priority's example has none.
+    otto.user_key("cmd-n");
+    assert!(!otto.user_key("cmd-/")["compose_hint"].is_null());
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert!(!labels.contains_key("compose:tag:p1"), "{labels:?}");
+    let tagged = otto.user_key(&letters(&labels["compose:tag:#"]));
+    assert_eq!((&tagged["mode"], &tagged["field"]["text"]), (&json!("compose"), &json!("#")), "{tagged}");
+
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
@@ -9891,6 +9964,26 @@ fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
     calm.user_key("cmd-n escape");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(frames(&calm), 0, "no frames under Reduce Motion");
+}
+
+/// Sneak over the quick note (`overlay_panels`): the × of its pill of what is in front, in two
+/// letters, leaves it out, as its click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn sneak_over_the_quick_note_leaves_a_pill_out() {
+    let home = user_folder("quick-sneak", "{}");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0], OVERLAYS[1]];
+    let otto = Otto::launch_with("quick-sneak", &env);
+    overlay_panes(&otto);
+    let has_front =
+        |reply: &Value| reply["quick_pills"].as_array().is_some_and(|pills| pills.contains(&json!("front")));
+    assert!(has_front(&otto.user_key("cmd-shift-n")));
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert_eq!(labels["pill:front"].len(), 2, "{labels:?}");
+    let left = otto.user_key(&letters(&labels["pill:front"]));
+    assert!(!has_front(&left) && left["mode"] == "compose", "{}", left["quick_pills"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// ⌘⇧N (`overlay_panels`): the quick note box, centred, with a pill for the meeting on now and
