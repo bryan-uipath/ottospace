@@ -21726,9 +21726,11 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
     });
     assert_eq!(line, "fix made-up words");
 
-    // A tap goes hands-free; Esc drops the words and leaves the box open.
-    otto.call(json!({"cmd": "option_key", "down": true}));
-    let tapped = otto.call(json!({"cmd": "option_key", "down": false}));
+    // A tap goes hands-free (its times given: a slow frame between is no hold); Esc drops the
+    // words and leaves the box open.
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    otto.call(json!({"cmd": "option_key", "down": true, "at": at}));
+    let tapped = otto.call(json!({"cmd": "option_key", "down": false, "at": at + 50}));
     assert_eq!(tapped["state"]["dictation"]["press"], "hands_free", "{}", tapped["state"]["dictation"]);
     let esc = otto.user_key("escape");
     assert_eq!(esc["mode"], "compose", "Esc while dictating closed the box");

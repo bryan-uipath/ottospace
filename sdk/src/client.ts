@@ -671,7 +671,7 @@ export class Client {
    * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
    * (the `dictation` flag). Rejects outside a test run.
    */
-  optionKey(args: { down: boolean }): Promise<Snapshot> {
+  optionKey(args: { down: boolean; at?: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });
   }
   /**

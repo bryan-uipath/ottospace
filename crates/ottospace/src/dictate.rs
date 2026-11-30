@@ -10,6 +10,7 @@ use std::time::Duration;
 use gpui::{Context, Window};
 use ottospace_core::dictation::{Ended, Press};
 use ottospace_core::{Action, Effect, Origin};
+use ottospace_mac::right_option::Change;
 use serde::Deserialize;
 
 use crate::Workspace;
@@ -62,22 +63,30 @@ impl Workspace {
         self.dispatch(Action::DictateKey { down, id: new_id(at), at }, Origin::User, window, cx);
     }
 
-    /// A key while dictating: Esc drops the words and goes no further (true); any other key ends a
-    /// held one, keeping nothing, and goes on as pressed (⌥B, ⌥E).
-    pub(crate) fn dictate_other_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(press) = self.model.dictation.as_ref().map(|on| on.press) else { return false };
-        match press {
-            Press::Closing => false,
-            _ if key == "escape" => {
-                self.dispatch(Action::DictateCancel, self.input, window, cx);
-                true
+    /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
+    /// keeping nothing; its key has gone on as pressed.
+    pub(crate) fn dictate_presses(&mut self, presses: Vec<Change>, window: &Window, cx: &mut Context<Self>) {
+        for press in presses {
+            match press {
+                Change::Down { at } => self.dictate_key(true, at, window, cx),
+                Change::Up { at } => self.dictate_key(false, at, window, cx),
+                Change::Chord
+                    if matches!(self.model.dictation.as_ref().map(|on| on.press), Some(Press::Held { .. })) =>
+                {
+                    self.dispatch(Action::DictateCancel, Origin::User, window, cx);
+                }
+                Change::Chord => {}
             }
-            Press::Held { .. } => {
-                self.dispatch(Action::DictateCancel, self.input, window, cx);
-                false
-            }
-            Press::HandsFree => false,
         }
+    }
+
+    /// Esc while dictating, also while it closes: drops the words (true), and the key goes no further.
+    pub(crate) fn dictate_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.model.dictation.is_none() {
+            return false;
+        }
+        self.dispatch(Action::DictateCancel, self.input, window, cx);
+        true
     }
 
     /// ottospace's window lost the keyboard: one listening stops, its words kept.
@@ -102,8 +111,8 @@ impl Workspace {
                         _ => NO_MIC.into(),
                     };
                     self.error = Some(why);
+                    // Its `MicClose` brings the close.
                     self.dictate_later(Action::DictateEnded { id: id.clone(), why: Ended::Failed }, window, cx);
-                    self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
                 }
             },
             // The last words come at once, then the close.

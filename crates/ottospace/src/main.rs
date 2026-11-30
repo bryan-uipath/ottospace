@@ -1728,8 +1728,10 @@ impl Workspace {
                     if !changes.is_empty() {
                         this.modifier_changes(changes, window, cx);
                     }
-                    for change in ottospace_mac::right_option::take() {
-                        this.dictate_key(change.down, change.at, window, cx);
+                    let presses = ottospace_mac::right_option::take();
+                    // The main window's keys only: a tab out's box is not dictated into yet.
+                    if window.is_window_active() {
+                        this.dictate_presses(presses, window, cx);
                     }
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
@@ -3952,8 +3954,8 @@ impl Workspace {
                     None
                 }
                 // A test run only: Right Option alone, as the user's.
-                Request::OptionKey { down } => {
-                    self.dictate_key(down, now_ms(), window, cx);
+                Request::OptionKey { down, at } => {
+                    self.dictate_key(down, at.unwrap_or_else(now_ms), window, cx);
                     None
                 }
                 Request::Pinch { x, y, magnification, by } => {
@@ -5645,8 +5647,8 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
-        // While dictating: Esc drops the words; another key ends a held one and goes on.
-        if self.dictate_other_key(&key.key, window, cx) {
+        // While dictating, Esc drops the words and goes no further.
+        if key.key == "escape" && self.dictate_escape(window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
