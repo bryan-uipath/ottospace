@@ -639,6 +639,11 @@ impl Scene {
     /// world, so under any camera), its end lowered to stay `MARGIN` inside the picture's top.
     /// Never the ground's.
     pub fn beam(&self, i: usize) -> Option<([f32; 3], [f32; 3])> {
+        self.beam_at(i, self.beam_height())
+    }
+
+    /// `beam` with `beam_height` given: many beams in one frame measure the city once.
+    pub fn beam_at(&self, i: usize, height: f32) -> Option<([f32; 3], [f32; 3])> {
         let (camera, block) = (self.camera?, self.blocks.get(i).filter(|b| b.kind != Kind::Ground)?);
         let foot = block.top();
         let up = |h: f32| [foot[0], foot[1] + h, foot[2]];
@@ -646,7 +651,7 @@ impl Scene {
         // Long enough to see: at least `BEAM_SHARE` of the picture (a small city's was a stub).
         let (_, foot_y) = camera.project(foot)?;
         let short = |h: f32| camera.project(up(h)).is_none_or(|(_, y)| foot_y - y < BEAM_SHARE);
-        let mut beam = self.beam_height();
+        let mut beam = height;
         if short(beam) && inside(beam) {
             let (mut low, mut high) = (beam, beam * 16.);
             for _ in 0..24 {
@@ -709,7 +714,7 @@ impl Scene {
     }
 
     /// How high a beam rises: the city's highest top, at least `BEAM`.
-    fn beam_height(&self) -> f32 {
+    pub fn beam_height(&self) -> f32 {
         self.blocks.iter().map(|b| b.max[1]).fold(BEAM, f32::max)
     }
 }

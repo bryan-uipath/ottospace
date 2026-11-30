@@ -19715,6 +19715,46 @@ fn a_citys_roofs_show_each_files_kind() {
     }
 }
 
+/// Go-to over a city (`city_goto`): the user's ⌘P on a checkout's emptied tab lights its query's
+/// matches on their buildings, the highlighted one brighter; ↓ moves that light, Esc ends them.
+/// Nothing typed lights none; the flag off, none either. Never a path in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn go_to_lights_its_matches_in_the_city() {
+    for (name, features) in [("city-goto", "code_city,city_goto"), ("city-goto-off", "code_city")] {
+        let (otto, root, home) = city_shown(name, features);
+        let goto = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["goto"].clone();
+        otto.user_key("cmd-p");
+        otto.wait_for(&format!("{name}: the checkout's files"), |o| {
+            let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
+            rows.as_array().filter(|rows| rows.len() == 4).map(|_| ())
+        });
+        assert!(goto(&otto).is_null(), "{name}: nothing typed lights none");
+        // "rs": src/main.rs and src/lib.rs.
+        let typed = otto.user_key("r s");
+        assert_eq!(typed["goto_rows"].as_array().map(Vec::len), Some(2), "{name}: {}", typed["goto_rows"]);
+        let on = features.contains("city_goto");
+        if !on {
+            assert!(goto(&otto).is_null(), "{name}: the flag off lights none");
+        } else {
+            let lit = otto.wait_for("two lit", |o| {
+                Some(goto(o)).filter(|g| g["lit"] == 2 && g["beams"].as_array().is_some_and(|b| b.len() == 2))
+            });
+            assert!(!lit.to_string().contains("main.rs"), "no path in the state: {lit}");
+            let first = lit["selected"].clone();
+            assert!(lit["beams"].as_array().unwrap().contains(&first), "the highlighted one is lit: {lit}");
+            otto.user_key("down");
+            let moved = goto(&otto);
+            assert!(moved["selected"] != first && moved["beams"].as_array().unwrap().contains(&moved["selected"]));
+            otto.user_key("escape");
+            assert!(goto(&otto).is_null(), "closed: none lit");
+        }
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
 /// The city's names (`city.names`) are placed by `city_labels`: apart, clear of the key hints,
 /// inside the picture, again after a zoom. The user's pointer on a folder's ground outlines its
 /// top face and hangs its label by its near edge or the pointer; on a building, a beam a share of

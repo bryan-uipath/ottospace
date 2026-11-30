@@ -160,6 +160,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       agents: [{ task: 1, rect: [618, 0, 22, 22], cone: true, fan: [0, 1], hovered: false, pulsing: false, subagents: 0, station: "files", caption: null, followed: false, effect: null, context: null, context_level: null, mood: null, subs: [] }],
       glimmer: { flash: 0, sweep: 0, found: 0 },
       behind: [{ pane: 1, opacity: 0.85 }],
+      goto: { lit: 1, beams: [[628, 45, 629, 9]], selected: [628, 45, 629, 9] },
     },
     typing: {
       running: false,

@@ -3102,6 +3102,11 @@ fn check(m: &Model) -> Result<(), String> {
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
+        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        let lit = &city.goto;
+        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
+        ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
     // A pane lets a city show only over its tab's city behind, and never under 0.6; an app pane never.
     for pane in &m.panes {
