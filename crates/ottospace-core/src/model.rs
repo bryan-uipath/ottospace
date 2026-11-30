@@ -74,6 +74,9 @@ pub enum Kind {
     /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
     /// Never made from an action's kind: only `DecisionsOpen`.
     Decision,
+    /// A web page, read-only (`web_panes`), drawn by Chromium in a build with the shell's `web`
+    /// feature. Never made from an action's kind: only the user's ⌘-click on a link.
+    Web { url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -2674,7 +2677,7 @@ impl Action {
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
     /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes.
+    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
             Action::Split { kind, .. }
@@ -2684,7 +2687,7 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision))
+        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. }))
     }
 
     /// Whether it would put a file in a pane by a path the viewer does not open (`viewer::sound`).
@@ -6506,11 +6509,14 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            Action::LinkOpen { url } => {
-                if let Some(crate::links::Target::Web(url)) = crate::links::target(&url, None) {
-                    effects.push(Effect::OpenWeb { url });
+            // With `web_panes` a web page opens in a pane beside the focused one, else in the browser.
+            Action::LinkOpen { url } => match crate::links::target(&url, None) {
+                Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
+                    self.open(Kind::Web { url }, Axis::Right, None, effects);
                 }
-            }
+                Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
+                _ => {}
+            },
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -9227,7 +9233,12 @@ impl Model {
         for pane in &self.panes {
             let id = Some(pane.id as u32);
             match &pane.kind {
-                Kind::Empty | Kind::Slot { .. } | Kind::File { .. } | Kind::Explorer { .. } | Kind::Decision => {}
+                Kind::Empty
+                | Kind::Slot { .. }
+                | Kind::File { .. }
+                | Kind::Explorer { .. }
+                | Kind::Decision
+                | Kind::Web { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -11255,6 +11266,7 @@ impl Model {
             Kind::Explorer { .. } => Some("an explorer"),
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
             Kind::Decision => Some("a Decisions card"),
+            Kind::Web { .. } => Some("a web page"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -20309,6 +20321,8 @@ mod tests {
     #[test]
     fn only_the_users_click_opens_a_terminals_link_and_only_a_web_page() {
         let mut m = Model::default();
+        // Without `web_panes`: in the browser.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
         let open = |url: &str| Action::LinkOpen { url: url.into() };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
@@ -20319,6 +20333,31 @@ mod tests {
         for url in ["file:///etc/passwd", "mailto:a@example.com", "myapp://x", "javascript:alert(1)"] {
             assert_eq!(m.update(open(url)), [], "{url}");
         }
+    }
+
+    #[test]
+    fn with_web_panes_a_link_opens_in_a_pane_beside_and_only_a_web_page() {
+        let mut m = Model::default();
+        let from = m.focused;
+        let open = |url: &str| Action::LinkOpen { url: url.into() };
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        assert!(
+            !m.update(open("https://example.com/a")).contains(&Effect::OpenWeb { url: "https://example.com/a".into() })
+        );
+        let pane = m.focused.filter(|pane| Some(*pane) != from).and_then(|id| m.pane(id)).map(|p| p.kind.clone());
+        assert_eq!(pane, Some(Kind::Web { url: "https://example.com/a".into() }));
+        for url in ["file:///etc/passwd", "javascript:alert(1)"] {
+            m.update(open(url));
+        }
+        assert_eq!(webs(&m), 1);
+        // Only the user's click opens one: no action's kind makes a web pane.
+        let split = Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into() } };
+        m.update(split.sent_by(Origin::Socket));
+        assert_eq!(webs(&m), 1);
+        // Off, the browser opens it, as before.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
+        assert_eq!(m.update(open("https://example.com/c")), [Effect::OpenWeb { url: "https://example.com/c".into() }]);
+        assert_eq!(webs(&m), 1);
     }
 
     #[test]

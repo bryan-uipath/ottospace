@@ -2971,6 +2971,13 @@ fn check(m: &Model) -> Result<(), String> {
     }
     check_viewers(m)?;
     check_explorers(m)?;
+    // A web pane shows a web page: never a file, a script or another app's link.
+    for pane in &m.panes {
+        if let Kind::Web { url } = &pane.kind {
+            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+    }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());

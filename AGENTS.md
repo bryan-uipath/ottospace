@@ -351,6 +351,10 @@ Design note: `docs/ai/attention/plan.md`.
   user's pick (`user`) or a client's `open_app`, for agent mode's robot and its grants. A read of it,
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
+- `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run of the web bundle
+  (`scripts/web-bundle`) starts Chromium for web panes (`web_panes`), its profile in the folder
+  `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
+  says so.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
   in Done's seal. `counts.seal_frames` and `counts.seal_spark_frames` count the frames Done's seal,
   fold and land (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
@@ -539,6 +543,8 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 ## App bundle
 
 - `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
+- `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
+  and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. Not shipped yet.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs

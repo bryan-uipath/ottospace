@@ -40,6 +40,10 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" }, # via dirs-sys, zed-font-kit
     # CC0-1.0, public domain dedication, no patent grant. Via naga.
     { allow = ["CC0-1.0"], crate = "hexf-parse" },
+    # Via cef-dll-sys's build (download-cef, `--features web` only), never linked into the app:
+    # CDLA-Permissive-2.0 (Mozilla's CA roots, as data) and bzip2-1.0.6 (BSD-style).
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
 ]
 
 [bans]

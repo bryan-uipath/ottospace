@@ -158,6 +158,7 @@ mod typing;
 mod ui;
 mod viewer;
 mod viewer_picture;
+mod web;
 mod week_focus;
 mod words;
 mod workbook;
@@ -1032,6 +1033,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
+    /// Each web pane's page (`web`), Chromium started on the first.
+    web: web::Pages,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1921,6 +1924,7 @@ impl Workspace {
             hosted: HashMap::new(),
             terminals: HashMap::new(),
             viewers: HashMap::new(),
+            web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
             retired_pictures: Vec::new(),
@@ -2135,6 +2139,27 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
+        // Chromium's work for web panes on this thread, ~120 times a second while it runs. It
+        // starts with the app, when the flag is on (`web::Pages::start`).
+        if cfg!(feature = "web") {
+            if this.model.features.on(Feature::WebPanes) {
+                this.web.start();
+            }
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let running = this.update(cx, |this, cx| {
+                        if this.web.pump() {
+                            cx.notify();
+                        }
+                        this.web.running()
+                    });
+                    let Ok(running) = running else { break };
+                    let wait = if running { 8 } else { 250 };
+                    cx.background_executor().timer(Duration::from_millis(wait)).await;
+                }
+            })
+            .detach();
+        }
         this.tell_app_settings();
         this.refresh_apps();
         this.offer_installed(cx);
@@ -6931,6 +6956,7 @@ impl Workspace {
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            Kind::Web { url } => url.clone(),
         }
     }
 
@@ -7830,6 +7856,7 @@ impl Workspace {
             Kind::File { .. } => "File".into(),
             Kind::Explorer { .. } => "Explorer".into(),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            Kind::Web { .. } => "Web".into(),
         };
         // A marked pane says so, with its letter: ⌘B gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
@@ -7998,6 +8025,8 @@ impl Workspace {
             self.viewer_body(id, path, cx)
         } else if let Kind::Explorer { root } = &pane.kind {
             self.explorer_body(id, root, cx)
+        } else if let Kind::Web { url } = &pane.kind {
+            self.web.body(id, url)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -9905,6 +9934,12 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         terminal::frame_begun();
+        // A web pane closed: its page closes too.
+        let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
+            Kind::Web { url } => Some((p.id, url.as_str())),
+            _ => None,
+        });
+        self.web.sync(webs.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

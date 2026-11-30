@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Builds ottospace with web panes (`--features web`) and lays out target/web/ottospace.app:
+# the app, Chromium's framework and its five helper apps, as CEF needs them. A dev bundle.
+# Needs CMake and Ninja (`brew install cmake ninja`) and CEF_PATH: CEF 156's binaries
+# (`cargo run -p export-cef-dir -- --force <dir>` in a cef-rs checkout at cef-v156.7.0+156.0.31).
+set -euo pipefail
+: "${CEF_PATH:?CEF_PATH: the folder of the CEF 156 binaries}"
+cd "$(dirname "$0")/.."
+cargo build -p ottospace --features web --bin ottospace --bin ottospace-web-helper
+app=target/web/ottospace.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+
+# An Info.plist: $1 the executable, $2 1 for a helper (no Dock icon).
+plist() {
+  cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>$1</string>
+  <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace.web</string>
+  <key>CFBundleName</key><string>ottospace</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSUIElement</key><$([ "$2" = 1 ] && echo true || echo false)/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict></plist>
+PLIST
+}
+
+cp target/debug/ottospace "$app/Contents/MacOS/"
+plist ottospace 0 >"$app/Contents/Info.plist"
+cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
+for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
+  helper="$app/Contents/Frameworks/ottospace Helper$kind.app"
+  mkdir -p "$helper/Contents/MacOS"
+  cp target/debug/ottospace-web-helper "$helper/Contents/MacOS/ottospace Helper$kind"
+  plist "ottospace Helper$kind" 1 >"$helper/Contents/Info.plist"
+done
+echo "$app"

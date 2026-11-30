@@ -18172,6 +18172,42 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
     assert_eq!(click(&["cmd"], true), Some(1), "the user's ⌘-click");
 }
 
+/// With `web_panes` the user's ⌘-click on a terminal's link opens it in a web pane beside, not in
+/// the browser; a client's opens nothing. A test run starts no browser: the pane says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
+    let otto = Otto::launch_with("web-pane", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "printf 'see https://example.com/docs now\\n'\r"}));
+    otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^see https://example.com/docs now$"}));
+    let state = otto.drawn();
+    let lines = state["terminals"]["1"]["lines"].as_array().unwrap();
+    let row = lines.iter().position(|l| l.as_str().is_some_and(|l| l.starts_with("see "))).unwrap();
+    let bounds = rect(&state["bounds"]["1"]);
+    let cell = (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap());
+    let on = [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)];
+    let click = |user: bool| {
+        let event = |action: &str| {
+            let mut event = json!({"cmd": "mouse", "action": action, "x": on[0], "y": on[1], "modifiers": ["cmd"]});
+            if user {
+                event["as"] = json!("user");
+            }
+            event
+        };
+        otto.call(event("down"));
+        otto.call(event("up"))
+    };
+    let webs = |reply: &Value| -> Vec<Value> {
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "web").map(|p| p["kind"].clone()).collect()
+    };
+    assert_eq!(webs(&click(false)), Vec::<Value>::new(), "a client's ⌘-click");
+    let reply = click(true);
+    assert_eq!(webs(&reply), [json!({"type": "web", "url": "https://example.com/docs"})]);
+    assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(0), "not in the browser");
+}
+
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
 /// header offers it, saying why it is in no pane. Only the user's click puts it in a pane; a
 /// client's is refused. Dismissed, or closed, the offer goes. A dialog is offered too. Each
