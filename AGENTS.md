@@ -506,8 +506,11 @@ Design note: `docs/ai/attention/plan.md`.
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
 - `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`.
-  Change them in `scripts/package.sh`, `build.yml` and `scripts/osi` together.
+  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+  Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
+- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
+  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
+  update and rollback leave it alone, uninstall removes it.
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).

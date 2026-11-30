@@ -64,6 +64,7 @@ cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium star
 when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days.
+`osi install main --web` installs it (`docs/install.md`).
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.
