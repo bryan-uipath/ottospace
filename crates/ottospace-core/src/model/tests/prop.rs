@@ -6333,7 +6333,16 @@ impl Run {
                     // Read for a resume the user asks for now: a task's session, not listed.
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
-                    ensure!(user && waits && !listed, "{origin:?} read {runner} {id}: no resume waits on it");
+                    // Or at the first tick, for an agent that ran at quit (`resume_agents`).
+                    let left = m
+                        .resume_reads
+                        .iter()
+                        .any(|t| m.session_of(&Subject::Task(*t)) == Some((runner.clone(), id.clone())));
+                    let ticked = origin == Origin::System && matches!(action, Action::Tick { .. }) && left;
+                    ensure!(
+                        (user && waits && !listed) || ticked,
+                        "{origin:?} read {runner} {id}: no resume waits on it"
+                    );
                 }
                 Effect::StopAgent { task } => {
                     ensure!(user && m.agent_runs(task), "{origin:?} stops the agent of {task:?}, or none runs");

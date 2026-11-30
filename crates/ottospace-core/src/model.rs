@@ -4855,6 +4855,12 @@ pub struct Model {
     /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
     #[serde(skip)]
     left: (Vec<(String, String)>, Option<u64>),
+    /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
+    #[serde(skip)]
+    pub(crate) resume_left: Vec<crate::tasks::TaskId>,
+    /// Those whose session is being read (`resume_agents`): resumed only if the read finds it idle.
+    #[serde(skip)]
+    resume_reads: Vec<crate::tasks::TaskId>,
     /// The title of each session conversation opened this run, as it was when opened.
     #[serde(skip)]
     talk_titles: Vec<(String, String, String)>,
@@ -5156,6 +5162,8 @@ impl Default for Model {
             read_sessions: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
+            resume_left: Vec::new(),
+            resume_reads: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
@@ -6785,6 +6793,7 @@ impl Model {
                     self.note_cards(effects);
                 }
                 self.left.1.get_or_insert(now);
+                self.resume_agents(effects);
                 self.tasks.tick(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
@@ -8513,7 +8522,13 @@ impl Model {
                 self.awaiting.retain(|subject| !answered.contains(subject));
                 // What this read found counts, whatever an older listing since said.
                 let busy = self.read_sessions[0].2.as_ref().is_some_and(|found| self.in_use(found));
-                for subject in answered.into_iter().filter(|_| !busy) {
+                // A resume by itself goes on only on proof: the read found the session, and idle.
+                let idle = self.read_sessions[0].2.as_ref().is_some_and(|found| !self.in_use(found));
+                let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
+                let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
+                self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
+                let auto = auto.into_iter().filter(|_| idle);
+                for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
                         self.starting.push((subject.clone(), None));
@@ -8524,6 +8539,7 @@ impl Model {
             Action::TaskStop { id } => {
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
+                self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
@@ -8753,6 +8769,20 @@ impl Model {
         self.agents.contains(subject) || self.starting.iter().any(|(id, _)| id == subject)
     }
 
+    /// The live tasks whose agent runs in the drawer, or is about to (also a restored one not
+    /// resumed yet): kept in the layout file.
+    pub(crate) fn running_tasks(&self) -> Vec<crate::tasks::TaskId> {
+        // Not one the user stopped that has not exited yet.
+        let starting = self.starting.iter().map(|(subject, _)| subject);
+        let subjects = self.agents.iter().chain(starting).chain(&self.awaiting).filter(|s| !self.ending.contains(s));
+        let left = self.resume_left.iter().chain(&self.resume_reads).copied();
+        let tasks = subjects.filter_map(Subject::task).chain(left);
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        tasks
+    }
+
     /// True if its agent runs, or is to once its session is read: the conversation keeps the keyboard.
     pub fn talk_live(&self, subject: &Subject) -> bool {
         self.agent_runs(subject) || self.awaiting.contains(subject)
@@ -8954,6 +8984,23 @@ impl Model {
                 self.tasks.set_state(id, State::NeedsYou);
             }
             self.tasks.followed(id, State::NeedsYou);
+        }
+    }
+
+    /// The agents that ran when ottospace last quit, gone on with once `left` knows when this run
+    /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Only a
+    /// runner that records a live holder (`Disk::held`): else a terminal's `codex resume` of it
+    /// could not be told from none, and two programs would write one session.
+    fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
+        for task in std::mem::take(&mut self.resume_left) {
+            let subject = Subject::Task(task);
+            let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
+            if !RunnerId::named(&runner).is_some_and(|runner| runner.spec().disk.held) {
+                continue;
+            }
+            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+            self.resume_reads.push(task);
+            effects.push(Effect::ReadSession { runner, id });
         }
     }
 
@@ -15378,7 +15425,9 @@ mod tests {
         join(&mut m, "second");
         join(&mut m, "third");
         m.update(Action::TalkFront { task: 2 });
-        let layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        let mut layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        // Stopped before the quit: none resumes by itself, each by the user's ↵.
+        layout.drawer.running.clear();
         let ids = [(1, IDLE), (2, HELD), (3, BUSY)];
         let kept = |task: &Task| {
             let id = ids.iter().find(|(id, _)| *id == task.id).map(|(_, session)| *session).unwrap();
