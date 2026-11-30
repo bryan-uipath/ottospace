@@ -257,8 +257,10 @@ pub fn shared_dir() -> Option<PathBuf> {
 /// How long a picture stays in `shared_dir`: older ones go at start.
 const SHARED_DAYS: u64 = 7;
 
-/// At start: `shared_dir` made (private), and what was put in it more than `SHARED_DAYS` ago
-/// removed, its top level only, a link itself and never what it points at.
+/// At start: `shared_dir` made (private), and the files put in it more than `SHARED_DAYS` ago
+/// removed: its top level only, a link itself and never what it points at, never a folder.
+/// "Put in" is the later of its change and its contents' time: a picture moved in keeps an older
+/// modified time.
 pub fn tidy_shared() {
     use std::os::unix::fs::DirBuilderExt;
     let Some(dir) = shared_dir() else { return };
@@ -271,12 +273,25 @@ pub fn tidy_shared() {
     let Ok(entries) = fs::read_dir(&dir) else { return };
     let old = std::time::Duration::from_secs(SHARED_DAYS * 24 * 60 * 60);
     for entry in entries.flatten() {
+        use std::os::unix::fs::MetadataExt;
         let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
-        if !meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > old) {
-            continue;
+        let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(meta.ctime().max(0) as u64);
+        let modified = meta.modified().unwrap_or(changed);
+        if !meta.is_dir() && stale(modified, changed, std::time::SystemTime::now(), old) {
+            let _ = fs::remove_file(entry.path());
         }
-        let _ = if meta.is_dir() { fs::remove_dir_all(entry.path()) } else { fs::remove_file(entry.path()) };
     }
+}
+
+/// A file in `shared_dir` is older than `old`: put in (the later of its contents' time and its
+/// change, as `mv` keeps the first) that long before `now`. One from the future is not.
+fn stale(
+    modified: std::time::SystemTime,
+    changed: std::time::SystemTime,
+    now: std::time::SystemTime,
+    old: std::time::Duration,
+) -> bool {
+    now.duration_since(modified.max(changed)).is_ok_and(|age| age > old)
 }
 
 /// What the tasks folder held at start.
@@ -690,6 +705,18 @@ pub fn layout_aside(end: Option<&str>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_shared_file_goes_once_put_in_a_week_ago_even_moved_in_with_an_older_time() {
+        use std::time::{Duration, SystemTime};
+        let (now, day) = (SystemTime::now(), Duration::from_secs(24 * 60 * 60));
+        let week = 7 * day;
+        assert!(super::stale(now - 9 * day, now - 8 * day, now, week));
+        // Moved in yesterday: its contents' time is old, its change is new. It stays.
+        assert!(!super::stale(now - 30 * day, now - day, now, week));
+        assert!(!super::stale(now - day, now - day, now, week));
+        assert!(!super::stale(now + day, now + day, now, week), "from the future: kept");
+    }
     use super::*;
     use crate::scratch::Scratch;
 

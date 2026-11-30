@@ -463,8 +463,13 @@ impl Builder<'_> {
                 let Some((raw, alt)) = self.image.take() else { return };
                 let target = links::target(&raw, self.repo);
                 // Not the checkout's: by its whole path, ottospace's shared folder's (never a relative one).
+                // A picture only: another file there is no link either.
+                let picture =
+                    |path: &str| IMAGES.iter().any(|ext| path.to_ascii_lowercase().ends_with(&format!(".{ext}")));
                 let shared = || match links::target(&raw, self.shared) {
-                    Some(Target::File(path)) if raw.starts_with('/') || raw.starts_with("file:") => {
+                    Some(Target::File(path))
+                        if (raw.starts_with('/') || raw.starts_with("file:")) && picture(&path) =>
+                    {
                         Some(Target::File(path))
                     }
                     _ => None,
@@ -983,16 +988,20 @@ mod look {
         }
     }
 
-    /// Code is code wherever it is: monospace, its box, never bold or italic; bold and italic
-    /// around it stay on the words beside it.
     #[test]
     fn a_picture_in_the_shared_folder_is_drawn_by_its_whole_path_and_nothing_else_of_the_disk() {
-        let reply = "![a](/home/.ottospace/shared/a.png) ![b](b.png) ![c](/home/.ottospace/shared/../secret.png) ![d](/etc/d.png)";
+        let reply = "![a](/home/.ottospace/shared/a.png) ![b](b.png) ![c](/home/.ottospace/shared/../secret.png) ![d](/etc/d.png) ![e](/home/.ottospace/shared/run.txt)";
         let blocks = parse_reply(reply, Some("/w/app"), Some("/home/.ottospace/shared"));
         let mut drawn = Vec::new();
         crate::conversation::images(&blocks, &mut |path| drawn.push(path.to_string()));
         // `b.png` is the checkout's, by the relative path; `..` out of the folder and elsewhere are not drawn.
         assert_eq!(drawn, ["/home/.ottospace/shared/a.png", "/w/app/b.png"]);
+        // Another file there is no picture, and no link either.
+        assert!(
+            links_of(&blocks)
+                .iter()
+                .all(|link| !matches!(&link.target, Target::File(path) if path.ends_with("run.txt")))
+        );
         // Without the folder, only the checkout's.
         let blocks = parse(reply, Some("/w/app"));
         let mut drawn = Vec::new();
@@ -1000,6 +1009,8 @@ mod look {
         assert_eq!(drawn, ["/w/app/b.png"]);
     }
 
+    /// Code is code wherever it is: monospace, its box, never bold or italic; bold and italic
+    /// around it stay on the words beside it.
     #[test]
     fn code_inside_bold_or_italic_is_still_code() {
         let spans = spans_of("**`take_keys` / `feature`:** both, *`a(b, c)` too*");

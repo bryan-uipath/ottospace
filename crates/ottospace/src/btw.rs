@@ -106,8 +106,7 @@ impl Workspace {
             Reply::Waiting => muted("…"),
             Reply::Failed => muted("No answer"),
             Reply::Answer { text, synthetic, .. } => {
-                let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
-                let blocks = markdown::parse_reply(text.text(), self.repo_of(subject).as_deref(), shared.as_deref());
+                let blocks = markdown::parse(text.text(), self.repo_of(subject).as_deref());
                 let (at, of) = (format!("btw:{}:{}", crate::talk::key(subject), pair.id), Links::Chat(subject.clone()));
                 let (id, pictures) = (pair.id, self.shown_pictures(&blocks));
                 let used = self

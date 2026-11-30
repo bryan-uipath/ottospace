@@ -2834,23 +2834,26 @@ pub(crate) fn clean_images(tasks: &[ottospace_core::tasks::Task]) {
     }
 }
 
+/// A picture's file, links resolved (`real`), may be shown: inside `root` (the task's checkout),
+/// or in ottospace's shared folder, where an agent puts a picture to show. The folder only while
+/// it is a folder of its own: a link put in its place would make another folder's pictures drawn.
+fn may_show(real: &std::path::Path, root: Option<&std::path::Path>) -> bool {
+    let shared = crate::config::shared_dir()
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()))
+        .and_then(|dir| std::fs::canonicalize(dir).ok());
+    root.is_some_and(|root| real.starts_with(root)) || shared.is_some_and(|shared| real.starts_with(shared))
+}
+
 /// Reads a local image for a thumbnail, off the main thread: inside the repository once its
 /// links are resolved, a regular file of at most `MAX_THUMB`, a PNG, JPEG, GIF or WebP by its
 /// first bytes. Never a URL: nothing is fetched.
-/// `real` (links resolved) is in ottospace's shared folder, where an agent puts a picture to show.
-fn in_shared(real: &std::path::Path) -> bool {
-    let shared = crate::config::shared_dir().and_then(|dir| std::fs::canonicalize(dir).ok());
-    shared.is_some_and(|shared| real.starts_with(shared))
-}
-
 pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
     let (send, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let image = (|| {
             let real = std::fs::canonicalize(&path).ok()?;
             let root = repo.and_then(|repo| std::fs::canonicalize(repo).ok());
-            let inside = root.is_some_and(|root| real.starts_with(root)) || in_shared(&real);
-            if !inside || std::fs::metadata(&real).ok()?.len() > MAX_THUMB {
+            if !may_show(&real, root.as_deref()) || std::fs::metadata(&real).ok()?.len() > MAX_THUMB {
                 return None;
             }
             let image = ottospace_agents::Image::load(&real).ok()?;
@@ -2911,9 +2914,7 @@ impl Workspace {
                     Links::File { .. } => None,
                 };
                 let inside = |shown: &String| {
-                    let real = std::fs::canonicalize(shown)
-                        .ok()
-                        .filter(|real| root.as_ref().is_some_and(|r| real.starts_with(r)) || in_shared(real))?;
+                    let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
                     Some((shown.clone(), real.to_string_lossy().into_owned()))
                 };
                 let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();

@@ -14348,7 +14348,7 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     let _ = std::fs::remove_dir_all(&picture);
 }
 
-/// ottospace's shared folder: made at start, private, what is older than 7 days gone. A reply's
+/// ottospace's shared folder: made at start, private, a new file kept. A reply's
 /// picture there is drawn by its full path and opens in Quick Look; one elsewhere on the disk is
 /// text.
 #[test]
@@ -14367,12 +14367,10 @@ fn a_picture_in_the_shared_folder_is_drawn_in_the_chat_and_one_elsewhere_is_not(
     let header =
         [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 48];
     let png = [&header[..], &[7u8; 64]].concat();
-    let (shown, outside, old) = (shared.join("chart.png"), elsewhere.join("secret.png"), shared.join("old.png"));
-    for file in [&shown, &outside, &old] {
+    let (shown, outside) = (shared.join("chart.png"), elsewhere.join("secret.png"));
+    for file in [&shown, &outside] {
         std::fs::write(file, &png).unwrap();
     }
-    let eight_days = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-    std::fs::File::options().write(true).open(&old).unwrap().set_modified(eight_days).unwrap();
     let words = format!("The chart:\n\n![chart]({})\n\n![secret]({})", shown.display(), outside.display());
     let words = serde_json::to_string(&words).unwrap();
     let said = format!(
@@ -14380,7 +14378,9 @@ fn a_picture_in_the_shared_folder_is_drawn_in_the_chat_and_one_elsewhere_is_not(
     );
     std::fs::write(root.join("fixtures/turn1.jsonl"), format!("{}\n", [init, said, done.into()].join("\n"))).unwrap();
     let otto = launch_env("shared-picture", &env);
-    otto.wait_for("the old picture gone", |_| (!old.exists()).then_some(()));
+    otto.wait_for("the folder private", |_| {
+        (std::fs::metadata(&shared).ok()?.permissions().mode() & 0o777 == 0o700).then_some(())
+    });
     assert!(shown.exists(), "a new one stays");
     assert_eq!(std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777, 0o700);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
