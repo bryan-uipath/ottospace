@@ -10536,6 +10536,10 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     let chip = closed["agent_chip"].clone();
     let said = json!([chip["task"], chip["space"], chip["state"], chip["line"]]);
     assert_eq!(said, json!([1, 2, "running", "Working"]), "{chip}");
+    // The default 1400-wide window has room for it whole.
+    if std::env::var_os("OTTOSPACE_E2E_WINDOW").is_none() {
+        assert_eq!(chip["short"], false, "{chip}");
+    }
     let (drawn, space) = (rect(&chip["rect"]), rect(&closed["space_rects"][2]));
     assert!(drawn[1] >= space[1] && drawn[1] + drawn[3] <= space[1] + space[3], "{drawn:?} on the top row {space:?}");
     assert!(drawn[0] >= space[0] + space[2], "{drawn:?} right of the spaces {space:?}");
@@ -13229,6 +13233,18 @@ fn a_question_card_sends_the_users_pick() {
 
 /// Two made-up tasks whose agents each wait on a question card, under `decisions`. Returns the
 /// app, the fake's record, and the test's folder.
+/// Starts tasks 1 and 2, each to its question card. Task 1's question moves the rows: task 2's is
+/// clicked where it then is.
+fn start_two_asking(otto: &Otto) {
+    let asks = |o: &Otto, id: &str| {
+        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
+    };
+    otto.start_task(1);
+    otto.wait_for("the first question card", |o| asks(o, "1").then_some(()));
+    otto.start_task(2);
+    otto.wait_for("the second question card", |o| asks(o, "2").then_some(()));
+}
+
 fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
     let questions = json!([{"question": "Which colour?", "header": "Colour", "multiSelect": false,
         "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"}]}]);
@@ -13238,14 +13254,7 @@ fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
-    let asks = |o: &Otto, id: &str| {
-        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
-    };
-    otto.start_task(1);
-    // Task 1's question moves the rows: task 2's is clicked where it then is.
-    otto.wait_for("the first question card", |o| asks(o, "1").then_some(()));
-    otto.start_task(2);
-    otto.wait_for("two question cards", |o| (asks(o, "1") && asks(o, "2")).then_some(()));
+    start_two_asking(&otto);
     (otto, record, root)
 }
 
@@ -13320,14 +13329,7 @@ fn decisions_put_this_weeks_focus_first() {
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size #atlas >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
-    let asks = |o: &Otto, id: &str| {
-        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
-    };
-    otto.start_task(1);
-    // Task 1's question moves the rows: task 2's is clicked where it then is.
-    otto.wait_for("the first question card", |o| asks(o, "1").then_some(()));
-    otto.start_task(2);
-    otto.wait_for("two question cards", |o| (asks(o, "1") && asks(o, "2")).then_some(()));
+    start_two_asking(&otto);
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
     assert_eq!(open["task"], 2, "in focus first: {open}");
