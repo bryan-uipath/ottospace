@@ -114,7 +114,7 @@ impl Bars {
 
     /// As `area`, for a list that already scrolls under `handle`.
     pub fn tracked(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, bg: u32) -> Div {
-        self.down(id, list, handle, Fade::to(bg), true)
+        self.tracked_fade(id, list, handle, Fade::to(bg))
     }
 
     /// As `tracked`, fading as `fade` says (a see-through pane's: `Fade::through`).

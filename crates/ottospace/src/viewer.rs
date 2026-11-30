@@ -1037,7 +1037,8 @@ impl Workspace {
             .absolute()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(theme::BACKGROUND))
+            // See-through at `opacity`, as the text body: the city behind shows round the picture.
+            .when(self.model.pane_opacity(id) == 1., |d| d.bg(rgb(theme::BACKGROUND)))
             .child(checker)
             .child(img(ImageSource::Render(frame)).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)))
             .child(foot)
