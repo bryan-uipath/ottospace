@@ -1,19 +1,25 @@
-# Done, Later
+# Done, Snooze
 
 The owner's design (the canvas "Later vs Done", 2026-11-17): a clear way to end a task's
-conversation.
+conversation. Since 2026-11-29 two choices: "I'm completely done", and "keep working but come
+back to me with the next thing that needs my input". Later (stop the agent, park the task) is
+gone: it did not say how long, or whether it comes back.
 
-- **Later** (header button, the dim × on a rail item's hover, ⌘W with the keyboard in the drawer):
-  the agent stops, the task is `parked` (Later in Tasks), off the rail. Asks first while a turn
-  runs: "Stop "<task>" and put it away?". Its row brings it back (`NeedsYou`, in front).
-- **While a turn runs** the header has no Done (the owner: one stop button): the composer's Stop
-  (`TalkInterrupt`, Esc Esc) stops that turn alone. Done shows once the agent idles.
-- **✓ Done** (header, ⌘↵ in the conversation, the offer under the last reply): the task is
-  `done`, its idle agent stopped, the drawer folds into its rail, the task leaves the rail. Its
-  workspace stays on the top row. The notice bar says `Done · <task>` with Undo for 6 s
-  (`finish::DONE_MS`, as every other Undo): Undo gives its state back and puts it in front. Not while a turn runs.
-- **The offer**: "Got what you needed? ✓ Done · Later" under the last reply, while the agent is
+- **Snooze** (header and the offer, while the agent runs; `TaskAwait`): off the rail and out of
+  front, its agent left running (`Finishing::snoozed`, with whether it has worked since). Back on
+  the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked
+  since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
+  background review), it waits for the next turn. Not kept in `layout.json`: after a restart it is
+  on the rail. Its row in Tasks brings it back sooner.
+- **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn), the offer under the last reply): the task is
+  `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
+  folds into its rail, the task leaves the rail. Its workspace stays on the top row. The notice
+  bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
+  its state back and puts it in front.
+- **The offer**: "Got what you needed? Snooze · ✓ Done" under the last reply, while the agent is
   alive and idle, no card waits, the draft is empty and its last word is a reply.
+- ⌘W in the drawer closes the focused pane, as anywhere. A task parked by an older build's Later
+  stays under Later in Tasks; its row brings it back.
 
 ## Its worktree, and the workspace after
 
@@ -37,6 +43,11 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   once the removal is answered. A done task opened again (Done today) gets it back the same way,
   and its session goes on once it is (`Finishing::resume`).
 - Done while git still makes it: removed once made (`late_worktree`).
+- Done's tip (`done_tip`, the header's ✓ Done and the offer's) says it first, from the same
+  check (`done_worktree`): removes it unless it has changes (git's answer is not known before),
+  keeps it and why, "once made" while git still makes it, or names a worktree it works in and
+  Done never touches: one it made and changed since (branch switched), or one it did not make.
+  Made as it shows, after the shell tells where each terminal is now, as Done does.
 - A new task in that workspace: with no task in front, it shares the newest put-away task's
   place, and a removed worktree's repository in its place (`shared_place`); so while one is
   being removed.
@@ -51,7 +62,7 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   in `layout.json` (`drawer.away`) until the user opens the task again (a click, ↵ or ⌘J on
   it: `talk_to` revives it), Undo, a state reported since, or the task goes.
 - What its stopping agent reports last moves a task put away nowhere (`chat_state`).
-- `Model::finish(subject)`: the header's buttons. `done_offered`, `close_key` (⌘W), `done_key` (⌘↵).
+- `Model::finish(subject)`: the header's buttons. `done_offered`, `done_key` (⌘↵).
 - `Effect::Seal`: the user's Done in the drawer on that task (the core says it plays). Where each
   part is at `t` ms is `seal::frame(t, calm)` (pure, tested): seal 0–250 ms (ring overshoots
   and settles, tick draws, four sparks to 400 ms), fold 250–550 (into the rail), land 550–800
@@ -61,7 +72,8 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   over the first 150 ms (`Frame::content`) while the ring and tick draw over them: a crossfade,
   as GPUI cannot scale an element's picture, over everything, and asks for frames only while it plays.
 - A click on a done task's row makes it a task again and goes on with its session, if it has one.
-- Who: the user alone. `TaskDone`, `TaskLater`, `DoneUndo` and the answer to Later's question
-  from any other origin are refused (`finish::USERS_ALONE`).
+- Who: the user alone. `TaskDone`, `TaskAwait` and `DoneUndo` from any other origin are refused
+  (`finish::USERS_ALONE`).
 - Property rules: a task the user marked done has no running agent, or its stop was asked; one put
-  away is not on the rail nor in front; the seal plays only for the user's Done.
+  away is not on the rail nor in front; a snoozed one is away with its agent running, and once it
+  has worked, only while it works; the seal plays only for the user's Done.

@@ -45,6 +45,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       reorder: null,
       clip: null,
       keys: false,
+      quick_look: null,
       visual: null,
       ax_overlay: overlay !== null,
       mark_input: null,
@@ -57,6 +58,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       agents: [],
       features: [],
       listen: null,
+      dictation: null,
+      dictate_card: null,
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see", task: 2 } }, default: "act", menu: null, ahead: { "4": { level: "see" } } },
       slots: {},
@@ -154,12 +157,13 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     home_drawn: { area: [0, 30, 1400, 846], panel: [80, 300, 520, 120], nodes: {}, heading: "Home", lattice_builds: 1, lattice_paints: 2 },
     city: {
       on: { pane: 3 }, pictures: 1, small: ["tab"], places: 10, groups: 3, picture: [1700, 1300], bounds: [340, 42, 850, 650], scale: 2, lit: [[620, 42, 17, 53]],
-      lit_tops: [[628, 45]], lit_beams: [[628, 45, 629, 9]], labels: 1, names: [{ tier: "wall", rect: [400, 300, 60, 16], plinth: true, hidden: false }], spots: { folder: [500, 400], file: null }, failed: null, reads: 2, renders: 1, paints: 9, render_us: 9100, glass: true, lower: 0.1, folder_colors: 0, kinds: { code: 3, test: 1, docs: 0, config: 0, data: 0 },
+      lit_tops: [[628, 45]], lit_beams: [[628, 45, 629, 9]], labels: 1, names: [{ tier: "wall", rect: [400, 300, 60, 16], plinth: true, hidden: false }], spots: { folder: [500, 400], file: null }, failed: null, reads: 2, renders: 1, paints: 9, render_us: 9100, glass: true, lower: 0.1, folder_colors: 0, kinds: { code: 3, test: 1, docs: 0, config: 0, data: 0 }, changes: null,
       hovered: { file: true, lit: true, beam: [628, 45, 629, 9], outline: null, beacon: [637, 0, 80, 18], kind: null },
       first_ms: 140, read_us: 6200, view: { yaw: 34, pitch: 52, zoom: 1, pan: [0, 0], lift: 0 }, grabbed: false, spin: { running: false, result: null },
       agents: [{ task: 1, rect: [618, 0, 22, 22], cone: true, fan: [0, 1], hovered: false, pulsing: false, subagents: 0, station: "files", caption: null, followed: false, effect: null, context: null, context_level: null, mood: null, subs: [] }],
       glimmer: { flash: 0, sweep: 0, found: 0 },
       behind: [{ pane: 1, opacity: 0.85 }],
+      goto: { lit: 1, beams: [[628, 45, 629, 9]], selected: [628, 45, 629, 9] },
     },
     typing: {
       running: false,
@@ -176,6 +180,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     key_reference: null,
     listen_lines: null,
     listen_rects: null,
+    dictate_rects: null,
     offer_rects: null,
     clip_lights: null,
     heading_rects: null,
@@ -320,10 +325,11 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       line: null,
       note: null,
       finish: {
-        later: true,
         done: true,
+        snooze: true,
         offered: false,
-        rects: { later: [0, 0, 40, 20], done: [44, 0, 50, 20], offer_done: null, offer_later: null },
+        tip: "I'm done: stop the agent, finish the task (⌘↵)",
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -358,6 +364,14 @@ test("the field of each owner parses: the Apps section's filter too", () => {
     assert.equal(snapshot({ ...replyWith(null), field: field(owner) }).field?.of, owner);
   }
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
+});
+
+test("a web pane parses, and its flag: never a URL", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "dictation"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
+  assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {

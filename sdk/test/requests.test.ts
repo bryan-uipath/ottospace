@@ -153,6 +153,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.zoomPress({ tab: 2 }),
   (c) => c.pinch({ x: 400, y: 300, magnification: 0.1, as: "user" }),
   (c) => c.modifierFlags({ changes: [{ at: 0, cmd: true }, { at: 80, cmd: false, others: false, input_at: null }] }),
+  (c) => c.optionKey({ down: true }),
   (c) => c.displayChange(),
   (c) => c.uiGallery({ on: true }),
   (c) => c.uiGallery({ on: true, page: "dialogs" }),
@@ -167,6 +168,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.calendar({ day: "tomorrow", days: 2 }),
   (c) => c.calendar({ day: "yesterday" }),
   (c) => c.note({ task: 7 }),
+  (c) => c.settings(),
+  (c) => c.settingsPropose({ key: "opacity", value: 0.8, why: "the city behind your terminals" }),
   (c) =>
     c.decisionFile({
       source: "slack",

@@ -593,6 +593,16 @@ pub enum Request {
     ModifierFlags {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
+    /// For tests (`test_refusal`): Right Option alone, down or up, as the user's (dictation's
+    /// key), at `at` ms (default now: a tap's two are given theirs), `shift` held as it went
+    /// down (as said). Refused outside a test run: only the user opens their microphone.
+    OptionKey {
+        down: bool,
+        #[serde(default)]
+        at: Option<u64>,
+        #[serde(default)]
+        shift: bool,
+    },
     /// For tests (`test_refusal`): the displays changed, as macOS says when one is plugged in or
     /// taken away (a test cannot unplug one). The shell kicks GPUI to draw again, as it then
     /// does (`stall`). Never for an agent: it makes the window draw by paths of its own.
@@ -624,6 +634,22 @@ pub enum Request {
         day: Option<String>,
         #[serde(default)]
         days: Option<u32>,
+    },
+    /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
+    /// "wrong":[..],"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
+    /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
+    /// that cannot be read: an error. Only the user changes them.
+    Settings,
+    /// Proposes one setting (`decision_sources`): `{"cmd":"settings_propose","key":"opacity",
+    /// "value":0.8,"why":".."}`. It writes nothing: a card in Decisions waits for the user's ↵. The
+    /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
+    /// Refused: a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
+    /// the file would not take, six an hour; with `decisions` off, every one (no card to reach).
+    SettingsPropose {
+        key: String,
+        value: serde_json::Value,
+        #[serde(default)]
+        why: String,
     },
     /// What a quick note (⌘⇧N) was filed with, task `task`'s: `{"ok":true,"task":7,"note":{"untrusted":true,
     /// "warning":"..","filed":..,"meeting":{"title":"..","start":..,"end":..},"transcript":{"file":"..",
@@ -894,6 +920,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::ModifierFlags { .. } => {
             Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
         }
+        Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
         Request::DisplayChange => {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
@@ -919,7 +946,8 @@ pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'stati
         | Request::DecisionWithdraw { .. }
         | Request::Decision { .. }
         | Request::WeekFocus
-        | Request::FocusSet { .. } => Feature::DecisionSources,
+        | Request::FocusSet { .. }
+        | Request::SettingsPropose { .. } => Feature::DecisionSources,
         // `ax_tree` says so itself: an app-window test run reads it with the flag off.
         Request::AppRead { .. } | Request::AppLook { .. } => Feature::AgentMode,
         Request::Section { section } => section.feature()?,
@@ -1196,6 +1224,10 @@ mod tests {
         let taps = parse(r#"{"cmd":"modifier_flags","changes":[{"at":0,"cmd":true},{"at":80,"cmd":false}]}"#);
         assert!(test_refusal(&taps, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&taps, true), None);
+        // Nor dictation's key: it would open the user's microphone.
+        let option = parse(r#"{"cmd":"option_key","down":true}"#);
+        assert!(test_refusal(&option, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&option, true), None);
         // Nor the inspector: only the user opens it, on a window they host.
         let tree =
             r#"{"root":{"role":"AXWindow"},"count":1,"truncated":{"depth":false,"nodes":false,"timeout":false}}"#;

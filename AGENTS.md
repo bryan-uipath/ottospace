@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 
 Rules:
 
@@ -219,7 +219,8 @@ Design note: `docs/ai/attention/plan.md`.
     (null outside a test run) lists each press a label asked for.
   - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
     `place` (`workspace`, `checkout`, `task`), `name` and `detail`, or each `file` (a path in the
-    place's folder); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
+    place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
+    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
     a terminal types the quoted paths). Outside a test run only the user drops files; `type` is a
@@ -268,11 +269,16 @@ Design note: `docs/ai/attention/plan.md`.
     `developer.city_opaque` off), `lower` (how far below the picture's middle the fitted city's is,
     a share of its height: `developer.city_frame`), `folder_colors` (how many `city_folder_colors` the
     picture's colours had), `kinds` (with `city_kinds`: how many buildings drawn each kind's roof cap, `code`,
-    `test`, `docs`, `config`, `data`; never a path), `first_ms` (the place laid out to its first picture painted),
+    `test`, `docs`, `config`, `data`; never a path), `changes` (with `review`, the changes layer: `listed`
+    and `lit`, the change's files and the buildings lit, each by `added`, `modified`, `renamed`,
+    `removed`; `glows`, closed boxes glowing for a change; `spots`, a kind and a point over each lit
+    building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
     task has), `rect`, `cone` (it shines on a building), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
-    tab's panes, `city_behind`: each pane that lets it show, `pane` and `opacity`; null in front), `spin` (`running`, and the last
+    tab's panes, `city_behind`: each pane that lets it show, `pane` and `opacity`; null in front), `goto` (with
+    `city_goto`, ⌘P's matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
+    beam, `beams`, and the highlighted one's, `selected`; null with none lit), `spin` (`running`, and the last
     spin's `result`: `steps`, `done`, `frames`, each frame's time from the one before as `mean`, `p50`,
     `p95`, `p99`, `max`, `over_16`, `over_33` (ms), `repeats` (frames with no new picture since the
     frame before: no new image painted, or with `city_live_layer` no present on the live layer), a
@@ -320,6 +326,9 @@ Design note: `docs/ai/attention/plan.md`.
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
     double tap returns as the return key, without bringing the window forward. The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
+  - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key
+    (`dictation` flag). Outside a test run only the user opens their microphone; a test run never
+    opens one (`OTTOSPACE_DICTATE_FIXTURE`).
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change
     (`stall.rs`, `ottospace_mac::window::redraw`); the state's `counts.redraws` counts the kicks.
@@ -337,6 +346,18 @@ Design note: `docs/ai/attention/plan.md`.
     key codes 0 to 50 (`a`, `7`, `/`; not `A`). A `cmd-` shortcut, by the flag alone, is pressed as
     without `repeat` while `key_repeating()` says held. `escape`, `backspace` and arrows answer
     "no key to hold down".
+- `OTTOSPACE_DICTATE_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is what dictation's
+  mic hears: timed lines (`{"after_ms":50,"settled":"made-up words","volatile":"guess"}`) replayed
+  while it is open, the rest at its close. With none, a start fails with "no microphone in a test
+  run": never the mic. The state's `dictation` (target, press, start) never carries the words.
+  `dictate_rects` (null outside a test run): where its `mic`, `strip`, `cancel`, `keep`, `ring`,
+  the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
+  stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
+  never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
+  given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
+  (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
+  `claude`.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
@@ -353,6 +374,10 @@ Design note: `docs/ai/attention/plan.md`.
   user's pick (`user`) or a client's `open_app`, for agent mode's robot and its grants. A read of it,
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
+- `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run of the web bundle
+  (`scripts/web-bundle`) starts Chromium for web panes (`web_panes`), its profile in the folder
+  `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
+  says so.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
   in Done's seal. `counts.seal_frames` and `counts.seal_spark_frames` count the frames Done's seal,
   fold and land (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
@@ -408,7 +433,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build`, `bench`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build`, `build-web`, `bench`, `e2e`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
@@ -420,6 +445,11 @@ Design note: `docs/ai/attention/plan.md`.
   and `scripts/package.sh` (release binary, `.app` zip, `BUILD`, `SHA256SUMS`) uploaded as a workflow
   artifact. On `main` a third job, the only one with a write token, replaces the assets of the
   `main-latest` prerelease and moves its tag. Not a required check.
+- `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
+  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
+  `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days, never
+  published. A workflow of its own, so its result never touches `build.yml`'s, which osi reads.
+  CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;
   and on changes to `scripts/e2e-for`, its table or its test: `scripts/test-e2e-for.sh`.
@@ -476,14 +506,30 @@ Design note: `docs/ai/attention/plan.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
   shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+- **An agent merges its own pull request once it is validated**, without asking: it marks the draft
+  ready and squash-merges when all four hold, on its latest commit:
+  1. Its local `scripts/e2e-for --run --ci-size` summary is green and pasted in the body (run again
+     after `main` is merged in).
+  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
+     body pastes that job's own test run locally instead.
+  4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
+     calls) listed in the body.
+
+  Only a pull request the agent opened for the user; never another author's, never a force-push or
+  a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  left open) waits for them.
 
 ## Install scripts
 
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
 - `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`.
-  Change them in `scripts/package.sh`, `build.yml` and `scripts/osi` together.
+  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+  Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
+- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
+  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
+  update and rollback leave it alone, uninstall removes it.
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).
@@ -541,6 +587,10 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 ## App bundle
 
 - `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
+- `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
+  and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
+  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds what
+  `build-web.yml` zips; not in a release.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs

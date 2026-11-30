@@ -1,0 +1,13 @@
+# Dictation (`dictation` flag): the new-task box's mic; listening, the box ringed, the words heard in
+# its strip (the guess dim) and the status bar's line; then ✓, the words in the line.
+{"env":{"OTTOSPACE_FEATURES":"dictation","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"fix "}
+{"shot":"mic"}
+{"click":{"rect":"dictate_rects.mic"}}
+{"until":"state.dictation.press","is":"hands_free"}
+{"sleep_ms":1200}
+{"shot":"listening"}
+{"click":{"rect":"dictate_rects.keep"}}
+{"settle":500}
+{"shot":"kept"}

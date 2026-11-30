@@ -1,0 +1,19 @@
+# A bug report filed, then Brief in its task's header: the marked picture, the marks, the brief.
+# A made-up terminal; the setting names a made-up checkout.
+{"cmd":"split"}
+{"cmd":"type","pane":1,"text":"printf 'tab row flickers here\\n'\r"}
+{"cmd":"wait","pane":1,"pattern":"^tab row flickers here$"}
+{"until":"bug.icon","is":true}
+{"click":"top:bug"}
+{"until":"bug.report"}
+{"settle":300}
+{"drag":{"rect":"bounds.1"},"at":[0.05,0.02],"by":[260,40]}
+{"cmd":"key","keys":"t h e space r o w space f l i c k e r s","as":"user"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"until":"state.tasks.list","len":1}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":1500}
+{"click":"talk:talk-brief"}
+{"settle":800}
+{"shot":"brief"}

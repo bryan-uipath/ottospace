@@ -1,36 +1,41 @@
-//! Done and Later in the shell: the header's buttons, the quiet offer under the last
-//! reply and the × on a rail item's hover. What each shows and does is the core's
-//! (`ottospace_core::model::finish`); a click is dispatched as whoever made it.
+//! Snooze and ✓ Done in the shell: the header's buttons and the quiet offer under the last reply.
+//! What each shows and does is the core's (`ottospace_core::model::finish`); a click is
+//! dispatched as whoever made it.
 
-use gpui::{AnyView, Context, Div, ElementId, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace};
 
-/// Done's green: never mistaken for Later.
+/// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: u32 = 0x34c38f;
+/// Snooze's tooltip: what it does, and when the task is back.
+const SNOOZE_TIP: &str = "Keep working; back when it needs you";
 
 impl Workspace {
-    /// Later, then ✓ Done, at the header's right, as the core says for its agent now.
+    /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
     pub(crate) fn finish_buttons(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();
-        if buttons.later {
-            let later = self.talk_action("talk-later", "Later", "Stop the agent; resume it from Tasks (⌘W)");
-            out.push(later.on_click(cx.listener(move |this, _, window, cx| this.later(id, window, cx))));
+        if buttons.snooze {
+            let snooze = self.talk_action("talk-snooze", "Snooze", SNOOZE_TIP);
+            out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));
         }
         if buttons.done {
-            let done = self.talk_action("talk-done", "✓ Done", "The task is finished (⌘↵)").text_color(rgb(DONE));
+            let done =
+                self.talk_action_bare("talk-done", "✓ Done").tooltip(Self::done_tip(id, cx)).text_color(rgb(DONE));
             out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
         }
         out
     }
 
-    /// "Got what you needed? ✓ Done · Later" under the last reply, while the core offers it.
+    /// "Got what you needed? Snooze · ✓ Done" under the last reply, while the core offers it: the
+    /// header's buttons, in its order.
     pub(crate) fn done_offer_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task().filter(|_| self.model.done_offered(subject))?;
+        let buttons = self.model.finish(subject)?;
         let link = |name: &'static str, text: &'static str, color: u32| {
             div()
                 .id(name)
@@ -43,40 +48,31 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
         let done = link("offer-done", "✓ Done", DONE)
+            .tooltip(Self::done_tip(id, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)));
-        let later = link("offer-later", "Later", theme::MUTED)
-            .on_click(cx.listener(move |this, _, window, cx| this.later(id, window, cx)));
         let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
-        Some(line.child("Got what you needed?").child(done).child("·").child(later))
+        let line = line.child("Got what you needed?");
+        Some(match buttons.snooze {
+            true => {
+                let snooze = link("offer-snooze", "Snooze", theme::MUTED)
+                    .on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx)));
+                line.child(snooze).child("·").child(done)
+            }
+            false => line.child(done),
+        })
     }
 
-    /// The dim × on a rail item's hover: Later for that task. In `group`, the item's own.
-    pub(crate) fn rail_later(&self, id: TaskId, group: &str, cx: &Context<Self>) -> Stateful<Div> {
-        let control = format!("drawer-rail:later:{id}");
-        div()
-            .id(ElementId::Name(control.clone().into()))
-            .absolute()
-            .top(px(-3.))
-            .right(px(-3.))
-            .size(px(16.))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(theme::RAISED))
-            .text_size(px(10.))
-            .text_color(rgb(theme::MUTED))
-            .opacity(0.)
-            .group_hover(group.to_string(), |s| s.opacity(1.))
-            .hover(|s| s.text_color(rgb(theme::TEXT)))
-            .child("×")
-            .child(self.controls.mark(control))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Later: stop the agent, keep the task in Tasks".into()))))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.later(id, window, cx);
-            }))
+    /// Done's tip, made as it shows: where each terminal is now first, so it never says a
+    /// worktree is kept for a terminal that left it (Done tells them again too).
+    fn done_tip(id: TaskId, cx: &Context<Self>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+        let this = cx.entity().downgrade();
+        move |_, cx| {
+            let tip = this.update(cx, |this, _| {
+                this.tell_terminals();
+                this.model.done_tip(id)
+            });
+            AnyView::from(cx.new(|_| Tooltip(tip.unwrap_or_default().into())))
+        }
     }
 
     /// Done, as whoever acts: a client's is refused, and told why. The core is told first where
@@ -89,8 +85,8 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn later(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::TaskLater { id }, self.input, window, cx);
+    pub(crate) fn snooze(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::TaskAwait { id }, self.input, window, cx);
         cx.notify();
     }
 
@@ -112,14 +108,16 @@ impl Workspace {
         let rect = |name: &str| self.controls.bounds(&format!("talk:{name}")).map(crate::rect);
         let buttons = self.model.finish(subject);
         serde_json::json!({
-            "later": buttons.is_some_and(|b| b.later),
             "done": buttons.is_some_and(|b| b.done),
+            "snooze": buttons.is_some_and(|b| b.snooze),
             "offered": self.model.done_offered(subject),
+            // Done's tip: what Done does with the task's worktree.
+            "tip": subject.task().map(|id| self.model.done_tip(id)),
             "rects": {
-                "later": rect("talk-later"),
                 "done": rect("talk-done"),
+                "snooze": rect("talk-snooze"),
                 "offer_done": rect("offer-done"),
-                "offer_later": rect("offer-later"),
+                "offer_snooze": rect("offer-snooze"),
             },
         })
     }

@@ -95,6 +95,7 @@
 {"cmd":"zoom_press","tab":2}
 {"cmd":"pinch","x":400,"y":300,"magnification":0.1,"as":"user"}
 {"cmd":"modifier_flags","changes":[{"at":0,"cmd":true},{"at":80,"cmd":false,"others":false,"input_at":null}]}
+{"cmd":"option_key","down":true}
 {"cmd":"display_change"}
 {"cmd":"ui_gallery","on":true}
 {"cmd":"ui_gallery","on":true,"page":"dialogs"}
@@ -102,6 +103,8 @@
 {"cmd":"calendar","day":"tomorrow","days":2}
 {"cmd":"calendar","day":"yesterday"}
 {"cmd":"note","task":7}
+{"cmd":"settings"}
+{"cmd":"settings_propose","key":"opacity","value":0.8,"why":"the city behind your terminals"}
 {"cmd":"decision_file","source":"slack","key":"slack:C0MADEUP:1763500000.000100","question":"Reply today, or hand it over?","options":[{"label":"Draft a reply","act":{"draft_reply":{"text":"Made-up draft."}}}],"recommend":0,"evidence":[{"kind":"quote","text":"can we flip it?","provenance":{"source":"slack","who":"person"}}],"claims":{"person_waits":true}}
 {"cmd":"decision_withdraw","source":"slack","key":"slack:C0MADEUP:1763500000.000100"}
 {"cmd":"decision","id":1763500000000}

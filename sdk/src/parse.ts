@@ -27,6 +27,8 @@ import type {
   Feature,
   FileKind,
   Finish,
+  DictateCard,
+  Dictation,
   Listen,
   ListenLine,
   Slot,
@@ -112,6 +114,7 @@ import type {
   CityAgent,
   CitySub,
   CityBehind,
+  CityGoto,
   CityGlimmer,
   CitySpin,
   CitySpun,
@@ -120,6 +123,10 @@ import type {
   TypingState,
   CityHovered,
   CityKinds,
+  CityChanges,
+  ChangeCounts,
+  ChangeSpot,
+  ChangeStatus,
   CityName,
   CitySpots,
   CityOn,
@@ -132,6 +139,8 @@ import type {
   MarkInput,
   MarkReply,
   MarksReply,
+  SettingsReply,
+  SettingsProposeReply,
   RecordReply,
   ProbeBuffer,
   AudioProbeReply,
@@ -556,6 +565,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "explorer") return { type: "explorer", root: str(o.root, `${at}.root`) };
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
+  if (o.type === "web") return { type: "web" };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -617,6 +627,8 @@ function explorerShape(value: unknown, at: string): ExplorerShape {
   };
 }
 
+const CHANGE_STATUSES: readonly ChangeStatus[] = ["added", "modified", "removed", "renamed"];
+
 function reviewRow(value: unknown, at: string): ReviewRow {
   const o = fields(value, at);
   if (o.row === "folder") return { row: "folder" };
@@ -626,7 +638,7 @@ function reviewRow(value: unknown, at: string): ReviewRow {
   if (o.row !== "file") throw wrong(`${at}.row`, "a review row", o.row);
   return {
     row: "file",
-    status: oneOf(["added", "modified", "removed", "renamed"] as const, "a file's change")(o.status, `${at}.status`),
+    status: oneOf(CHANGE_STATUSES, "a file's change")(o.status, `${at}.status`),
     added: num(o.added, `${at}.added`),
     removed: num(o.removed, `${at}.removed`),
     binary: bool(o.binary, `${at}.binary`),
@@ -1143,9 +1155,11 @@ function decisionAccepted(value: unknown, at: string): DecisionAccepted {
 
 const setBy = oneOf(["user", "proposal"] as const, "who set the focus");
 
-function weekCard(value: unknown, at: string): { proposal: number } | "carry" {
+function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | "carry" {
   if (value === "carry") return value;
-  return { proposal: num(fields(value, at).proposal, `${at}.proposal`) };
+  const o = fields(value, at);
+  if ("setting" in o) return { setting: num(o.setting, `${at}.setting`) };
+  return { proposal: num(o.proposal, `${at}.proposal`) };
 }
 
 function seed(value: unknown, at: string): FocusEdit["from"] {
@@ -1715,6 +1729,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
+    done: bool(o.done, `${at}.done`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }
@@ -1883,9 +1898,9 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds") return value;
+  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -1978,6 +1993,9 @@ function goToRow(value: unknown, at: string): GoToRow {
     name: orNull(str)(o.name, `${at}.name`),
     detail: orNull(str)(o.detail, `${at}.detail`),
     file: orNull(str)(o.file, `${at}.file`),
+    hits: orNull(list(num))(o.hits, `${at}.hits`),
+    kind: orNull(str)(o.kind, `${at}.kind`),
+    heading: orNull(str)(o.heading, `${at}.heading`),
   };
 }
 
@@ -2015,7 +2033,6 @@ function confirm(value: unknown, at: string): Confirm {
     dismiss: orNull(num)(o.dismiss, `${at}.dismiss`),
     unlist: orNull(str)(o.unlist, `${at}.unlist`),
     close: orNull(num)(o.close, `${at}.close`),
-    later: orNull(later)(o.later, `${at}.later`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
     agents: list(str)(o.agents, `${at}.agents`),
@@ -2041,24 +2058,20 @@ function made(value: unknown, at: string): { repo: string; branch: string; path:
   };
 }
 
-function later(value: unknown, at: string): [number, string] {
-  if (!Array.isArray(value) || value.length !== 2) throw wrong(at, "[id, title]", value);
-  return [num(value[0], `${at}[0]`), str(value[1], `${at}[1]`)];
-}
-
 function finish(value: unknown, at: string): Finish {
   const o = fields(value, at);
   const r = fields(o.rects, `${at}.rects`);
   const at2 = `${at}.rects`;
   return {
-    later: bool(o.later, `${at}.later`),
     done: bool(o.done, `${at}.done`),
+    snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
-      later: orNull(rect)(r.later, `${at2}.later`),
       done: orNull(rect)(r.done, `${at2}.done`),
+      snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_later: orNull(rect)(r.offer_later, `${at2}.offer_later`),
+      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
     },
   };
 }
@@ -2263,6 +2276,10 @@ function model(value: unknown, at: string): Model {
     reorder: orNull(reorder)(o.reorder, `${at}.reorder`),
     clip: orNull(clip)(o.clip, `${at}.clip`),
     keys: bool(o.keys, `${at}.keys`),
+    quick_look: orNull((v: unknown, where: string) => {
+      const q = fields(v, where);
+      return { at: num(q.at, `${where}.at`), of: num(q.of, `${where}.of`) };
+    })(o.quick_look, `${at}.quick_look`),
     visual: orNull(num)(o.visual, `${at}.visual`),
     ax_overlay: bool(o.ax_overlay, `${at}.ax_overlay`),
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
@@ -2275,6 +2292,8 @@ function model(value: unknown, at: string): Model {
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
     listen: orNull(listen)(o.listen, `${at}.listen`),
+    dictation: orNull(dictation)(o.dictation, `${at}.dictation`),
+    dictate_card: orNull(dictateCard)(o.dictate_card, `${at}.dictate_card`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     slots: map(slot)(o.slots, `${at}.slots`),
@@ -2407,6 +2426,29 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
     };
   };
   return { today: list(past)(o.today, `${at}.today`), open: orNull(str)(o.open, `${at}.open`) };
+}
+
+function dictation(value: unknown, at: string): Dictation {
+  const o = fields(value, at);
+  const into = o.target === "compose" ? undefined : fields(o.target, `${at}.target`);
+  const target =
+    into === undefined
+      ? ("compose" as const)
+      : "terminal" in into
+        ? { terminal: num(into.terminal, `${at}.target.terminal`) }
+        : { reply: subject(into.reply, `${at}.target.reply`) };
+  return {
+    target,
+    press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
+    started_ms: num(o.started_ms, `${at}.started_ms`),
+    as_said: bool(o.as_said, `${at}.as_said`),
+  };
+}
+
+function dictateCard(value: unknown, at: string): DictateCard {
+  const o = fields(value, at);
+  const stages = ["ask", "translating", "read", "change", "delete", "confirm", "failed"] as const;
+  return { pane: num(o.pane, `${at}.pane`), stage: oneOf(stages, "a card's stage")(o.stage, `${at}.stage`) };
 }
 
 function listen(value: unknown, at: string): Listen {
@@ -2634,6 +2676,7 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
     lower: orNull(num)(o.lower, `${at}.lower`),
     folder_colors: orNull(num)(o.folder_colors, `${at}.folder_colors`),
     kinds: orNull(cityKinds)(o.kinds, `${at}.kinds`),
+    changes: orNull(cityChanges)(o.changes, `${at}.changes`),
     hovered: orNull(cityHovered)(o.hovered, `${at}.hovered`),
     first_ms: orNull(num)(o.first_ms, `${at}.first_ms`),
     read_us: orNull(num)(o.read_us, `${at}.read_us`),
@@ -2643,7 +2686,13 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
     agents: list(cityAgent)(o.agents, `${at}.agents`),
     glimmer: orNull(cityGlimmer)(o.glimmer, `${at}.glimmer`),
     behind: orNull(list(cityBehind))(o.behind, `${at}.behind`),
+    goto: orNull(cityGoto)(o.goto, `${at}.goto`),
   };
+}
+
+function cityGoto(value: unknown, at: string): CityGoto {
+  const o = fields(value, at);
+  return { lit: num(o.lit, `${at}.lit`), beams: list(segment)(o.beams, `${at}.beams`), selected: orNull(segment)(o.selected, `${at}.selected`) };
 }
 
 function cityBehind(value: unknown, at: string): CityBehind {
@@ -2784,6 +2833,31 @@ function cityKinds(value: unknown, at: string): CityKinds {
     docs: num(o.docs, `${at}.docs`),
     config: num(o.config, `${at}.config`),
     data: num(o.data, `${at}.data`),
+  };
+}
+
+function changeCounts(value: unknown, at: string): ChangeCounts {
+  const o = fields(value, at);
+  return {
+    added: num(o.added, `${at}.added`),
+    modified: num(o.modified, `${at}.modified`),
+    renamed: num(o.renamed, `${at}.renamed`),
+    removed: num(o.removed, `${at}.removed`),
+  };
+}
+
+function cityChanges(value: unknown, at: string): CityChanges {
+  const o = fields(value, at);
+  const spot = (value: unknown, at: string): ChangeSpot => {
+    const s = fields(value, at);
+    return { kind: oneOf(CHANGE_STATUSES, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
+  };
+  return {
+    listed: changeCounts(o.listed, `${at}.listed`),
+    lit: changeCounts(o.lit, `${at}.lit`),
+    glows: num(o.glows, `${at}.glows`),
+    spots: list(spot)(o.spots, `${at}.spots`),
+    cursor: orNull(segment)(o.cursor, `${at}.cursor`),
   };
 }
 
@@ -2951,6 +3025,7 @@ export function snapshot(value: unknown): Snapshot {
     key_reference: orNull(keyReference)(o.key_reference, "key_reference"),
     listen_lines: orNull(list(listenLine))(o.listen_lines, "listen_lines"),
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
+    dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     clip_lights: orNull((value, at) => {
@@ -3193,6 +3268,26 @@ function scrollbar(value: unknown, at: string): Scrollbar {
 export function taskNewReply(value: unknown): TaskNewReply {
   const opened = fields(value, "reply").opened;
   return { ...taskReply(value), ...(opened === undefined ? {} : { opened: bool(opened, "opened") }) };
+}
+
+export function settingsReply(value: unknown): SettingsReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    values: fields(o.values, "values"),
+    withheld: list(str)(o.withheld, "withheld"),
+    wrong: list(str)(o.wrong, "wrong"),
+    proposable: list(str)(o.proposable, "proposable"),
+  };
+}
+
+export function settingsProposeReply(value: unknown): SettingsProposeReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    status: oneOf(["pending", "same"] as const, "what a proposal came to")(o.status, "status"),
+    revision: orNull(num)(o.revision, "revision"),
+  };
 }
 
 export function marksReply(value: unknown): MarksReply {

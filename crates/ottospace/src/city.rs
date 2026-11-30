@@ -130,13 +130,26 @@ const CLEAR: f32 = 12.;
 const FEATHER: f32 = 40.;
 const LAYERS: usize = 16;
 
-/// What a folder's read was asked with: the folders git may run in, `city_exclude` as written
+/// What a folder's read was asked with: the folders git may run in, `Rules` as written
 /// (its keys resolved on the read's thread), and the files lit then, each with whether its call
 /// ran (a file an agent wrote may be new, once the call ends).
-type Asked = (Vec<String>, Exclude, Vec<(String, bool)>);
+type Asked = (Vec<String>, Rules, Vec<(String, bool)>);
 
-/// `city_exclude`: by checkout key (`*`, or a path), its entries.
-type Exclude = Vec<(String, Vec<String>)>;
+/// `city_exclude`, and `city_draw`'s folders drawn small: by checkout key (`*`, or a path), entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Rules {
+    exclude: Vec<(String, Vec<String>)>,
+    small: Vec<(String, Vec<String>)>,
+}
+
+impl Rules {
+    /// As the settings are now.
+    fn live() -> Rules {
+        let settings = crate::config::live();
+        let exclude = settings.city_exclude.clone().unwrap_or_default().into_iter().collect();
+        Rules { exclude, small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default() }
+    }
+}
 
 /// A thread of its own that answers each job with `work`, in order: of the jobs waiting, only
 /// the last of each `key` (a newer ask for the same thing replaces the older), the others answered
@@ -170,8 +183,8 @@ where
     (jobs, answers)
 }
 
-/// A folder's read: the folder, the folders git may run in, and `city_exclude`.
-type ReadJob = (String, Vec<String>, Exclude);
+/// A folder's read: the folder, the folders git may run in, and `Rules`.
+type ReadJob = (String, Vec<String>, Rules);
 
 /// Reads checkouts' files on a thread of its own: a folder when it comes on show, or the files
 /// its agents are at change, once each (`latest_each`). No timer of its own.
@@ -277,11 +290,10 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
 }
 
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
-/// `city_exclude` left out: for `city-replay`.
+/// `city_exclude` left out and `city_draw` drawn: for `city-replay`.
 pub(crate) fn plan_of(dir: &Path) -> Option<Atlas> {
     let roots = [dir.to_string_lossy().into_owned()];
-    let exclude: Exclude = crate::config::live().city_exclude.clone().unwrap_or_default().into_iter().collect();
-    read(dir, &roots, &exclude, &mut Kept::default(), &|| false)
+    read(dir, &roots, &Rules::live(), &mut Kept::default(), &|| false)
 }
 
 /// What a checkout's last read found, so the next (its agents moved on) reads only what changed:
@@ -293,18 +305,18 @@ struct Kept {
     log: Option<(String, Arc<strata::History>, Instant)>,
 }
 
-/// The plan of the checkout at `dir` (`checkout_files`), less the folders `exclude` leaves out
+/// The plan of the checkout at `dir` (`checkout_files`), less the folders `rules` leaves out
 /// for it (`city_filter`): dropped before the count and the layout, an untracked one never
-/// listed by git. Each file sized by its lines, as tall as its commits; what `kept` has of the
-/// last read is not read again. `None`: no city, or `gone` (its place closed) said to stop.
+/// listed by git. Each file sized by its lines, as tall as its commits; a folder `rules` draws
+/// small, quieted (`atlas::quieted`). What `kept` has of the last read is not read again. `None`: no city, or `gone` (its place closed) said to stop.
 fn read(
     dir: &Path,
     roots: &[String],
-    exclude: &[(String, Vec<String>)],
+    rules: &Rules,
     kept: &mut Kept,
     gone: &(dyn Fn() -> bool + Sync),
 ) -> Option<Atlas> {
-    let rule = city_filter::Exclude::new(&exclude_for(dir, exclude));
+    let rule = city_filter::Exclude::new(&exclude_for(dir, &rules.exclude));
     let keep = |name: &str| !rule.excludes(name);
     let limits = (MOST_FILES, MOST_BYTES, TIMEOUT);
     let (files, _) = checkout_files(dir, roots, limits, true, &rule.git_patterns(), &keep, gone)?;
@@ -332,7 +344,12 @@ fn read(
             commits
         }
     };
-    Some(atlas::atlas(&atlas::repo_with(&lined, &commits)))
+    let (small, plan) = (exclude_for(dir, &rules.small), atlas::repo_with(&lined, &commits));
+    let small = (!small.is_empty()).then(|| city_filter::Exclude::only(&small));
+    Some(atlas::atlas(&match small {
+        Some(small) => atlas::quieted(plan, &|folder| small.holds(folder)),
+        None => plan,
+    }))
 }
 
 /// Each of `files` (path, bytes) with its lines: git's count of the commit checked out (`head`)
@@ -546,6 +563,45 @@ struct Key {
     walls: Option<u32>,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
+    /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
+    changes: Changes,
+}
+
+/// A checkout's change as a picture's key holds it: copied once a change (the core's files, by
+/// where they are), compared and hashed by that, not file by file each frame.
+#[derive(Clone, Default)]
+pub(crate) struct Changes {
+    at: usize,
+    files: Arc<[ottospace_core::review::File]>,
+}
+
+impl Changes {
+    /// The core's `files`, the copy kept if it is of them.
+    fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
+        let at = files.as_ptr() as usize;
+        match kept {
+            Some(kept) if kept.at == at && kept.files.len() == files.len() => kept.clone(),
+            _ => Changes { at, files: files.into() },
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+}
+
+impl PartialEq for Changes {
+    fn eq(&self, other: &Self) -> bool {
+        (self.at, self.files.len()) == (other.at, other.files.len())
+    }
+}
+
+impl Eq for Changes {}
+
+impl std::hash::Hash for Changes {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.at, self.files.len()).hash(state);
+    }
 }
 
 impl Key {
@@ -660,6 +716,12 @@ struct Place {
     fading: Option<(usize, Instant)>,
     /// The lit buildings' beams the last paint drew: foot and end.
     lit_beams: Vec<[f32; 4]>,
+    /// A review list's cursor's beam as drawn (foot and end), if any.
+    cursor_beam: Option<[f32; 4]>,
+    /// Go-to's lit boxes (`city_goto`), their beams as drawn, and its highlighted one's.
+    goto_lit: usize,
+    goto_beams: Vec<[f32; 4]>,
+    goto_selected: Option<[f32; 4]>,
     /// When it was first laid out; how long after that its first picture painted (ms); whether
     /// it painted without one first (its lattice waited); since when its first picture fades in.
     since: Option<Instant>,
@@ -1055,7 +1117,14 @@ impl Painter {
 }
 
 /// Layouts kept, newest last, with their folders' colours, boxes and ladder: by `Key::laid`.
-type Layouts = Vec<(Key, Layout, Vec<Option<(u32, u32)>>, Arc<Boxes>, Arc<lod::Tree>)>;
+type Layouts = Vec<(
+    Key,
+    Layout,
+    Vec<Option<(u32, u32)>>,
+    Vec<Option<ottospace_core::review::Status>>,
+    Arc<Boxes>,
+    Arc<lod::Tree>,
+)>;
 
 /// Each place's levels of detail, by its plan: its own camera's, kept across a new lit file or
 /// colour (the boxes' order is the plan's).
@@ -1085,8 +1154,8 @@ fn make(
     let (w, h) = key.size;
     let laid = key.laid();
     let kept = last.iter().position(|(was, ..)| *was == laid).map(|at| last.remove(at));
-    let (layout, tints, boxes, tree) = match kept {
-        Some((_, layout, tints, boxes, tree)) => (layout, tints, Some(boxes), Some(tree)),
+    let (layout, tints, changed, boxes, tree) = match kept {
+        Some((_, layout, tints, changed, boxes, tree)) => (layout, tints, changed, Some(boxes), Some(tree)),
         None => {
             let lit: Vec<(&str, u32)> = key.lit.iter().map(|(id, colour)| (id.as_str(), *colour)).collect();
             let layout = scene::layout(plan, &lit, w as f32 / h as f32, f32::from_bits(key.lower));
@@ -1094,24 +1163,33 @@ fn make(
             let user = key.folders.iter().cloned().collect();
             let rule = FolderColours::new(&user).unwrap_or_else(|_| FolderColours::built_in());
             let tints = city_colours::tints(plan, &layout.blocks, &rule);
-            (layout, tints, None, None)
+            let changed = match key.changes.is_empty() {
+                true => Vec::new(),
+                false => ottospace_core::review::block_changes(plan, &layout.blocks, &key.changes.files),
+            };
+            (layout, tints, changed, None, None)
         }
     };
     let mut scene = layout.scene(&key.view());
+    // The changes layer (`review`): each changed building's kind, by block, once a layout.
+    scene.changes = changed;
     // Its boxes' colours and delays, once a layout: a camera move only places them.
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
         Arc::new(Boxes::new(&scene, key.glass))
     });
-    let tree = tree.unwrap_or_else(|| Arc::new(lod::Tree::new(plan, &layout.blocks)));
+    let tree = tree.unwrap_or_else(|| {
+        let tree = lod::Tree::new(plan, &layout.blocks);
+        Arc::new(if scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
+    });
     // Its levels of detail for this camera: boxes too small on screen stand for their contents.
     let (now, fade) = (crate::loop_ms(), if key.calm { 0 } else { lod::FADE_MS });
     let camera = scene.camera.ok_or("no camera")?;
     let (detail, waits) = tree.select(&camera, h as f32, now, detail.as_ref());
     (scene.shown, scene.glow) = tree.apply(&mut scene.blocks, &detail, now, fade);
     let settling = waits || tree.changing(&detail, now, fade);
-    last.push((laid, layout, tints, boxes.clone(), tree.clone()));
+    last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
     }
@@ -1359,8 +1437,41 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
+            "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
+                serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
+            }),
+            "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
+                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam))
+            }),
         })
     }
+}
+
+/// The changes layer as drawn (`review`), never a path: the change's files by kind, the buildings
+/// lit by kind, the closed boxes glowing for one, a point over each lit building's top (window
+/// points, for a test's click) and the list's cursor's beam.
+fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> serde_json::Value {
+    use ottospace_core::review::Status;
+    let count = |of: &[Status], status: Status| of.iter().filter(|s| **s == status).count();
+    let listed: Vec<Status> = made.key.changes.files.iter().map(|f| f.status).collect();
+    let camera = made.scene.camera;
+    let lit: Vec<(Status, [f32; 2])> = (made.scene.changes.iter().enumerate())
+        .filter(|(i, _)| made.scene.is_shown(*i))
+        .filter_map(|(i, status)| {
+            let (tx, ty) = camera?.project(made.scene.blocks[i].top())?;
+            Some(((*status)?, [x + tx * w, y + ty * h]))
+        })
+        .collect();
+    let drawn: Vec<Status> = lit.iter().map(|(s, _)| *s).collect();
+    let glows = (0..made.scene.blocks.len())
+        .filter(|i| made.scene.is_shown(*i) && made.scene.glows(*i).is_some_and(ottospace_core::review::change_colour))
+        .count();
+    let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
+    serde_json::json!({
+        "listed": by(&listed), "lit": by(&drawn), "glows": glows,
+        "spots": lit.iter().map(|(s, at)| serde_json::json!({ "kind": s, "at": at })).collect::<Vec<_>>(),
+        "cursor": cursor,
+    })
 }
 
 /// How many buildings drawn each kind's cap (`city_kinds`), by its name: never a path.
@@ -1403,7 +1514,7 @@ impl Workspace {
             return;
         }
         let mut roots = None;
-        let exclude: Exclude = crate::config::live().city_exclude.clone().unwrap_or_default().into_iter().collect();
+        let exclude = Rules::live();
         let mut on_show: HashMap<String, Asked> = HashMap::new();
         let mut floors = HashSet::new();
         for at in self.city_places() {
@@ -1581,6 +1692,19 @@ impl Workspace {
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
+        let changes = {
+            let mut kept = self.city_changes.borrow_mut();
+            let changes = Changes::of(city.changes, kept.get(city.dir));
+            if changes.is_empty() {
+                kept.remove(city.dir);
+            } else {
+                kept.insert(city.dir.to_string(), changes.clone());
+            }
+            changes
+        };
+        let cursor = city.cursor.map(String::from);
+        let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
+        let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
         let glimpses = std::mem::take(&mut city.glimpses);
         let floating: Vec<Floating> = (city.agents.iter())
@@ -1810,6 +1934,7 @@ impl Workspace {
                     // None behind panes.
                     walls: (walls && !behind).then(|| (scale * 100.).round() as u32),
                     kinds,
+                    changes: changes.clone(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -1851,7 +1976,11 @@ impl Workspace {
             // The hints as this frame laid them out.
             move |_, drawn: Shared, window, cx| {
                 let hints = if behind { Bounds::default() } else { home.borrow().hints_at(floor) };
-                with_asked_camera(&drawn, floor, || paint(&drawn, floor, hints, &floating, &glimpses, window, cx))
+                let cursor = cursor.as_deref();
+                let goto = (&goto[..], goto_selected.as_deref());
+                with_asked_camera(&drawn, floor, || {
+                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, window, cx)
+                })
             },
         );
         // Behind panes it takes no mouse.
@@ -1986,7 +2115,9 @@ impl Workspace {
         // A double-click opens what is under it: a building's file, a district's folder. On the
         // ground, a press as any other.
         let target = (e.button == MouseButton::Left && e.click_count == 2).then(|| self.city_target(floor, e.position));
-        if let Some((id, folder)) = target.flatten() {
+        // A changed building's first click opened its diff (`city_release`): the second, nothing more.
+        let target = target.flatten().filter(|(id, folder)| *folder || !self.model.city_changed(at, id));
+        if let Some((id, folder)) = target {
             cx.stop_propagation();
             self.dispatch(Action::CityOpen { at, id, folder }, self.input, window, cx);
             return;
@@ -2039,10 +2170,20 @@ impl Workspace {
         self.city_drag = Some(drag);
     }
 
-    /// The button went up: the drag ends where it is.
+    /// The button went up: the drag ends where it is. A left click that never moved on a
+    /// building asks for its diff (`review`: the core opens it if the file is in the change).
     pub(crate) fn city_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(drag) = self.city_drag.take().filter(|drag| drag.moving) {
-            self.city_step(drag.at, CameraStep::Let, window, cx);
+        match self.city_drag.take() {
+            Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
+            Some(drag)
+                if drag.button == MouseButton::Left
+                    && self.model.features.on(ottospace_core::features::Feature::Review) =>
+            {
+                if let Some((id, false)) = self.city_target(drag.floor, drag.from) {
+                    self.dispatch(Action::CityDiff { at: drag.at, id }, self.input, window, cx);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2680,12 +2821,15 @@ fn with_asked_camera(drawn: &Shared, floor: Floor, paint: impl FnOnce()) {
 /// The picture made for this folder, as large as its area (a stale one stretched until the new
 /// one comes); a backing behind the hints, so they read over any building; and the root's
 /// folders' names, none behind the hints.
+#[allow(clippy::too_many_arguments)] // A place's paint: its picture, overlays and what they follow.
 fn paint(
     drawn: &Shared,
     floor: Floor,
     hints: Bounds<Pixels>,
     floating: &[Floating],
     glimpses: &[Glimpse],
+    cursor: Option<&str>,
+    goto: (&[String], Option<&str>),
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -2695,6 +2839,7 @@ fn paint(
     let kept: Vec<usize> = place.names.drain(..).map(|(key, ..)| key).collect();
     (place.beacon, place.window) = (None, Some(window.window_handle().window_id()));
     place.lit_beams.clear();
+    (place.goto_lit, place.goto_beams, place.goto_selected) = (0, Vec::new(), None);
     let behind = place.behind;
     let (bounds, hovered, pointer) = (place.bounds, place.hovered, place.pointer);
     // Behind panes the pointer is theirs.
@@ -2806,8 +2951,13 @@ fn paint(
         .filter(|(_, b)| city_labels::sized(*b, [w, h]))
         .collect();
     let extent = |b: &[f32; 4]| b[2].max(b[3]);
-    // In `city_labels::place`'s order: the largest first, whatever its tier.
-    marks.sort_by(|a, b| extent(&b.1).total_cmp(&extent(&a.1)).then(a.0.place.cmp(&b.0.place)));
+    // A review's changed files first (`city_labels::place_first`), then the largest, whatever its tier.
+    let changed: std::collections::HashSet<usize> =
+        (made.scene.blocks.iter().zip(&made.scene.changes)).filter_map(|(b, c)| c.and(b.place)).collect();
+    let first = |m: &Mark| changed.contains(&m.place);
+    marks.sort_by(|a, b| {
+        first(b.0).cmp(&first(a.0)).then(extent(&b.1).total_cmp(&extent(&a.1))).then(a.0.place.cmp(&b.0.place))
+    });
     marks.truncate(SHAPED);
     let style_of = |tier: Tier| match tier {
         Tier::Wall => (theme::TEXT_XS, Hsla::from(rgb(theme::MUTED))),
@@ -2827,7 +2977,7 @@ fn paint(
         })
         .collect();
     let mut names = Vec::new();
-    for (key, r) in city_labels::place(&candidates, [w, h], &avoid, &kept) {
+    for (key, r) in city_labels::place_first(&candidates, [w, h], &avoid, &kept, &|key| changed.contains(&key)) {
         let Some(i) = candidates.iter().position(|c| c.key == key) else { continue };
         let origin = bounds.origin + point(px(r[0]), px(r[1]));
         if lines[i].paint(origin, px(r[3]), window, cx).is_ok() {
@@ -2845,9 +2995,10 @@ fn paint(
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
-        // A lit file's, or a closed folder's standing for one.
+        // A lit file's, or a closed folder's standing for one (not one glowing for a change).
         let colour = match (block.kind, made.scene.glows(i)) {
-            (Kind::Lit(colour), _) | (_, Some(colour)) => colour,
+            (Kind::Lit(colour), _) => colour,
+            (_, Some(colour)) if !ottospace_core::review::change_colour(colour) => colour,
             _ => continue,
         };
         let Some((foot, end)) = beam_of(i) else { continue };
@@ -2857,6 +3008,19 @@ fn paint(
             lit_beams.push([foot.x, foot.y, end.x, end.y].map(f32::from));
         }
     }
+    // A review list's cursor: its file's beam, in its change's colour (on the box standing for it).
+    let mut cursor_beam = None;
+    // A file that shares a folder's name has `/` after its id (`atlas::repo`).
+    if let Some(i) = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/")))) {
+        let colour = made.scene.changes.get(i).copied().flatten().map_or(theme::TEXT, |s| s.colour());
+        if let Some((foot, end)) = beam_of(i)
+            && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
+        {
+            paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
+            cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
+        }
+    }
+    let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     let (icons, gliding, pulsing, stationing) = agents(made, floating, &was, bounds, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
@@ -2908,7 +3072,8 @@ fn paint(
     }
     if let Some(place) = drawn.places.get_mut(&floor) {
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
-        (place.fading, place.lit_beams) = (since, lit_beams);
+        (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
+        (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms) = (fade, first_ms);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
     }
@@ -3013,15 +3178,6 @@ fn glance(g: &mut Glimmer, made: &Made, glimpses: &[Glimpse], bounds: Bounds<Pix
         let [a, b, c, d] = corners.map(|p| camera.project(p).map(at));
         Some([a?, b?, c?, d?])
     };
-    let fill_face = |face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window| {
-        let mut path = PathBuilder::fill();
-        path.move_to(face[0]);
-        for corner in &face[1..] {
-            path.line_to(*corner);
-        }
-        path.close();
-        crate::dial::stroke(window, path, colour);
-    };
     // A found file's light: full, then fading over its last 40%.
     let fading = |t: f32| 1. - ((t - 0.6) / 0.4).clamp(0., 1.);
     let to_window = |p: [f32; 3]| camera.project(p).map(at);
@@ -3062,6 +3218,74 @@ fn glance(g: &mut Glimmer, made: &Made, glimpses: &[Glimpse], bounds: Bounds<Pix
         }
     }
     !g.effects.is_empty()
+}
+
+/// A box's top face (window points), filled.
+fn fill_face(face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window) {
+    let mut path = PathBuilder::fill();
+    path.move_to(face[0]);
+    for corner in &face[1..] {
+        path.line_to(*corner);
+    }
+    path.close();
+    crate::dial::stroke(window, path, colour);
+}
+
+/// Go-to's matches (`city_goto`): a found file's light (its top filled, its beam), steady while
+/// ⌘P lists them, in the palette's colour; the highlighted one brighter. How many boxes are lit
+/// (a closed folder stands for its files), and their beams as drawn.
+fn goto_lights(
+    made: &Made,
+    (files, selected): (&[String], Option<&str>),
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) -> (usize, Vec<[f32; 4]>, Option<[f32; 4]>) {
+    let (mut beams, mut chosen) = (Vec::new(), None);
+    let Some(camera) = made.scene.camera.filter(|_| !files.is_empty()) else { return (0, beams, chosen) };
+    // One pass over the files, not one a match: a file that shares a folder's name has `/` after its id.
+    let wanted: HashSet<&str> = files.iter().map(String::as_str).chain(selected).collect();
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    for (i, place) in made.plan.places.iter().enumerate().filter(|(_, place)| !place.group) {
+        let id = place.id.strip_suffix('/').unwrap_or(&place.id);
+        if wanted.contains(id) {
+            at.entry(id).or_insert(i);
+        }
+    }
+    let boxes: HashMap<usize, usize> =
+        (made.scene.blocks.iter().enumerate()).filter_map(|(i, b)| Some((b.place?, i))).collect();
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let to_window = |(x, y): (f32, f32)| bounds.origin + point(px(x * w), px(y * h));
+    let colour = Hsla::from(rgb(theme::COMMAND));
+    let selected = selected.and_then(|id| at.get(id)).and_then(|p| boxes.get(p)).and_then(|i| shown_for(made, *i));
+    let mut drawn: Vec<usize> = (files.iter().filter_map(|id| at.get(id.as_str())))
+        .filter_map(|p| shown_for(made, *boxes.get(p)?))
+        .chain(selected)
+        .collect();
+    drawn.sort_unstable();
+    drawn.dedup();
+    let height = made.scene.beam_height();
+    for &i in &drawn {
+        let bright = Some(i) == selected;
+        if let Some(face) = made.scene.outline(i).map(|corners| corners.map(to_window)) {
+            fill_face(&face, colour.opacity(if bright { 0.75 } else { 0.45 }), window);
+        }
+        // Buildings only: a closed folder standing for one has no beam.
+        let building = matches!(made.scene.blocks[i].kind, Kind::Building | Kind::Lit(_));
+        let Some((foot, end)) = made.scene.beam_at(i, height).filter(|_| building) else { continue };
+        let (Some(foot), Some(end)) = (camera.project(foot).map(to_window), camera.project(end).map(to_window)) else {
+            continue;
+        };
+        let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default()) else { continue };
+        let beam = [foot.x, foot.y, end.x, end.y].map(f32::from);
+        if bright {
+            paint_beam(window, foot, end, colour, 1.5, 3., true);
+            chosen = Some(beam);
+        } else {
+            paint_beam(window, foot, end, colour.opacity(0.85), 1., 2., false);
+        }
+        beams.push(beam);
+    }
+    (drawn.len(), beams, chosen)
 }
 
 /// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.
@@ -3630,18 +3854,26 @@ mod tests {
         let top = top.canonicalize().unwrap();
         let roots = [top.to_string_lossy().into_owned()];
         let ids = |exclude: &[&str]| {
-            let exclude: Exclude = vec![("*".into(), exclude.iter().map(|e| e.to_string()).collect())];
+            let exclude = Rules {
+                exclude: vec![("*".into(), exclude.iter().map(|e| e.to_string()).collect())],
+                ..Rules::default()
+            };
             let read = read(&top, &roots, &exclude, &mut Kept::default(), &|| false);
             read.map(|atlas| atlas.places.into_iter().map(|p| p.id).collect::<Vec<_>>())
         };
         assert_eq!(ids(&["notes/archive"]), Some(vec!["src".into(), "src/a.rs".into()]));
         // A key that is this checkout's path: its own entries too.
-        let own: Exclude = vec![(top.to_string_lossy().into_owned(), vec!["src".into()])];
+        let own = Rules { exclude: vec![(top.to_string_lossy().into_owned(), vec!["src".into()])], ..Rules::default() };
         let left = read(&top, &roots, &own, &mut Kept::default(), &|| false);
         let left = left.map(|a| a.places.into_iter().map(|p| p.id).collect::<Vec<_>>());
         assert!(left.is_some_and(|ids| !ids.iter().any(|id| id.starts_with("src"))));
+        // `city_draw`'s small folder stays, quiet; the others are not.
+        let small = Rules { small: vec![("*".into(), vec!["notes".into()])], ..Rules::default() };
+        let quiet = read(&top, &roots, &small, &mut Kept::default(), &|| false).expect("a plan");
+        assert!(quiet.places.iter().all(|p| p.quiet == p.id.starts_with("notes")), "{quiet:?}");
+        assert!(quiet.places.iter().any(|p| p.quiet));
         // Its place closed while it read: no plan.
-        assert!(read(&top, &roots, &[], &mut Kept::default(), &|| true).is_none());
+        assert!(read(&top, &roots, &Rules::default(), &mut Kept::default(), &|| true).is_none());
         let all = ids(&["!node_modules"]).unwrap();
         assert!(
             all.contains(&"node_modules/m/i.js".to_string()) && all.contains(&"notes/archive/old.md".into()),
@@ -3699,6 +3931,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            changes: Changes::default(),
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -3807,6 +4040,7 @@ mod tests {
             walls: std::env::var_os("CITY_WALLS").map(|_| 200),
             // `CITY_KINDS=1`: roof caps by kind of file (`city_kinds`).
             kinds: std::env::var_os("CITY_KINDS").is_some(),
+            changes: Changes::default(),
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -3997,6 +4231,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            changes: Changes::default(),
         };
         let mut last = Layouts::new();
         let mut detail = None;
@@ -4093,15 +4328,15 @@ mod tests {
             let top = Path::new(dir).canonicalize().unwrap();
             let roots = [top.to_string_lossy().into_owned()];
             let (started, mut kept) = (Instant::now(), Kept::default());
-            let places = read(&top, &roots, &[], &mut kept, &|| false).map(|atlas| atlas.places.len());
+            let places = read(&top, &roots, &Rules::default(), &mut kept, &|| false).map(|atlas| atlas.places.len());
             let all = started.elapsed().as_secs_f64() * 1000.;
             // Its tab closed as it read: how long until the read lets go.
             let at = Instant::now();
-            drop(read(&top, &roots, &[], &mut Kept::default(), &|| true));
+            drop(read(&top, &roots, &Rules::default(), &mut Kept::default(), &|| true));
             println!("{dir}: a read whose place closed ends in {:.0} ms", at.elapsed().as_secs_f64() * 1e3);
             // Read again, nothing changed: what is kept is not read again.
             let started = Instant::now();
-            read(&top, &roots, &[], &mut kept, &|| false);
+            read(&top, &roots, &Rules::default(), &mut kept, &|| false);
             let again = started.elapsed().as_secs_f64() * 1000.;
             // Its parts: the list (and a stat each), every file's lines, the log.
             let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.;

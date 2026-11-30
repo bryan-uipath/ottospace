@@ -512,7 +512,7 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
-            ("talk", "talk-later" | "offer-later", Some(id)) => Action::TaskLater { id },
+            ("talk", "talk-snooze" | "offer-snooze", Some(id)) => Action::TaskAwait { id },
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
@@ -654,9 +654,18 @@ impl Workspace {
 
     /// A button of `kind`, its control `<of>:<name>`, its tip on hover.
     fn marked(&self, of: &str, name: &'static str, kind: ui::Button, tip: &'static str) -> Stateful<Div> {
+        self.bare(of, name, kind).tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+    }
+
+    /// `talk_action` with no tip: its caller gives one (one tooltip an element).
+    pub(crate) fn talk_action_bare(&self, name: &'static str, label: &str) -> Stateful<Div> {
+        self.bare("talk", name, ui::Button::Secondary(label.to_string().into()))
+    }
+
+    /// `marked` with no tip.
+    fn bare(&self, of: &str, name: &'static str, kind: ui::Button) -> Stateful<Div> {
         ui::button(name, kind, ui::State::Rest)
             .child(self.controls.mark(format!("{of}:{name}")))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
             // The press must not reach the drawer, which takes the keyboard on a press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
@@ -784,7 +793,6 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
-        let runs = self.model.agent_runs(subject);
         let line = self.agent_line(subject);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
@@ -827,8 +835,7 @@ impl Workspace {
             }
             _ => None,
         };
-        // Stop in Done's slot while the agent works: natively the turn (esc esc), in a terminal the agent.
-        let terminal = self.model.talk_view(subject) != ottospace_core::transcript::View::Native;
+        // Stop beside Done while a native turn runs: the turn alone (esc esc).
         // The open conversation's turn: not another's under a fading seal (`render_seal`).
         let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
         let turn = open && self.model.composer_button() == Some(ottospace_core::model::chat::Primary::Stop);
@@ -840,22 +847,9 @@ impl Workspace {
                     }),
                 ))
             }
-            // Not beside Done: idle in a terminal, Done takes the slot.
-            _ if runs
-                && terminal
-                && !self.model.is_ending(subject)
-                && !self.model.finish(subject).is_some_and(|b| b.done) =>
-            {
-                let id = subject.clone();
-                Some(self.talk_action("talk-stop", "Stop", "End this conversation's agent").on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.dispatch(Action::TaskStop { id: id.clone() }, this.input, window, cx);
-                    },
-                )))
-            }
             _ => None,
         };
-        // Later, then Stop or Done in one slot: nothing shifts as a turn starts or ends.
+        // Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(subject, cx);
         let done = finish.pop_if(|_| self.model.finish(subject).is_some_and(|b| b.done));
         // The agent goes on, its rail item with it.

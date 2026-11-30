@@ -906,6 +906,7 @@ fn a_tally_goes_on_from_its_cursor_and_starts_again_with_a_new_file() {
         path: path.clone(),
         started: None,
         last_activity: None,
+        len: None,
         model: None,
         pid: None,
         busy: None,

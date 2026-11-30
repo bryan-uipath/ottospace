@@ -47,6 +47,25 @@ and its own identity.
   both again. A stable identity needs a signing certificate, which the script does not set up.
 - Opened from Finder or the Dock, terminal panes start in `/`, not your home directory.
 
+### With web panes
+
+```sh
+brew install cmake ninja
+scripts/web-bundle      # first run downloads CEF 156 (~135 MB) into ~/.cache/ottospace/cef-156
+open target/web/ottospace.app
+```
+
+`CEF_PATH` names another folder of CEF 156's binaries (an Intel Mac needs one: the download is
+Apple silicon's). Quit an installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
+
+A dev build with `--features web`: Chromium (CEF) draws web panes (`web_panes` flag). Its framework
+and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
+cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
+when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
+`build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
+with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days.
+`osi install main --web` installs it (`docs/install.md`).
+
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.
 
@@ -214,7 +233,7 @@ whether the regression is real and accepted.
 | `crates/ottospace-mac` | macOS calls: AX window control, SCK lookup, display geometry, HID clicks, crash recovery |
 | `crates/ottospace-sessions` | Reads Claude Code and Codex session files, read-only: sessions of a directory, events, snapshot. See `docs/ai/sessions.md` |
 | `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events. Not wired into the app yet. See `docs/ai/agent-runners.md` |
-| `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 | `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](../sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
 | `docs/` | Design notes |

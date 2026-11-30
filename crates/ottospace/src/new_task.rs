@@ -626,22 +626,24 @@ impl Workspace {
         let attached =
             (!attached.is_empty()).then(|| div().px_2().pb_1().flex().flex_wrap().gap_1().children(attached));
         // The field's own row: + and ✎ left; who runs it and the button right.
-        let edge = div()
-            .id("compose-edge")
-            .relative()
-            .h(px(40.))
-            .px_1()
-            .flex()
-            .items_center()
-            .gap_1()
-            .overflow_hidden()
-            .child(attach)
-            .children(pen)
-            .child(div().flex_1())
-            .children(self.agent_picker(cx))
-            .child(self.compose_button(quick, cx))
-            .child(self.controls.mark("compose-edge"));
-        let field = ui::well(div().flex().flex_col()).child(line).children(attached).child(edge);
+        let edge =
+            div().id("compose-edge").relative().h(px(40.)).px_1().flex().items_center().gap_1().overflow_hidden();
+        // While dictating, the strip takes the row: no button moves under the pointer.
+        let edge = match self.dictate_strip(crate::dictate::Spot::Compose, cx) {
+            Some(strip) => edge.child(strip),
+            None => edge
+                .child(attach)
+                .children(pen)
+                .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
+                .child(div().flex_1())
+                .children(self.agent_picker(cx))
+                .child(self.compose_button(quick, cx)),
+        };
+        let field = ui::well(div().flex().flex_col())
+            .child(line)
+            .children(attached)
+            .child(edge.child(self.controls.mark("compose-edge")))
+            .children(self.dictate_ring(crate::dictate::Spot::Compose));
         // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
         let pickers = self.pickers(cx);
         let place = (!pickers.is_empty()).then(|| {
@@ -818,9 +820,12 @@ impl Workspace {
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
                 );
-            // From Home or a session's space ↵ makes a workspace: no name to give it yet.
-            let name =
-                if self.model.joins().is_some() { self.model.space_title(&of) } else { "a new workspace".into() };
+            // From Home or a session's space, or with a new worktree, ↵ makes a workspace: no name to give it yet.
+            let name = if self.model.compose_joined().is_some() {
+                self.model.space_title(&of)
+            } else {
+                "a new workspace".into()
+            };
             let goes = format!("This task goes to {name} · ");
             div().flex().flex_wrap().text_xs().text_color(rgb(theme::COMPOSE)).child(goes).child(switch)
         });

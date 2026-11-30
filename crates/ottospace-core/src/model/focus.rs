@@ -23,12 +23,13 @@ pub enum Seed {
 }
 
 /// The card Decisions shows for the week's focus: an agent's proposal (its revision), or "keep last
-/// week's focus?" at a new week.
+/// week's focus?" at a new week; or an agent's proposal of one setting (its revision).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WeekCard {
     Proposal(u32),
     Carry,
+    Setting(u32),
 }
 
 /// A row of the editor: a Projects entry (its path), or an area that is no entry's (a name a
@@ -86,6 +87,25 @@ impl Model {
                     effects.push(Effect::SaveFocus { kept: self.focus.kept() });
                 }
             }
+            Action::SettingPropose { key, value, why, current, now } => {
+                let refused = self.setting_asks.refusal(&key, &value, now).is_some();
+                self.setting_asks.attempt(now);
+                if !refused {
+                    self.setting_asks.propose(&key, &value, &why, current.as_deref(), now);
+                }
+            }
+            // As the week's: only while on show, at the revision named.
+            Action::SettingAccept { revision } if self.setting_on_show(revision) => {
+                if let Some(p) = self.setting_asks.take(revision) {
+                    effects.push(Effect::WriteSetting { key: p.key, value: p.value });
+                    self.setting_done();
+                }
+            }
+            Action::SettingDecline { revision } if self.setting_on_show(revision) => {
+                if self.setting_asks.take(revision).is_some() {
+                    self.setting_done();
+                }
+            }
             Action::FocusEditClose => self.focus_edit = None,
             Action::FocusEditMove { delta } => {
                 if let Some(edit) = self.focus_edit.as_mut().filter(|edit| edit.count > 0) {
@@ -137,6 +157,18 @@ impl Model {
         self.on_show() == Some((super::decisions::On::Week, revision))
     }
 
+    /// A setting's card answered: one more done in the run's "n of m".
+    fn setting_done(&mut self) {
+        if let Some(run) = self.decisions.as_mut() {
+            run.settings_done += 1;
+        }
+    }
+
+    /// Decisions shows the setting card at `revision`.
+    fn setting_on_show(&self, revision: u32) -> bool {
+        self.on_show() == Some((super::decisions::On::Setting, revision))
+    }
+
     /// The Projects entries' names: what an area's projects link to.
     pub fn project_names(&self) -> Vec<String> {
         self.projects.listed.iter().map(|p| project_name(&p.path).to_string()).collect()
@@ -153,10 +185,37 @@ impl Model {
         if !self.features.on(crate::features::Feature::DecisionSources) {
             return None;
         }
+        // The week's proposal, then a setting's, then "keep last week's?".
         match &self.focus.pending {
             Some(p) => Some(WeekCard::Proposal(p.revision)),
-            None => self.focus.wants_carry().then_some(WeekCard::Carry),
+            None => self.setting_card().or_else(|| self.focus.wants_carry().then_some(WeekCard::Carry)),
         }
+    }
+
+    /// An agent's proposal of one setting waiting, as its card (`decision_sources`).
+    pub fn setting_card(&self) -> Option<WeekCard> {
+        let on = self.features.on(crate::features::Feature::DecisionSources);
+        self.setting_asks.pending.as_ref().filter(|_| on).map(|p| WeekCard::Setting(p.revision))
+    }
+
+    /// The card a Decisions run shows next in the week's place: after the week's own card was
+    /// answered in it (`weeked`), only a setting's.
+    pub(crate) fn next_week_card(&self, weeked: bool) -> Option<WeekCard> {
+        if weeked { self.setting_card() } else { self.week_card() }
+    }
+
+    /// Agents' proposals waiting for the user (the week's focus, a setting): the status bar says
+    /// how many beside needs you, as triage's to sort.
+    pub fn proposals_waiting(&self) -> usize {
+        let on = self.features.on(crate::features::Feature::DecisionSources);
+        usize::from(on && self.focus.pending.is_some()) + usize::from(self.setting_card().is_some())
+    }
+
+    /// How many cards wait in the week's place for a run: the week's own (unless answered in it,
+    /// `weeked`) and a setting's, each one card of "n of m".
+    pub(crate) fn week_cards(&self, weeked: bool) -> usize {
+        let own = self.week_card().is_some_and(|card| !matches!(card, WeekCard::Setting(_)));
+        usize::from(own && !weeked) + usize::from(self.setting_card().is_some())
     }
 
     /// The areas a seed ticks: none there (a proposal gone) is `None`.
@@ -369,6 +428,59 @@ mod tests {
         if let crate::model::chat::Key::Act(action) = m.decision_key(key, crate::keys::Mods::default(), 50) {
             m.update(action);
         }
+    }
+
+    fn propose_setting(m: &mut Model, key: &str, value: &str, now: u64) -> Vec<Effect> {
+        let (key, value, why, current) = (key.into(), value.into(), "made-up reason".into(), Some("1".into()));
+        m.update(Action::SettingPropose { key, value, why, current, now }.sent_by(Origin::Socket))
+    }
+
+    /// A setting an agent proposes writes nothing until the user's ↵ on the revision shown; N keeps
+    /// the file as it is. A client's ↵ is refused, and a private key or a wrong value makes no card.
+    #[test]
+    fn a_setting_is_written_only_by_the_users_enter_on_the_revision_shown() {
+        let mut m = Model::in_workspace();
+        assert!(propose_setting(&mut m, "calendar_ics", "\"https://made-up\"", 1).is_empty());
+        propose_setting(&mut m, "opacity", "\"high\"", 1);
+        propose_setting(&mut m, "opacity", "1", 1);
+        assert_eq!(m.week_card(), None, "refused, or what the file says already: no card");
+        assert!(propose_setting(&mut m, "opacity", "0.8", 2).is_empty(), "nothing written");
+        m.update(Action::DecisionsOpen);
+        assert_eq!(m.decisions.as_ref().and_then(|r| r.week), Some(super::WeekCard::Setting(1)));
+        m.update(Action::SettingAccept { revision: 1 }.sent_by(Origin::Socket));
+        propose_setting(&mut m, "opacity", "0.9", 3);
+        assert_eq!(m.decisions.as_ref().and_then(|r| r.week), Some(super::WeekCard::Setting(2)));
+        assert!(
+            !m.update(Action::SettingAccept { revision: 1 }).iter().any(|e| matches!(e, Effect::WriteSetting { .. }))
+        );
+        // Changed while on show: the first key only says it was seen.
+        key(&mut m, "enter");
+        let written = m.update(Action::SettingAccept { revision: 2 });
+        let want = Effect::WriteSetting { key: "opacity".into(), value: "0.9".into() };
+        assert!(written.contains(&want), "{written:?}");
+        assert!(m.decisions.is_none() && m.setting_asks.pending.is_none(), "the last card: Decisions ends");
+        propose_setting(&mut m, "tasks_view", "\"project\"", 4);
+        m.update(Action::DecisionsOpen);
+        key(&mut m, "n");
+        assert!(m.setting_asks.pending.is_none(), "declined: nothing written, the card gone");
+    }
+
+    /// The week's proposal and a setting's are two cards of "n of m", the week's first.
+    #[test]
+    fn a_week_proposal_and_a_setting_are_two_cards() {
+        let mut m = Model::in_workspace();
+        projects(&mut m, &["atlas"]);
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        propose(&mut m, &[("Login", &["atlas"])], 1);
+        propose_setting(&mut m, "opacity", "0.8", 1);
+        assert_eq!(m.proposals_waiting(), 2);
+        m.update(Action::DecisionsOpen);
+        let shown = |m: &Model| m.decisions.as_ref().map(|r| (r.week, r.at, r.of));
+        assert_eq!(shown(&m), Some((Some(super::WeekCard::Proposal(1)), 1, 2)));
+        key(&mut m, "n");
+        assert_eq!(shown(&m), Some((Some(super::WeekCard::Setting(1)), 2, 2)));
+        key(&mut m, "n");
+        assert_eq!((shown(&m), m.proposals_waiting()), (None, 0));
     }
 
     #[test]
