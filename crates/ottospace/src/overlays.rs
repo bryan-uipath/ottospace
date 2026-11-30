@@ -140,7 +140,7 @@ impl Workspace {
         }
         let bar = section.or(self.slides.section.filter(|_| left_moves)).map(|section| {
             let bar = self.render_bar(section, cx).into_any_element();
-            self.overlay(bar, true, crate::SECTION, (crate::TOP_BAR, crate::RAIL, l))
+            self.overlay(bar, true, crate::SECTION, (crate::TOP_BAR, crate::RAIL, l), cx)
         });
         // The folded drawer: its conversation or transcript again, as the model still holds it.
         let drawer = drawer.or_else(|| {
@@ -152,7 +152,7 @@ impl Workspace {
         });
         let inner = self.slides.inner;
         let drawer =
-            drawer.map(|body| self.overlay(body, false, inner, (crate::TOP_BAR, crate::drawer_rail::WIDTH, r)));
+            drawer.map(|body| self.overlay(body, false, inner, (crate::TOP_BAR, crate::drawer_rail::WIDTH, r), cx));
         (bar, drawer, l, r)
     }
 
@@ -160,13 +160,21 @@ impl Workspace {
     /// `top` points down and `inset` points in from the window's edge. Slid `t` of the way in.
     /// Open, its body takes the pointer where it is drawn, sliding too: nothing under it is hovered or
     /// clicked. Closed and sliding back, the reverse: drawn only, the pointer goes to what is under it.
-    fn overlay(&self, body: AnyElement, left: bool, width: f32, (top, inset, t): (f32, f32, f32)) -> AnyElement {
+    fn overlay(
+        &self,
+        body: AnyElement,
+        left: bool,
+        width: f32,
+        (top, inset, t): (f32, f32, f32),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shift = (1. - t) * width;
         let inner = div().id(if left { "overlay-left" } else { "overlay-right" }).absolute().top_0().bottom_0();
         let inner = inner.w(px(width)).flex().child(body).child(mark(&self.marks, Mark::Overlay(left)));
         let inner = if left { inner.left(px(-shift)) } else { inner.right(px(-shift)) };
         let open = self.slides.open(left);
-        let inner = if open { inner.occlude() } else { inner };
+        // Occluded, the root's press handling never sees a press here: it runs here too.
+        let inner = if open { inner.occlude().capture_any_mouse_down(cx.listener(Self::press_first)) } else { inner };
         let place = div().absolute().top(px(top)).bottom_0();
         let place = if left { place.left(px(inset)) } else { place.right(px(inset)) };
         // As the side zones' shadow onto the workspace, from the overlay's inner edge.

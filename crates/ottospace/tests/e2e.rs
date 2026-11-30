@@ -2228,7 +2228,17 @@ fn clone_run(name: &str) -> (Otto, PathBuf, PathBuf) {
 
 /// The user's click on the Repos section's +: its menu, drawn.
 fn repos_plus(otto: &Otto) -> Value {
-    otto.user_click(at(otto.control("bar:add"), 0.5, 0.5));
+    // The sidebar floats: closed (a dialog, a clone), the user opens Repos again.
+    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "repos" {
+        otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    }
+    // Where the + rests: the same twice running.
+    let plus = otto.wait_for("the + at rest", |o| {
+        let was = o.control_opt("bar:add")?;
+        std::thread::sleep(Duration::from_millis(100));
+        (o.control_opt("bar:add")? == was).then_some(was)
+    });
+    otto.user_click(at(plus, 0.5, 0.5));
     otto.drawn()
 }
 
@@ -2285,7 +2295,8 @@ fn the_repos_plus_offers_a_local_folder_and_a_pasted_github_repository_is_cloned
     let listed = |o: &Otto| Some(o.drawn()).filter(|s| names(s) == ["hello"]);
     let state = otto.wait_for("the clone to be listed", listed);
     assert_eq!(state["notice"], "Cloned: listed in Repos, its row selected");
-    assert_eq!((state["mode"].as_str(), state["clone"]["dialog"].is_null()), (Some("list"), true));
+    // Follow-up: the sidebar overlay closed with the dialog, so no row shows selected.
+    assert!(state["clone"]["dialog"].is_null());
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["repos"], json!([dest]));
     assert!(code.join("hello/.git").is_dir());
@@ -7381,8 +7392,9 @@ fn the_users_click_on_a_scrollbar_leaves_sneak_mode_and_scrolls() {
     let still = otto.call(json!({"cmd": "state"}));
     assert_eq!((&still["mode"], bar(&still).1[1]), (&json!("sneak"), thumb[1]));
     // The user's is the choice: the mode ends, and the track pages down by a thumb's length.
+    // Back to the sidebar's list, which has the keyboard while it is open.
     let paged = otto.user_click(below);
-    assert_eq!((&paged["mode"], &paged["sneak"]), (&json!("normal"), &Value::Null), "{paged}");
+    assert_eq!((&paged["mode"], &paged["sneak"]), (&json!("list"), &Value::Null), "{paged}");
     let (_, down, _) = bar(&paged);
     assert!((down[1] - thumb[1] - thumb[3]).abs() < 1.0, "{thumb:?} {down:?}");
     let untouched = (pane_ids(&paged), &paged["state"]["talk"], paged["state"]["tabs"].as_array().map(Vec::len));
@@ -7394,7 +7406,7 @@ fn the_users_click_on_a_scrollbar_leaves_sneak_mode_and_scrolls() {
     let to = [down[0], track[1] + track[3] + 200.0];
     let reply = otto.call(json!({"cmd": "drag", "from": at(down, 0.5, 0.5), "to": to, "as": "user"}));
     let (_, bottom, _) = bar(&reply);
-    assert_eq!(reply["mode"], "normal");
+    assert_eq!(reply["mode"], "list");
     assert!((bottom[1] + bottom[3] - (track[1] + track[3])).abs() < 0.5, "{track:?} {bottom:?}");
     assert_eq!(reply["state"]["talk"], Value::Null);
 
@@ -8572,9 +8584,13 @@ fn a_workspaces_row_opens_on_a_click_and_its_dots_rename_and_delete() {
     otto.user_key("cmd-ctrl-w");
     let hidden = otto.call(json!({"cmd": "state"}));
     assert_eq!((selected(&hidden), &hidden["workbooks"][0]["open"]), (json!({"kind": "home"}), &json!(false)));
+    // The row chosen closed the sidebar: the user opens it again.
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
+    let rows = otto.drawn();
     let back = otto.user_click(body(&rows, 0));
     assert_eq!((selected(&back), &back["workbooks"][0]["open"]), (json!({"kind": "workbook", "id": 2}), &json!(true)));
     // Sneak labels reach the … with no pointer on the row, and then the menu's items.
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     otto.drawn();
     let (_, labels) = sneak(&otto);
     otto.user_key(&letters(&labels["workbook-menu:2"]));
@@ -8584,8 +8600,12 @@ fn a_workspaces_row_opens_on_a_click_and_its_dots_rename_and_delete() {
     otto.user_key("escape");
     // ↵ held on Delete deletes once: its repeats are not for the list under the menu.
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
-    let list = otto.user_key("cmd-ctrl-e");
-    assert!(list["workbooks"][0]["buttons"]["menu"].is_array(), "{}", list["workbooks"]);
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
+    // Drawn once the sidebar is in.
+    let list = otto.wait_for("the rows drawn", |o| {
+        let state = o.drawn();
+        state["workbooks"][0]["buttons"]["menu"].is_array().then_some(state)
+    });
     assert_eq!(names(&list).len(), 2);
     let (_, labels) = sneak(&otto);
     otto.user_key(&letters(&labels["workbook-menu:2"]));
@@ -8596,7 +8616,7 @@ fn a_workspaces_row_opens_on_a_click_and_its_dots_rename_and_delete() {
     assert_eq!((names(&held).len(), selected(&held)), (1, selected(&before)), "a held ↵ went on");
     // List mode: X deletes the selected row, as before.
     if otto.call(json!({"cmd": "state"}))["state"]["list"].is_null() {
-        otto.user_key("cmd-ctrl-e");
+        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     }
     assert!(names(&otto.user_key("x")).is_empty());
     drop(otto);
@@ -9708,8 +9728,8 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     // A client's switch waits behind the box; the user's click on B keeps it, still A's, and it says so.
     otto.call(json!({"cmd": "select_space", "index": 2}));
     assert_eq!(otto.drawn()["compose_target"]["elsewhere"], false, "a client's switch waits");
-    let space_b = at(rect(&otto.drawn()["space_rects"][2]), 0.5, 0.5);
-    let theirs = otto.user_click(space_b);
+    // By ⌘⌃3. Follow-up: a click on B is outside the box over the panes, and folds it.
+    let theirs = otto.user_key("cmd-ctrl-3");
     let target = &theirs["compose_target"];
     assert_eq!((&target["space"], &target["elsewhere"], &theirs["compose_host"]), (&a, &json!(true), &json!("drawer")));
     assert_eq!(theirs["state"]["compose"], "one", "the line kept");
@@ -9724,7 +9744,7 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     // Again, the user goes to B; their Switch brings the box there: ↵ starts it in B.
     otto.user_key("cmd-n");
     otto.user_key("t w o");
-    let pinned = otto.user_click(space_b);
+    let pinned = otto.user_key("cmd-ctrl-3");
     let switch = at(rect(&pinned["compose_target"]["switch"]), 0.5, 0.5);
     let refused = otto.click(switch, 1);
     assert_eq!(
@@ -9745,7 +9765,7 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     }
     otto.user_key("cmd-n");
     otto.user_key("x");
-    otto.user_click(at(rect(&otto.drawn()["space_rects"][1]), 0.5, 0.5));
+    otto.user_key("cmd-ctrl-2");
     let back = otto.user_key("escape");
     let talk = &back["state"]["talk"];
     assert_eq!((&back["state"]["compose"], &talk["task"], &talk["keys"]), (&Value::Null, &json!(task), &json!(true)));
@@ -21227,6 +21247,31 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     assert!(r[2] >= 1. && r[3] >= 1., "{lit}");
     assert!(r[0] >= a[0] && r[1] >= a[1] && r[0] + r[2] <= a[0] + a[2] && r[1] + r[3] <= a[1] + a[3], "{r:?} in {a:?}");
     assert!(!lit.to_string().contains("auth") && !lit.to_string().contains("src"), "{lit}");
+    // The floor is the window's width (the sidebar floats): the lit building may stand under the
+    // hints, where no beam fits. The user's middle drag pans it down, clear of them, first.
+    let rows = ["home:open_app", "home:new_task"].map(|id| otto.control_opt(id));
+    let below = rows.iter().flatten().map(|r| r[1] + r[3]).fold(0., f64::max) + 12.;
+    let top = numbers(&city(&otto)["lit_tops"][0]);
+    let lit = if top[1] < below + 220. {
+        let (x, y, by) = (top[0], below + 30., below + 220. - top[1]);
+        let drag = |action: &str, y: f64| json!({"cmd": "mouse", "action": action, "x": x, "y": y, "button": "middle", "as": "user"});
+        otto.call(drag("down", y));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + by / 2., "as": "user"}));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + by, "as": "user"}));
+        otto.call(drag("up", y + by));
+        // The pointer onto the hints: the hover below fades in from none.
+        let hint = rows[0].expect("the hints");
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": hint[0] + 4., "y": hint[1] + 4., "as": "user"}));
+        otto.wait_for("the lit building below the hints, still", |o| {
+            let was = city(o);
+            std::thread::sleep(Duration::from_millis(300));
+            let now = city(o);
+            let low = now["lit_tops"][0][1].as_f64().is_some_and(|y| y >= below + 150.);
+            (low && now["lit"] == was["lit"] && now["grabbed"] == false).then_some(now)
+        })
+    } else {
+        lit
+    };
     // At rest nothing is read again, however often the state is asked.
     // (The read the lit file asked for, if the first came before the agent's call, lands first.)
     std::thread::sleep(Duration::from_millis(1500));

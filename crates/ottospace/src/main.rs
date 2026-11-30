@@ -4166,7 +4166,9 @@ impl Workspace {
         let tasks = self.model.sidebar == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
             || self.model.behind_tab().is_some();
-        let open = tasks || self.model.sidebar == Some(Section::Repos) || city;
+        // The sidebar floats, mostly closed: read whatever it shows, as when Tasks stood open, so a
+        // space's light, the counts and the cards hold.
+        let open = true;
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
         // needed. Read only while a city is on show; told only when they change.
         let due = self.pane_agents_read.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -5896,6 +5898,32 @@ impl Workspace {
     /// A press on a terminal starts a selection there: a drag, or a word or line by click count;
     /// with ⇧ it moves the far end of the one there (`press`).
     /// It also focuses the pane (`click_pane`), so the first click on an unfocused pane selects too.
+    /// A press, before the element under it acts: on the root, and on an open overlay (which
+    /// occludes the root, so its capture never sees a press there).
+    pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A press outside a row's open menu closes it, and is no press on what is there.
+        if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
+            return cx.stop_propagation();
+        }
+        // ⌥-click while the new-task box is open references what is under it, and
+        // does nothing else: the tab is not selected, the pane not focused.
+        if self.compose_point(event, window, cx) {
+            return cx.stop_propagation();
+        }
+        if self.model.visual.is_some() {
+            self.dispatch(Action::LeaveVisual, self.input, window, cx);
+        }
+        // The same for sneak mode: the click is the choice.
+        if self.model.sneak.is_some() {
+            self.dispatch(Action::LeaveSneak, self.input, window, cx);
+        }
+        // And for a mark that waits: a click on another row's pencil starts that one.
+        // Not a click in the name being typed: that places its cursor.
+        if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
+            self.dispatch(Action::MarkCancel, self.input, window, cx);
+        }
+    }
+
     fn terminal_mouse_down(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated a click on another pane captures it: it selects nothing.
         if self.model.annotated().is_some() {
@@ -9691,29 +9719,7 @@ impl Workspace {
             )
             // Any click leaves visual mode first, before the clicked element acts: visual mode has no
             // backdrop, and e.g. a click on an app pane must go live, not be replayed while blocked.
-            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                // A press outside a row's open menu closes it, and is no press on what is there.
-                if this.row_menu_press(event, window, cx) || this.agent_menu_press(event, window, cx) {
-                    return cx.stop_propagation();
-                }
-                // ⌥-click while the new-task box is open references what is under it, and
-                // does nothing else: the tab is not selected, the pane not focused.
-                if this.compose_point(event, window, cx) {
-                    return cx.stop_propagation();
-                }
-                if this.model.visual.is_some() {
-                    this.dispatch(Action::LeaveVisual, this.input, window, cx);
-                }
-                // The same for sneak mode: the click is the choice.
-                if this.model.sneak.is_some() {
-                    this.dispatch(Action::LeaveSneak, this.input, window, cx);
-                }
-                // And for a mark that waits: a click on another row's pencil starts that one.
-                // Not a click in the name being typed: that places its cursor.
-                if this.model.mark_input.is_some() && !this.in_mark_name(event.position) {
-                    this.dispatch(Action::MarkCancel, this.input, window, cx);
-                }
-            }))
+            .capture_any_mouse_down(cx.listener(Self::press_first))
             // Copy, in the menu too, only with something selected: in a field, else in the terminal.
             .when(self.transcript_selected() || self.field_selected() || self.copy_pane().is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx)))
