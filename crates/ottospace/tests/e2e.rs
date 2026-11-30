@@ -10729,8 +10729,9 @@ fn a_click_shows_a_session_and_resume_goes_on_with_it_in_the_drawer() {
     let codex_argv = bin.join("codex.argv");
 
     // At work elsewhere, or held by a live process: the drawer opens on it, says so, and starts nothing.
-    let now = std::fs::File::options().write(true).open(codex.join(&rollout)).unwrap();
-    now.set_modified(std::time::SystemTime::now()).unwrap();
+    // A write: a touch alone is no work.
+    let mut now = std::fs::File::options().append(true).open(codex.join(&rollout)).unwrap();
+    now.write_all(b"\n").unwrap();
     otto.wait_for("the Codex session at work", |o| {
         let rows = o.call(json!({"cmd": "state"}))["sessions_bar"]["rows"].clone();
         rows.as_array()?.iter().any(|row| row["id"] == busy && row["active"] == true).then_some(())

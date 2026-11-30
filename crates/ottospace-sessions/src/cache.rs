@@ -52,31 +52,24 @@ impl<T: Clone> Cache<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jsonl::tests::temp;
     use std::fs::{File, OpenOptions};
     use std::io::Write;
     use std::time::{Duration, SystemTime};
 
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
     // A touch keeps the time the file last grew; an append moves it (an idle session hidden stays so).
     #[test]
     fn a_touch_is_no_activity_and_a_write_is() {
-        let file = Scratch(std::env::temp_dir().join(format!("ottospace-cache-{}-touch", std::process::id())));
-        std::fs::write(&file.0, "{}\n").unwrap();
+        let file = temp("cache-touch");
+        std::fs::write(&file, "{}\n").unwrap();
         let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
-        File::options().write(true).open(&file.0).unwrap().set_modified(at(1_000)).unwrap();
+        File::options().write(true).open(&file).unwrap().set_modified(at(1_000)).unwrap();
         let cache: Cache<()> = Cache::default();
-        let read = || cache.get(&file.0, || Some(())).map(|(_, grew)| grew);
+        let read = || cache.get(&file, || Some(())).map(|(_, grew)| grew);
         assert_eq!(read(), Some(1_000_000));
-        File::options().write(true).open(&file.0).unwrap().set_modified(at(2_000)).unwrap();
+        File::options().write(true).open(&file).unwrap().set_modified(at(2_000)).unwrap();
         assert_eq!(read(), Some(1_000_000), "touched, not written");
-        let mut appended = OpenOptions::new().append(true).open(&file.0).unwrap();
+        let mut appended = OpenOptions::new().append(true).open(&file).unwrap();
         appended.write_all(b"{}\n").unwrap();
         appended.set_modified(at(3_000)).unwrap();
         assert_eq!(read(), Some(3_000_000), "written");
