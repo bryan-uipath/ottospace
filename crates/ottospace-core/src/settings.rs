@@ -952,6 +952,12 @@ pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> 
     with_value(text, "features", &serde_json::Value::Object(flags))
 }
 
+/// The file's value of top-level `key` as JSON text, read as the app reads it (a BOM first is
+/// fine). `None`: not set, or the file is no JSON object.
+pub fn value_of(text: &str, key: &str) -> Option<String> {
+    object(text).ok()?.get(key).map(serde_json::Value::to_string)
+}
+
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one.
 pub const WITHHELD: [&str; 3] = ["calendar_ics", "calendar_email", "agent_commands"];

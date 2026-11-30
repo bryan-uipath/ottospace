@@ -2128,6 +2128,23 @@ pub enum Action {
     FocusEditSave {
         at: u64,
     },
+    /// An agent proposes one setting (`settings_propose`): a card for the user; it writes nothing.
+    /// `value` and `current` (the file's value of `key` now, read by the shell) are JSON text.
+    SettingPropose {
+        key: String,
+        value: String,
+        why: String,
+        current: Option<String>,
+        now: u64,
+    },
+    /// ↵ on the setting card: the proposal of `revision`, the one shown, is written.
+    SettingAccept {
+        revision: u32,
+    },
+    /// N on the setting card: the file stays as it is.
+    SettingDecline {
+        revision: u32,
+    },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
     ZoomOut,
@@ -3352,6 +3369,9 @@ impl Action {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
             | Action::CityDiff { .. }
@@ -3433,7 +3453,10 @@ impl Action {
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. } => Some(Feature::DecisionSources),
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. } => Some(Feature::DecisionSources),
             Action::SessionUnhide { .. } | Action::HiddenPeek { .. } => Some(Feature::TerminalTasks),
             Action::ZoomOut
             | Action::ZoomMove { .. }
@@ -4009,6 +4032,11 @@ pub enum Effect {
     /// A closed decision's time is up: remove its file.
     RemoveDecision {
         id: u64,
+    },
+    /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
+    WriteSetting {
+        key: String,
+        value: String,
     },
     /// The week's focus changed: write `<home>/focus.json`.
     SaveFocus {
@@ -4964,6 +4992,10 @@ pub struct Model {
     pub focus: crate::focus::Focus,
     /// The week's focus editor while open: counts and ticks, no words.
     pub focus_edit: Option<focus::Edit>,
+    /// An agent's proposal of one setting, waiting for the user (`decision_sources`). Not in the
+    /// state: its words are an agent's (the card's `week` says one waits).
+    #[serde(skip)]
+    pub setting_asks: crate::setting_ask::SettingAsks,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -5229,6 +5261,7 @@ impl Default for Model {
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
+            setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off), but
             // `overlay_panels`: an experiment that changes how the sidebar and the drawer close.
             features: if cfg!(test) {
@@ -5741,6 +5774,7 @@ impl Model {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+            Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
             }
@@ -8399,7 +8433,10 @@ impl Model {
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. }) => self.focus_act(action, effects),
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }) => self.focus_act(action, effects),
             Action::ZoomOut => self.zoom_toggle(effects),
             Action::ZoomMove { dir } => self.zoom_move(dir),
             Action::ZoomCamera { step } => self.zoom_camera(step),
@@ -12778,6 +12815,9 @@ mod tests {
         Action::FocusEditMove { .. },
         Action::FocusEditToggle { .. },
         Action::FocusEditSave { .. },
+        Action::SettingPropose { .. },
+        Action::SettingAccept { .. },
+        Action::SettingDecline { .. },
         Action::ZoomOut,
         Action::ZoomMove { .. },
         Action::ZoomEnter { .. },
@@ -13260,6 +13300,9 @@ mod tests {
             Action::FocusEditMove { delta: 1 },
             Action::FocusEditToggle { row: None },
             Action::FocusEditSave { at: 0 },
+            Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
+            Action::SettingAccept { revision: 1 },
+            Action::SettingDecline { revision: 1 },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -13997,6 +14040,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
@@ -21983,6 +22027,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }

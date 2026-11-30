@@ -2583,6 +2583,15 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // The user's ↵ on an agent's proposal: the file watcher applies it, as a hand edit.
+                Effect::WriteSetting { key, value } => {
+                    let written = serde_json::from_str(value)
+                        .map_err(|err| err.to_string())
+                        .and_then(|value| config::save_value(key, &value));
+                    if let Err(why) = written {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveDefaultAgent { agent } => {
                     if let Err(why) = config::save_value("default_agent", &serde_json::json!(agent)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3701,10 +3710,46 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::SettingsPropose { key, value, why } => {
+                    // A card the user cannot reach is no proposal: Decisions must be on too.
+                    if !self.on(Feature::Decisions) {
+                        let _ = reply.send(control::error(Feature::Decisions.off()));
+                        continue;
+                    }
+                    let (now, value) = (now_ms(), value.to_string());
+                    // The file's value of `key` now: the same proposed makes no card.
+                    let current =
+                        ottospace_core::settings::value_of(&config::settings_text().unwrap_or_default(), &key);
+                    let refused = self.model.setting_asks.refusal(&key, &value, now);
+                    let asked = (key.clone(), value.clone());
+                    // Sent all the same: a refused proposal counts against the hour.
+                    self.dispatch(Action::SettingPropose { key, value, why, current, now }, Origin::Socket, window, cx);
+                    // Pending only if the card waiting is this one: another key's says nothing of it.
+                    let pending = (self.model.setting_asks.pending.as_ref())
+                        .filter(|p| refused.is_none() && (&p.key, &p.value) == (&asked.0, &asked.1));
+                    let message = match (&refused, pending) {
+                        (Some(why), _) => control::error(why),
+                        (None, Some(p)) => {
+                            serde_json::json!({ "ok": true, "status": "pending", "revision": p.revision }).to_string()
+                        }
+                        (None, None) => {
+                            serde_json::json!({ "ok": true, "status": "same", "revision": null }).to_string()
+                        }
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
                 Request::Settings => {
-                    let text = config::settings_text().unwrap_or_default();
+                    // A file there that cannot be read is not "no file": say so.
+                    let Some(text) =
+                        config::settings_text().or_else(|| config::settings_stamp().is_none().then(String::new))
+                    else {
+                        let _ = reply.send(control::error("settings.json could not be read"));
+                        continue;
+                    };
                     let mut seen = ottospace_core::settings::for_clients(&text);
                     seen["ok"] = true.into();
+                    seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
                     let _ = reply.send(seen.to_string());
                     continue;
                 }

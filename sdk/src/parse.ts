@@ -140,6 +140,7 @@ import type {
   MarkReply,
   MarksReply,
   SettingsReply,
+  SettingsProposeReply,
   RecordReply,
   ProbeBuffer,
   AudioProbeReply,
@@ -1154,9 +1155,11 @@ function decisionAccepted(value: unknown, at: string): DecisionAccepted {
 
 const setBy = oneOf(["user", "proposal"] as const, "who set the focus");
 
-function weekCard(value: unknown, at: string): { proposal: number } | "carry" {
+function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | "carry" {
   if (value === "carry") return value;
-  return { proposal: num(fields(value, at).proposal, `${at}.proposal`) };
+  const o = fields(value, at);
+  if ("setting" in o) return { setting: num(o.setting, `${at}.setting`) };
+  return { proposal: num(o.proposal, `${at}.proposal`) };
 }
 
 function seed(value: unknown, at: string): FocusEdit["from"] {
@@ -3274,6 +3277,16 @@ export function settingsReply(value: unknown): SettingsReply {
     values: fields(o.values, "values"),
     withheld: list(str)(o.withheld, "withheld"),
     wrong: list(str)(o.wrong, "wrong"),
+    proposable: list(str)(o.proposable, "proposable"),
+  };
+}
+
+export function settingsProposeReply(value: unknown): SettingsProposeReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    status: oneOf(["pending", "same"] as const, "what a proposal came to")(o.status, "status"),
+    revision: orNull(num)(o.revision, "revision"),
   };
 }
 

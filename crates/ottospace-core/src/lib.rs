@@ -79,6 +79,7 @@ pub mod seal;
 pub mod secrets;
 pub mod selection;
 pub mod sessions;
+pub mod setting_ask;
 pub mod settings;
 pub mod slot;
 pub mod sneak;

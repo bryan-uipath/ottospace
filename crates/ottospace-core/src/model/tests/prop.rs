@@ -464,6 +464,14 @@ impl Gen<'_> {
         })
     }
 
+    /// The waiting setting proposal's revision most of the time, else a stray one.
+    fn setting_revision(&mut self) -> u32 {
+        match self.m.setting_asks.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
+            Some(revision) => revision,
+            None => self.rng.pick(&[0, 1, 2, u32::MAX]),
+        }
+    }
+
     /// The waiting proposal's revision most of the time, else a stray one.
     fn proposal_revision(&mut self) -> u32 {
         match self.m.focus.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
@@ -2179,6 +2187,20 @@ const MAKERS: &[Make] = &[
     |g| Action::FocusEditMove { delta: g.rng.pick(&[-1, 1, 5, i32::MIN]) },
     |g| Action::FocusEditToggle { row: g.rng.maybe(|r| r.below(7)) },
     |g| Action::FocusEditSave { at: g.time() },
+    // A setting: right, wrong, private, or what the file says already.
+    |g| {
+        let (key, value) = g.rng.pick(&[
+            ("opacity", "0.8"),
+            ("opacity", "\"high\""),
+            ("tasks_view", "\"project\""),
+            ("calendar_ics", "\"https://made-up\""),
+            ("nope", "1"),
+        ]);
+        let current = g.rng.maybe(|r| r.pick(&["1", "0.8"]).to_string());
+        Action::SettingPropose { key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
+    },
+    |g| Action::SettingAccept { revision: g.setting_revision() },
+    |g| Action::SettingDecline { revision: g.setting_revision() },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -2874,7 +2896,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     // The week's card on show: no question or triage with it, and the card is the one waiting.
     if let Some(card) = run.week {
         ensure!(run.task.is_none() && run.sort.is_none(), "the week's card with another on show");
-        ensure!(m.week_card() == Some(card), "week card {card:?} on show, {:?} waiting", m.week_card());
+        let next = m.next_week_card(run.weeked);
+        ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
         ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
@@ -2899,9 +2922,9 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     );
     ensure!(m.tab_of(run.pane) == Some(run.tab), "its card is in tab {:?}", m.tab_of(run.pane));
     let triage = usize::from(run.sort.is_some() || (!run.sorted && m.sortable()));
-    let week = usize::from(run.week.is_some() || (!run.weeked && m.week_card().is_some()));
-    // The week's card and triage, dealt with in this run, count as one done each.
-    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted);
+    let week = m.week_cards(run.weeked);
+    // The week's card and triage, dealt with in this run, count as one done each; each setting's too.
+    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
     let of = done + queue.len() + triage + week;
     ensure!(run.at == done + 1 && run.of == of, "{} of {}, not of {of}", run.at, run.of);
     ensure!(tabs[0].title == format!("Decisions · {} of {}", run.at, run.of), "its tab reads {:?}", tabs[0].title);
@@ -4780,6 +4803,7 @@ impl Run {
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
+        let setting_before = m.setting_asks.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
@@ -4870,6 +4894,7 @@ impl Run {
             _ => None,
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
+        let setting_before_card = m.setting_asks.pending.clone();
         let effects = m.update(sent);
         check(m)?;
         {
@@ -4882,6 +4907,11 @@ impl Run {
                     Some((On::Week, *revision))
                 }
                 Action::FocusCarry { .. } if m.focus != week_before => Some((On::Week, 0)),
+                Action::SettingAccept { revision } | Action::SettingDecline { revision }
+                    if m.setting_asks.pending != setting_before_card =>
+                {
+                    Some((On::Setting, *revision))
+                }
                 Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
                 _ => None,
             };
@@ -6482,6 +6512,17 @@ impl Run {
                                 | Action::FocusCarry { .. }
                         );
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
+                }
+                // Only the user's ↵ on the setting card writes a setting: the proposal of the revision it names, as it was.
+                Effect::WriteSetting { key, value } => {
+                    let named = match &action {
+                        Action::SettingAccept { revision } => {
+                            setting_before.as_ref().filter(|p| p.revision == *revision)
+                        }
+                        _ => None,
+                    };
+                    let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
+                    ensure!(user && same, "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown");
                 }
                 // Only the user's P, or their Z of it, writes what skips triage; and it is what is held.
                 Effect::SaveTrust { trusted } => {
@@ -11006,4 +11047,22 @@ fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
         Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+#[test]
+fn seed_1812_a_swap_moves_no_window_another_pane_holds() {
+    replay(&[
+            Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+            Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+            slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+            Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+            Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+            Action::NewEmptyTab.sent_by(Origin::Socket),
+            adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$\",\"name\":\"app\"}", Some(1), "{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}").sent_by(Origin::System),
+            Action::Focus { pane: 2 }.sent_by(Origin::User),
+            adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE \\u001b[31m$\\t\",\"name\":\"app\"}", None, "{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN \\u001b[31m$\\t\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}").sent_by(Origin::System),
+            slot_make(6, 0, "{\"select\":{\"title\":\"*w1\",\"identifier\":\"*.main\"},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+            Action::SlotSwap { pane: 6, with: 2 }.sent_by(Origin::User),
+        ])
+        .unwrap();
 }
