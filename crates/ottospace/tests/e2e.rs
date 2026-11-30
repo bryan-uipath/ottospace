@@ -10679,7 +10679,9 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let reply = otto.user_start();
     assert_eq!(reply["state"]["active"], 1);
-    let argv = otto.wait_for("claude --resume", |_| agent_argv(&bin, "claude").filter(|argv| argv[1] == "--resume"));
+    let argv = otto.wait_for("claude --resume", |_| {
+        agent_argv(&bin, "claude").filter(|argv| argv.get(1).is_some_and(|a| a == "--resume"))
+    });
     assert_eq!(without_mcp(&argv[1..]), ["--resume", session.as_str()]);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
@@ -14808,7 +14810,7 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     let otto = launch_env("snooze", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the first reply", |o| (finish(o)["offered"] == true).then_some(()));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
@@ -22182,7 +22184,7 @@ fn dictating_a_reply_moves_nothing_in_its_composer_and_keeps_the_words_in_its_dr
     let otto = launch_env("dictate-reply", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the reply", |o| {
