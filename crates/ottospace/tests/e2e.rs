@@ -5867,10 +5867,11 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "select_space", "index": 0}));
     // The top row's + is the user's: a client's label on it makes no workspace.
     assert_eq!(sneak_to(&otto, "top:new_workspace")["workbooks"], json!([]));
-    // ⌘N opens the box, a top-bar button the picker. Neither lets sneak mode start.
+    // ⌘N opens the box: labels on its controls alone. A top-bar button opens the picker: no labels.
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["mode"], "compose");
-    let refused = otto.raw(r#"{"cmd":"sneak"}"#);
-    assert!(refused["error"].as_str().is_some_and(|e| e.contains("normal, list or talk")), "{refused}");
+    let (_, labels) = sneak(&otto);
+    assert!(labels.keys().all(|id| ottospace_core::sneak::in_compose(id)), "{labels:?}");
+    otto.call(json!({"cmd": "key", "keys": "escape"}));
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     assert_eq!(sneak_to(&otto, "top:split_down")["state"]["picker"]["axis"], "down");
     assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
@@ -8988,6 +8989,42 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
 /// there already: nothing made, the task kept, the notice says why.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back() {
+    let root = support::temp(&format!("ottospace-e2e-box-sneak-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let home = user_folder("box-sneak", &json!({"repos": repos_in(&root.join("repos"))}).to_string());
+    let env =
+        [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("box-sneak", &env);
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    let new = otto.user_key("F i x")["compose_worktree"]["new"].as_bool().expect("a worktree offered");
+
+    // ⌘;: labels on the box's controls alone, none on the rail or the panes behind it.
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert!(labels.keys().all(|id| ottospace_core::sneak::in_compose(id)), "{labels:?}");
+    // The worktree's label flips this checkout and a new worktree, as its click does.
+    let chosen = otto.user_key(&letters(&labels["pick:worktree"]));
+    assert_eq!((&chosen["mode"], &chosen["compose_worktree"]["new"]), (&json!("compose"), &json!(!new)), "{chosen}");
+
+    // Esc: the line has the keys again, its words as they were.
+    sneak_labels(&otto.user_key("cmd-;"));
+    otto.user_key("escape");
+    let typed = otto.user_key("e s");
+    assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("Fixes")), "{typed}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {

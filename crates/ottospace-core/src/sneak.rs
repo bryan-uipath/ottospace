@@ -39,6 +39,16 @@ pub fn destructive(id: &str) -> bool {
     id.starts_with("close:") || id.starts_with("tab-close:") || id.starts_with("mark-remove:")
 }
 
+/// A control of the new-task box a label can press while its line has the keyboard: the rest of
+/// the window is under or behind it. e.g. `pick:worktree` (this checkout or a new worktree).
+pub fn in_compose(id: &str) -> bool {
+    matches!(
+        id,
+        "compose-attach" | "compose-pen" | "compose-sheet" | "compose-start" | "pick:worktree" | "drawer:close"
+    ) || id.starts_with("picker:")
+        || id.starts_with("snapshot:")
+}
+
 fn own_id(target: &Target) -> Option<&str> {
     match &target.source {
         Source::Own { id } => Some(id),

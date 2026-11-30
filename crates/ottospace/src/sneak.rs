@@ -215,7 +215,7 @@ impl Workspace {
                     // In a test run, once the labels are drawn too.
                     Some(_) => this.answer(reply, window, cx),
                     None => {
-                        let why = "sneak mode starts from normal, list or talk mode: leave the app or close the box";
+                        let why = "sneak mode starts from normal, list, talk or new-task mode: leave the app or close the picker";
                         drop(reply.send(control::error(why)))
                     }
                 }

@@ -1,0 +1,13 @@
+# Sneak mode (⌘;) over the new-task box: labels on its own controls alone (+, ✎, pickers,
+# this checkout or a new worktree, Start, ?), none on the panes behind it. Made-up repository.
+{"until":"state.repos.0.name","is":"app"}
+{"cmd":"section","section":"repos"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"until":"compose_worktree.branch","is":"fix-the-zoom"}
+{"settle":300}
+{"shot":"box"}
+{"cmd":"key","keys":"cmd-;","as":"user"}
+{"settle":300}
+{"shot":"labels"}

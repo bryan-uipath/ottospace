@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents;
 use crate::apps;
-use crate::ax::Target;
+use crate::ax::{Source, Target};
 use crate::calendar::{self, Calendar};
 use crate::capture::{self, Content, Facts, Tool};
 use crate::capture_model::Collection;
@@ -7907,6 +7907,10 @@ impl Model {
                     let app =
                         self.focused.and_then(|id| self.pane(id)).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
                     self.sneak = Sneak::leaving_room(targets, app);
+                } else if self.mode() == Mode::Compose && !self.keys {
+                    // Over the box: only its own controls; Esc gives its line the keys back.
+                    let own = |t: &Target| matches!(&t.source, Source::Own { id } if crate::sneak::in_compose(id));
+                    self.sneak = Sneak::leaving_room(targets.into_iter().filter(own).collect(), false);
                 }
                 // Two sets of chips from one alphabet would not say which a letter means.
                 if let Some(sneak) = &mut self.sneak {
@@ -14011,12 +14015,18 @@ mod tests {
         m.update(Action::Enter { pane: 1 });
         assert_eq!((sneak(&mut m, 3), m.mode(), m.live), (vec![], Mode::App, Some(1)));
         m.update(Action::Leave);
-        // The picker, the new-task box and the key reference cover the controls.
+        // The picker and the key reference cover the controls.
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
         assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Pick));
         m.update(Action::ClosePicker);
+        // Over the new-task box: its own controls alone, and Esc gives its line the keys back.
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose));
+        assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose), "none of the box's");
+        let box_controls = vec![control("c0", 0.), control("pick:worktree", 30.), control("picker:#", 60.)];
+        assert_eq!((m.update(Action::Sneak { targets: box_controls }), m.mode()), (vec![], Mode::Sneak));
+        assert_eq!((label_of(&m, "c0"), label_of(&m, "pick:worktree").is_some()), (None, true));
+        m.update(Action::LeaveSneak);
+        assert_eq!(m.mode(), Mode::Compose);
         m.update(Action::CloseCompose);
         m.update(Action::ToggleKeys);
         assert_eq!((sneak(&mut m, 3), m.sneak.is_none()), (vec![], true));
