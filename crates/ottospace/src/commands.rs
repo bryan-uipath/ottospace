@@ -482,7 +482,8 @@ fn file_row(row: gpui::Stateful<gpui::Div>, file: &FileRow) -> gpui::Stateful<gp
             runs.push((range, style));
         }
         runs.extend((end < text.len()).then(|| (end..text.len(), plain)));
-        let text = SharedString::from(text.to_string());
+        // One line, as `cut_text`: a newline is one byte, as the space, so the runs stay put.
+        let text = SharedString::from(text.replace('\n', " "));
         crate::cut_over(text.clone(), StyledText::new(text).with_highlights(runs)).font_weight(FontWeight::BOLD)
     };
     let name = lit(name, skip, None).flex_shrink_0().max_w_full();

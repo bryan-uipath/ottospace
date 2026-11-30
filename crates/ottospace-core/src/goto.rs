@@ -150,6 +150,9 @@ pub fn file_heading(rows: &[FileRow], at: usize, query: &str) -> Option<&'static
 /// The chars of `path` that `query` matched, as `file_score` found it (`kind`): in the name, or
 /// through the path; a long query's letters where it is whole.
 fn file_hits(query: &[char], path: &str, kind: u8) -> Vec<usize> {
+    if query.is_empty() {
+        return Vec::new();
+    }
     let name = path.rsplit('/').next().unwrap_or(path);
     let (text, offset) = match kind {
         0 => (path, 0),

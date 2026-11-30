@@ -559,7 +559,7 @@ Repos click opened it there), else its space's (a task's worktree, a workspace's
 Repos section lists it. Type to find one: a match in a file's name ranks before one only in its
 folders, a name it starts before one it runs through, letters in a row and at word starts higher,
 then the files you opened recently, then the shorter path. Nothing typed: the recent ones first,
-under "recently opened", the others under "files". A query longer than 32 letters is found whole.
+under "recently opened", the others then under "files" (no headings while none is recent). A query longer than 32 letters is found whole.
 Each row, as VS Code's quick open: a swatch of its kind's colour (code, test, docs, config, data:
 the code city's roof colours), its name, then its folder muted and cut first; the letters that
 matched in bold. ↵ opens it in a viewer (in the focused pane if it
