@@ -58,17 +58,27 @@ fn take(taken: &Shared) -> Taken {
 }
 
 /// Apple's model, in or not. Not in by its status (also one on disk, at times): the system is
-/// asked for it, and a quick answer settles it; a real download goes on, and this start fails.
-fn model_in() -> Result<(), String> {
+/// asked for it, and a quick answer settles it. A download under way fails at once; `stop` set
+/// meanwhile (a chord) fails as the user's own stop.
+fn model_in(stop: &AtomicBool) -> Result<(), String> {
+    const DOWNLOADING: &str = "Apple's speech model is downloading: dictate again once it is in";
     if listen_live::ready()? {
         return Ok(());
     }
+    if speech::status(None) == speech::Status::Downloading {
+        return Err(DOWNLOADING.into());
+    }
     let (send, answer) = std::sync::mpsc::channel();
-    std::thread::spawn(move || drop(send.send(listen_live::install())));
-    match answer.recv_timeout(INSTALL_WAIT) {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(why)) => Err(format!("Apple's speech model did not install: {why}")),
-        Err(_) => Err("Apple's speech model is downloading: dictate again once it is in".into()),
+    speech::install(None, move |done| drop(send.send(done)));
+    let until = std::time::Instant::now() + INSTALL_WAIT;
+    loop {
+        match answer.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(why)) => return Err(format!("Apple's speech model did not install: {why}")),
+            Err(_) if stop.load(Ordering::Relaxed) => return Err(STOPPED.into()),
+            Err(_) if std::time::Instant::now() < until => {}
+            Err(_) => return Err(DOWNLOADING.into()),
+        }
     }
 }
 
@@ -121,7 +131,7 @@ impl LiveMic {
         )
         .map_err(|why| why.to_string())?;
         // After the mic: it hears while the model is checked.
-        model_in()?;
+        model_in(&stop)?;
         let into = taken.clone();
         let heard = move |said: speech::Heard| {
             if let Ok(mut taken) = into.lock() {
