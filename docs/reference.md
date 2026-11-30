@@ -1250,7 +1250,7 @@ says so.
   parent); `o` (↵) opens a file in the viewer beside (the same viewer for the next one) and keeps
   the keyboard. `/` then letters goes to the next name holding them (the status bar shows `/…`),
   ↵ keeps it, Esc goes back; `n` `N` find it again. A click opens as ↵ does.
-- What git ignores is hidden; **Show ignored** in its header shows it. `.git` is never listed.
+- What git ignores is listed faded; **Hide ignored** in its header hides it. `.git` is never listed.
   Git's marks: `M` changed, `A` added, `U` new, `!` in conflict; a folder carries the strongest
   under it. Read once (`git status`, hardened as the status bar's) in a checkout Repos lists.
 - Folders are read one at a time, off the main thread, as you open them; at most 5,000 names a

@@ -1,0 +1,13 @@
+# The File Explorer lists what git ignores faded: a made-up checkout with an ignored `target/` and log.
+{"tree": "repos/notes", "files": 120}
+{"write": "repos/notes/.gitignore", "text": "target/\n*.log\n"}
+{"write": "repos/notes/target/made-up.bin", "text": "made up"}
+{"write": "repos/notes/debug.log", "text": "made up"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-x", "as": "user"}
+{"until": "explorers.2.rows", "exists": true}
+{"settle": 500}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "tree"}
