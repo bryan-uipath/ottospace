@@ -1006,7 +1006,9 @@ written a second after a change and at quit, readable by you alone.
   gone on with by itself at the next start (`claude --resume`, `codex resume`), once its session
   is read and found idle. A Claude Code session a terminal of yours took over is left alone; Codex
   records no live process, so its task is resumed even then. A Codex task quit in its first
-  seconds, before its session was found, waits for Resume session.
+  seconds, before its session was found, is not resumed: Start agent starts it again, its task
+  sent once. A task in no listed repository is not resumed either (its session is read only in
+  listed checkouts): Resume session goes on with it.
   Nothing is sent: a turn cut off by the quit waits for your next message. In Chat, what the session's file has of
   before shows above the composer: its calls, its edits' diff cards, a line per message (the
   words are in the file: Terminal shows them); ↵ on a message goes on with it. An agent ottospace
