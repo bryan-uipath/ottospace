@@ -27,6 +27,7 @@ import type {
   Feature,
   FileKind,
   Finish,
+  DictateCard,
   Dictation,
   Listen,
   ListenLine,
@@ -1724,6 +1725,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
+    done: bool(o.done, `${at}.done`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }
@@ -2060,6 +2062,7 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
@@ -2286,6 +2289,7 @@ function model(value: unknown, at: string): Model {
     features: list(feature)(o.features, `${at}.features`),
     listen: orNull(listen)(o.listen, `${at}.listen`),
     dictation: orNull(dictation)(o.dictation, `${at}.dictation`),
+    dictate_card: orNull(dictateCard)(o.dictate_card, `${at}.dictate_card`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     slots: map(slot)(o.slots, `${at}.slots`),
@@ -2422,12 +2426,25 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
 
 function dictation(value: unknown, at: string): Dictation {
   const o = fields(value, at);
-  const target = o.target === "compose" ? ("compose" as const) : { reply: subject(fields(o.target, `${at}.target`).reply, `${at}.target.reply`) };
+  const into = o.target === "compose" ? undefined : fields(o.target, `${at}.target`);
+  const target =
+    into === undefined
+      ? ("compose" as const)
+      : "terminal" in into
+        ? { terminal: num(into.terminal, `${at}.target.terminal`) }
+        : { reply: subject(into.reply, `${at}.target.reply`) };
   return {
     target,
     press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
     started_ms: num(o.started_ms, `${at}.started_ms`),
+    as_said: bool(o.as_said, `${at}.as_said`),
   };
+}
+
+function dictateCard(value: unknown, at: string): DictateCard {
+  const o = fields(value, at);
+  const stages = ["ask", "translating", "read", "change", "delete", "confirm", "failed"] as const;
+  return { pane: num(o.pane, `${at}.pane`), stage: oneOf(stages, "a card's stage")(o.stage, `${at}.stage`) };
 }
 
 function listen(value: unknown, at: string): Listen {

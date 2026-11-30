@@ -629,12 +629,12 @@ impl Workspace {
         let edge =
             div().id("compose-edge").relative().h(px(40.)).px_1().flex().items_center().gap_1().overflow_hidden();
         // While dictating, the strip takes the row: no button moves under the pointer.
-        let edge = match self.dictate_strip(false, cx) {
+        let edge = match self.dictate_strip(crate::dictate::Spot::Compose, cx) {
             Some(strip) => edge.child(strip),
             None => edge
                 .child(attach)
                 .children(pen)
-                .children(self.dictate_mic(false, cx))
+                .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
                 .child(div().flex_1())
                 .children(self.agent_picker(cx))
                 .child(self.compose_button(quick, cx)),
@@ -643,7 +643,7 @@ impl Workspace {
             .child(line)
             .children(attached)
             .child(edge.child(self.controls.mark("compose-edge")))
-            .children(self.dictate_ring(false));
+            .children(self.dictate_ring(crate::dictate::Spot::Compose));
         // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
         let pickers = self.pickers(cx);
         let place = (!pickers.is_empty()).then(|| {

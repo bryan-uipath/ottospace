@@ -15,6 +15,7 @@ pub mod live_layer;
 pub mod locale;
 pub mod magnify;
 pub mod meeting;
+pub mod mic;
 pub mod modifiers;
 pub mod oslog;
 pub mod pasteboard;

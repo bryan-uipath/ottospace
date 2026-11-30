@@ -192,7 +192,7 @@ fn grey_dot() -> Div {
 }
 
 /// Five bars, lit up to the level.
-fn bars(level: f32) -> Div {
+pub(crate) fn bars(level: f32) -> Div {
     let lit = (level.clamp(0., 1.) * 5.).ceil() as usize;
     div().flex_none().h(px(12.)).flex().items_end().gap(px(1.5)).children((0..5).map(|i| {
         let colour = if i < lit { theme::RECORDING } else { theme::BORDER };

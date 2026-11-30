@@ -654,9 +654,18 @@ impl Workspace {
 
     /// A button of `kind`, its control `<of>:<name>`, its tip on hover.
     fn marked(&self, of: &str, name: &'static str, kind: ui::Button, tip: &'static str) -> Stateful<Div> {
+        self.bare(of, name, kind).tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+    }
+
+    /// `talk_action` with no tip: its caller gives one (one tooltip an element).
+    pub(crate) fn talk_action_bare(&self, name: &'static str, label: &str) -> Stateful<Div> {
+        self.bare("talk", name, ui::Button::Secondary(label.to_string().into()))
+    }
+
+    /// `marked` with no tip.
+    fn bare(&self, of: &str, name: &'static str, kind: ui::Button) -> Stateful<Div> {
         ui::button(name, kind, ui::State::Rest)
             .child(self.controls.mark(format!("{of}:{name}")))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
             // The press must not reach the drawer, which takes the keyboard on a press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }

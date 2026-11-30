@@ -145,6 +145,9 @@ pub struct InPane {
     /// When its file last changed (milliseconds since 1970).
     #[serde(default)]
     pub last_activity: Option<u64>,
+    /// Its file's length in bytes (`Found::len`).
+    #[serde(default)]
+    pub len: Option<u64>,
     /// What it waits for now, when its runner says so (`Disk::waits`). None: not said.
     #[serde(default)]
     pub waits_for: Option<WaitsFor>,
@@ -222,6 +225,9 @@ pub struct Hidden {
     pub since: Option<u64>,
     #[serde(default)]
     pub worked: bool,
+    /// Its file's length when hidden (`Found::len`), kept across restarts: only a change is a write.
+    #[serde(default)]
+    pub len: Option<u64>,
 }
 
 impl Hidden {
@@ -306,6 +312,9 @@ pub struct Found {
     /// When its file last changed (milliseconds since 1970).
     #[serde(default)]
     pub last_activity: Option<u64>,
+    /// Its file's length in bytes: a hide compares it, across restarts, to tell a write from a touch.
+    #[serde(default)]
+    pub len: Option<u64>,
     pub active: bool,
     /// Where its work goes now, while it is active: `shell`, `files`, `network`, ...
     #[serde(default)]
@@ -511,6 +520,7 @@ mod tests {
             cwd,
             repo,
             started,
+            len: None,
             last_activity,
             active,
             station,
@@ -686,6 +696,7 @@ mod tests {
             pane: 1,
             runner: "codex".into(),
             id: "a".into(),
+            len: None,
             last_activity: last,
             waits_for,
             cwd: None,
@@ -709,6 +720,7 @@ mod tests {
             pane,
             runner: runner.into(),
             id: id.into(),
+            len: None,
             last_activity: None,
             waits_for: None,
             cwd: None,

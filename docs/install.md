@@ -72,4 +72,20 @@ Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. 
 replace an `ottospace.app` it did not install (one from `scripts/bundle.sh`, say) without
 `--force`. Once it has installed the app, `osi update` keeps it at the same build as the command.
 
+### With web panes
+
+The build with web panes (Chromium inside, ~400 MB) is its own app, beside the normal install:
+
+```sh
+osi install main --web      # or: osi install pr 30 --web. Needs gh, signed in.
+ottospace-web               # starts it from a terminal, with that terminal's permissions
+open -a "ottospace Web"     # or from Finder or Spotlight
+```
+
+It installs `~/Applications/ottospace Web.app` and the command `ottospace-web`, which runs the app's
+binary in place (Chromium must sit beside it). The `ottospace` command, `ottospace.app`, `osi update`
+and `osi rollback` are left alone: run the install again to update it. Quit any other ottospace
+first: both use `~/.ottospace` and the control socket. Its builds are workflow artifacts of
+`build-web.yml`, kept 5 days; `osi uninstall` removes it too.
+
 How this works and why: [docs/ai/install-and-update.md](ai/install-and-update.md).
