@@ -758,6 +758,17 @@ rm -f "$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install main --force
 check "no file (nothing running, or only \`ottospace ctl\`): not said" not_says "is running"
 printf '%s\n%s\n' "$alive" "$ours" >"$HOME/.ottospace/running"
+publish_web main W3
+run env OSI_PS="$work/ps-ours" "$osi" install main --web
+check "the normal command running: a web install does not say it is" eval 'says "Installed ottospace Web" && not_says "is running"'
+web_exe="$(cd -P "$HOME/Applications" && pwd)/ottospace Web.app/Contents/MacOS/ottospace"
+printf '%s\n%s\n' "$alive" "$web_exe" >"$HOME/.ottospace/running"
+printf '#!/bin/sh\necho "%s"\n' "$web_exe" >"$work/ps-web"
+chmod 755 "$work/ps-web"
+run env OSI_PS="$work/ps-web" "$osi" install main --web
+check "the web app running: a web install says so" says "$running_line"
+rm -f "$HOME/.ottospace/running"
+printf '%s\n%s\n' "$alive" "$ours" >"$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install main --force
 check "the installed app running: said in one line" says "$running_line"
 # The app bundle running, then moved aside by the update: lsof would name its new place.

@@ -176,7 +176,7 @@ gh_find() {
   if [ -z "$gh_cmd" ]; then
     gh_cmd="$(PATH="$user_path" command -v gh || true)"
   fi
-  [ -n "$gh_cmd" ] || die "pull request builds need the GitHub CLI: https://cli.github.com (then: gh auth login)"
+  [ -n "$gh_cmd" ] || die "pull request and web builds need the GitHub CLI: https://cli.github.com (then: gh auth login)"
 }
 
 # GH_HOST and GH_REPO are dropped, and callers name github.com: no other host can stand in.
@@ -779,10 +779,15 @@ install_web() {
   rm -rf "$staged_app"
   ditto "$tmp/web/ottospace.app" "$staged_app"
   # Asked before the swap, as for the app: the running file's path changes when it is moved.
+  # The web app's binary only: the normal command is not being replaced.
   app="$web_app"
+  cmd="$web_app/Contents/MacOS/ottospace"
   was_running=0
   if is_running; then was_running=1; fi
-  # Only renames from here. A failure puts the old app back (cleanup).
+  # The command first: its text is the same for every build. Then renames; a failure puts the
+  # old app back (cleanup).
+  mv -f "$staged" "$web_cmd" || die "could not write $web_cmd. Nothing was changed."
+  staged=""
   if [ -e "$web_app" ] || [ -L "$web_app" ]; then
     aside_app="$app_dir/.ottospace Web.app.old.$$"
     rm -rf "$aside_app"
@@ -790,8 +795,6 @@ install_web() {
   fi
   mv "$staged_app" "$web_app"
   staged_app=""
-  mv -f "$staged" "$web_cmd" || die "could not write $web_cmd"
-  staged=""
   if [ -n "$aside_app" ]; then rm -rf "$aside_app"; fi
   aside_app=""
   write_state "$state_dir/web" "channel=$channel" "ref=$ref" "version=$b_version" "commit=$b_commit" \
@@ -1124,6 +1127,11 @@ cmd_uninstall() {
   # Only the places osi would install to, and only when its record names them.
   web_places
   if web_owned; then
+    # Is the web app running? Asked as for the normal pair, then the pair put back.
+    normal_cmd="$cmd" normal_app="$app"
+    cmd="$web_app/Contents/MacOS/ottospace" app="$web_app"
+    if is_running; then was_running=1; fi
+    cmd="$normal_cmd" app="$normal_app"
     if [ -d "$web_app" ] && [ ! -L "$web_app" ]; then
       rm -rf "$web_app"
       say "Removed $web_app"
