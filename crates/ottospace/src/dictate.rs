@@ -234,17 +234,9 @@ impl Workspace {
     fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         let stop = Arc::new(AtomicBool::new(false));
         self.dictate_sound = Some(Sound::Starting(id.clone(), stop.clone()));
-        // Right ⌥ held over a terminal may be Meta's (⌥B): the mic opens once it is a hold or a tap,
-        // never for a chord, which stops it first.
-        let wait = self
-            .model
-            .dictation
-            .as_ref()
-            .is_some_and(|on| matches!(on.target, Target::Terminal(_)) && matches!(on.press, Press::Held { .. }));
+        // At once, also over a terminal: the first words are said as the key goes down. A chord
+        // (Meta's ⌥B) cancels it, keeping nothing heard.
         cx.spawn_in(window, async move |this, cx| {
-            if wait {
-                cx.background_executor().timer(Duration::from_millis(dictation::HOLD_MS)).await;
-            }
             let opening = id.clone();
             let opened = cx.background_executor().spawn(async move { LiveMic::open(opening, stop) }).await;
             let _ = this.update_in(cx, |this, window, cx| this.dictate_opened(id, opened, window, cx));
