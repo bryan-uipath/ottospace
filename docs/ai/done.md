@@ -67,7 +67,8 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   over the first 150 ms (`Frame::content`) while the ring and tick draw over them: a crossfade,
   as GPUI cannot scale an element's picture, over everything, and asks for frames only while it plays.
 - A click on a done task's row makes it a task again and goes on with its session, if it has one.
-- Who: the user alone. `TaskDone`, `TaskLater`, `DoneUndo` and the answer to Later's question
-  from any other origin are refused (`finish::USERS_ALONE`).
+- Who: the user alone. `TaskDone`, `TaskAwait` and `DoneUndo` from any other origin are refused
+  (`finish::USERS_ALONE`).
 - Property rules: a task the user marked done has no running agent, or its stop was asked; one put
-  away is not on the rail nor in front; the seal plays only for the user's Done.
+  away is not on the rail nor in front; a snoozed one is away with its agent running, and once it
+  has worked, only while it works; the seal plays only for the user's Done.
