@@ -71,6 +71,8 @@ pub struct FileView {
     path: String,
     /// Shows the file's change since the last commit (`Viewer::diff`), read from git.
     diff: bool,
+    /// Or from a review list's base (`Viewer::base`).
+    base: Option<review::Base>,
     /// The checkouts git may be asked about (`status_bar::reads_changes`).
     roots: Vec<String>,
     body: Body,
@@ -96,10 +98,11 @@ pub struct FileView {
 }
 
 impl FileView {
-    fn new(path: String, shows: Shows, diff: bool, roots: Vec<String>) -> Self {
+    fn new(path: String, shows: Shows, diff: bool, base: Option<review::Base>, roots: Vec<String>) -> Self {
         let mut view = FileView {
             path,
             diff,
+            base,
             roots,
             body: Body::None,
             reading: None,
@@ -124,10 +127,13 @@ impl FileView {
         let (send, read) = channel();
         let path = self.path.clone();
         if self.diff {
-            let roots = self.roots.clone();
+            let (roots, base) = (self.roots.clone(), self.base.clone());
             std::thread::spawn(move || {
                 let at = diff_stamp(&path);
-                let (read, loaded) = read_diff(&path, &roots);
+                let (read, loaded) = match &base {
+                    Some(base) => read_base_diff(&path, base, &roots),
+                    None => read_diff(&path, &roots),
+                };
                 let _ = send.send((read, loaded, at));
                 ottospace_mac::wake::post();
             });
@@ -248,10 +254,34 @@ fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    // A fixed argv; the path a literal pathspec, never a pattern.
-    let mut diff = crate::child::git_read(Path::new(&top));
-    diff.env("GIT_LITERAL_PATHSPECS", "1");
-    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "HEAD", "--"]).arg(&rel);
+    git_diff(&top, &["HEAD"], &[&rel], path)
+}
+
+/// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
+/// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
+fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, Option<Loaded>) {
+    let top = crate::explorer_pane::listed_top(&base.root, roots).and_then(|top| top.to_str().map(str::to_string));
+    let Some(top) = top else { return (Read::Unreadable, None) };
+    let rel = path.strip_prefix(base.root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
+    let plain = |rel: &&str| rel.split('/').all(ottospace_core::explorer::listable);
+    // A rename across both its paths, as a rename (`-M`); its old path plain too.
+    let from = base.from.as_deref().filter(plain);
+    match rel.filter(plain).filter(|_| review::ref_name(&base.base)) {
+        Some(rel) => {
+            let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
+            git_diff(&top, &["-M", "--merge-base", &base.base, "HEAD"], &rels, path)
+        }
+        None => (Read::Unreadable, None),
+    }
+}
+
+/// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
+/// objects only, parsed, its lines coloured as `path`'s kind.
+fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
+    // A fixed argv; the paths literal pathspecs, never patterns.
+    let mut diff = crate::child::git_read(Path::new(top));
+    diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
+    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]).args(revs).arg("--").args(rels);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return (Read::TooLarge { bytes: DIFF_BYTES }, None),
@@ -366,12 +396,14 @@ impl Workspace {
     /// Each tick: a view for each viewer pane, the files read handed to the core, changes on
     /// disk read again once they settle, and the core told where each view on show is.
     pub(crate) fn sync_viewers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let files: HashMap<PaneId, (String, Shows, bool)> = self
+        let files: HashMap<PaneId, (String, Shows, bool, Option<review::Base>)> = self
             .model
             .viewers
             .iter()
             .filter_map(|(id, view)| match &self.model.pane(*id)?.kind {
-                ottospace_core::Kind::File { path } => Some((*id, (path.clone(), view.shows, view.diff))),
+                ottospace_core::Kind::File { path } => {
+                    Some((*id, (path.clone(), view.shows, view.diff, view.base.clone())))
+                }
                 _ => None,
             })
             .collect();
@@ -379,7 +411,9 @@ impl Workspace {
         let mut retired = std::mem::take(&mut self.retired_pictures);
         self.viewers.retain(|id, view| {
             // A file's view and its diff's are two: one going to the other is read again.
-            let kept = files.get(id).is_some_and(|(path, _, diff)| *path == view.path && *diff == view.diff);
+            let kept = files
+                .get(id)
+                .is_some_and(|(path, _, diff, base)| *path == view.path && *diff == view.diff && *base == view.base);
             if !kept {
                 retired.extend(view.frames());
             }
@@ -387,10 +421,10 @@ impl Workspace {
         });
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
-        let roots = if files.values().any(|(.., diff)| *diff) { self.model.checkout_roots() } else { Vec::new() };
-        for (id, (path, shows, diff)) in &files {
-            let view =
-                self.viewers.entry(*id).or_insert_with(|| FileView::new(path.clone(), *shows, *diff, roots.clone()));
+        let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
+        for (id, (path, shows, diff, base)) in &files {
+            let view = (self.viewers.entry(*id))
+                .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone()));
             if *diff {
                 view.roots.clone_from(&roots);
             }
@@ -1139,5 +1173,51 @@ mod tests {
     fn a_name_and_its_folder() {
         assert_eq!(name_and_dir("/w/app/README.md"), ("README.md".into(), "/w/app".into()));
         assert_eq!(name_and_dir("/x"), ("x".into(), "/".into()));
+    }
+
+    /// A review's diff from its base: a renamed file read across both paths is a rename, its one
+    /// edit only; a removed file's lines removed; a base that is also a folder's name still the base.
+    #[test]
+    fn a_base_diff_reads_a_rename_as_one_and_a_removed_file() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("resolved");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&top)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        let lines: String = (1..=30).map(|n| format!("made-up {n}\n")).collect();
+        fs::write(top.join("old.rs"), &lines).expect("a file");
+        fs::write(top.join("gone.rs"), "a\nb\n").expect("a file");
+        fs::create_dir_all(top.join("main")).expect("a folder named as the base");
+        fs::write(top.join("main/x"), "x\n").expect("a file");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        git(&["mv", "old.rs", "new.rs"]);
+        fs::write(top.join("new.rs"), lines.replace("made-up 7\n", "made-up seven\n")).expect("an edit");
+        git(&["rm", "-q", "gone.rs"]);
+        git(&["commit", "-qam", "two"]);
+        let root = top.to_string_lossy().into_owned();
+        let roots = vec![root.clone()];
+        let base =
+            |from: Option<&str>| review::Base { root: root.clone(), base: "main".into(), from: from.map(String::from) };
+        let counts = |read: Read| match read {
+            Read::Diff { added, removed, .. } => Some((added, removed)),
+            _ => None,
+        };
+        let renamed = read_base_diff(&format!("{root}/new.rs"), &base(Some("old.rs")), &roots).0;
+        assert_eq!(counts(renamed), Some((1, 1)));
+        let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
+        assert_eq!(counts(gone), Some((0, 2)));
+        assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
     }
 }

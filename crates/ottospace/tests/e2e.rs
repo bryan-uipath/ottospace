@@ -1604,6 +1604,133 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     assert_eq!(top(&otto), Some(0));
 }
 
+/// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
+/// stand-in gh's `baseRefName`, not the default branch), in reading order; ↵ opens a file's diff
+/// from that base, ticked; `]f` the next file's, `[f` back to a removed file's. Never a path or a
+/// line of it in the state's shape.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_diff() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-review-list-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("docs")).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    // main, then develop with a file of its own, then the feature branch from develop.
+    git(&app, &["init", "-q", "-b", "main"]);
+    let lines: Vec<String> = (1..=20).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(app.join("src/store.rs"), lines.join("\n") + "\n").unwrap();
+    std::fs::write(app.join("docs/old.md"), "made-up SECRET-OLD\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "develop"]);
+    std::fs::create_dir_all(app.join("lib")).unwrap();
+    std::fs::write(app.join("lib/b.rs"), "made-up\n").unwrap();
+    commit("develop's own");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let mut changed = lines.clone();
+    changed[4] = "made-up SECRET-NEW".into();
+    std::fs::write(app.join("src/store.rs"), changed.join("\n") + "\n").unwrap();
+    std::fs::write(app.join("src/store_test.rs"), "made-up test\n").unwrap();
+    std::fs::write(app.join("Cargo.lock"), "made-up lock\n").unwrap();
+    std::fs::remove_file(app.join("docs/old.md")).unwrap();
+    commit("the change");
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let app = app.canonicalize().unwrap();
+    // gh's answer: the feature branch's pull request, onto develop.
+    let answer = json!([{"number": 7, "title": "Secret title", "isDraft": false, "headRefName": "feature",
+        "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false,
+        "baseRefName": "develop", "statusCheckRollup": [], "url": "https://github.com/o/app/pull/7"}]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("review-list", &settings);
+    let otto = Otto::launch_with(
+        "review-list",
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_GH", gh.to_str().unwrap()),
+            ("OTTOSPACE_FEATURES", "review"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+    );
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    let with_pr = |o: &Otto| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null());
+    let state = otto.wait_for("the pull request", with_pr);
+    // The user's right click on the row: Review changes.
+    let p = at(rect(&state["repos_bar"][0]["rows"][0]["row"]), 0.5, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let items = menu["items"].as_array().unwrap();
+    let review = items.iter().find(|i| i["item"] == "review").unwrap_or_else(|| panic!("{menu}"));
+    assert_eq!(review["label"], "Review changes");
+    otto.user_click(at(rect(&review["rect"]), 0.5, 0.5));
+    let read = |o: &Otto| {
+        let s = o.call(json!({"cmd": "state"}));
+        let id = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "review")?["id"].as_u64()?;
+        let shape = s["reviews"][id.to_string()].clone();
+        (shape["status"] == "read").then_some((id, shape, s))
+    };
+    let (id, shape, state) = otto.wait_for("the change read", read);
+    assert_eq!((&shape["base"], &shape["files"]), (&json!("pr"), &json!(4)), "{shape}");
+    // By folder, the test beside its code, the lock folded last; develop's own file is not in it.
+    let rows: Vec<String> = shape["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            format!("{}{}", r["row"].as_str().unwrap(), r["path"].as_str().map(|p| format!(":{p}")).unwrap_or_default())
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        ["folder", "file:docs/old.md", "folder", "file:src/store.rs", "file:src/store_test.rs", "generated"],
+        "{shape}"
+    );
+    let statuses: Vec<&Value> = shape["rows"].as_array().unwrap().iter().map(|r| &r["status"]).collect();
+    assert_eq!((statuses[1], statuses[3], statuses[4]), (&json!("removed"), &json!("modified"), &json!("added")));
+    assert_eq!((&shape["rows"][3]["added"], &shape["rows"][3]["removed"]), (&json!(1), &json!(1)));
+    assert_eq!((&shape["selected"], &state["state"]["focused"]), (&json!(1), &json!(id)));
+    // ↓ skips the heading; ↵ opens the diff from develop's merge base beside, focused, ticked.
+    otto.user_key("down enter");
+    let diff_of = |o: &Otto, name: &str| {
+        let s = o.call(json!({"cmd": "state"}));
+        let path = app.join(name).to_string_lossy().into_owned();
+        let pane =
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == json!({"type": "file", "path": path}))?;
+        let viewer = pane["id"].as_u64()?;
+        let view = s["state"]["viewers"][viewer.to_string()].clone();
+        (view["read"]["status"] == "diff").then_some((viewer, view, s))
+    };
+    let (viewer, view, state) = otto.wait_for("store.rs's diff", |o| diff_of(o, "src/store.rs"));
+    assert_eq!(
+        (&view["read"]["added"], &view["read"]["removed"], &state["state"]["focused"]),
+        (&json!(1), &json!(1), &json!(viewer))
+    );
+    assert_eq!(state["reviews"][id.to_string()]["rows"][3]["read"], true);
+    assert!(!state.to_string().contains("SECRET"), "no line of the diff in the state");
+    // ]f: the test, in the same viewer; [f [f: the removed file, its lines removed.
+    otto.user_key("] f");
+    let (again, view, _) = otto.wait_for("the test's diff", |o| diff_of(o, "src/store_test.rs"));
+    assert_eq!((again, &view["read"]["added"]), (viewer, &json!(1)));
+    otto.user_key("[ f [ f");
+    let (_, view, state) = otto.wait_for("the removed file's diff", |o| diff_of(o, "docs/old.md"));
+    assert_eq!((&view["read"]["added"], &view["read"]["removed"]), (&json!(0), &json!(1)));
+    assert_eq!(
+        (&state["reviews"][id.to_string()]["read"], &state["reviews"][id.to_string()]["selected"]),
+        (&json!(3), &json!(1))
+    );
+}
+
 /// The user's right click on a linked worktree's row: its menu, Delete worktree…, the question
 /// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said.
 #[test]

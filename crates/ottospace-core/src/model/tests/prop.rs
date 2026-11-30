@@ -62,7 +62,7 @@ const OFFERED: &str = "OFFEREDTITLE";
 const LISTEN_IDS: &[&str] = &["t1", "t2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
-    &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c"];
+    &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
 const CONTROLS: &[&str] = &["rail:apps", "pane:1", "close:1", "tab:1", "tab-close:1", "mark-remove:1", "c0", "c1"];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
@@ -658,6 +658,11 @@ impl Gen<'_> {
     }
 
     /// A viewer pane, else any.
+    fn review_pane(&mut self) -> PaneId {
+        let real: Vec<PaneId> = self.m.reviews.keys().copied().collect();
+        self.one_of(&real, |g| g.pane())
+    }
+
     fn explorer_pane(&mut self) -> PaneId {
         let real: Vec<PaneId> = self.m.explorers.keys().copied().collect();
         self.one_of(&real, |g| g.pane())
@@ -1929,6 +1934,43 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ExplorerClick { pane: g.explorer_pane(), row: g.rng.below(6) as usize },
     |g| Action::ExplorerIgnored { pane: g.explorer_pane() },
+    |g| {
+        let listed: Vec<String> = g.m.repos.iter().flat_map(|r| r.checkouts()).map(|c| c.path).collect();
+        let root = match g.rng.below(3) {
+            0 if !listed.is_empty() => Some(g.rng.pick(&listed).clone()),
+            1 => Some(g.name(CWDS)),
+            _ => None,
+        };
+        Action::ReviewOpen { root }
+    },
+    |g| {
+        use crate::review::{File, Status};
+        let pane = g.review_pane();
+        // The bases it asked, or others (stale); a base among them or not.
+        let asked = match g.m.review(pane) {
+            Some(review) if g.rng.coin() => review.asked.clone(),
+            _ => crate::review::bases(g.rng.coin().then_some("develop")),
+        };
+        let base = g.rng.coin().then(|| g.name(&["main", "origin/HEAD", "-x", "develop"]));
+        let paths = ["src/main.rs", "src/main_test.rs", "Cargo.lock", "README.md", "../x", "a\nb", ""];
+        let statuses = [Status::Added, Status::Modified, Status::Removed, Status::Renamed];
+        let files = (0..g.rng.below(6))
+            .map(|_| File {
+                path: paths[g.rng.below(paths.len())].to_string(),
+                from: g.rng.coin().then(|| "old.rs".to_string()),
+                status: statuses[g.rng.below(statuses.len())],
+                added: g.rng.below(50) as u32,
+                removed: g.rng.below(50) as u32,
+                binary: g.rng.one_in(6),
+            })
+            .collect();
+        Action::ReviewListed { pane, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
+    },
+    |g| {
+        let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
+        Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
+    },
+    |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
     |g| Action::SettingsRead {
         text: g
             .rng
@@ -2971,6 +3013,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     check_viewers(m)?;
     check_explorers(m)?;
+    check_reviews(m)?;
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
@@ -3912,6 +3955,33 @@ fn check(m: &Model) -> Result<(), String> {
         unique(&waiting) && waiting.iter().all(empty),
         "panes {waiting:?} wait to be filled; not each is one empty pane"
     );
+    Ok(())
+}
+
+/// One review for each review pane and none for another; its files plain paths, at most
+/// `MAX_FILES`, read from a base it asked; its cursor on a row or none; `]` typed only where the keys go.
+fn check_reviews(m: &Model) -> Result<(), String> {
+    for pane in &m.panes {
+        if let Kind::Review { root } = &pane.kind {
+            ensure!(crate::viewer::sound(root), "review {} of {root:?}", pane.id);
+            ensure!(m.reviews.contains_key(&pane.id), "review {} has no change", pane.id);
+        }
+    }
+    for (id, review) in &m.reviews {
+        ensure!(
+            m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Review { .. })),
+            "a change for pane {id}, no review"
+        );
+        if let crate::review::Listing::Read { files, base, .. } = &review.listing {
+            ensure!(review.asked.contains(base), "review {id} read from {base:?}, asked {:?}", review.asked);
+            ensure!(files.len() <= crate::review::MAX_FILES, "review {id} holds {} files", files.len());
+            let plain = files.iter().all(|f| f.path.split('/').all(crate::explorer::listable));
+            ensure!(plain, "review {id} holds a path that is not plain");
+        }
+        let rows = review.rows();
+        ensure!(review.selected.is_none() || review.selected_at(&rows).is_some(), "review {id}'s cursor is on no row");
+        ensure!(review.bracket.is_none() || m.focused == Some(*id), "review {id} waits for `f` without the keys");
+    }
     Ok(())
 }
 
@@ -6454,6 +6524,15 @@ impl Run {
                     let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Explorer { root: r }) if r == root);
                     ensure!(open, "{action:?} asked marks of {pane}");
                 }
+                // A review's change: of its own listed checkout, from bases git takes as names.
+                Effect::ReadReview { pane, root, bases } => {
+                    let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Review { root: r }) if r == root);
+                    let plain = bases.iter().all(|base| crate::review::ref_name(base));
+                    ensure!(
+                        open && plain && m.repo_listed(root),
+                        "{action:?} read the change of {pane} from {bases:?}"
+                    );
+                }
                 // Finder shows a file only for the user's own menu.
                 Effect::Reveal { .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} revealed")
@@ -7128,6 +7207,9 @@ fn code(sent: &Envelope) -> String {
         ("read", "crate::viewer::Read"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
+        // A review's files: `review::File`, a struct whose name a pane's kind also has.
+        ("files", "crate::review"),
+        ("status", "crate::review::Status"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {

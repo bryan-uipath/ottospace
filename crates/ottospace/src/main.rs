@@ -132,6 +132,7 @@ mod prs;
 mod record;
 mod reorder;
 mod repos;
+mod review_pane;
 mod row_menu;
 mod running;
 #[cfg(test)]
@@ -1314,6 +1315,10 @@ struct Workspace {
     explorer_reader: explorer_pane::Reader,
     explorer_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
     explorer_shown: RefCell<HashMap<PaneId, usize>>,
+    /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
+    review_reader: review_pane::Reader,
+    review_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
+    review_shown: RefCell<HashMap<PaneId, usize>>,
     city_drawn: city::Shared,
     city_painter: city::Painter,
     /// A drag of a city's camera in flight; a reset easing back (the place, from, since); the
@@ -1671,6 +1676,7 @@ impl Workspace {
                     this.take_tags(window, cx);
                     this.take_files(window, cx);
                     this.take_explorer_reads(window, cx);
+                    this.take_review_reads(window, cx);
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
@@ -2051,6 +2057,9 @@ impl Workspace {
             explorer_reader: explorer_pane::Reader::new(),
             explorer_scroll: RefCell::default(),
             explorer_shown: RefCell::default(),
+            review_reader: review_pane::Reader::new(),
+            review_scroll: RefCell::default(),
+            review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
             city_painter: city::Painter::new(),
             city_drag: None,
@@ -2599,6 +2608,7 @@ impl Workspace {
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
                 Effect::ExplorerMarks { pane, root } => self.read_explorer_marks(*pane, root),
+                Effect::ReadReview { pane, root, bases } => self.read_review(*pane, root, bases),
                 // Finder, only for the user's own menu: never a client's.
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
                 Effect::Reveal { .. } => {}
@@ -4657,6 +4667,8 @@ impl Workspace {
             "viewers": self.viewers_snapshot(),
             // Each explorer's shape (rows, selected, open folders), never a name; a test run's adds its paths.
             "explorers": self.explorers_snapshot(),
+            // Each review list's shape (rows by kind and counts, selected, ticks), never a path; a test run's adds its paths.
+            "reviews": self.reviews_snapshot(),
             // A test run's stand-in clipboard: the last text copied. Null outside a test run.
             "copied": self.clipboard.test_text(),
             // The picker's rows as drawn, or null: `state.picker.items` narrowed by its filter,
@@ -5733,6 +5745,10 @@ impl Workspace {
             return;
         }
         if self.model.keyboard_explorer().is_some() && self.explorer_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.model.keyboard_review().is_some() && self.review_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -6930,6 +6946,7 @@ impl Workspace {
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
+            Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         }
     }
@@ -7829,6 +7846,7 @@ impl Workspace {
             Kind::Slot { name, .. } => format!("Slot · {name}").into(),
             Kind::File { .. } => "File".into(),
             Kind::Explorer { .. } => "Explorer".into(),
+            Kind::Review { .. } => "Review".into(),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         };
         // A marked pane says so, with its letter: ⌘B gives no other sign while the Marks list is shut.
@@ -7998,6 +8016,8 @@ impl Workspace {
             self.viewer_body(id, path, cx)
         } else if let Kind::Explorer { root } = &pane.kind {
             self.explorer_body(id, root, cx)
+        } else if let Kind::Review { root } = &pane.kind {
+            self.review_body(id, root, cx)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -9829,6 +9849,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
+                this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);

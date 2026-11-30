@@ -55,6 +55,8 @@ pub enum Item {
     FoldOut,
     /// A Repos row: an explorer of that checkout.
     ExplorerHere,
+    /// A Repos row: its change from its base, as a list (`review`).
+    Review,
     /// An explorer's row: the file in the viewer beside, or below; shown in Finder; its full
     /// path copied; a terminal in the folder.
     Open,
@@ -95,6 +97,7 @@ impl Item {
             Item::Close => "close",
             Item::FoldOut => "fold_out",
             Item::ExplorerHere => "explorer_here",
+            Item::Review => "review",
             Item::Open => "open",
             Item::OpenDiff => "open_diff",
             Item::OpenBelow => "open_below",
@@ -126,6 +129,7 @@ impl Item {
             Item::Close => "Close",
             Item::FoldOut => "Fold out",
             Item::ExplorerHere => "Open in explorer",
+            Item::Review => "Review changes",
             Item::Open => "Open",
             Item::OpenDiff => "Open diff",
             Item::OpenBelow => "Open below",
@@ -205,11 +209,15 @@ impl Model {
             MenuOf::Row(ListRow::Workbook(id)) if !self.workbooks.is_kept(*id) => {
                 &[Item::Rename, Item::Keep, Item::Delete]
             }
-            // Any checkout: its explorer; a linked worktree, never a repository's own folder: delete it.
-            MenuOf::Row(ListRow::Repo(path)) if self.linked_worktree(path).is_some() => {
-                &[Item::DeleteWorktree, Item::ExplorerHere]
+            // Any checkout: its explorer, and its change (`review`); a linked worktree, never a
+            // repository's own folder: delete it.
+            MenuOf::Row(ListRow::Repo(path)) => {
+                let mut items = Vec::new();
+                items.extend(self.linked_worktree(path).map(|_| Item::DeleteWorktree));
+                items.push(Item::ExplorerHere);
+                items.extend(self.features.on(Feature::Review).then_some(Item::Review));
+                return items;
             }
-            MenuOf::Row(ListRow::Repo(_)) => &[Item::ExplorerHere],
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {
                 let row = self.explorer(*pane).and_then(|e| e.rows().into_iter().find(|row| row.path == *path));
@@ -361,6 +369,9 @@ impl Model {
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
                 return Some(Action::ExplorerOpen { root: Some(path.clone()), axis: crate::layout::Axis::Right });
             }
+            (MenuOf::Row(ListRow::Repo(path)), Item::Review) => {
+                return Some(Action::ReviewOpen { root: Some(path.clone()) });
+            }
             // The explorer's acts: done as the menu closes (`explorer_act`), none to wait for.
             (MenuOf::Explorer(..), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
@@ -412,6 +423,7 @@ impl Model {
         }
         match action {
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
+            Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook, tab } => {
                 self.workbook_edit(workbook, tab);
                 // Typed in its item on the top row, where it was right-clicked.

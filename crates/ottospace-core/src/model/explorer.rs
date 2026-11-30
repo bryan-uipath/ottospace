@@ -37,15 +37,25 @@ impl Model {
     /// ⌘⇧X, the palette or a Repos row: an explorer of `root` (default: the checkout on show),
     /// beside the focused pane, or in it if it is empty. Only a checkout the Repos section lists.
     pub(crate) fn explorer_open(&mut self, root: Option<String>, axis: Axis, effects: &mut Vec<Effect>) {
+        if let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) {
+            self.open(Kind::Explorer { root }, axis, None, effects);
+        }
+    }
+
+    /// `root`, else the checkout on show, if Repos lists it; else none, and the user is told `why`.
+    pub(super) fn checkout_to_open(
+        &self,
+        root: Option<String>,
+        why: &str,
+        effects: &mut Vec<Effect>,
+    ) -> Option<String> {
         let tab = self.tabs[self.main_at()].id;
         let root = root.or_else(|| self.empty_folder(super::city::At::Tab(tab)).map(String::from));
-        let Some(root) = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root)) else {
-            if self.by_user {
-                effects.push(Effect::Notice { text: NO_CHECKOUT.into() });
-            }
-            return;
-        };
-        self.open(Kind::Explorer { root }, axis, None, effects);
+        let root = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root));
+        if root.is_none() && self.by_user {
+            effects.push(Effect::Notice { text: why.into() });
+        }
+        root
     }
 
     /// The shell listed folder `dir` of explorer `pane` (`None`: it could not). Only names that

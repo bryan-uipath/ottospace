@@ -107,6 +107,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     terminals: {},
     viewers: {},
     explorers: {},
+    reviews: {},
     copied: null,
     picker_rows: null,
     palette_rows: null,

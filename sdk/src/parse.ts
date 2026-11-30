@@ -5,6 +5,8 @@
 import type {
   CopyAsk,
   ExplorerShape,
+  ReviewRow,
+  ReviewShape,
   AppWindow,
   CloneDrawn,
   Display,
@@ -552,6 +554,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   }
   if (o.type === "file") return { type: "file", path: str(o.path, `${at}.path`) };
   if (o.type === "explorer") return { type: "explorer", root: str(o.root, `${at}.root`) };
+  if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
@@ -611,6 +614,38 @@ function explorerShape(value: unknown, at: string): ExplorerShape {
     marked: num(o.marked, `${at}.marked`),
     show_ignored: bool(o.show_ignored, `${at}.show_ignored`),
     paths: orNull(list(str))(o.paths, `${at}.paths`),
+  };
+}
+
+function reviewRow(value: unknown, at: string): ReviewRow {
+  const o = fields(value, at);
+  if (o.row === "folder") return { row: "folder" };
+  if (o.row === "generated") {
+    return { row: "generated", count: num(o.count, `${at}.count`), open: bool(o.open, `${at}.open`) };
+  }
+  if (o.row !== "file") throw wrong(`${at}.row`, "a review row", o.row);
+  return {
+    row: "file",
+    status: oneOf(["added", "modified", "removed", "renamed"] as const, "a file's change")(o.status, `${at}.status`),
+    added: num(o.added, `${at}.added`),
+    removed: num(o.removed, `${at}.removed`),
+    binary: bool(o.binary, `${at}.binary`),
+    away: bool(o.away, `${at}.away`),
+    read: bool(o.read, `${at}.read`),
+    path: orNull(str)(o.path, `${at}.path`),
+  };
+}
+
+function reviewShape(value: unknown, at: string): ReviewShape {
+  const o = fields(value, at);
+  const statuses = ["reading", "read", "no_base", "unread", "unlisted"] as const;
+  return {
+    status: oneOf(statuses, "a review's status")(o.status, `${at}.status`),
+    base: orNull(oneOf(["pr", "default"] as const, "a review's base"))(o.base, `${at}.base`),
+    files: num(o.files, `${at}.files`),
+    rows: list(reviewRow)(o.rows, `${at}.rows`),
+    selected: orNull(num)(o.selected, `${at}.selected`),
+    read: num(o.read, `${at}.read`),
   };
 }
 
@@ -2154,7 +2189,8 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const kinds = [
       "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
-      "close", "fold_out", "explorer_here", "open", "open_diff", "open_below", "reveal", "copy_path", "terminal_here",
+      "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
+      "terminal_here",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2860,6 +2896,7 @@ export function snapshot(value: unknown): Snapshot {
     terminals: map(terminal)(o.terminals, "terminals"),
     viewers: map(viewerDrawn)(o.viewers, "viewers"),
     explorers: map(explorerShape)(o.explorers, "explorers"),
+    reviews: map(reviewShape)(o.reviews, "reviews"),
     copied: orNull(str)(o.copied, "copied"),
     picker_rows: orNull(list(pickItem))(o.picker_rows, "picker_rows"),
     palette_rows: orNull(list(paletteRow))(o.palette_rows, "palette_rows"),

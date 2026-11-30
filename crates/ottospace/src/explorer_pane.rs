@@ -77,7 +77,7 @@ impl Reader {
 }
 
 /// `root` resolved, if it is a checkout Repos lists (`status_bar::reads_changes`).
-fn listed_top(root: &str, roots: &[String]) -> Option<PathBuf> {
+pub(crate) fn listed_top(root: &str, roots: &[String]) -> Option<PathBuf> {
     let top = Path::new(root).canonicalize().ok()?;
     ottospace_core::status_bar::reads_changes(top.to_str()?, roots).then_some(top)
 }

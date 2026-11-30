@@ -1,8 +1,12 @@
 //! Reviewing a change (`review` flag): one file's patch, as `git diff` writes it, read into the
-//! rows the viewer draws, and the steps between its hunks. Pure: the shell runs git and draws;
-//! the model holds the hunks' rows, never a line's text. Design: `docs/ai/review/plan.md`.
+//! rows the viewer draws, and the steps between its hunks; and a checkout's change from its base,
+//! the files in reading order. Pure: the shell runs git and draws; the model holds the hunks'
+//! rows, never a line's text. Design: `docs/ai/review/plan.md`.
+
+use serde::{Deserialize, Serialize};
 
 use crate::diff::Sign;
+use crate::explorer::{listable, natural};
 
 /// The most rows a patch keeps: past them it is cut, and says so.
 pub const MAX_ROWS: usize = 10_000;
@@ -135,6 +139,331 @@ pub fn step(hunks: &[u32], top: u32, forward: bool) -> Option<u32> {
     if forward { hunks.iter().copied().find(|at| *at > top) } else { hunks.iter().rev().copied().find(|at| *at < top) }
 }
 
+/// The most files of a change kept: past them it is cut, and says so.
+pub const MAX_FILES: usize = 5000;
+
+/// What a change did to a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Added,
+    Modified,
+    Removed,
+    Renamed,
+}
+
+/// A file of a checkout's change from its base, as `git diff --raw --numstat -z` says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct File {
+    /// From the checkout's top (a removed file's old path).
+    pub path: String,
+    /// A rename's old path.
+    pub from: Option<String>,
+    pub status: Status,
+    pub added: u32,
+    pub removed: u32,
+    /// Git says it differs as bytes: no lines counted.
+    pub binary: bool,
+}
+
+/// `git diff --raw --numstat -z`: each file's raw record (`:modes shas STATUS\0path\0`, a rename's
+/// or copy's two paths), then its counts (`added\tremoved\tpath\0`, a rename's `\0from\0to\0`).
+/// A path that is not plain parts is dropped; past `MAX_FILES` the change is cut (`true`).
+pub fn parse_change(out: &str) -> (Vec<File>, bool) {
+    let mut files: Vec<File> = Vec::new();
+    let mut counts: std::collections::HashMap<&str, (u32, u32, bool)> = Default::default();
+    let mut parts = out.split('\0');
+    while let Some(part) = parts.next() {
+        if let Some(raw) = part.strip_prefix(':') {
+            let letter = raw.rsplit(' ').next().and_then(|s| s.chars().next());
+            let Some(first) = parts.next() else { break };
+            let (path, from) = match letter {
+                Some('R' | 'C') => (parts.next().unwrap_or_default(), Some(first)),
+                _ => (first, None),
+            };
+            let status = match letter {
+                Some('A' | 'C') => Status::Added,
+                Some('D') => Status::Removed,
+                Some('R') => Status::Renamed,
+                _ => Status::Modified,
+            };
+            let from = from.filter(|_| status == Status::Renamed).map(str::to_string);
+            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, binary: false });
+        } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
+            // A rename's paths follow, its new one last.
+            let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
+            let binary = added == "-";
+            counts.insert(path, (added.parse().unwrap_or(0), removed.parse().unwrap_or(0), binary));
+        }
+    }
+    let plain = |path: &str| !path.is_empty() && path.split('/').all(listable);
+    files.retain(|file| plain(&file.path) && file.from.as_deref().is_none_or(plain));
+    for file in &mut files {
+        if let Some((added, removed, binary)) = counts.get(file.path.as_str()) {
+            (file.added, file.removed, file.binary) = (*added, *removed, *binary);
+        }
+    }
+    let cut = files.len() > MAX_FILES;
+    files.truncate(MAX_FILES);
+    (files, cut)
+}
+
+/// Lock files, snapshots and other files a tool writes: last in the list, folded.
+fn generated(path: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "Cargo.lock",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+        "Gemfile.lock",
+        "poetry.lock",
+        "uv.lock",
+        "Pipfile.lock",
+        "composer.lock",
+        "go.sum",
+        "flake.lock",
+        "Podfile.lock",
+        "Package.resolved",
+    ];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    NAMES.contains(&name)
+        || [".snap", ".lock", ".min.js", ".min.css", ".pb.go", "_pb2.py"].iter().any(|end| name.ends_with(end))
+        || name.contains(".generated.")
+        || path.split('/').any(|part| part == "__snapshots__")
+}
+
+/// Folders that hold tests: a test in one is of the code in the folder above.
+const TEST_DIRS: &[&str] = &["tests", "test", "__tests__", "spec", "specs"];
+
+/// A file's folder and its name without its extension: `("src", "user.service")` of
+/// `src/user.service.ts`.
+fn split(path: &str) -> (&str, &str) {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    (dir, name.rsplit_once('.').map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem }))
+}
+
+/// The folder and stem of the code a test is of, if `path` is a test: `src/store_test.rs`,
+/// `src/store.test.ts`, `src/__tests__/store.ts`, `test_store.py` are all `("src", "store")`'s.
+fn tested(path: &str) -> Option<(String, String)> {
+    let (dir, stem) = split(path);
+    let ends = [".test", ".spec", "_test", "_tests", "_spec", "Test", "Tests", "Spec"];
+    let bare = (ends.iter().find_map(|end| stem.strip_suffix(end)))
+        .or_else(|| stem.strip_prefix("test_"))
+        .filter(|bare| !bare.is_empty());
+    let (parent, last) = dir.rsplit_once('/').unwrap_or(("", dir));
+    let in_tests = TEST_DIRS.contains(&last);
+    if !(bare.is_some() || in_tests) {
+        return None;
+    }
+    let dir = if in_tests { parent } else { dir };
+    Some((dir.to_string(), bare.unwrap_or(stem).to_string()))
+}
+
+/// The files in reading order: groups by folder (`""` the top first, then by name), each with
+/// its biggest change first and a test right after the code it tests (wherever it is); then the
+/// generated files, by path. Indices into `files`.
+pub(crate) fn order(files: &[File]) -> (Vec<(String, Vec<usize>)>, Vec<usize>) {
+    use std::collections::HashMap;
+    let (mut made, mut code): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|at| generated(&files[*at].path));
+    made.sort_by(|a, b| natural(&files[*a].path, &files[*b].path));
+    let size = |at: &usize| files[*at].added + files[*at].removed;
+    code.sort_by(|a, b| size(b).cmp(&size(a)).then_with(|| natural(&files[*a].path, &files[*b].path)));
+    // Each test whose code is in the change goes after it: the code by folder and stem, once.
+    let tests: Vec<Option<(String, String)>> = code.iter().map(|at| tested(&files[*at].path)).collect();
+    let mut subjects: HashMap<(&str, &str), usize> = HashMap::new();
+    for (at, test) in code.iter().zip(&tests) {
+        if test.is_none() {
+            subjects.entry(split(&files[*at].path)).or_insert(*at);
+        }
+    }
+    let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut placed = vec![false; files.len()];
+    for (at, test) in code.iter().zip(&tests) {
+        if let Some(of) = test.as_ref().and_then(|(dir, stem)| subjects.get(&(dir.as_str(), stem.as_str()))) {
+            after.entry(*of).or_default().push(*at);
+            placed[*at] = true;
+        }
+    }
+    let (mut groups, mut by_dir): (Vec<(String, Vec<usize>)>, HashMap<&str, usize>) = Default::default();
+    for at in code.iter().copied().filter(|at| !placed[*at]) {
+        let dir = split(&files[at].path).0;
+        let group = *by_dir.entry(dir).or_insert_with(|| {
+            groups.push((dir.to_string(), Vec::new()));
+            groups.len() - 1
+        });
+        groups[group].1.push(at);
+        groups[group].1.extend(after.get(&at).into_iter().flatten());
+    }
+    groups.sort_by(|(a, _), (b, _)| (!a.is_empty()).cmp(&!b.is_empty()).then_with(|| natural(a, b)));
+    (groups, made)
+}
+
+/// A base name from a pull request, as `git check-ref-format --branch` takes one: no control
+/// character, space or `~^:?*[\`, no `..` or `@{`, not `@`, no empty part, none starting with `.`
+/// or ending `.lock`, not ending with `.`; and never starting with `-` (an option).
+pub fn ref_name(name: &str) -> bool {
+    let part = |p: &str| !p.is_empty() && !p.starts_with('.') && !p.ends_with(".lock");
+    let bad = |c: char| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c);
+    !name.is_empty()
+        && name.len() <= 255
+        && name != "@"
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.chars().any(bad)
+        && name.split('/').all(part)
+}
+
+/// The refs a change is read from, in turn, the first git has: the pull request's base (as
+/// fetched, then as a local branch), then the default branch.
+pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
+    let pr = pr_base.filter(|name| ref_name(name)).map(|name| [format!("origin/{name}"), name.to_string()]);
+    let default = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].map(String::from);
+    pr.into_iter().flatten().chain(default).fold(Vec::new(), |mut all, base| {
+        if !all.contains(&base) {
+            all.push(base);
+        }
+        all
+    })
+}
+
+/// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    pub root: String,
+    pub base: String,
+    /// A rename's old path: its diff is read across both, as a rename.
+    pub from: Option<String>,
+}
+
+/// A review list's change: being read, read (from `base`), no base git has, not read, or
+/// waiting for Repos to list the checkout.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Listing {
+    Reading,
+    Read { files: Vec<File>, base: String, cut: bool },
+    NoBase,
+    Unread,
+    Unlisted,
+}
+
+/// What the list's cursor is on: a file, by path, or the folded generated files' row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    File(String),
+    Generated,
+}
+
+/// One row of the list as drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    /// A folder's heading (`""` is the checkout's top: none drawn).
+    Folder(String),
+    /// A file, by index into the listing's files; `away`: a test placed by its code, out of its folder.
+    File { at: usize, away: bool },
+    /// The generated files, folded or open.
+    Generated { count: usize, open: bool },
+}
+
+/// A review list's state, by pane (`Kind::Review`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Review {
+    pub listing: Listing,
+    /// The bases last asked for: an answer for others is stale. `pr`: the first two are its pull
+    /// request's base.
+    pub asked: Vec<String>,
+    pub pr: bool,
+    pub selected: Option<Pick>,
+    /// The files whose diff was opened from the list: ticked.
+    pub read: std::collections::BTreeSet<String>,
+    /// The generated files shown.
+    pub open: bool,
+    /// `]` or `[` typed, waiting for `f`: `true` for `]`.
+    pub bracket: Option<bool>,
+}
+
+impl Default for Review {
+    fn default() -> Self {
+        Review {
+            listing: Listing::Unlisted,
+            asked: Vec::new(),
+            pr: false,
+            selected: None,
+            read: Default::default(),
+            open: false,
+            bracket: None,
+        }
+    }
+}
+
+impl Review {
+    pub fn files(&self) -> &[File] {
+        match &self.listing {
+            Listing::Read { files, .. } => files,
+            _ => &[],
+        }
+    }
+
+    /// Whether the change was read from its pull request's base, not the default branch's.
+    pub fn from_pr(&self) -> bool {
+        matches!(&self.listing, Listing::Read { base, .. } if self.pr && self.asked.iter().take(2).any(|b| b == base))
+    }
+
+    /// The rows, in reading order (`order`).
+    pub fn rows(&self) -> Vec<Entry> {
+        let files = self.files();
+        let (groups, made) = order(files);
+        let mut rows = Vec::new();
+        for (dir, ats) in groups {
+            if !dir.is_empty() {
+                rows.push(Entry::Folder(dir.clone()));
+            }
+            rows.extend(ats.into_iter().map(|at| Entry::File { at, away: split(&files[at].path).0 != dir }));
+        }
+        if !made.is_empty() {
+            rows.push(Entry::Generated { count: made.len(), open: self.open });
+            if self.open {
+                rows.extend(made.into_iter().map(|at| Entry::File { at, away: true }));
+            }
+        }
+        rows
+    }
+
+    /// What row `row` picks: none for a folder's heading.
+    pub fn pick(&self, row: &Entry) -> Option<Pick> {
+        match row {
+            Entry::Folder(_) => None,
+            Entry::File { at, .. } => Some(Pick::File(self.files().get(*at)?.path.clone())),
+            Entry::Generated { .. } => Some(Pick::Generated),
+        }
+    }
+
+    /// The selected row's place among `rows`.
+    pub fn selected_at(&self, rows: &[Entry]) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        rows.iter().position(|row| self.pick(row).as_ref() == Some(selected))
+    }
+
+    /// The next row (`forward`) or the previous one from the selected one (none selected: the
+    /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
+    pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
+        let rows = self.rows();
+        let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
+        let at = self.selected.as_ref().and_then(|s| picks.iter().position(|p| p == s));
+        let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
+        let found = match (at, forward) {
+            (Some(at), true) => picks[at + 1..].iter().find(wanted),
+            (Some(at), false) => picks[..at].iter().rev().find(wanted),
+            (None, true) => picks.iter().find(wanted),
+            (None, false) => picks.iter().rev().find(wanted),
+        };
+        found.cloned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +544,114 @@ index 1111111..2222222 100644
         assert_eq!((cut.rows.len(), cut.cut, cut.added), (MAX_ROWS, true, MAX_ROWS as u32 - 1), "the rows it keeps");
         assert_eq!(parse("not a patch\n+looks like one\n"), Patch::default());
         assert_eq!((hunk_header("@@ -a +2 @@"), hunk_header("@@ -1 +2,x @@")), (None, None));
+    }
+
+    fn file(path: &str, size: u32) -> File {
+        File { path: path.into(), from: None, status: Status::Modified, added: size, removed: 0, binary: false }
+    }
+
+    /// Raw records give each file's status (a rename its old path), counts give its lines; a
+    /// binary file has none; a path that is not plain is dropped.
+    #[test]
+    fn a_change_is_each_files_status_and_counts() {
+        let out = ":000000 100644 0000000 bdc955b A\0bin.dat\0:100644 000000 587be6b 0000000 D\0del.txt\0\
+:100644 100644 975fbec 2795c87 M\0mod.txt\0:100644 100644 0fdf397 f9d9a01 R085\0old.txt\0new.txt\0\
+:100644 100644 1 2 M\0../out\0-\t-\tbin.dat\x000\t1\tdel.txt\x002\t3\tmod.txt\x001\t0\t\0old.txt\0new.txt\0";
+        let (files, cut) = parse_change(out);
+        let said: Vec<(&str, Status, u32, u32, bool)> =
+            files.iter().map(|f| (f.path.as_str(), f.status, f.added, f.removed, f.binary)).collect();
+        assert_eq!(
+            said,
+            [
+                ("bin.dat", Status::Added, 0, 0, true),
+                ("del.txt", Status::Removed, 0, 1, false),
+                ("mod.txt", Status::Modified, 2, 3, false),
+                ("new.txt", Status::Renamed, 1, 0, false),
+            ]
+        );
+        assert_eq!((files[3].from.as_deref(), cut), (Some("old.txt"), false));
+        assert_eq!(parse_change(""), (vec![], false));
+    }
+
+    /// By folder, the top first; the biggest change first in each; a test right after its code,
+    /// even from a tests folder; lock files and snapshots last, by path.
+    #[test]
+    fn the_reading_order_groups_by_folder_tests_beside_their_code_generated_last() {
+        let files = [
+            file("Cargo.lock", 900),
+            file("src/small.rs", 2),
+            file("src/store.rs", 40),
+            file("src/__tests__/store.ts", 1),
+            file("src/store_test.rs", 5),
+            file("README.md", 3),
+            file("docs/a.md", 1),
+            file("src/__snapshots__/x.snap", 50),
+            file("lib/orphan_test.go", 9),
+        ];
+        let (groups, made) = order(&files);
+        let named = |ats: &[usize]| ats.iter().map(|at| files[*at].path.as_str()).collect::<Vec<_>>();
+        let dirs: Vec<&str> = groups.iter().map(|(dir, _)| dir.as_str()).collect();
+        assert_eq!(dirs, ["", "docs", "lib", "src"]);
+        assert_eq!(
+            named(&groups[3].1),
+            ["src/store.rs", "src/store_test.rs", "src/__tests__/store.ts", "src/small.rs"]
+        );
+        assert_eq!(
+            named(&groups[2].1),
+            ["lib/orphan_test.go"],
+            "a test with no code in the change stays in its folder"
+        );
+        assert_eq!(named(&made), ["Cargo.lock", "src/__snapshots__/x.snap"]);
+    }
+
+    #[test]
+    fn a_test_names_the_code_it_tests() {
+        let of = |path: &str| tested(path).map(|(dir, stem)| format!("{dir}:{stem}"));
+        assert_eq!(of("src/store.test.ts").as_deref(), Some("src:store"));
+        assert_eq!(of("app/test_store.py").as_deref(), Some("app:store"));
+        assert_eq!(of("tests/e2e.rs").as_deref(), Some(":e2e"));
+        assert_eq!(of("src/FooTest.java").as_deref(), Some("src:Foo"));
+        // A compound name keeps its middle: the service's test, not the controller's.
+        assert_eq!(of("src/user.service.test.ts").as_deref(), Some("src:user.service"));
+        assert_eq!((of("src/store.rs"), of("src/contest.rs")), (None, None));
+    }
+
+    /// A pull request's base is tried as fetched, then local, then the default branch; a name
+    /// git would refuse, or that could be an option, is never tried.
+    #[test]
+    fn bases_are_the_pull_requests_then_the_default_branchs_and_only_plain_names() {
+        assert_eq!(bases(Some("develop"))[..3], ["origin/develop", "develop", "origin/HEAD"]);
+        assert_eq!(bases(Some("main")).iter().filter(|b| *b == "main").count(), 1);
+        for bad in ["-x", "a..b", "a b", ".hidden", "x.lock", "a//b", "a/", "@{1}", "", "@", "a:b", "x."] {
+            assert!(!ref_name(bad), "{bad:?}");
+            assert_eq!(bases(Some(bad))[0], "origin/HEAD");
+        }
+        assert!(ref_name("release/1.2") && ref_name("feature_x") && ref_name("release+2026"));
+    }
+
+    /// The rows: the top's files with no heading, a heading a folder, the generated folded to one
+    /// row until opened; steps skip headings, and `]f` the fold.
+    #[test]
+    fn a_reviews_rows_and_steps() {
+        let files = vec![file("a.rs", 1), file("src/b.rs", 5), file("src/b_test.rs", 1), file("Cargo.lock", 9)];
+        let mut review =
+            Review { listing: Listing::Read { files, base: "main".into(), cut: false }, ..Review::default() };
+        let rows = review.rows();
+        assert_eq!(rows.len(), 5);
+        assert_eq!((&rows[1], &rows[4]), (&Entry::Folder("src".into()), &Entry::Generated { count: 1, open: false }));
+        assert_eq!(review.step(true, false), Some(Pick::File("a.rs".into())));
+        review.selected = Some(Pick::File("a.rs".into()));
+        assert_eq!(review.step(true, false), Some(Pick::File("src/b.rs".into())), "the heading is skipped");
+        review.selected = Some(Pick::File("src/b_test.rs".into()));
+        assert_eq!((review.step(true, false), review.step(true, true)), (Some(Pick::Generated), None));
+        review.open = true;
+        assert_eq!(review.step(true, true), Some(Pick::File("Cargo.lock".into())));
+        // From the fold's own row, `]f` goes on to the file after it, not back to the first.
+        review.selected = Some(Pick::Generated);
+        assert_eq!(
+            (review.step(true, true), review.step(false, true)),
+            (Some(Pick::File("Cargo.lock".into())), Some(Pick::File("src/b_test.rs".into())))
+        );
+        assert_eq!(review.selected_at(&review.rows()), Some(4));
     }
 }
