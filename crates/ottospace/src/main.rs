@@ -7831,17 +7831,15 @@ impl Workspace {
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
         // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
-        let go = repo.checkouts().into_iter().find(|c| c.default).map(|own| {
-            let control = format!("repo-go:{}", own.path);
+        let go = {
+            let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                let path = own.path.clone();
-                this.dispatch(Action::RepoClick { path, axis: Axis::Right }, this.input, window, cx);
+                let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
+                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
             };
             let tip = ("icons/go.svg", "Go to its own folder's workspace");
-            self.icon_word(control, tip, click, cx).flex_none()
-        });
-        // The hover words sit left of →.
-        let words_right = if go.is_some() { 28. } else { 6. };
+            self.icon_word(format!("repo-go:{}", repo.path), tip, click, cx).flex_none()
+        };
         // Folded: one dot for its checkouts, none while all are idle.
         let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
         // Its name drags it to another place: one the settings name as itself.
@@ -7858,10 +7856,10 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
-            .children(go.map(|go| go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())))
+            .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
                 words::words("repo-name", selected)
-                    .right(px(words_right))
+                    .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()
