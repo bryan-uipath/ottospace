@@ -23,6 +23,7 @@ use crate::model::city::CameraStep;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::reorder::{Reorder, ReorderItem};
+use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
@@ -1383,6 +1384,16 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path() },
+    |g| Action::WebAddressEdit { pane: g.pane() },
+    |g| {
+        let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
+        Action::WebStep { pane: g.pane(), step }
+    },
+    |g| {
+        let urls = ["https://example.com/b", "about:blank", "javascript:x", "file:///etc/passwd"];
+        let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
+        Action::WebAt { pane: g.pane(), url }
+    },
     |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
@@ -3565,7 +3576,9 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "worktree", field)), Some(name), ..) => std::ptr::eq(field, name),
+        (Some(("mark" | "workbook" | "tab" | "worktree" | "address", field)), Some(name), ..) => {
+            std::ptr::eq(field, name)
+        }
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
         (Some(("palette", field)), None, None, ..) => m.palette.as_ref().is_some_and(|p| std::ptr::eq(field, &p.query)),
         (Some(("clone", field)), None, None, ..) => {
@@ -3777,6 +3790,10 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Worktree { repo, text }) => {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
+        }
+        Some(MarkInput::Address { pane, .. }) => {
+            let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+            ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -6776,6 +6793,17 @@ impl Run {
                 Effect::OpenPr { url } => {
                     ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
                     ensure!(crate::prs::openable(url), "{url} is opened");
+                }
+                // A web pane goes where the user typed, a web page; steps by the user's ‹ › ↻ alone.
+                Effect::WebLoad { pane, url } => {
+                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    ensure!(web, "{url} is loaded in pane {pane}");
+                }
+                Effect::WebGo { pane, .. } => {
+                    ensure!(user && matches!(action, Action::WebStep { .. }), "{origin:?}'s {action:?} stepped {pane}");
+                    let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+                    ensure!(web, "pane {pane}, no web pane, stepped");
                 }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {

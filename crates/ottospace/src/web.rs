@@ -92,6 +92,18 @@ impl Pages {
 
     pub(crate) fn drop_files(&self, _pane: PaneId, _at: Option<Point<Pixels>>, _paths: &[std::path::PathBuf]) {}
 
+    pub(crate) fn load(&self, _pane: PaneId, _url: &str) {}
+
+    pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep) {}
+
+    pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
+        (false, false)
+    }
+
+    pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
+        Vec::new()
+    }
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -133,6 +145,8 @@ mod cef_pages {
         popup: Option<(Rect, Option<CVPixelBuffer>)>,
         /// A drag the page started (`start_dragging`), followed by the pane's pointer until let go.
         drag: Option<Dragging>,
+        /// Where the page went since the workspace last looked (`Pages::take_went`).
+        went: Option<String>,
 
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
@@ -401,6 +415,22 @@ mod cef_pages {
         struct Shapes { painter: Painter }
 
         impl DisplayHandler {
+            // The page went somewhere (a link, its history): its main frame's address, for the
+            // pane's header and the core (`Action::WebAt`).
+            fn on_address_change(
+                &self,
+                _browser: Option<&mut Browser>,
+                frame: Option<&mut cef::Frame>,
+                url: Option<&CefString>,
+            ) {
+                if let (Some(frame), Some(url)) = (frame, url)
+                    && frame.is_main() != 0
+                {
+                    self.painter.frame.borrow_mut().went = Some(url.to_string());
+                    super::PAINTED.ring();
+                }
+            }
+
             // The page's pointer shape, drawn by the pane (GPUI sets the pointer over it).
             fn on_cursor_change(
                 &self,
@@ -685,6 +715,42 @@ mod cef_pages {
                     host.send_mouse_wheel_event(Some(&event), x.trunc() as i32, y.trunc() as i32)
                 }
             }
+        }
+
+        /// Pane `pane`'s page goes to `url` (the user's address).
+        pub(crate) fn load(&self, pane: PaneId, url: &str) {
+            let Pages::Running(pages) = self else { return };
+            if let Some(frame) = pages.get(&pane).and_then(|page| page.browser.main_frame()) {
+                frame.load_url(Some(&url.into()));
+            }
+        }
+
+        /// Pane `pane`'s page steps back or forward, or reloads (the user's ‹ › ↻).
+        pub(crate) fn go(&self, pane: PaneId, step: ottospace_core::model::web::WebStep) {
+            use ottospace_core::model::web::WebStep;
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            match step {
+                WebStep::Back => page.browser.go_back(),
+                WebStep::Forward => page.browser.go_forward(),
+                WebStep::Reload => page.browser.reload(),
+            }
+        }
+
+        /// Whether pane `pane`'s page can step back, and forward.
+        pub(crate) fn history(&self, pane: PaneId) -> (bool, bool) {
+            match self {
+                Pages::Running(pages) => pages.get(&pane).map_or((false, false), |page| {
+                    (page.browser.can_go_back() != 0, page.browser.can_go_forward() != 0)
+                }),
+                _ => (false, false),
+            }
+        }
+
+        /// Where each page went since the last look.
+        pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
+            let Pages::Running(pages) = self else { return Vec::new() };
+            pages.iter().filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?))).collect()
         }
 
         /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
@@ -1059,6 +1125,7 @@ mod cef_pages {
             view: std::ptr::null_mut(),
             popup: None,
             drag: None,
+            went: None,
             scale: 2.,
             surface: None,
         }));
