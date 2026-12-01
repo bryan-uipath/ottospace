@@ -543,6 +543,7 @@ impl Workspace {
         let input = match input {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
+            NativeInput::SetModel(model) => Input::SetModel { model },
             NativeInput::Answer { ticket: n, allow, message } => {
                 let answer = if allow { Answer::Allow } else { Answer::Deny { message } };
                 let Some(ticket) = native.take(n) else { return true };
@@ -2766,6 +2767,7 @@ pub enum NativeInput {
     Answer { ticket: u64, allow: bool, message: Option<String> },
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
+    SetModel(String),
 }
 
 impl Native {

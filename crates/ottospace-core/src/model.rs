@@ -2213,6 +2213,11 @@ pub enum Action {
     TalkEscape,
     /// Stop the shown conversation's turn; the session goes on. Only the user's.
     TalkInterrupt,
+    /// The shown conversation's agent goes on with `model`, one its runner lists, from its next
+    /// model call (`structured.set_model`). Only the user's.
+    TalkModel {
+        model: String,
+    },
     /// The shown conversation in the other view: its agent ends and its session goes on there.
     /// Not while a turn runs or a card waits. Only the user's.
     TalkView {
@@ -3323,6 +3328,7 @@ impl Action {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
@@ -3845,6 +3851,7 @@ impl Action {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::BtwOpen
             | Action::BtwKeys { .. }
@@ -4491,6 +4498,11 @@ pub enum Effect {
     /// End a native agent's turn; its session goes on.
     AgentInterrupt {
         task: Subject,
+    },
+    /// A native agent goes on with `model` from its next model call.
+    AgentSetModel {
+        task: Subject,
+        model: String,
     },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
@@ -5733,6 +5745,13 @@ impl Model {
             {
                 Some(crate::slot::USERS_ALONE)
             }
+            // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Model, .. } => Some(chat::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Model) =>
+            {
+                Some(chat::USERS_ALONE)
+            }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -5968,6 +5987,7 @@ impl Model {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkView { .. } => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
@@ -8569,6 +8589,7 @@ impl Model {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -13069,6 +13090,7 @@ mod tests {
         Action::TalkDenyNote,
         Action::TalkEscape,
         Action::TalkInterrupt,
+        Action::TalkModel { .. },
         Action::TalkView { .. },
         Action::BtwOpen,
         Action::BtwKeys { .. },
@@ -13558,6 +13580,7 @@ mod tests {
             Action::TalkDenyNote,
             Action::TalkEscape,
             Action::TalkInterrupt,
+            Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
             Action::BtwOpen,
             Action::BtwKeys { on: true },
@@ -13658,6 +13681,7 @@ mod tests {
                 | Action::TalkDenyNote
                 | Action::TalkEscape
                 | Action::TalkInterrupt
+                | Action::TalkModel { .. }
                 | Action::TalkView { .. }
         )
     }

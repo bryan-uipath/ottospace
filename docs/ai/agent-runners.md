@@ -22,6 +22,7 @@ as a tab for what only the TUI does (option c's fallback).**
 | Approvals | `control_request` `can_use_tool` → our `control_response` | server requests `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` → our response |
 | Interrupt | `control_request` `interrupt` | `turn/interrupt` |
 | Side question (btw) | `control_request` `side_question` (undocumented) | none yet |
+| Model mid-flight | `control_request` `set_model` | none yet (`turn/start`'s `model`) |
 | Resume | `--resume <uuid>` | `thread/resume` |
 
 Not `codex exec --json`: it has no approval channel. Its docs offer a read-only sandbox,
@@ -195,7 +196,7 @@ read with `RunnerId::named` where a decision needs it.
   `Chosen { flag }` (we pick the id: `--session-id`) or `Found { how: NewInFolder }` (the CLI
   names it; `agents::find_sessions` finds it). `chooses_session()` asks which.
 - **Structured.** `status` (`Verified | Experimental | None`), `answers` (`AllowOnce`, `Deny`;
-  never a session grant), `interrupt`, `asks`, `side_question` (a btw: see "Side questions").
+  never a session grant), `interrupt`, `asks`, `side_question` (a btw: see "Side questions"), `set_model` (see "Model mid-flight").
 - **Disk.** `held` (the files name the live process) and `cwd` (the files record where it started).
 - **Attach.** `watch`, `take_over_when_idle` (`Yes | No`) and `attach_live`
   (`No | ViaOwnTerminal | ViaDaemon`), stated even where the answer is no.
@@ -217,6 +218,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | interrupt | true | true |
 | asks the user | Some("AskUserQuestion") | None |
 | side question (btw) | true | false |
+| model set mid-flight | true | false |
 | held (live holder on disk) | true | false |
 | cwd on disk | true | true |
 | cwd moves with the agent | true | false |

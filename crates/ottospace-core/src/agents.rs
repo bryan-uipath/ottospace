@@ -34,7 +34,7 @@ impl Models {
         Self { claude: named(&settings.claude, default.claude), codex: named(&settings.codex, default.codex) }
     }
 
-    fn of(&self, runner: RunnerId) -> &[String] {
+    pub(crate) fn of(&self, runner: RunnerId) -> &[String] {
         match runner {
             RunnerId::Claude => &self.claude,
             RunnerId::Codex => &self.codex,

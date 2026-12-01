@@ -309,12 +309,13 @@ impl Gen<'_> {
 
     /// A row for `RowMenu`: mostly a workbook's or one of its tabs', listed or not; or the transcript's header.
     fn menu_row(&mut self) -> MenuOf {
-        match self.rng.below(10) {
+        match self.rng.below(11) {
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
             ),
+            9 => MenuOf::Model,
             7 => MenuOf::Tab(self.tab_id()),
             1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
@@ -2247,6 +2248,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkDenyNote,
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
+    |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
@@ -4036,6 +4038,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
+            // The shown conversation's agent runs natively on a runner that changes models.
+            MenuOf::Model => m.talk.as_ref().is_some_and(|talk| !m.talk_models(&talk.task).is_empty()),
             // A pane's ⋯: on show, an app pane or a slot, `slots` on.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
@@ -5845,6 +5849,7 @@ impl Run {
                     | Effect::AgentAnswer { .. }
                     | Effect::AgentAnswers { .. }
                     | Effect::AgentInterrupt { .. }
+                    | Effect::AgentSetModel { .. }
                     | Effect::StartAgent { .. }
                     | Effect::StopAgent { .. }
             )
@@ -6486,7 +6491,8 @@ impl Run {
                 | Effect::AgentSendWith { task, .. }
                 | Effect::AgentAnswer { task, .. }
                 | Effect::AgentAnswers { task, .. }
-                | Effect::AgentInterrupt { task } => {
+                | Effect::AgentInterrupt { task }
+                | Effect::AgentSetModel { task, .. } => {
                     // Shown when it was sent: in Decisions the drawer moves on with the next card.
                     let open_on =
                         |talk: &Option<crate::talk::Talk>| talk.as_ref().is_some_and(|t| t.open && t.task == *task);

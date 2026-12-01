@@ -354,6 +354,16 @@ impl Model {
         }
     }
 
+    /// The models `subject`'s running native agent can go on with (`structured.set_model`): its
+    /// runner's listed ones. None: it runs in no native view, or its runner cannot change.
+    pub fn talk_models(&self, subject: &Subject) -> &[String] {
+        let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
+        match self.runner_of(subject).filter(|runner| live && runner.spec().structured.set_model) {
+            Some(runner) => self.models.of(runner),
+            None => &[],
+        }
+    }
+
     /// True if the conversation can be drawn natively: its runner's structured mode is verified
     /// (Claude Code's; Codex's app server is experimental and stays in a terminal).
     pub fn drawable(&self, subject: &Subject) -> bool {
@@ -854,7 +864,7 @@ impl Model {
         self.switching.retain(|subject| !gone(subject));
     }
 
-    pub(super) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
@@ -1136,6 +1146,10 @@ impl Model {
                     (chat.armed, chat.held) = (false, true);
                     effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
                 }
+            }
+            Action::TalkModel { model } => {
+                let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
+                effects.push(Effect::AgentSetModel { task: subject, model });
             }
             Action::TalkView { shows } => {
                 let Some(subject) = shown.filter(|subject| self.talk_view(subject) != shows) else { return };
@@ -2267,6 +2281,39 @@ pub(in crate::model) mod tests {
         // A permission card is not declined by it.
         events(&mut m, &one, vec![card(3, false)]);
         assert_eq!(m.update(Action::TalkAsk { ticket: 3, act: Act::Decline }), []);
+    }
+
+    /// The foot's model menu lists the runner's models, its current one checked; a pick asks
+    /// the agent to go on with it. A client's pick, or a model not listed, asks nothing.
+    #[test]
+    fn the_model_menu_switches_a_running_agents_model() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = two_live();
+        let one = first(&m);
+        let model = Some("claude-opus-5-5".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        m.update(Action::RowMenu { row: MenuOf::Model, dots: None, keys: true });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, (0..4).map(Item::Model).collect::<Vec<_>>());
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["fable-5.2", "✓ opus-5.5", "sonnet-5.5", "haiku-5.5"]);
+        let task = one.clone();
+        let haiku = Effect::AgentSetModel { task, model: "claude-haiku-5-5".into() };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(3) }), [haiku.clone()]);
+        assert_eq!(m.row_menu(), None);
+        // The client's own: refused, menu or not.
+        let pick = Action::TalkModel { model: "claude-haiku-5-5".into() };
+        assert_eq!(m.update(pick.clone().sent_by(Origin::Socket)), []);
+        let open = Action::RowMenu { row: MenuOf::Model, dots: None, keys: true };
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), []);
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(m.update(Action::TalkModel { model: "gpt-6-astra".into() }), [], "not Claude's");
+        assert_eq!(m.update(pick.clone()), [haiku]);
+        // Its agent ended: nothing to switch, no menu.
+        m.update(Action::AgentExited { task: one }.sent_by(Origin::System));
+        assert_eq!(m.update(pick), []);
+        m.update(Action::RowMenu { row: MenuOf::Model, dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
     }
 
     #[test]

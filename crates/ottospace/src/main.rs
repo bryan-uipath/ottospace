@@ -2527,6 +2527,9 @@ impl Workspace {
                     drop(self.native_input(task, answers));
                 }
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
+                Effect::AgentSetModel { task, model } => {
+                    drop(self.native_input(task, NativeInput::SetModel(model.clone())))
+                }
                 Effect::AgentSideQuestion { task, id, question, history } => {
                     agents.extend(self.side_question(task, *id, question, history))
                 }

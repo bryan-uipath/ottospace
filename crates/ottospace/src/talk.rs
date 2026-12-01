@@ -13,6 +13,7 @@ use gpui::{
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::repo_dots::Activity;
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
 use ottospace_core::tasks::{Group, TaskId};
@@ -525,6 +526,10 @@ impl Workspace {
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
+            ("talk", "talk-model", _) => {
+                self.open_row_menu(MenuOf::Model, true, window, cx);
+                return true;
+            }
             ("talk", "talk-done" | "offer-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
@@ -768,7 +773,7 @@ impl Workspace {
 
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
-    fn agent_foot(&self, subject: &Subject, width: f32) -> Option<Div> {
+    fn agent_foot(&self, subject: &Subject, width: f32, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -781,7 +786,30 @@ impl Workspace {
             None => text,
         };
         let foot = div().id("talk-foot").flex_none().px_3().pb_1().w(px(width)).text_xs().text_color(rgb(color));
-        (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)))
+        // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
+        let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
+        let switch = !self.model.talk_models(subject).is_empty();
+        let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
+            return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
+        };
+        let after = rest[model.len()..].to_string();
+        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Model);
+        let button = div()
+            .id("talk-model")
+            .flex_none()
+            .ml(px(-4.))
+            .px_1()
+            .rounded_sm()
+            .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(format!("{model} ▾"))
+            .child(self.controls.mark("talk:talk-model"))
+            // The press must not reach the drawer, which takes the keyboard on a press.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::Model, false, window, cx)))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the agent's next step".into()))));
+        let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
+        Some(div().child(row))
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
@@ -1156,7 +1184,7 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            .children(self.agent_foot(&talk.task, width));
+            .children(self.agent_foot(&talk.task, width, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         let row = div().flex_none().w(px(whole)).h_full().flex().bg(rgb(theme::BACKGROUND)).border_l_1();
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())

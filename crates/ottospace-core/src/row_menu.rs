@@ -6,7 +6,8 @@
 //! row (Keep), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
-//! slot…, Offer again, Give back the window and Clear slot); another row gets one by naming its
+//! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
+//! runner's models, `Model::talk_models`); another row gets one by naming its
 //! items in `row_items`.
 
 use serde::Serialize;
@@ -70,6 +71,8 @@ pub enum Item {
     /// A link in a reply: opened as its click does, or its address copied.
     OpenLink,
     CopyLink,
+    /// The shown conversation's agent on another model: the runner's listed model at this place.
+    Model(u8),
 }
 
 impl Serialize for Item {
@@ -110,6 +113,7 @@ impl Item {
             Item::TerminalHere => "terminal_here",
             Item::OpenLink => "open_link",
             Item::CopyLink => "copy_link",
+            Item::Model(_) => "model",
         }
     }
 
@@ -144,6 +148,7 @@ impl Item {
             Item::TerminalHere => "Open terminal here",
             Item::OpenLink => "Open link",
             Item::CopyLink => "Copy link",
+            Item::Model(_) => "Model",
         }
     }
 }
@@ -165,6 +170,8 @@ pub enum MenuOf {
     Explorer(crate::model::PaneId, String),
     /// A link in a reply or a viewer (its pane): a right click on it.
     Link(Target, Option<crate::model::PaneId>),
+    /// The shown conversation's model, at the drawer's foot.
+    Model,
 }
 
 impl From<ListRow> for MenuOf {
@@ -255,6 +262,11 @@ impl Model {
             }
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            MenuOf::Model => {
+                let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task);
+                let count = shown.map_or(0, |subject| self.talk_models(subject).len().min(u8::MAX.into()));
+                return (0..count as u8).map(Item::Model).collect();
+            }
             MenuOf::Pane(_) if !self.features.on(Feature::Slots) => &[],
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -305,6 +317,15 @@ impl Model {
                 _ => "Swap with the empty slot".into(),
             },
             Item::SlotResort => format!("Re-sort {app} windows by size"),
+            // Its short name; the one it runs on checked: `✓ opus-5.5`.
+            Item::Model(at) => {
+                let Some(subject) = self.talk.as_ref().map(|talk| &talk.task) else { return String::new() };
+                let Some(id) = self.talk_models(subject).get(usize::from(at)) else { return String::new() };
+                let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
+                let on = on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == id);
+                let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
+                if on { format!("✓ {short}") } else { short }
+            }
             item => item.label().into(),
         }
     }
@@ -314,7 +335,7 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript => true,
+            MenuOf::Transcript | MenuOf::Model => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -380,6 +401,11 @@ impl Model {
             (_, Item::Pause) => return Some(Action::ListenPause { at }),
             (_, Item::Resume) => return Some(Action::ListenResume { at }),
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
+            (MenuOf::Model, Item::Model(at)) => {
+                let subject = &self.talk.as_ref()?.task;
+                let model = self.talk_models(subject).get(usize::from(*at))?.clone();
+                return Some(Action::TalkModel { model });
+            }
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
                 return Some(Action::ExplorerOpen { root: Some(path.clone()), axis: crate::layout::Axis::Right });
@@ -470,6 +496,7 @@ impl Model {
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
+            action @ Action::TalkModel { .. } => self.chat_act(action, effects),
             // The shell opens the dialog with its look; the core only closed the menu.
             Action::SlotDialogOpen { .. } => {}
             action @ (Action::SlotClear { .. }
