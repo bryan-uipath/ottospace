@@ -163,11 +163,11 @@ impl Shared {
 }
 
 /// The PTY reader (only it sends `Wakeup`) writes keys and parses their echo, holding the grid's
-/// lock: at the main thread's class, a busy CPU (a build) no longer delays either. Once a thread.
+/// lock: above default, a busy CPU (a build) no longer delays either. Once a thread.
 fn raise_reader() {
     thread_local!(static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if !RAISED.replace(true) {
-        ottospace_mac::thread::interactive();
+        ottospace_mac::thread::user_initiated();
     }
 }
 
