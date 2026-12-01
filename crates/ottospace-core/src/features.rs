@@ -51,11 +51,12 @@ pub enum Feature {
     CityGoto,
     Dictation,
     SystemUsage,
+    Routines,
     PlaceBox,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 23] = [
+pub const ALL: [Feature; 24] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -78,6 +79,7 @@ pub const ALL: [Feature; 23] = [
     Feature::CityGoto,
     Feature::Dictation,
     Feature::SystemUsage,
+    Feature::Routines,
     Feature::PlaceBox,
 ];
 
@@ -110,6 +112,7 @@ impl Feature {
             Feature::CityGoto => "city_goto",
             Feature::Dictation => "dictation",
             Feature::SystemUsage => "system_usage",
+            Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
         }
     }
@@ -137,7 +140,8 @@ impl Feature {
             | Feature::WebPanes
             | Feature::CityGoto
             | Feature::Dictation
-            | Feature::SystemUsage => Stage::Experimental,
+            | Feature::SystemUsage
+            | Feature::Routines => Stage::Experimental,
             Feature::PlaceBox => Stage::Preview,
         }
     }
@@ -172,6 +176,7 @@ impl Feature {
             Feature::CityGoto => "Go-to lights the city",
             Feature::Dictation => "Dictation",
             Feature::SystemUsage => "System usage",
+            Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
         }
     }
@@ -242,6 +247,9 @@ impl Feature {
             Feature::SystemUsage => {
                 "The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high"
             }
+            Feature::Routines => {
+                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire: listed, not run yet"
+            }
             Feature::PlaceBox => {
                 "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
             }
@@ -277,6 +285,7 @@ impl Feature {
             Feature::CityGoto => "feature off: city_goto",
             Feature::Dictation => "feature off: dictation",
             Feature::SystemUsage => "feature off: system_usage",
+            Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
         }
     }
@@ -426,6 +435,7 @@ mod tests {
                 Feature::CityGoto,
                 Feature::Dictation,
                 Feature::SystemUsage,
+                Feature::Routines,
                 Feature::PlaceBox
             ])
         );
@@ -452,10 +462,11 @@ mod tests {
                 .with(Feature::CityGoto, true)
                 .with(Feature::Dictation, true)
                 .with(Feature::SystemUsage, true)
+                .with(Feature::Routines, true)
                 .with(Feature::PlaceBox, true),
             Features::all()
         );
-        let list = " place_box,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -578,6 +589,7 @@ mod tests {
                     ("city_goto", false),
                     ("dictation", false),
                     ("system_usage", false),
+                    ("routines", false),
                     ("place_box", true)
                 ]
             );
@@ -603,7 +615,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, place_box"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());

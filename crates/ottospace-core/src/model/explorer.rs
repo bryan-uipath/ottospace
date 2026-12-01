@@ -587,6 +587,28 @@ mod tests {
         assert_eq!(m.explorer_pending(), None);
     }
 
+    /// A tab out's explorer: its row's menu opens there too (`multi_monitor`).
+    #[test]
+    fn a_rows_menu_opens_in_a_tab_out() {
+        let (mut m, id) = opened();
+        let display = |uid: &str, x| crate::model::displays::Display {
+            uid: uid.into(),
+            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
+            scale: 2.,
+        };
+        let displays = vec![display("left", 0.), display("right", 1728.)];
+        m.update(Action::SetDisplays { displays, main: Some("left".into()) }.sent_by(Origin::System));
+        m.update(Action::TabOut { tab: None });
+        assert!(m.out_tab_of(id).is_some(), "out");
+        // The keyboard back in the main window: the explorer is not the tab on show there.
+        let main = m.tabs[m.main_at()].id;
+        m.update(Action::KeyWindow { tab: main }.sent_by(Origin::User));
+        assert!(!m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(&id)), "not in the main layout");
+        let row = crate::row_menu::MenuOf::Explorer(id, "build.rs".into());
+        m.update(Action::RowMenu { row, dots: None, keys: false });
+        assert_eq!(m.row_menu().map(|(_, items)| items.last().copied()), Some(Some(Item::CopyPath)));
+    }
+
     #[test]
     fn a_rows_menu_reveals_copies_or_opens_a_terminal_and_a_link_is_never_followed() {
         let (mut m, id) = opened();

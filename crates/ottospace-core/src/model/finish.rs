@@ -234,6 +234,7 @@ impl Model {
                 let subject = Subject::Task(id);
                 let worked = self.works(&subject);
                 let last = self.chat(&subject).and_then(|chat| chat.transcript.items().last().map(|item| item.id));
+                self.finish.snoozed.retain(|snooze| snooze.task != id);
                 self.finish.snoozed.push(Snooze { task: id, worked, mark: last.map_or(0, |id| id + 1) });
                 self.set_aside(id, effects);
                 effects.push(Effect::Told { text: format!("Snoozed · {title}: back when it needs you") });
@@ -406,8 +407,8 @@ impl Model {
             });
             snooze.worked |= running || replied;
             let asks = chat.is_some_and(|t| !t.cards.is_empty());
-            let sleeps =
-                self.put_away(snooze.task) && self.agent_runs(&subject) && !asks && (running || !snooze.worked);
+            // Opened since (a preview), still snoozed: only its agent's news wakes it.
+            let sleeps = self.agent_runs(&subject) && !asks && (running || !snooze.worked);
             if !sleeps {
                 woke.push(snooze.task);
             }
@@ -805,6 +806,26 @@ mod tests {
         assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
     }
 
+    /// Snoozed, still Needs you: last under its heading, and ⌘J opens another first.
+    #[test]
+    fn a_snoozed_task_goes_to_the_bottom_of_needs_you() {
+        let mut m = idle();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        let needs = |m: &Model| {
+            let rows = m.task_inbox().into_iter().filter(|(g, _)| *g == crate::tasks::Group::NeedsYou);
+            rows.map(|(_, t)| t.id).collect::<Vec<_>>()
+        };
+        assert_eq!((needs(&m), m.next_task()), (vec![1, 2], Some(1)));
+        m.update(Action::TaskAwait { id: 1 });
+        assert_eq!((needs(&m), m.next_task()), (vec![2, 1], Some(2)));
+        // The user's click previews it: still snoozed, still last, until its agent's news.
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!((m.snoozed(1), needs(&m)), (true, vec![2, 1]));
+        replied(&mut m);
+        assert_eq!((m.snoozed(1), needs(&m)), (false, vec![1, 2]));
+    }
+
     #[test]
     fn a_snoozed_task_that_asks_comes_back() {
         let ask = Event::Permission {
@@ -888,7 +909,8 @@ mod tests {
         assert_eq!(ids, [RailItem::Task { id: 2 }]);
     }
 
-    /// ↵ on a task's row in list mode brings one put away back, as its click does.
+    /// ↵ on a task's row in list mode brings one put away back, as its click does: a snoozed one
+    /// stays snoozed (a preview).
     #[test]
     fn the_keyboard_on_its_row_brings_a_task_put_away_back() {
         let mut m = idle();
@@ -898,7 +920,7 @@ mod tests {
         let at = m.list_rows().iter().position(|row| *row == crate::model::ListRow::Task(1));
         m.list = at;
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, false, Some(1)));
+        assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, true, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
     }
 

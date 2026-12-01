@@ -13,7 +13,7 @@ use ottospace_core::complete::{self, Dropdown, Row};
 use ottospace_core::model::{Pointed, TAG_KEYS, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
-use crate::{Workspace, dialog, ui};
+use crate::{Workspace, dialog, new_task_key, ui};
 
 /// The dropdown's width, and a row's height: the shell knows its room from them.
 const MENU_WIDTH: f32 = 340.;
@@ -852,7 +852,7 @@ impl Workspace {
                 .hover(|s| s.border_color(rgb(theme::COMPOSE)))
                 .text_color(rgb(theme::MUTED))
                 .child("What needs doing?")
-                .child(self.controls.mark("drawer:new_task"))
+                .child(self.controls.mark_key("drawer:new_task", new_task_key(cx)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
         });
         div()

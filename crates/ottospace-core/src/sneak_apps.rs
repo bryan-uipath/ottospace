@@ -99,7 +99,12 @@ pub fn targets(pane: PaneId, read: &AppRead) -> (Vec<Target>, usize) {
             let at = Frame { x: g.x - window.x, y: g.y - window.y, ..g };
             let source = Source::App { pane, path: f.path, role: f.node.role.clone(), at };
             let clip = Some(ax::shown(*window, *crop, *content));
-            (clipped.w >= MIN_SIDE && clipped.h >= MIN_SIDE).then_some(Target { frame: clipped, source, clip })
+            (clipped.w >= MIN_SIDE && clipped.h >= MIN_SIDE).then_some(Target {
+                frame: clipped,
+                source,
+                clip,
+                key: None,
+            })
         })
         .collect();
     let path = |t: &Target| match &t.source {
@@ -175,7 +180,9 @@ impl Sneak {
             // What the user typed counts as taken: a label that arrives after a letter never goes
             // on with it, so every letter of an app label is typed after the label was drawn.
             let typed = Some(self.typed.as_str()).filter(|t| !t.is_empty());
-            let taken: Vec<&str> = self.targets.iter().map(|t| t.label.as_str()).chain(typed).collect();
+            // A key's empty label takes no letters.
+            let own = self.targets.iter().map(|t| t.label.as_str()).filter(|l| !l.is_empty());
+            let taken: Vec<&str> = own.chain(typed).collect();
             // None when own labels used every letter: those never change under the user's eyes.
             let labels = more_labels(&taken, found.len());
             if labels.len() == found.len() {
@@ -325,7 +332,12 @@ mod tests {
     }
 
     fn own(id: &str, x: f64) -> Target {
-        Target { frame: Frame { x, y: 0., w: 20., h: 20. }, source: Source::Own { id: id.into() }, clip: None }
+        Target {
+            frame: Frame { x, y: 0., w: 20., h: 20. },
+            source: Source::Own { id: id.into() },
+            clip: None,
+            key: None,
+        }
     }
 
     fn assert_prefix_free(sneak: &Sneak) {

@@ -1,7 +1,8 @@
 # Routines and agents
 
 Refines #3 of `docs/ideas/1-initial-brainstorm.md` ("The 'routines' ottobot could be subsumed by
-this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Not built. Not agreed.
+this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slice 1 of the revised plan
+(below) is built; the rest is a plan.
 
 Source (Bryan, 2026-11-12):
 
@@ -16,6 +17,55 @@ Source (Bryan, 2026-11-12):
 Read from ottobot at `8bbc374`. Its `Cargo.toml` says 0.2.0, but there is no `v0.2.0` tag and older
 builds carry the same number, so this note names the commit. Line counts are `wc -l`, tests
 included. Nothing here was run or measured: the stages are a plan.
+
+## Revised plan (2026-12-01)
+
+Source (Bryan, 2026-12-01):
+
+> i'd like to see if we can implement that as a sidebar entry. ideally we can reuse parts of the
+> ottobot-daemon but we should leverage ottospace's task concept and runner model IMO
+
+> ultimately will replace ottobot
+
+Since this note was written, ottospace drives the runners itself (`ottospace-agents`: structured
+Claude Code and Codex, approvals answered in the drawer) and tasks carry `@agent`. So a run needs
+no daemon in between: **a fire is a task whose agent runs on ottospace's own runner path.** This
+replaces stage 1 (a client of ottobot's daemon) and stages 2b and 3 below as the way there. The
+rest of this note (the format, the trust rules, the overlaps, the tray) still holds.
+
+Decided (Bryan):
+
+| Question | Decision |
+|---|---|
+| Where the files are | `~/.ottospace/routines`, ottobot's format unchanged. Files move over one at a time; ottobot runs the rest. No folder is scheduled by both |
+| A permission prompt in an unattended run | Asks by default: the prompt makes its task need you and the run waits. A file opts out with `permission_mode: bypassPermissions`, shown on its row. (ottobot's default is the reverse) |
+| Which runs are tasks | Only alerts and failures show in the inbox and needs-you: one per incident key, at most five open a routine. A run uses the task machinery underneath (conversation, drawer, approvals); a normal run is listed in the Routines section only |
+
+What moves from ottobot: the format and parsing (`skill.rs`), the cron trigger (`trigger.rs`),
+later routing (`route.rs`) and the ledger (`ledger.rs`), into `crates/ottospace-routines`: pure,
+std plus serde_norway, croner (its `sloppy_ranges`, no year: as ottobot's croner 2 reads) and jiff (chrono and humantime are unmaintained, RUSTSEC-2026-0543 and -0542). Not the scheduler, tokio, the daemon, the TUI or
+the tray. Due, dedupe, cooldown and one active run a routine are decided in the core, with tests;
+the shell passes the next fire times in.
+
+Routines fire only while ottospace runs. Overnight routines stay on ottobot until a later
+headless mode (or hide-on-close, open question 12): that step retires ottobot.
+
+Slices, each behind the `routines` flag, each shippable:
+
+1. **Read-only section** (built). `ottospace-routines` reads the folder; the Routines rail cell
+   lists each routine by next fire, files that did not read first, `bypass` marked. State:
+   `routines_bar`, never a name.
+2. **Run now.** The user starts a run: a task, hidden from the inbox, asked ottobot's preamble
+   and the routine's body, started on the existing launch path. The user's act: no new trust rule.
+   `model:` resolved to an `@agent` tag (ottobot's aliases: open).
+3. **Arming and scheduled fires.** The one exception to "only the user starts a task's agent"
+   (`agents::USERS_ALONE`): a routine the user armed. Arming records the file's hash; a new or
+   changed file (a run can edit one) is disarmed until armed again. Dedupe gate, pause all, Stop a
+   run.
+4. **Verdicts.** `$OTTO_VERDICT` and the report: an incident key's task, the cap of five, `normal`
+   to done. Reports open in the browser after the path check (stage 1 below).
+5. **Later.** Event and watch triggers (each check is an agent run: listed, stoppable), the
+   menu-bar item, a headless mode for when ottospace is closed.
 
 ## Words
 

@@ -27,6 +27,7 @@ use ottospace_core::diff::{self, Change, Diff, Sign};
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
@@ -1895,6 +1896,25 @@ impl Workspace {
         let (targets, tips) = (Rc::new(links), ranges.clone());
         let (workspace, of) = (cx.entity().downgrade(), of.clone());
         let clicked = targets.clone();
+        // A right press on a link: its menu at the pointer (Open link, Copy link). Taken before the
+        // text sees it, whose click is any button's: no right click opens a link or an anchor.
+        let (layout, menu_targets, menu_space) = (styled.layout().clone(), targets.clone(), workspace.clone());
+        let pane = match &of {
+            Links::File { pane, .. } => Some(*pane),
+            Links::Chat(_) => None,
+        };
+        let host = host.capture_any_mouse_down(move |e: &MouseDownEvent, window, cx| {
+            let Some(index) = layout.index_for_position(e.position).ok().filter(|_| e.button == MouseButton::Right)
+            else {
+                return;
+            };
+            let Some((_, goes)) = menu_targets.iter().find(|(range, _)| range.contains(&index)) else { return };
+            cx.stop_propagation();
+            if let Goes::Link(link) = goes {
+                let row = MenuOf::Link(link.target.clone(), pane);
+                let _ = menu_space.update(cx, |this, cx| this.open_row_menu_at(row, e.position, window, cx));
+            }
+        });
         let id = ElementId::Name(format!("chat-text:{at}").into());
         let wrap = move |styled: gpui::StyledText| {
             InteractiveText::new(id, styled)

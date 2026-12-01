@@ -174,7 +174,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects";
+export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "marks"
@@ -198,6 +198,7 @@ export type Feature =
   | "decision_sources"
   | "web_panes"
   | "dictation"
+  | "routines"
   | "place_box";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
@@ -1015,6 +1016,25 @@ export interface ProjectsBar {
   rows: ProjectRow[];
 }
 
+/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+export interface RoutinesBar {
+  /** There is a routines folder and the flag is on. */
+  on: boolean;
+  /** In the section's order: files that did not read first, then the soonest to fire. */
+  rows: RoutineRow[];
+}
+
+export interface RoutineRow {
+  /** `broken`: a file that did not read. */
+  kind: "broken" | "cron" | "event" | "watch";
+  /** Its next fire, ms since 1970, or null (an event trigger, or none to come). */
+  next_fire: number | null;
+  /** It runs with `bypassPermissions`. */
+  bypass: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
 export interface ProjectRow {
   /** The user placed it. */
   placed: boolean;
@@ -1534,7 +1554,7 @@ export interface RowMenu {
     item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here";
+      | "terminal_here" | "open_link" | "copy_link";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2025,8 +2045,10 @@ export interface Sneak {
 }
 
 export interface SneakTarget extends AxTarget {
-  /** Where the label is drawn: beside a small control, touching it; inside a large one. */
-  pill: Frame;
+  /** Where the label is drawn: beside a small control, touching it; inside a large one. None for a control that draws its own key (Home's rows). */
+  pill?: Frame;
+  /** A control with a key of its own (`⌘E`): its pill says it, and `label` is empty. */
+  key?: string;
 }
 
 export interface SneakApp {
@@ -2546,6 +2568,7 @@ export interface Snapshot {
   /** The Repos section: `state.repos` as its rows, and where each was laid out. */
   repos_bar: ReposGroup[];
   projects_bar: ProjectsBar;
+  routines_bar: RoutinesBar;
   /** Decisions filed from any source (`decision_sources`), null with the flag off. */
   filed: Filed | null;
   /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
