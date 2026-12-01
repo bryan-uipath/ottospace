@@ -173,7 +173,9 @@ impl Workspace {
     /// The agent chip (`Model::agent_chip`) for the end of a `relative` row `height` tall, as
     /// (the badge alone, over the row's end; the whole chip, in the room the row has left).
     /// Neither takes room of its own: nothing in the row moves. The badge goes first.
-    pub(crate) fn agent_chip(&self, height: f32, cx: &Context<Self>) -> Option<(Div, Div)> {
+    /// `whole`: on the top row, the whole chip's least width (`chip_reserve`): its label shortens to
+    /// it, so a new call's label moves nothing; with less room it is the badge alone.
+    pub(crate) fn agent_chip(&self, height: f32, whole: Option<f32>, cx: &Context<Self>) -> Option<(Div, Div)> {
         let chip = self.model.agent_chip()?;
         let needs = chip.state == Pulse::NeedsYou;
         let colour = if needs || chip.state == Pulse::Error { theme::pulse(chip.state) } else { theme::MUTED };
@@ -220,23 +222,30 @@ impl Workspace {
             let shown = bounds.intersect(&window.content_mask().bounds);
             seen.set((shown.size.height > px(1.) && shown.size.width > px(1.)).then_some(shown));
         };
-        let line = div().max_w(px(CHIP_LINE)).pr_1().truncate().child(chip.line.clone());
+        let line = div().min_w_0().flex_shrink().max_w(px(CHIP_LINE)).pr_1().truncate().child(chip.line.clone());
         let full = pill("agent-chip-line").child(line).child(canvas(note, |_, _, _, _| {}).absolute().size_full());
-        let full = div().flex_none().h(px(height)).pl_1().pr(px(CHIP_EDGE)).flex().items_center().child(full);
+        let full = match whole {
+            Some(least) => {
+                div().flex_shrink().min_w(px(least)).max_w_full().justify_end().child(full.flex_shrink().min_w_0())
+            }
+            None => div().flex_none().child(full),
+        };
+        let full = full.h(px(height)).pl_1().pr(px(CHIP_EDGE)).flex().items_center();
         let room = div().flex_1().min_w_0().h(px(height)).flex().flex_wrap().content_start().justify_end();
         Some((short, room.overflow_hidden().child(div().w_0().h(px(height))).child(full)))
     }
 
     /// The room the top row keeps for the chip while it is there (a space of one tab has no second
-    /// row): the badge and its line, as drawn (`agent_chip`), so the spaces' share leaves it readable.
+    /// row): the badge and its widest state word (`Needs you`), the same for every label, so the
+    /// spaces never move for a call (a longer label is cut to it, `agent_chip`).
     pub(crate) fn chip_reserve(&self, window: &Window) -> f32 {
-        let Some(chip) = self.model.agent_chip() else { return 0. };
-        if self.model.space_tabs(self.model.shown_space()).len() > 1 {
+        if self.model.space_tabs(self.model.shown_space()).len() > 1 || self.model.agent_chip().is_none() {
             return 0.;
         }
-        // The line's text, its `pr_1`, the gap before it and a point of rounding; at most `CHIP_LINE`.
-        let line = (crate::status_bar::width(window, &chip.line) + 4.).min(CHIP_LINE) + 5.;
-        self.chip_badge() + line.ceil()
+        let words = [Pulse::Running, Pulse::NeedsYou, Pulse::Idle, Pulse::Ended, Pulse::Error];
+        let word = words.map(|state| crate::status_bar::width(window, &ottospace_core::talk::chip_line(state, None)));
+        // The word, its `pr_1`, the gap before it and a point of rounding.
+        self.chip_badge() + (word.into_iter().fold(0., f32::max) + 9.).ceil()
     }
 
     /// The room the chip's badge covers at a row's end, 0 with no chip: a row that scrolls ends
