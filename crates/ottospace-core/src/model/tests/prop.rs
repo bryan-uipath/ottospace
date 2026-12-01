@@ -2645,6 +2645,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SpaceHide { .. }
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
+            // Done on its own workspace's last task hides it; Undo shows it again.
+            | Action::TaskDone { .. }
+            | Action::DoneUndo
             | Action::WorkbookNew { .. }
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }

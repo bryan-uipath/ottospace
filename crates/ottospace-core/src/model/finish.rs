@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use super::{Action, Effect, Envelope, Model, Origin};
+use super::{Action, Effect, Envelope, Model, Origin, Owner};
 use crate::notice::{self, Notice};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
@@ -88,6 +88,8 @@ pub struct DoneOffer {
     pub until: u64,
     /// Why its own worktree was kept: "Kept the worktree: 3 uncommitted changes".
     pub kept: Option<String>,
+    /// Its own workspace left the row with it (`Some`: whether it was on show): Undo brings it back.
+    pub(crate) hid: Option<bool>,
 }
 
 /// What a task's conversation header offers at its right end, given its agent (`Model::finish`).
@@ -201,8 +203,9 @@ impl Model {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 self.put_task_away(id, State::Done, effects);
                 let kept = self.remove_worktree(id, effects);
+                let hid = self.hide_done_space(id, effects);
                 let until = self.now.saturating_add(DONE_MS);
-                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept });
+                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid });
                 if shown {
                     effects.push(Effect::Seal { task: id });
                 }
@@ -232,6 +235,11 @@ impl Model {
                 self.tasks.set_state(offer.task, before);
                 self.finish.away.retain(|id| *id != offer.task);
                 self.readd_worktree(offer.task, effects);
+                match offer.hid {
+                    Some(true) => self.open_space(Owner::Task { id: offer.task }, effects),
+                    Some(false) => self.add_space(&Owner::Task { id: offer.task }),
+                    None => {}
+                }
                 self.set_front(offer.task);
                 // Back where it was: the drawer on it, if its workspace is the one on show.
                 if self.task_space(offer.task) == *self.space() {
@@ -276,6 +284,24 @@ impl Model {
         self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
         self.tasks.set_state(id, state);
         self.set_aside(id, effects);
+    }
+
+    /// Done on the last task of the workspace made for it (with its own worktree, `Task::made`),
+    /// no pane in it: the workspace leaves the row, as its × would. `Some`: whether it was on show.
+    fn hide_done_space(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<bool> {
+        let of = Owner::Task { id };
+        let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_some_and(|t| t.state == State::Done);
+        let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
+        let panes = self.tab_panes();
+        let empty = self.space_tabs(&of).into_iter().all(|at| panes[at].is_empty());
+        let made = self.tasks.get(id).is_some_and(|t| t.made.is_some());
+        if !alone || !empty || !made {
+            return None;
+        }
+        let at = self.shown_spaces().iter().position(|space| space.of == of)?;
+        let shown = *self.shown_space() == of;
+        self.hide_space(Some(at), effects);
+        Some(shown)
     }
 
     /// Off the rail, the next task of its workspace in front, the drawer folded. Its agent as it is.
@@ -838,8 +864,8 @@ mod tests {
     }
 
     /// Done removes the worktree the task's box made; the branch stays (git's `worktree remove`
-    /// keeps it). The workspace stays, its default back on the repository: ⌘N there starts the
-    /// next task in it, from `app`, with a new worktree offered as ever. Undo adds it back.
+    /// keeps it). Its workspace leaves the row; opened again from Workspaces, its default is the
+    /// repository: ⌘N there starts the next task in it, from `app`, a new worktree offered as ever.
     #[test]
     fn done_removes_its_own_clean_worktree_and_a_new_task_there_starts_from_the_repository() {
         let mut m = in_its_worktree();
@@ -852,6 +878,8 @@ mod tests {
         assert_eq!(removed(&mut m, None), [Effect::ReadRepos]);
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(true));
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        assert_ne!(m.space(), &of);
+        m.update(Action::SpaceOpen { space: of.clone() });
         assert_eq!((m.space(), m.space_worktree(&of)), (&of, Some("/code/app")));
         // ⌘N in the workspace: the box is in it, its folder the repository, a new worktree offered.
         m.update(Action::OpenCompose { text: "write docs".into() });
@@ -861,6 +889,42 @@ mod tests {
         m.update(Action::ComposeEnter);
         assert_eq!((m.task_space(2), m.front(&of)), (of.clone(), Some(2)));
         assert_eq!(m.tasks.get(2).and_then(|t| t.dir().cloned()).as_deref(), Some("/code/app"));
+    }
+
+    /// Done on the one task of the workspace made for it: the workspace leaves the row, the
+    /// neighbour on show. Undo brings it back, on show, the drawer on its task.
+    #[test]
+    fn done_on_the_one_task_of_its_own_workspace_takes_the_workspace_off_the_row() {
+        let mut m = in_its_worktree();
+        let of = m.space().clone();
+        let on_row = |m: &Model| m.shown_spaces().iter().any(|space| space.of == of);
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!((on_row(&m), m.space() == &of), (false, false));
+        m.update(Action::DoneUndo);
+        assert_eq!((on_row(&m), m.space() == &of, m.front(&of)), (true, true, Some(1)));
+        assert!(!m.drawer_collapsed());
+        // Its time up, the task opened again from Tasks: the workspace is back too.
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::Tick { now: m.now + DONE_MS }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!((on_row(&m), m.space() == &of), (true, true));
+    }
+
+    /// The workspace stays on the row while it holds a pane, or a task not done.
+    #[test]
+    fn a_workspace_with_a_pane_or_another_task_stays_on_the_row() {
+        let mut m = with_a_pane();
+        let of = m.space().clone();
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.space(), &of, "a pane in it");
+        let mut m = in_its_worktree();
+        let of = m.space().clone();
+        m.update(Action::OpenCompose { text: "write docs".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeEnter);
+        assert_eq!(m.task_space(2), of);
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.space(), &of, "another task in it");
     }
 
     #[test]
@@ -1299,10 +1363,20 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::RemoveWorktree { .. })), "{effects:?}");
     }
 
-    /// New task here only while the done task's workspace is on show.
+    /// `in_its_worktree` with a terminal pane: its workspace stays on the row after Done.
+    fn with_a_pane() -> Model {
+        let mut m = in_its_worktree();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        m
+    }
+
+    /// New task here only while the done task's workspace is on show: none once it left the row.
     #[test]
     fn new_task_here_is_offered_in_the_done_tasks_workspace_only() {
         let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        assert!(!m.done_here(), "its workspace left the row");
+        let mut m = with_a_pane();
         m.update(Action::TaskDone { id: 1 });
         assert!(m.done_here());
         m.update(Action::SpaceSelect { index: 0 });
@@ -1312,7 +1386,7 @@ mod tests {
     /// New task here is the user's alone: a client's or a timer's is refused and opens no box.
     #[test]
     fn only_the_user_takes_new_task_here() {
-        let mut m = in_its_worktree();
+        let mut m = with_a_pane();
         m.update(Action::TaskDone { id: 1 });
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&Action::DoneNewTask, origin), Some(NEW_TASK_USERS));
