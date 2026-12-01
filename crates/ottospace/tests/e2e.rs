@@ -15204,9 +15204,17 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     // Done's tip says what it will do with the worktree.
     let tip = "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes";
     assert_eq!(finish(&otto)["tip"], tip);
-    // Dirty: kept, and said.
+    // Dirty: kept, said, and "Remove this worktree?" asked. A client's answer is refused; Esc keeps it.
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
     otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    let asked = otto.wait_for("the question", |o| {
+        let discard = o.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].clone();
+        (!discard.is_null()).then_some(discard)
+    });
+    assert_eq!(asked, json!({"task": 1, "changes": 1}));
+    let theirs = otto.raw(&json!({"cmd": "key", "keys": "cmd-enter"}).to_string());
+    assert_eq!(theirs["error"], "only the user deletes a worktree", "{theirs}");
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     let bar = otto.wait_for("why it was kept", |o| {
         let bar = top_card(&o.call(json!({"cmd": "state"}))).clone();
         bar["text"].as_str().is_some_and(|t| t.contains("Kept")).then_some(bar)
@@ -15288,6 +15296,32 @@ fn done_keeps_a_worktree_a_terminal_is_in() {
     let docs = tasks.iter().find(|t| t["title"] == "write docs").cloned().unwrap_or_default();
     let space = selected_space(&otto);
     assert_eq!((&space["of"], &space["front"]), (&json!({"kind": "task", "id": 1}), &docs["id"]), "{space}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Done on a dirty worktree, and the user's ⌘↵ to "Remove this worktree?": it goes with its
+/// changes (`--force`), its branch kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn done_on_a_dirty_worktree_removes_it_with_its_changes_once_the_user_says_so() {
+    let (root, home, app, made, otto) = made_launch("done-worktree-discard");
+    std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
+    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.wait_for("the question", |o| {
+        (!o.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].is_null()).then_some(())
+    });
+    // At once it answers nothing: the ⌘↵ of a Done pressed twice.
+    otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
+    assert!(!otto.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].is_null(), "still asked");
+    std::thread::sleep(Duration::from_millis(600));
+    otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
+    otto.wait_for("the worktree removed", |o| {
+        let listed = o.call(json!({"cmd": "state"}))["state"]["repos"][0]["worktrees"].as_array().map(Vec::len);
+        (!Path::new(&made).exists() && listed == Some(0)).then_some(())
+    });
+    assert!(branch_there(&app, "fix-login"), "the branch stays");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

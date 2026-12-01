@@ -2674,9 +2674,16 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::RemoveWorktree { task, repo, path } => {
+                Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
-                    worktree::start_remove(*task, repo.clone(), path.clone(), root, self.removals.0.clone());
+                    worktree::start_remove(
+                        *task,
+                        repo.clone(),
+                        path.clone(),
+                        root,
+                        force.clone(),
+                        self.removals.0.clone(),
+                    );
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
@@ -4417,7 +4424,7 @@ impl Workspace {
             }
         }
         if let Some(confirm) = &self.model.confirm {
-            let why = if confirm.delete.is_some() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
+            let why = if confirm.destroys() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
         }
         // ⌘V into a terminal: the user's clipboard, theirs alone to paste (`Action::Paste`).
@@ -7049,8 +7056,8 @@ impl Workspace {
     /// Worktrees git made, or did not: the list is read again; a made one opens, a failure is said.
     fn take_worktrees(&mut self, window: &Window, cx: &mut Context<Self>) {
         let removed: Vec<worktree::Removed> = self.removals.1.try_iter().collect();
-        for worktree::Removed { task, path, kept } in removed {
-            self.dispatch(Action::WorktreeRemoved { task, path, kept }, Origin::System, window, cx);
+        for worktree::Removed { task, path, kept, changes } in removed {
+            self.dispatch(Action::WorktreeRemoved { task, path, kept, changes }, Origin::System, window, cx);
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();

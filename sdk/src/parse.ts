@@ -89,6 +89,7 @@ import type {
   Amount,
   Clip,
   Confirm,
+  Discard,
   Unsent,
   ComposeMenu,
   Field,
@@ -2036,9 +2037,16 @@ function confirm(value: unknown, at: string): Confirm {
     close: orNull(num)(o.close, `${at}.close`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
+    // An older app has no such field.
+    discard: o.discard === undefined ? null : orNull(discard)(o.discard, `${at}.discard`),
     agents: list(str)(o.agents, `${at}.agents`),
     unsent: list(unsent)(o.unsent, `${at}.unsent`),
   };
+}
+
+function discard(value: unknown, at: string): Discard {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), changes: num(o.changes, `${at}.changes`) };
 }
 
 function unsent(value: unknown, at: string): Unsent {
