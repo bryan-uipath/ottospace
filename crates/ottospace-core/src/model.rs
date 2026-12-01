@@ -5054,6 +5054,7 @@ pub struct Model {
     #[serde(skip)]
     switching: Vec<Subject>,
     /// The model the user last picked for a session no task owns (`TalkModel`): its resume runs on it.
+    #[serde(skip)]
     session_models: Vec<(Subject, String)>,
     /// Conversations whose agent was asked to stop and has not ended yet: nothing starts on
     /// its session until its process is gone (the shell says `AgentExited` only then).
