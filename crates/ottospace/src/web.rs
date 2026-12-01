@@ -650,7 +650,10 @@ mod cef_pages {
                 kept
             });
             for (pane, url, shown, focused) in panes {
+                // None for a pane with no address yet (⌘B's): its first address opens it. A page
+                // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 if !pages.contains_key(&pane)
+                    && !url.is_empty()
                     && let Some(page) = open(url)
                 {
                     pages.insert(pane, page);
@@ -867,7 +870,13 @@ mod cef_pages {
                 Pages::Off(why) => return unavailable(why, url),
                 Pages::Running(pages) => pages,
             };
-            let Some(page) = pages.get(&pane) else { return unavailable("Chromium did not open the page", url) };
+            let Some(page) = pages.get(&pane) else {
+                // No address yet: an empty page while one is typed.
+                if url.is_empty() {
+                    return div().size_full().into_any_element();
+                }
+                return unavailable("Chromium did not open the page", url);
+            };
             let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
             let surface_now = page.frame.borrow().surface.clone();
             let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
