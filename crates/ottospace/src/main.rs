@@ -9388,6 +9388,7 @@ impl Workspace {
                 Some(MarkInput::Rename { .. } | MarkInput::Workbook { .. } | MarkInput::Tab { .. }) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
         };
