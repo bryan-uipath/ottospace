@@ -30,13 +30,16 @@ impl Model {
     }
 
     /// The user's box is drawn at the foot of the empty place on show, not centred over the panes.
+    /// Only the box opened for this place: one pinned to another (`compose_elsewhere`) stays centred.
     pub fn compose_placed(&self) -> bool {
-        self.compose_centred() && self.box_place().is_some()
+        let here = self.box_place();
+        self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
     pub(super) fn place_box_gives_way(&self, action: &Action) -> bool {
-        let only_bar = matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar);
+        let only_bar =
+            matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar | Action::WorkbookAddTab { .. });
         let fills = matches!(action, Action::OpenPicker { .. } | Action::ExplorerOpen { .. });
         (action.for_panes() && !only_bar) || fills
     }
@@ -44,6 +47,10 @@ impl Model {
     /// The user arrived at an empty place: its box opens at its foot, with the line put aside
     /// there before. Once per arrival: after Esc it stays blurred until the user asks.
     pub(super) fn settle_place_box(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
+        // A tab out has the keyboard: the main window's empty tab is arrived at once it comes back.
+        if self.away.is_some() {
+            return;
+        }
         let here = self.box_place();
         if here == self.place_seen {
             return;
@@ -140,5 +147,38 @@ mod tests {
         assert!(m.compose.is_none());
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_centred(), m.compose_placed()), (true, false));
+    }
+
+    /// A box pinned to another tab (`compose_elsewhere`), over an empty one, stays centred.
+    #[test]
+    fn a_box_opened_elsewhere_is_not_the_places() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        assert!(m.compose_placed());
+        m.compose_to = Some((999, m.space().clone()));
+        assert!(m.compose_centred() && !m.compose_placed());
+    }
+
+    /// The arrival at a task's empty tab opens no conversation drawer the user had closed.
+    #[test]
+    fn arrival_opens_no_drawer() {
+        let mut m = workspace();
+        m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeSubmit { open: true });
+        m.update(Action::TalkToggle);
+        assert!(!m.drawer_open);
+        m.update(Action::NewEmptyTab);
+        assert!(m.compose_placed());
+        m.update(Action::ComposeEscape);
+        assert!(!m.drawer_open && !m.talk.as_ref().is_some_and(|talk| talk.open));
+    }
+
+    /// Adding the tab to a workbook changes only the bar: the box keeps its line.
+    #[test]
+    fn a_bar_only_action_keeps_the_line() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        typed(&mut m, "keep");
+        assert_eq!(m.beside_box(&Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: vec![] }), Some(false));
     }
 }

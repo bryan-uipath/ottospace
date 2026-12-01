@@ -6185,7 +6185,7 @@ impl Model {
             return None;
         }
         // At an empty place's foot it is the place's: what fills it or moves the view puts it aside.
-        if self.compose_placed() && !self.edits_compose() && self.place_box_gives_way(action) {
+        if self.compose_placed() && self.place_box_gives_way(action) {
             return Some(true);
         }
         match action {
