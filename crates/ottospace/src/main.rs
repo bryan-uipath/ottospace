@@ -1609,6 +1609,9 @@ impl Workspace {
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
                     this.key_arrived(&event.keystroke);
+                    // After the whole dispatch: a key no binding logged went to a key handler.
+                    let workspace = cx.entity();
+                    cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
                     let confirm = this.confirm_intercepts(&event.keystroke, window, cx);
                     if confirm {
                         this.key_taken("confirm");
@@ -5740,13 +5743,14 @@ impl Workspace {
         }
     }
 
-    /// Keys go to the focused terminal. ⌘ shortcuts do not encode, so they fall through to bindings.
     /// A ⌘ shortcut reached GPUI: kept with the mode and focus it met, logged when taken. Plain
-    /// keys are never logged: they are what the user types. One still kept went to a key handler.
+    /// keys are never logged: they are what the user types; nor a held key's repeats.
     fn key_arrived(&mut self, key: &Keystroke) {
-        self.key_taken("handler");
-        if key.modifiers.platform {
-            let keys = Keystroke { key_char: None, ..key.clone() }.unparse();
+        if key.modifiers.platform && !ottospace_mac::window::key_repeating() {
+            // A client may name any key (`cmd-/a/path`): only a key's own name is logged.
+            let named = key.key.chars().count() == 1
+                || (key.key.len() <= 9 && key.key.chars().all(|c| c.is_ascii_alphanumeric()));
+            let keys = if named { key.unparse() } else { Keystroke { key: "other".into(), ..key.clone() }.unparse() };
             let (mode, focus, by) = (self.model.mode(), self.model.focus_target(), format!("{:?}", self.input));
             self.key_pending = Some(serde_json::json!({ "keys": keys, "mode": mode, "focus": focus, "by": by }));
         }
@@ -5760,6 +5764,7 @@ impl Workspace {
         }
     }
 
+    /// Keys go to the focused terminal. ⌘ shortcuts do not encode, so they fall through to bindings.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         // Still held after it ended sneak mode (a wrong letter, say): not typed into the terminal.
