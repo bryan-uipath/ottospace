@@ -228,7 +228,7 @@ Design note: `docs/ai/attention/plan.md`.
     `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
-    a terminal types the quoted paths). Outside a test run only the user drops files; `type` is a
+    a terminal types the quoted paths; a web pane's page gets them as a drop, `web::Pages::drop_files`). Outside a test run only the user drops files; `type` is a
     client's way to type.
   - State field `clip_lights`: what a copy or paste lights while its notice shows (the pulse is its first
     600 ms): the copied `cells` (row, first column, last column) or the pane's border (`ring`). `counts.clip_frames` counts the frames its pulse asked for. Null outside a test run.
