@@ -3183,7 +3183,12 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!shown(Section::Marks), "the Marks section with marks off");
         let waits = !matches!(
             m.mark_input,
-            None | Some(MarkInput::Workbook { .. } | MarkInput::Tab { .. } | MarkInput::Worktree { .. })
+            None | Some(
+                MarkInput::Workbook { .. }
+                    | MarkInput::Tab { .. }
+                    | MarkInput::Worktree { .. }
+                    | MarkInput::Address { .. }
+            )
         );
         ensure!(!waits, "a mark waits with marks off: {:?}", m.mark_input);
         let listed = m.palette.iter().flat_map(Palette::matches).any(|c| c.feature() == Some(Feature::Marks));
