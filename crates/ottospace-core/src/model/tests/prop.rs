@@ -3117,10 +3117,11 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
-    // A web pane shows a web page: never a file, a script or another app's link.
+    // A web pane shows a web page, or none known (left for `about:blank`): never a file, a script
+    // or another app's link, nor a user before its host.
     for pane in &m.panes {
         if let Kind::Web { url } = &pane.kind {
-            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
         }
     }

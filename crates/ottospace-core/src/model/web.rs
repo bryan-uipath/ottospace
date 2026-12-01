@@ -38,6 +38,17 @@ pub(crate) fn web_url(url: &str) -> Option<String> {
     (web && clean && plain && url.len() <= MAX_ADDRESS).then(|| url.to_string())
 }
 
+/// `url` with no user or password before its host: `https://u:p@example.com/x` →
+/// `https://example.com/x`. Only a page's own address is cleaned so: a typed one with them is refused.
+fn without_user(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_string(),
+    }
+}
+
 /// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
 /// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
 /// `https://` (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
@@ -91,10 +102,11 @@ impl Model {
         }
     }
 
-    /// The page of web pane `pane` went to `url` (a link, its history): kept as its own, a web
-    /// address only.
+    /// The page of web pane `pane` went to `url` (a link, its history): kept as its own, its
+    /// user and password taken out (the header names the host the page is on). Not a web address
+    /// (`about:blank`, an error page's): none, never the address before, which the page has left.
     pub(crate) fn web_at(&mut self, pane: PaneId, url: &str) {
-        let Some(url) = web_url(url) else { return };
+        let url = web_url(&without_user(url)).unwrap_or_default();
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was } = &mut found.kind
         {
@@ -224,9 +236,12 @@ mod tests {
         // An escaped address, as Chromium shows it.
         m.update(Action::WebAt { pane, url: "https://example.org/Q4%20report".into() }.sent_by(Origin::System));
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/Q4%20report"));
-        // Not a web address (a page's `about:blank`): kept as it was.
+        // A user and password before the host: taken out, the host the page is on kept.
+        m.update(Action::WebAt { pane, url: "https://u:p@evil.example/x".into() }.sent_by(Origin::System));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://evil.example/x"));
+        // Not a web address (a page's `about:blank`): none, never the page it left.
         m.update(Action::WebAt { pane, url: "about:blank".into() }.sent_by(Origin::System));
-        assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/Q4%20report"));
+        assert_eq!(url(&m, pane).as_deref(), Some(""));
         // A client types in no address the user opened.
         m.update(Action::WebAddressEdit { pane });
         assert_eq!(m.refusal(&Action::FieldEdit { edit: Edit::Insert("x".into()) }, Origin::Socket), Some(USERS_ALONE));
