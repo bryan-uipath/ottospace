@@ -67,9 +67,11 @@ impl Pages {
 
     pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
 
-    pub(crate) fn key(&self, _pane: PaneId, _key: &Keystroke) -> bool {
+    pub(crate) fn key(&self, _pane: PaneId, _key: &Keystroke, _held: bool) -> bool {
         false
     }
+
+    pub(crate) fn key_up(&self, _pane: PaneId, _key: &Keystroke) {}
 
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
@@ -100,6 +102,8 @@ mod cef_pages {
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
         origin: Point<Pixels>,
+        /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
+        wheel: (f32, f32),
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
@@ -345,31 +349,56 @@ mod cef_pages {
                 }
                 Pointer::Move(_) => host.send_mouse_move_event(Some(&event), 0),
                 Pointer::Leave => host.send_mouse_move_event(Some(&event), 1),
-                Pointer::Wheel { x, y } => host.send_mouse_wheel_event(Some(&event), x as i32, y as i32),
+                Pointer::Wheel { x, y } => {
+                    let mut frame = page.frame.borrow_mut();
+                    let (x, y) = (frame.wheel.0 + x, frame.wheel.1 + y);
+                    frame.wheel = (x.fract(), y.fract());
+                    drop(frame);
+                    host.send_mouse_wheel_event(Some(&event), x.trunc() as i32, y.trunc() as i32)
+                }
             }
         }
 
-        /// A key pressed while pane `pane` has the keyboard, to its page: its press, the text it
-        /// types, then its release (GPUI's own release is not followed). False: no such key.
-        pub(crate) fn key(&self, pane: PaneId, key: &Keystroke) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            let Some(host) = pages.get(&pane).and_then(|page| page.browser.host()) else { return false };
-            let Some(web) = ottospace_core::keys::web_key(&key.key, key.key_char.as_deref()) else { return false };
-            let event = |kind| KeyEvent {
+        /// A key pressed while pane `pane` has the keyboard, to its page: its press (`held`: a
+        /// repeat), then the text it types. False: no such key.
+        pub(crate) fn key(&self, pane: PaneId, key: &Keystroke, held: bool) -> bool {
+            let Some((host, event)) = self.key_event(pane, key) else { return false };
+            let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
+            let press = KeyEvent {
+                type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN),
+                modifiers: event.modifiers | repeat,
+                ..event.clone()
+            };
+            host.send_key_event(Some(&press));
+            if ottospace_core::keys::web_key(&key.key, key.key_char.as_deref()).is_some_and(|web| web.text) {
+                let text = KeyEvent { type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_CHAR), ..press };
+                host.send_key_event(Some(&text));
+            }
+            true
+        }
+
+        /// A key let go while pane `pane` has the keyboard, to its page.
+        pub(crate) fn key_up(&self, pane: PaneId, key: &Keystroke) {
+            if let Some((host, event)) = self.key_event(pane, key) {
+                host.send_key_event(Some(&event));
+            }
+        }
+
+        /// Pane `pane`'s page and `key` as its release, AppKit's (`keys::web_key`).
+        fn key_event(&self, pane: PaneId, key: &Keystroke) -> Option<(BrowserHost, KeyEvent)> {
+            let Pages::Running(pages) = self else { return None };
+            let host = pages.get(&pane)?.browser.host()?;
+            let web = ottospace_core::keys::web_key(&key.key, key.key_char.as_deref())?;
+            let event = KeyEvent {
                 size: std::mem::size_of::<sys::cef_key_event_t>(),
-                type_: KeyEventType::from(kind),
+                type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_KEYUP),
                 modifiers: flags(key.modifiers),
                 native_key_code: web.code.into(),
                 character: web.character,
                 unmodified_character: web.unmodified,
                 ..Default::default()
             };
-            host.send_key_event(Some(&event(sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN)));
-            if web.text {
-                host.send_key_event(Some(&event(sys::cef_key_event_type_t::KEYEVENT_CHAR)));
-            }
-            host.send_key_event(Some(&event(sys::cef_key_event_type_t::KEYEVENT_KEYUP)));
-            true
+            Some((host, event))
         }
 
         /// Pane `pane`'s page of `url`; it follows the pane's size.
@@ -489,8 +518,13 @@ mod cef_pages {
 
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
     fn open(url: &str) -> Option<Page> {
-        let frame =
-            Rc::new(RefCell::new(Frame { size: (800, 600), origin: Point::default(), scale: 2., surface: None }));
+        let frame = Rc::new(RefCell::new(Frame {
+            size: (800, 600),
+            origin: Point::default(),
+            wheel: (0., 0.),
+            scale: 2.,
+            surface: None,
+        }));
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };

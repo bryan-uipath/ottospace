@@ -200,7 +200,10 @@ pub fn mac_key_code(key: &str) -> Option<u16> {
         key => {
             let mut chars = key.chars();
             let (Some(c), None) = (chars.next(), chars.next()) else { return None };
-            ANSI.chars().position(|k| k == c && k != '\0')? as u16
+            // A shifted character is its key's: `!` is 1's.
+            const SHIFTED: &str = "ASDFHGZXCV\0BQWERYT!@#$^%+(&_*)}OU{IP\0LJ\"K:|<?NM>";
+            let at = |table: &str| table.chars().position(|k| k == c && k != '\0');
+            at(ANSI).or_else(|| at(SHIFTED))? as u16
         }
     })
 }
@@ -291,6 +294,8 @@ mod tests {
         assert_eq!(mac_key_code("enter"), Some(36));
         assert_eq!(mac_key_code("f18"), Some(79));
         assert_eq!(mac_key_code("é"), None);
+        // ⇧1 types `!`: 1's key; ⇧/ types `?`.
+        assert_eq!((mac_key_code("!"), mac_key_code("?"), mac_key_code("A")), (Some(18), Some(44), Some(0)));
         assert_eq!(mac_key_code("shift"), None);
         // ⇧A types A; its key is a's.
         assert_eq!(web_key("a", Some("A")), Some(WebKey { code: 0, character: 65, unmodified: 97, text: true }));

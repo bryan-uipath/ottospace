@@ -87,7 +87,24 @@ pub fn combo(name: &str) -> Option<(u32, u32)> {
         };
     }
     // The ANSI layout's codes: a key is where it is on a US keyboard.
-    let code = u32::from(ottospace_core::keys::mac_key_code(key)?);
+    const LETTERS: &str = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
+    let code = match key {
+        "space" => 49,
+        "f1" => 122,
+        "f2" => 120,
+        "f3" => 99,
+        "f4" => 118,
+        "f5" => 96,
+        "f6" => 97,
+        "f7" => 98,
+        "f8" => 100,
+        "f9" => 101,
+        "f10" => 109,
+        "f11" => 103,
+        "f12" => 111,
+        key if key.len() == 1 && key != "\0" => LETTERS.chars().position(|c| key.starts_with(c) && c != '\0')? as u32,
+        key => key_code(key)?,
+    };
     // Only ⇧ is no modifier either: ⇧A is a capital letter.
     let spare = key_code(key).is_some();
     (spare || modifiers & !0x0200 != 0).then_some((code, modifiers))
@@ -96,9 +113,17 @@ pub fn combo(name: &str) -> Option<(u32, u32)> {
 /// Virtual key code for a function-key name, e.g. `"f18"` → 79. Only F13-F20: keys that most
 /// keyboards lack and apps rarely bind. (Key remappers such as Karabiner do use them.)
 pub fn key_code(name: &str) -> Option<u32> {
-    let name = name.to_ascii_lowercase();
-    let n: u8 = name.strip_prefix('f')?.parse().ok()?;
-    (13..=20).contains(&n).then(|| ottospace_core::keys::mac_key_code(&name).map(u32::from))?
+    Some(match name.to_ascii_lowercase().as_str() {
+        "f13" => 105,
+        "f14" => 107,
+        "f15" => 113,
+        "f16" => 106,
+        "f17" => 64,
+        "f18" => 79,
+        "f19" => 80,
+        "f20" => 90,
+        _ => return None,
+    })
 }
 
 /// Registers `key_code` (no modifiers) as the hot key, exclusively. Call once, on the main

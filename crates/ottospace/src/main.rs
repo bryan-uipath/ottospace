@@ -1580,6 +1580,8 @@ impl Workspace {
             // itself delivers late (the race that used to bounce windows straight back).
             cx.observe_window_activation(window, |this, window, cx| {
                 this.tell_focus(cx);
+                // A web page's focus follows the window's: drawn again, `Pages::sync` tells it.
+                cx.notify();
                 if !window.is_window_active() {
                     this.left_on_activation = None;
                     return;
@@ -5965,12 +5967,10 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // A focused web pane: the key to its page. ⌘ shortcuts stay ottospace's.
-        let web =
-            self.model.focused.filter(|id| matches!(self.model.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if let Some(id) = web
+        // A web pane with the keyboard: the key to its page. ⌘ shortcuts stay ottospace's.
+        if let Some(id) = self.model.keyboard_web()
             && !key.modifiers.platform
-            && self.web.key(id, key)
+            && self.web.key(id, key, event.is_held)
         {
             return cx.stop_propagation();
         }
@@ -6047,36 +6047,39 @@ impl Workspace {
     /// reaches the pane: it focuses it.
     fn web_body(&self, id: PaneId, url: &str, cx: &mut Context<Self>) -> AnyElement {
         use web::Pointer;
+        // While a picture is annotated a click on another pane captures it: the page gets none.
+        let send = move |this: &mut Self, at, pointer, modifiers| {
+            if this.model.annotated().is_none() {
+                this.web.pointer(id, at, pointer, modifiers)
+            }
+        };
         let mut body = div().id(("web", id)).size_full();
         for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
+                send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
+            };
             body = body
                 .on_mouse_down(
                     button,
                     cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                        let press = Pointer::Press { button: e.button, clicks: e.click_count };
-                        this.web.pointer(id, e.position, press, e.modifiers)
+                        send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )
-                .on_mouse_up(
-                    button,
-                    cx.listener(move |this, e: &gpui::MouseUpEvent, _, _| {
-                        let release = Pointer::Release { button: e.button, clicks: e.click_count };
-                        this.web.pointer(id, e.position, release, e.modifiers)
-                    }),
-                );
+                .on_mouse_up(button, cx.listener(move |this, e, _, _| release(this, e)))
+                // Let go over another pane: a drag the page started still ends.
+                .on_mouse_up_out(button, cx.listener(move |this, e, _, _| release(this, e)));
         }
         body.on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
-            this.web.pointer(id, e.position, Pointer::Move(e.pressed_button), e.modifiers)
+            send(this, e.position, Pointer::Move(e.pressed_button), e.modifiers)
         }))
         .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, _| {
             // Lines (a mouse's wheel) as a line of text each.
             let delta = e.delta.pixel_delta(px(16.));
-            let wheel = Pointer::Wheel { x: f32::from(delta.x), y: f32::from(delta.y) };
-            this.web.pointer(id, e.position, wheel, e.modifiers)
+            send(this, e.position, Pointer::Wheel { x: f32::from(delta.x), y: f32::from(delta.y) }, e.modifiers)
         }))
         .on_hover(cx.listener(move |this, hovered: &bool, window, _| {
             if !hovered {
-                this.web.pointer(id, window.mouse_position(), Pointer::Leave, Modifiers::default())
+                send(this, window.mouse_position(), Pointer::Leave, Modifiers::default())
             }
         }))
         .child(self.web.body(id, url))
@@ -9894,6 +9897,12 @@ impl Workspace {
     /// out's. Each runs in the workspace, for the window it fires in.
     fn input_handlers(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_key_down(cx.listener(Self::key_down))
+            // A key let go: the page with the keyboard hears it (`web::Pages::key`).
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if let Some(id) = this.model.keyboard_web() {
+                    this.web.key_up(id, &event.keystroke);
+                }
+            }))
             // Esc during a divider drag puts it back, before a terminal or a box sees the key.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape"
@@ -10277,13 +10286,11 @@ impl Render for Workspace {
         self.renders += 1;
         terminal::frame_begun();
         // A web pane closed: its page closes too; one not on show is hidden; the one with the
-        // keyboard (as a terminal has it) is focused.
+        // keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
-        let keys = matches!(self.model.mode(), Mode::Normal | Mode::Visual) && !self.model.keys;
+        let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
-            Kind::Web { url } => {
-                Some((p.id, url.as_str(), shown.contains(&p.id), keys && self.model.focused == Some(p.id)))
-            }
+            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id), keyboard == Some(p.id))),
             _ => None,
         });
         self.web.sync(webs.collect());
