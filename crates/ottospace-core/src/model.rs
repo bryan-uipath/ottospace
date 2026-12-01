@@ -9081,7 +9081,7 @@ impl Model {
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.resume_reads.push(task);
-            let past = self.chat_unread(&subject);
+            let past = self.past_wanted(&subject);
             effects.push(Effect::ReadSession { runner, id, past });
         }
     }
@@ -9197,7 +9197,7 @@ impl Model {
         if let Some((runner, id)) = read.filter(unlisted) {
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.awaiting.push(subject.clone());
-            let past = self.chat_unread(&subject);
+            let past = self.past_wanted(&subject);
             effects.push(Effect::ReadSession { runner, id, past });
         }
         let start = Some(&subject).filter(|s| start && !self.talk_live(s)).and_then(|s| self.agent_start(s));
@@ -18661,7 +18661,7 @@ mod tests {
             let idle = of_session("claude", IDLE);
             // No dead end: Resume session shows, and nothing says it cannot.
             assert_eq!((m.talk_note(), m.talk_resumes(), m.take_over_ready(&idle)), (None, Some(true), true));
-            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: false };
             assert_eq!(m.update(Action::TalkStart), [read]);
             assert!(m.talk_live(&idle) && m.talk_note().is_none());
             m
@@ -18731,7 +18731,7 @@ mod tests {
         m.update(Action::TaskStop { id: idle.clone() });
         m.update(Action::AgentExited { task: idle.clone() }.sent_by(Origin::System));
         m.update(Action::SetSessions { found: Vec::new(), day: 0 }.sent_by(Origin::System));
-        let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
+        let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: false };
         assert_eq!(m.update(Action::TalkStart), [read]);
     }
 

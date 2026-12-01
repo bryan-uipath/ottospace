@@ -261,6 +261,10 @@ pub(crate) fn past_of(
 ) -> Vec<Event> {
     let (mut events, mut cursor) = (vec![Event::WatchFromStart], ottospace_sessions::Cursor::with_words());
     while let Ok(batch) = reader.read(session, cursor, WATCH_BUDGET) {
+        // Replaced or cut short since the last batch: read again from its start.
+        if batch.restarted {
+            events.truncate(1);
+        }
         events.extend(batch.events.iter().flat_map(watched));
         cursor = batch.cursor;
         if !batch.more {

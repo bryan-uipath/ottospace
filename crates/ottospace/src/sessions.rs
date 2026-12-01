@@ -494,11 +494,19 @@ pub fn read_one(
     let Some(only) = RunnerId::named(runner).and_then(|runner| reader(runner, &dirs)) else {
         return (None, Vec::new());
     };
-    let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
-    let Some((reader, session)) = sessions.iter().find(|(_, s)| s.id == id) else { return (None, Vec::new()) };
-    let Some(repo) = repo_of(&checkouts, session) else { return (None, Vec::new()) };
-    let events = if past { crate::conversation::past_of(*reader, session) } else { Vec::new() };
-    (Some(Found { title: reader.title(session), ..as_found(session, repo, now) }), events)
+    let read = || {
+        let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
+        let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
+        let repo = repo_of(&checkouts, session)?;
+        Some((Found { title: reader.title(session), ..as_found(session, repo, now) }, *reader, session.clone()))
+    };
+    let Some((found, reader, session)) = read() else { return (None, Vec::new()) };
+    if !past {
+        return (Some(found), Vec::new());
+    }
+    let events = crate::conversation::past_of(reader, &session);
+    // Listed again after a long read: another terminal may have taken it meanwhile.
+    (read().map(|(found, ..)| found), events)
 }
 
 /// What each task's session did, read on from where the last round stopped: tokens by model

@@ -1238,7 +1238,8 @@ mod tests {
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: true };
+        // A Codex task is drawn in its terminal: no past read for a chat it has not.
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: false };
         assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
         let mut idle = found(false);
         idle.runner = "codex".into();
@@ -1292,6 +1293,17 @@ mod tests {
             Event::WatchFromStart,
             Event::UserText { text: Text::new("fix the zoom") },
             Event::Text { text: Text::new("on it") },
+            // A call cut at the quit: its file never ended it.
+            Event::ToolStart {
+                id: "t1".into(),
+                parent: None,
+                tool: "Bash".into(),
+                station: crate::activity::Station::Shell,
+                label: "cargo test".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: None,
+            },
             Event::CaughtUp,
         ];
         // Only ottospace's own reader says what a file holds.
@@ -1306,9 +1318,14 @@ mod tests {
         assert!(
             matches!(
                 entries[..],
-                [Entry::User { .. }, Entry::Assistant { .. }, Entry::Notice(Notice::Resumed { here: true, .. })]
+                [
+                    Entry::User { .. },
+                    Entry::Assistant { .. },
+                    Entry::Tool { state: crate::transcript::Call::Failed, .. },
+                    Entry::Notice(Notice::Resumed { here: true, .. })
+                ]
             ),
-            "{entries:?}"
+            "the cut call ended, not running: {entries:?}"
         );
         // Its turns on show already: not read again.
         r.update(Action::TaskStop { id: Subject::Task(1) });

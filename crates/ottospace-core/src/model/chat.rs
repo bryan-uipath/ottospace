@@ -439,8 +439,6 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// A conversation as it is first made: a task's queue read back (a restart) waits for the
-    /// user's ↵, never sent unasked.
     /// A chat for `subject`, made if it has none: the oldest with no agent gives way past `KEPT`.
     fn keep_chat(&mut self, subject: &Subject) {
         if self.chat(subject).is_some() {
@@ -455,8 +453,13 @@ impl Model {
         self.chats.push(chat);
     }
 
-    /// True if the conversation shows none of its turns (none here since a restart): a resume
-    /// reads them from its file first (`ReadSession::past`).
+    /// True if a resume reads the conversation's turns from its file first (`ReadSession::past`):
+    /// a task's, drawn natively, that shows none of them (none here since a restart).
+    pub(super) fn past_wanted(&self, subject: &Subject) -> bool {
+        subject.task().is_some() && self.talk_view(subject) == View::Native && self.chat_unread(subject)
+    }
+
+    /// True if the conversation shows none of its turns.
     pub(crate) fn chat_unread(&self, subject: &Subject) -> bool {
         self.chat(subject).is_none_or(|chat| {
             let t = &chat.transcript;
@@ -467,7 +470,7 @@ impl Model {
     /// A session's file read before its resume (`SessionRead::past`): its earlier turns, folded as
     /// a watched file's, the user's to go on with. Only into a conversation that shows none.
     pub(super) fn chat_past(&mut self, subject: &Subject, past: &[Event]) {
-        if past.is_empty() || !self.chat_unread(subject) {
+        if past.is_empty() || subject.task().is_none() || !self.chat_unread(subject) {
             return;
         }
         self.keep_chat(subject);
@@ -479,6 +482,8 @@ impl Model {
         }
     }
 
+    /// A conversation as it is first made: a task's queue read back (a restart) waits for the
+    /// user's ↵, never sent unasked.
     fn new_chat(&self, subject: &Subject) -> Chat {
         let mut chat = Chat::new(subject.clone());
         chat.held = !self.queue_of(subject).is_empty();
@@ -1298,6 +1303,27 @@ fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
 
 #[cfg(test)]
 pub(in crate::model) mod tests {
+    /// A past read from a file is a task's alone: a session's conversation reads its file as
+    /// a watched one, never as a task's past.
+    #[test]
+    fn only_a_task_takes_a_past_from_its_file() {
+        use crate::transcript::{Event, Text};
+        let mut m = Model::default();
+        let session = crate::talk::Subject::Session { runner: "claude".into(), id: "s".into() };
+        let past = [Event::WatchFromStart, Event::UserText { text: Text::new("made-up") }];
+        assert!(!m.past_wanted(&session));
+        m.chat_past(&session, &past);
+        assert!(m.chat(&session).is_none());
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "made-up".into(), priority: 2, state, tab: None, assign });
+        let task = crate::talk::Subject::Task(1);
+        assert!(m.past_wanted(&task));
+        m.chat_past(&task, &past);
+        assert!(m.chat(&task).is_some_and(|chat| chat.transcript.past && chat.transcript.items().len() == 1));
+        assert!(!m.past_wanted(&task), "shown once, not read again");
+    }
+
     use crate::model::chat::Key;
     use crate::model::tests::started;
     use crate::model::{Action, Effect, Model, Origin};
