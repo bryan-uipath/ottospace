@@ -8,7 +8,6 @@
 {"cmd":"open_repo","path":"{ROOT}/repos/big"}
 {"cmd":"close"}
 {"cmd":"key","keys":"escape","as":"user"}
-{"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"until":"city.places","is":2096,"timeout_ms":60000}
 {"settle":800}
 {"wheel":{"rect":"city.bounds"},"at":[0.5,0.7],"dy":4}
