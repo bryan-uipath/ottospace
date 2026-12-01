@@ -12,8 +12,9 @@ workspace = true
 # network, no async runtime, no writes. The clock comes from the caller.
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
-croner = "5.0.0"
+croner = "2.2.0"
 humantime = "2.4.0"
+libc = "0.2.191"
 ottospace-core = { path = "../ottospace-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_norway = "0.9.42"

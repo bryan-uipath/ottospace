@@ -7,6 +7,6 @@
 {"settle":300}
 {"shot":"list"}
 # A routine's hover: its trigger, model, permissions and file.
-{"hover":"routines-row:1"}
+{"hover":{"rect":"routines_bar.rows.1.row"}}
 {"settle":800}
 {"shot":"hover"}

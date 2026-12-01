@@ -6,11 +6,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{Local, TimeZone};
+use ottospace_core::projects::md_stem;
 use ottospace_core::routines::{Broken, MAX_ROUTINES, Routine, Trigger};
 use serde::Deserialize;
 
 /// The largest routine file read; a larger one is broken.
-pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// How deep folders are looked into, and the most entries looked at: a folder is input.
 const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 8 * MAX_ROUTINES;
@@ -71,12 +72,15 @@ pub fn read(dir: &Path, now: u64) -> (Vec<Routine>, Vec<Broken>) {
 }
 
 /// One file's text as a routine. None: no frontmatter with a `trigger:`, so no routine.
-pub fn parse(file: &str, text: &str, now: u64) -> Option<Result<Routine, String>> {
+pub(crate) fn parse(file: &str, text: &str, now: u64) -> Option<Result<Routine, String>> {
     let front = frontmatter(text)?;
-    if !front.lines().any(|line| line.starts_with("trigger:")) {
-        return None;
-    }
-    Some(routine(file, front, now))
+    // A top-level `trigger` key, block or flow style (`{trigger: {cron: ..}}`). YAML that does not
+    // read is a routine only if it seems to mean one, so a note's odd frontmatter is no error.
+    let keyed = match serde_norway::from_str::<serde_norway::Value>(front) {
+        Ok(value) => value.get("trigger").is_some(),
+        Err(_) => front.contains("trigger"),
+    };
+    keyed.then(|| routine(file, front, now))
 }
 
 fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
@@ -98,7 +102,7 @@ fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
     };
     let stem = file.rsplit('/').next().unwrap_or(file);
     let name = front.name.filter(|name| !name.trim().is_empty());
-    let name = name.unwrap_or_else(|| stem.strip_suffix(".md").unwrap_or(stem).to_string());
+    let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(|model| match model {
         Model::One(one) => one,
         Model::Many(many) => many.join(" | "),
@@ -108,9 +112,9 @@ fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
 
 /// The first time after `now` (ms) that `pattern` matches, in local time; 5 or 6 fields, as
 /// ottobot reads them. Ok(None): it never matches again.
-pub fn next_fire(pattern: &str, now: u64) -> Result<Option<u64>, String> {
-    use croner::parser::{CronParser, Seconds};
-    let cron = CronParser::builder().seconds(Seconds::Optional).build().parse(pattern);
+pub(crate) fn next_fire(pattern: &str, now: u64) -> Result<Option<u64>, String> {
+    // croner 2 as ottobot pins it: the same patterns read, the same refused.
+    let cron = croner::Cron::new(pattern).with_seconds_optional().parse();
     let cron = cron.map_err(|e| format!("cron {pattern:?}: {e}"))?;
     let Some(after) = Local.timestamp_millis_opt(now as i64).single() else { return Ok(None) };
     let next = cron.find_next_occurrence(&after, false).ok();
@@ -124,12 +128,13 @@ fn frontmatter(text: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// The `.md` files under `dir`, at most `MAX_ENTRIES` entries looked at in all.
+/// The `.md` files under `dir`, at most `MAX_ENTRIES` entries looked at in all. Notes that are no
+/// routine count only to that, not to `MAX_ROUTINES` (the core's cap).
 fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mut usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         *seen += 1;
-        if *seen > MAX_ENTRIES || files.len() >= MAX_ROUTINES {
+        if *seen > MAX_ENTRIES {
             return;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -139,19 +144,28 @@ fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mu
         }
         if kind.is_dir() && depth < MAX_DEPTH && name != "node_modules" && name != "target" {
             walk(&entry.path(), depth + 1, files, seen);
-        } else if kind.is_file() && name.to_ascii_lowercase().ends_with(".md") {
+        } else if kind.is_file() && md_stem(&name).is_some() {
             files.push(entry.path());
         }
     }
 }
 
-/// A file's text, if it is small and UTF-8.
+/// A file's text, if it is small and UTF-8. Opened once, never through a link nor blocking on a
+/// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
 fn plain(path: &Path) -> Result<String, String> {
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(format!("larger than {} KB", MAX_FILE_BYTES / 1024));
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut open = std::fs::OpenOptions::new();
+    let opened = open.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path);
+    let opened = opened.map_err(|e| e.to_string())?;
+    let meta = opened.metadata().map_err(|e| e.to_string())?;
+    let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return Err(if meta.is_file() { big() } else { "not a plain file".into() });
     }
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    let mut text = String::new();
+    opened.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_FILE_BYTES { Err(big()) } else { Ok(text) }
 }
 
 #[cfg(test)]
@@ -184,12 +198,15 @@ mod tests {
         assert!(ci.next_fire.is_some());
         let event = "---\nmodel: [claude/opus@high, codex/gpt-6-astra]\npermission_mode: bypassPermissions\ntrigger:\n  event: \"New \\\"errors\\\" in logs\"\n  check_every: 30m\n  cooldown: 30m\n---\nBody";
         let event = parse("logs/watcher.md", event, 0).unwrap().unwrap();
+        let flow = parse("f.md", "---\n{trigger: {watch: CI failed}}\n---\n", 0).unwrap().unwrap();
+        assert_eq!(flow.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
         assert_eq!(event.name, "watcher");
         assert_eq!(event.trigger, Trigger::Event { watch: false, every_ms: 30 * 60_000 });
         assert_eq!(event.model.as_deref(), Some("claude/opus@high | codex/gpt-6-astra"));
         assert!(event.bypasses());
         let watch = parse("w.md", "---\ntrigger:\n  watch: anything odd?\n---\n", 0).unwrap().unwrap();
         assert_eq!(watch.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
+        assert_eq!(parse("Daily.MD", "---\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap().name, "Daily");
     }
 
     #[test]
@@ -212,6 +229,9 @@ mod tests {
         let next = next_fire("30 7 * * *", now).unwrap().unwrap();
         let tomorrow = Local.with_ymd_and_hms(2026, 12, 2, 7, 30, 0).unwrap().timestamp_millis() as u64;
         assert_eq!(next, tomorrow);
+        // ottobot's croner: `0/10` reads, a year does not.
+        assert!(next_fire("0/10 * * * *", now).unwrap().is_some());
+        assert!(next_fire("0 0 0 1 1 * 2030", now).is_err());
         // Six fields: seconds first.
         assert_eq!(next_fire("*/10 * * * * *", now).unwrap(), Some(now + 10_000));
     }

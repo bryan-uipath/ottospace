@@ -71,11 +71,14 @@ pub struct Row {
 }
 
 /// The mode that asks nothing: shown on its row.
-pub const BYPASS: &str = "bypassPermissions";
+pub(crate) const BYPASS: &str = "bypassPermissions";
 
 impl Routines {
     /// A read of the folder: at most `MAX_ROUTINES` of each; a second file of a name is broken.
     pub fn set(&mut self, mut listed: Vec<Routine>, mut broken: Vec<Broken>) {
+        for routine in &mut listed {
+            routine.name = clean(&routine.name);
+        }
         let mut seen = std::collections::BTreeSet::new();
         listed.retain(|routine| {
             let first = seen.insert(routine.name.to_lowercase());
@@ -89,9 +92,6 @@ impl Routines {
         });
         listed.truncate(MAX_ROUTINES);
         broken.truncate(MAX_ROUTINES);
-        for routine in &mut listed {
-            routine.name = clean(&routine.name);
-        }
         for file in &mut broken {
             file.why = clean(&file.why);
         }
@@ -104,7 +104,13 @@ impl Routines {
         let mut broken: Vec<&Broken> = self.broken.iter().collect();
         broken.sort_by(|a, b| a.file.cmp(&b.file));
         let mut listed: Vec<&Routine> = self.listed.iter().collect();
-        listed.sort_by_key(|r| (r.next_fire.is_none(), r.next_fire, r.name.to_lowercase()));
+        // Crons by next fire, then events, then crons that never fire again.
+        let rank = |r: &Routine| match (&r.trigger, r.next_fire) {
+            (Trigger::Cron { .. }, Some(_)) => 0,
+            (Trigger::Event { .. }, _) => 1,
+            (Trigger::Cron { .. }, None) => 2,
+        };
+        listed.sort_by_key(|r| (rank(r), r.next_fire, r.name.to_lowercase()));
         broken.into_iter().map(Entry::Broken).chain(listed.into_iter().map(Entry::Routine)).collect()
     }
 
@@ -133,13 +139,23 @@ impl Routine {
     /// What its row says of when it fires: `in 3h`, `event every 30m`, `never again`.
     pub fn when(&self, now: u64) -> String {
         match (&self.trigger, self.next_fire) {
-            (Trigger::Cron { .. }, Some(at)) => format!("in {}", crate::tasks::age(now, at)),
+            // Past while the section was closed: the next read moves it on.
+            (Trigger::Cron { .. }, Some(at)) if at <= now => "due".into(),
+            (Trigger::Cron { .. }, Some(at)) => format!("in {}", span(at - now)),
             (Trigger::Cron { .. }, None) => "never again".into(),
             (Trigger::Event { watch, every_ms }, _) => {
-                let every = crate::tasks::age(0, *every_ms);
+                let every = span(*every_ms);
                 format!("{} every {every}", if *watch { "watch" } else { "event" })
             }
         }
+    }
+}
+
+/// A span as a row says it: `40s`, `12m`, `3h`, `2d`.
+fn span(ms: u64) -> String {
+    match ms {
+        ..60_000 => format!("{}s", ms / 1000),
+        _ => crate::tasks::age(0, ms),
     }
 }
 
@@ -187,9 +203,12 @@ mod tests {
         let mut routines = Routines::default();
         let mut again = cron("CI", Some(5));
         again.file = "other/ci.md".into();
-        routines.set(vec![cron("ci", Some(1)), again, cron("a\u{7}b", None)], Vec::new());
+        let mut spaced = cron(" ab ", None);
+        spaced.file = "spaced.md".into();
+        routines.set(vec![cron("ci", Some(1)), again, cron("a\u{7}b", None), spaced], Vec::new());
         assert_eq!(routines.listed.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["ci", "ab"]);
-        assert_eq!(routines.broken, [Broken { file: "other/ci.md".into(), why: "another file is named CI".into() }]);
+        let broken: Vec<&str> = routines.broken.iter().map(|b| b.why.as_str()).collect();
+        assert_eq!(broken, ["another file is named CI", "another file is named ab"]);
     }
 
     #[test]
@@ -198,6 +217,10 @@ mod tests {
         assert_eq!(routine.when(0), "in 3h");
         assert_eq!(cron("x", None).when(0), "never again");
         assert_eq!(event("e").when(0), "event every 30m");
+        assert_eq!(cron("soon", Some(10_000)).when(0), "in 10s");
+        assert_eq!(cron("late", Some(10_000)).when(10_000), "due");
+        let quick = Routine { trigger: Trigger::Event { watch: false, every_ms: 30_000 }, ..event("q") };
+        assert_eq!(quick.when(0), "event every 30s");
         assert!(!routine.bypasses());
         routine.permission = Some(BYPASS.into());
         let routines = Routines { on: true, listed: vec![routine], broken: Vec::new() };

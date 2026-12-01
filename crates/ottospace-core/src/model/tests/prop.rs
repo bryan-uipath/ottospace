@@ -2361,7 +2361,8 @@ const MAKERS: &[Make] = &[
     |g| {
         // A few made-up routines, a name sometimes twice, and files that did not read.
         let routine = |g: &mut Gen| Routine {
-            name: format!("routine-{}", g.rng.below(4)),
+            // Sometimes with a space that cleaning drops: still one name.
+            name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
             file: format!("{}.md", g.rng.below(6)),
             trigger: match g.rng.coin() {
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },

@@ -22824,9 +22824,9 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     });
     let kinds: Vec<(&str, bool)> = rows.iter().map(|r| (r["kind"].as_str().unwrap(), r["bypass"] == true)).collect();
     assert_eq!(kinds, [("broken", false), ("cron", false), ("cron", false), ("event", true)]);
-    // Soonest first: every minute, then New Year's.
+    // Soonest first: every minute, then New Year's (the same, in its last minute).
     let fires: Vec<u64> = rows[1..3].iter().map(|r| r["next_fire"].as_u64().unwrap()).collect();
-    assert!(fires[0] < fires[1], "{fires:?}");
+    assert!(fires[0] <= fires[1], "{fires:?}");
     assert!(rows[3]["next_fire"].is_null());
     let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");

@@ -104,7 +104,6 @@ impl Workspace {
                 }
             };
             let row = row
-                .child(self.controls.mark(format!("routines-row:{at}")))
                 .child(mark(&self.marks, Mark::Routine(at)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
             children.push(row.into_any_element());
