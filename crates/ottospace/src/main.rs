@@ -8625,7 +8625,13 @@ impl Workspace {
     /// The top row, in the window bar beside the traffic lights: a tab a space, the selected one
     /// raised with a line in its colour along its top; a quiet × hides one. They shrink, then
     /// clip: the + and the buttons on the right always show.
-    fn render_spaces(&self, left: f32, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_spaces(
+        &self,
+        left: f32,
+        room: f32,
+        (reserve, whole): (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let selected = self.model.shown_space().clone();
         let shown = self.model.shown_spaces();
         // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
@@ -8946,9 +8952,8 @@ impl Workspace {
                     this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
                 }))
         });
-        // With one tab there is no second row: the agent chip is here, in room kept for its badge.
-        let reserve = self.chip_reserve();
-        let chip = self.agent_chip(TOP_BAR, cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
+        // With one tab there is no second row: the agent chip is here, in room kept for it (`chip_reserve`).
+        let chip = self.agent_chip(TOP_BAR, Some(whole), cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
             div().relative().flex_1().min_w(px(reserve)).h_full().flex().child(badge).child(whole)
         });
         let new_space = div()
@@ -9103,7 +9108,7 @@ impl Workspace {
             return None;
         }
         let colour = self.space_colour(&of);
-        let chip = self.agent_chip(SPACE_TABS, cx);
+        let chip = self.agent_chip(SPACE_TABS, None, cx);
         let dots = self.model.listen_dots();
         // The tab on show scrolls into view once, when it changes: a scroll may move it out again.
         // Asked after the row's layout: `scroll_to_item` reads the row's bounds of the frame before.
@@ -10432,9 +10437,13 @@ impl Render for Workspace {
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
         let toast_left = if bar_over.is_some() { SECTION * left_in } else { 0. };
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
-        // the buttons and the agent chip's badge.
+        // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
-        let room = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - self.chip_reserve();
+        // The chip whole only while Home and the selected space keep their room; else its badge alone.
+        let whole = self.chip_reserve(window);
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140.;
+        let reserve = if whole <= free - HOME_SPACE - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
+        let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
         // round them, so they show through; while opaque, as one fill.
         let around = self.city_background(window);
@@ -10477,7 +10486,7 @@ impl Render for Workspace {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(self.render_spaces(left, room, cx))
+                            .child(self.render_spaces(left, room, (reserve, whole), cx))
                             .child(
                                 div()
                                     .flex_1()

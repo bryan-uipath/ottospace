@@ -10817,6 +10817,43 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A narrow window: the chip is its badge alone, so Home and the selected space keep the room
+/// they had with the badge's alone, rather than the chip's line taking it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_narrow_windows_agent_chip_is_its_badge_and_the_selected_space_keeps_its_room() {
+    let root = support::temp(&format!("ottospace-e2e-chip-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (bin, repos, sessions) = (root.join("bin"), root.join("repos"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    fake_repo(&repos.join("app"));
+    let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [sessions.join("claude")]}, "conversation_view": "terminal"});
+    let home = user_folder("chip-narrow", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "470x500"),
+    ];
+    let otto = Otto::launch_with("chip-narrow", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the agent at work", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["state"] == "running").then_some(())
+    });
+    let closed = otto.user_key("cmd-shift-r");
+    let chip = &closed["agent_chip"];
+    assert_eq!(chip["short"], true, "{chip}");
+    let (drawn, space) = (rect(&chip["rect"]), rect(&closed["space_rects"][2]));
+    // As with the badge's room alone: the selected space at least its least width (`MIN_SPACE`), whole.
+    assert!(space[2] >= 72., "the selected space keeps its room: {space:?}");
+    assert!(space[0] + space[2] <= drawn[0], "{space:?} left of the badge {drawn:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A conversation closed is not lost: the agent chip at the row's end says what its agent does,
 /// and the user's click on it, or on the selected space, opens it again. A client's click opens
 /// nothing. Nothing moves when the chip comes or goes.
@@ -10845,16 +10882,12 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     assert_eq!((&open["state"]["talk"]["open"], &open["agent_chip"]), (&json!(true), &Value::Null), "open: no chip");
 
     // Closed by the user: the chip, with what the agent does. One tab, so no second row: it
-    // is on the top row, right of the spaces (Home, the workspace, the task's). Whole or its badge
-    // alone by the room the spaces leave: they share the row, so CI's 1024-wide window has the badge.
+    // is on the top row, right of the spaces (Home, the workspace, the task's). Whole, also in
+    // CI's 1024-wide window: the spaces' share leaves it room (`chip_reserve`).
     let closed = otto.user_key("cmd-shift-r");
     let chip = closed["agent_chip"].clone();
-    let said = json!([chip["task"], chip["space"], chip["state"], chip["line"]]);
-    assert_eq!(said, json!([1, 2, "running", "Working"]), "{chip}");
-    // The default 1400-wide window has room for it whole.
-    if std::env::var_os("OTTOSPACE_E2E_WINDOW").is_none() {
-        assert_eq!(chip["short"], false, "{chip}");
-    }
+    let said = json!([chip["task"], chip["space"], chip["state"], chip["line"], chip["short"]]);
+    assert_eq!(said, json!([1, 2, "running", "Working", false]), "{chip}");
     let (drawn, space) = (rect(&chip["rect"]), rect(&closed["space_rects"][2]));
     assert!(drawn[1] >= space[1] && drawn[1] + drawn[3] <= space[1] + space[3], "{drawn:?} on the top row {space:?}");
     assert!(drawn[0] >= space[0] + space[2], "{drawn:?} right of the spaces {space:?}");
