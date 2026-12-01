@@ -65,11 +65,22 @@ private func reserve(_ locale: Locale) async throws {
     _ = try await AssetInventory.reserve(locale: locale)
 }
 
-/// `.supported` yet nothing to install (no request, or none could be made): this process cannot
-/// reach the speech service (seen: XPC's `anonymous connection failed to decode send port`).
+/// XPC's "connection invalid" (seen with `anonymous connection failed to decode send port`).
+private func unreachable(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == NSCocoaErrorDomain && error.code == 4099
+}
+
+/// After ready said yes, `.supported`: in by now (a nil request, then `.installed`: it just came),
+/// 3 when there is a model to install, else 10, the speech service cannot be reached from here.
 @available(macOS 26, *)
-private func unreachable(_ module: SpeechTranscriber) async -> Bool {
-    (try? await AssetInventory.assetInstallationRequest(supporting: [module])) == nil
+private func settled(_ module: SpeechTranscriber) async -> Int32 {
+    do {
+        if try await AssetInventory.assetInstallationRequest(supporting: [module]) != nil { return 3 }
+    } catch {
+        return unreachable(error) ? 10 : 3
+    }
+    return await AssetInventory.status(forModules: [module]) == .installed ? 0 : 10
 }
 #endif
 
@@ -89,8 +100,7 @@ public func ottospace_listen_ports() -> Int32 {
 
 /// 0: no recogniser here (below macOS 26, or built without its SDK). 1: supported, its model not
 /// installed. 2: installed. 3: being downloaded. 4: this locale is not supported. 5: macOS 26, but
-/// this Mac cannot run the transcriber (`isAvailable` false: a virtual machine, for one). 6: the
-/// speech service cannot be reached from this process (`unreachable`).
+/// this Mac cannot run the transcriber (`isAvailable` false: a virtual machine, for one).
 @_cdecl("ottospace_listen_status")
 public func ottospace_listen_status(_ locale: UnsafePointer<CChar>?) -> Int32 {
     #if OTTOSPACE_SPEECH_SDK
@@ -105,7 +115,7 @@ public func ottospace_listen_status(_ locale: UnsafePointer<CChar>?) -> Int32 {
             switch await AssetInventory.status(forModules: [module]) {
             case .installed: return 2
             case .downloading: return 3
-            case .supported: return await unreachable(module) ? 6 : 1
+            case .supported: return 1
             default: return 4
             }
         }
@@ -202,7 +212,7 @@ final class Recogniser: @unchecked Sendable {
 /// built without its SDK). 2: no supported language. 3, 4, 5: the model is supported but not
 /// installed, downloading, or unsupported. 6: no audio format the transcriber takes. 7:
 /// `sampleRate` is no format. 8: this Mac cannot run the transcriber. 9: the language could not be
-/// reserved (the system's most per app). 10: the speech service cannot be reached (`unreachable`).
+/// reserved (the system's most per app). 10: the speech service cannot be reached (`settled`).
 @_cdecl("ottospace_listen_new")
 public func ottospace_listen_new(
     _ locale: UnsafePointer<CChar>?, _ sampleRate: Double, _ callback: ListenCallback,
@@ -216,11 +226,13 @@ public func ottospace_listen_new(
         let (made, failed): (Recogniser?, Int32) = blocking {
             guard SpeechTranscriber.isAvailable else { return (nil, 8) }
             guard let locale = await chosen(name) else { return (nil, 2) }
-            do { try await reserve(locale) } catch { return (nil, 9) }
+            do { try await reserve(locale) } catch { return (nil, unreachable(error) ? 10 : 9) }
             let transcriber = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
             switch await AssetInventory.status(forModules: [transcriber]) {
             case .installed: break
-            case .supported: return (nil, await unreachable(transcriber) ? 10 : 3)
+            case .supported:
+                let code = await settled(transcriber)
+                if code != 0 { return (nil, code) }
             case .downloading: return (nil, 4)
             default: return (nil, 5)
             }

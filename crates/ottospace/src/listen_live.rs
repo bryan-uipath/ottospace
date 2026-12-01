@@ -69,7 +69,7 @@ fn log_start(audio: &AppAudio) {
 }
 
 /// `fields` with the app's age and its Mach ports: a speech service unreachable after hours
-/// (`speech::Status::Unreachable`) may be a leak.
+/// (`speech::NotStarted::Unreachable`) may be a leak.
 fn process_fields(mut fields: serde_json::Value) -> serde_json::Value {
     fields["up_min"] = (crate::loop_ms() / 60_000).into();
     fields["ports"] = speech::ports().into();
@@ -96,7 +96,7 @@ pub(crate) fn available() -> Option<bool> {
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
 pub(crate) fn ready() -> Result<bool, String> {
     let status = speech::status(None);
-    event_log::event("listen_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
+    event_log::event("speech_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
     match status {
         Status::Installed => Ok(true),
         Status::NotInstalled | Status::Downloading => {
@@ -108,7 +108,6 @@ pub(crate) fn ready() -> Result<bool, String> {
         }
         Status::Unsupported => Err("the system's language has no speech model".into()),
         Status::Unavailable => Err("this Mac cannot run Apple's speech recogniser".into()),
-        Status::Unreachable => Err(speech::UNREACHABLE.into()),
         Status::Absent => Err(ottospace_core::listen::NO_SOURCE.into()),
     }
 }

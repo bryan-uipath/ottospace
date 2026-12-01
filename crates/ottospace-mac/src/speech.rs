@@ -45,8 +45,6 @@ pub enum Status {
     NotInstalled,
     Downloading,
     Installed,
-    /// The speech service cannot be reached from this process: it says `supported` with nothing to install.
-    Unreachable,
 }
 
 /// The locale as C, or null for the system's.
@@ -67,7 +65,6 @@ pub fn status(locale: Option<&str>) -> Status {
         3 => Status::Downloading,
         4 => Status::Unsupported,
         5 => Status::Unavailable,
-        6 => Status::Unreachable,
         _ => Status::Absent,
     }
 }
