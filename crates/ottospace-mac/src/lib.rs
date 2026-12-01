@@ -20,6 +20,7 @@ pub mod modifiers;
 pub mod oslog;
 pub mod pasteboard;
 pub mod process;
+pub mod quit;
 pub mod recovery;
 pub mod right_option;
 pub mod speech;

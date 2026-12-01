@@ -217,12 +217,65 @@ mod cef_pages {
         }
     }
 
+    thread_local! {
+        /// Every browser made and not yet closed, popups too: a quit closes them and waits.
+        static BROWSERS: RefCell<Vec<Browser>> = const { RefCell::new(Vec::new()) };
+        /// A quit is held until then, or until every browser closed (`quitting`).
+        static QUIT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    wrap_life_span_handler! {
+        struct Lives { host: Host }
+
+        impl LifeSpanHandler {
+            // A page's new window (`target=_blank`, `window.open`) opens in its pane instead: a
+            // popup would be a window of Chromium's own, outside ottospace.
+            fn on_before_popup(
+                &self,
+                _browser: Option<&mut Browser>,
+                frame: Option<&mut cef::Frame>,
+                _popup_id: ::std::os::raw::c_int,
+                target_url: Option<&CefString>,
+                _target_frame_name: Option<&CefString>,
+                _target_disposition: WindowOpenDisposition,
+                _user_gesture: ::std::os::raw::c_int,
+                _popup_features: Option<&PopupFeatures>,
+                _window_info: Option<&mut WindowInfo>,
+                _client: Option<&mut Option<Client>>,
+                _settings: Option<&mut BrowserSettings>,
+                _extra_info: Option<&mut Option<DictionaryValue>>,
+                _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                if let (Some(frame), Some(url)) = (frame, target_url) {
+                    frame.load_url(Some(url));
+                }
+                1
+            }
+
+            fn on_after_created(&self, browser: Option<&mut Browser>) {
+                if let Some(browser) = browser {
+                    BROWSERS.with_borrow_mut(|all| all.push(browser.clone()));
+                }
+            }
+
+            fn on_before_close(&self, browser: Option<&mut Browser>) {
+                if let Some(id) = browser.map(|browser| browser.identifier()) {
+                    BROWSERS.with_borrow_mut(|all| all.retain(|browser| browser.identifier() != id));
+                }
+            }
+        }
+    }
+
     wrap_client! {
-        struct PageClient { render_handler: RenderHandler }
+        struct PageClient { render_handler: RenderHandler, life_span_handler: LifeSpanHandler }
 
         impl Client {
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
+            }
+
+            fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+                Some(self.life_span_handler.clone())
             }
         }
     }
@@ -275,6 +328,8 @@ mod cef_pages {
                 return Pages::Off("Chromium did not start");
             }
             pump();
+            // A quit waits for Chromium to shut down, outside GPUI's quit (`quitting`).
+            ottospace_mac::quit::hold(quitting);
             Pages::Running(HashMap::new())
         }
 
@@ -456,13 +511,52 @@ mod cef_pages {
     fn pump() {
         use core_foundation::{base::TCFType, date::CFDate, runloop::*};
         // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
-        extern "C" fn work(_: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
+        extern "C" fn work(timer: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
             do_message_loop_work();
+            // A quit held: once every browser closed (or its time is up), Chromium shuts down,
+            // here, outside GPUI's updates, and the quit goes on.
+            let Some(until) = QUIT.get() else { return };
+            if BROWSERS.with_borrow(Vec::is_empty) || std::time::Instant::now() >= until {
+                TIMER.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
+                // SAFETY: this timer, live (never released: `pump`).
+                unsafe { CFRunLoopTimerInvalidate(timer) };
+                shutdown();
+                ottospace_mac::quit::let_go();
+            }
         }
         let timer = CFRunLoopTimer::new(CFDate::now().abs_time(), 1. / 30., 0, 0, work, std::ptr::null_mut());
-        // SAFETY: a constant of CoreFoundation's. The run loop retains the timer, for the app's life.
+        // SAFETY: a constant of CoreFoundation's.
         CFRunLoop::get_main().add_timer(&timer, unsafe { kCFRunLoopDefaultMode });
         TIMER.store(timer.as_concrete_TypeRef().cast(), std::sync::atomic::Ordering::Release);
+        // Never released: another thread may still move it as it is invalidated (`schedule`).
+        std::mem::forget(timer);
+    }
+
+    /// Asked as the app quits (`ottospace_mac::quit::hold`): every browser closes, and the quit
+    /// waits (a second at most) for the timer to shut Chromium down. Not inside GPUI's quit,
+    /// which holds the app: Chromium's work there runs GPUI's queued tasks, and they panic.
+    fn quitting() -> bool {
+        use core_foundation::{runloop::*, string::CFString};
+        let timer = TIMER.load(std::sync::atomic::Ordering::Acquire);
+        if timer.is_null() {
+            return false;
+        }
+        if QUIT.get().is_none() {
+            QUIT.set(Some(std::time::Instant::now() + std::time::Duration::from_secs(1)));
+            for browser in BROWSERS.with_borrow(Clone::clone) {
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+            }
+            // While the quit is held AppKit runs its loop in the modal panel mode.
+            let mode = CFString::from_static_string("NSModalPanelRunLoopMode");
+            // SAFETY: the timer is live (never released); main thread.
+            unsafe {
+                CFRunLoopAddTimer(CFRunLoop::get_main().as_concrete_TypeRef(), timer.cast(), mode.as_concrete_TypeRef())
+            };
+            schedule(0);
+        }
+        true
     }
 
     /// The timer fires in `delay_ms` (none: at once), if that is sooner than it would: an ask
@@ -518,6 +612,10 @@ mod cef_pages {
 
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
     fn open(url: &str) -> Option<Page> {
+        // Quitting: no new page.
+        if QUIT.get().is_some() {
+            return None;
+        }
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
             origin: Point::default(),
@@ -528,7 +626,7 @@ mod cef_pages {
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
-        let mut client = PageClient::new(PainterHandler::new(Painter { frame: frame.clone() }));
+        let mut client = PageClient::new(PainterHandler::new(Painter { frame: frame.clone() }), Lives::new(Host));
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
