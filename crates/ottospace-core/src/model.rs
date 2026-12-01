@@ -1077,9 +1077,11 @@ pub enum Action {
     },
     /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
     /// viewer's: it opens in the browser, or with `web_panes` beside `pane` (none: the focused one).
+    /// `browser`: the browser even with `web_panes` (a chat's ⌘-click, a terminal's without ⇧).
     LinkOpen {
         url: String,
         pane: Option<PaneId>,
+        browser: bool,
     },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
@@ -6859,10 +6861,10 @@ impl Model {
         effects.push(Effect::PressApp { pane, path, role, at, focus });
     }
 
-    /// With `web_panes` a web page opens in a pane beside `pane` (the clicked one), else in the browser.
-    pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
+    /// With `web_panes` a web page opens in a pane beside `pane` (the clicked one), else (or `browser`) in the browser.
+    pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
         match crate::links::target(&url, None) {
-            Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
+            Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) && !browser => {
                 // A pane takes the keyboard: the list and the rail give it up.
                 (self.list, self.rail_focus) = (None, None);
                 // A pane already open on it is focused, not opened again: one on show first.
@@ -6940,7 +6942,7 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            Action::LinkOpen { url, pane } => self.link_open(url, pane, effects),
+            Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -13281,7 +13283,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
-            Action::LinkOpen { url: text(), pane: None },
+            Action::LinkOpen { url: text(), pane: None, browser: false },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -21173,7 +21175,7 @@ mod tests {
         let mut m = Model::default();
         // Without `web_panes`: in the browser.
         m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
-        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: false };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
         for origin in [Origin::Socket, Origin::System] {
@@ -21189,7 +21191,7 @@ mod tests {
     fn with_web_panes_a_link_opens_in_a_pane_beside_and_only_a_web_page() {
         let mut m = Model::default();
         let from = m.focused;
-        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: false };
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert!(
             !m.update(open("https://example.com/a")).contains(&Effect::OpenWeb { url: "https://example.com/a".into() })
@@ -21214,10 +21216,22 @@ mod tests {
     }
 
     #[test]
+    fn with_web_panes_a_link_asked_for_the_browser_opens_there_not_in_a_pane() {
+        let mut m = Model::default();
+        let open = Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: true };
+        assert_eq!(m.update(open.clone()), [Effect::OpenWeb { url: "https://example.com/a".into() }]);
+        assert!(!m.panes.iter().any(|p| matches!(p.kind, Kind::Web { .. })));
+        // Still the user's alone, and a web page alone.
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), []);
+        let file = Action::LinkOpen { url: "file:///etc/passwd".into(), pane: None, browser: true };
+        assert_eq!(m.update(file), []);
+    }
+
+    #[test]
     fn a_link_already_open_in_a_pane_focuses_it() {
         let mut m = Model::default();
         let from = m.focused;
-        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: from };
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: from, browser: false };
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         m.update(open("https://example.com/a"));
         let a = m.focused;
@@ -21238,7 +21252,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::WorkbookNew { uid: "00000000000000b1".into() });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
-        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: false };
         m.update(open("https://example.com/a"));
         m.update(Action::SpaceHide { index: None });
         assert!(m.workbooks.closing(1));
@@ -21253,7 +21267,7 @@ mod tests {
     fn a_focused_web_pane_has_the_keyboard_while_nothing_else_does() {
         let mut m = Model::default();
         let terminal = m.focused;
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let web = m.focused.filter(|pane| Some(*pane) != terminal);
         assert!(web.is_some() && m.keyboard_web() == web);
         // The key reference over it has the keys.
@@ -21274,7 +21288,7 @@ mod tests {
         let empty = m.panes.iter().find(|p| p.kind == Kind::Empty).map(|p| p.id);
         assert!(terminal.is_some() && empty.is_some(), "{:?}", m.panes);
         m.focused = empty;
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: terminal });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: terminal, browser: false });
         // The focused empty pane stays empty: the page splits from the terminal.
         assert_eq!(m.pane(empty.unwrap_or_default()).map(|p| p.kind.clone()), Some(Kind::Empty));
         assert_eq!(m.panes.len(), 3);

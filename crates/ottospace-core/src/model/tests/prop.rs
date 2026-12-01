@@ -1404,7 +1404,7 @@ const MAKERS: &[Make] = &[
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
-        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()) }
+        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -8131,9 +8131,9 @@ fn seed_1129_a_link_open_in_another_tabs_pane_shows_that_tab() {
     };
     replay(&[
         Action::SetSessions { found: vec![found("s1", 999000, true), found("s2", 5, false)], day: 0 }.into(),
-        Action::LinkOpen { url: "http://example.com".into(), pane: None }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: None, browser: false }.into(),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.into(),
-        Action::LinkOpen { url: "http://example.com".into(), pane: Some(3) }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: Some(3), browser: false }.into(),
     ])
     .unwrap();
 }
@@ -8142,7 +8142,7 @@ fn seed_1129_a_link_open_in_another_tabs_pane_shows_that_tab() {
 #[test]
 fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
     replay(&[
-        Action::LinkOpen { url: "https://example.com/a".into(), pane: None }.sent_by(Origin::User),
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
         Action::CloseTabAsked {
             index: None,
             running: vec![

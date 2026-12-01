@@ -19158,6 +19158,42 @@ fn a_right_click_on_a_link_offers_open_link_and_copy_link() {
     assert_eq!((&state["row_menu"], &state["counts"]["link_opens"]), (&Value::Null, &json!(1)), "a client's");
 }
 
+/// With `web_panes` a viewer's link opens in a web pane on the user's click, and in the browser on
+/// their ⌘-click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_a_cmd_click_on_a_viewers_link_opens_the_browser() {
+    let dir = support::temp(&format!("ottospace-e2e-link-cmd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::fs::canonicalize(&dir).unwrap().join("links.md");
+    std::fs::write(&file, "[made-up words of a link across the first line](https://example.com/docs)\n\nMore text.\n")
+        .unwrap();
+    let otto = Otto::launch_with("link-cmd", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    otto.call(json!({"cmd": "open_file", "path": file}));
+    viewer_read(&otto, 1, 3);
+    let pane = rect(&otto.drawn()["bounds"]["1"]);
+    // No link's place is in the state: down the pane's top until a right click finds its menu.
+    let p = (0..40)
+        .map(|n| [pane[0] + 60., pane[1] + 4. + f64::from(n) * 4.])
+        .find(|p| {
+            for action in ["down", "up"] {
+                otto.call(
+                    json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}),
+                );
+            }
+            !otto.drawn()["row_menu"].is_null()
+        })
+        .expect("the link's menu");
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    let webs = |reply: &Value| {
+        reply["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "web").count()
+    };
+    let reply = click_with(&otto, p, &["cmd"], true);
+    assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (0, Some(1)), "⌘: the browser");
+    let reply = click_with(&otto, p, &[], true);
+    assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (1, Some(1)), "a click: a pane");
+}
+
 /// A link's menu in a tab out's window: drawn there, at the pointer, and its items taken there,
 /// while another tab out's window draws.
 #[test]
@@ -19357,26 +19393,29 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
     assert_eq!(click(&["cmd"], true), Some(1), "the user's ⌘-click");
 }
 
-/// With `web_panes` the user's ⌘-click on a terminal's link opens it in a web pane beside, not in
-/// the browser; a client's opens nothing. Its URL is not in the state: the title is the host.
-/// Clicked again, its pane is focused. A test run starts no browser: the pane says so.
+/// With `web_panes` the user's ⌘⇧-click on a terminal's link opens it in a web pane beside, and
+/// ⌘-click in the browser; a client's opens nothing. Its URL is not in the state: the title is the
+/// host. Clicked again, its pane is focused. A test run starts no browser: the pane says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
+fn with_web_panes_a_cmd_shift_click_on_a_terminal_link_opens_a_web_pane() {
     let otto = Otto::launch_with("web-pane", &[("OTTOSPACE_FEATURES", "web_panes")]);
     let on = printed_link(&otto);
     let webs = |reply: &Value| -> Vec<Value> {
         let panes = reply["state"]["panes"].as_array().unwrap();
         panes.iter().filter(|p| p["kind"]["type"] == "web").map(|p| p["kind"].clone()).collect()
     };
-    assert_eq!(webs(&click_with(&otto, on, &["cmd"], false)), Vec::<Value>::new(), "a client's ⌘-click");
+    assert_eq!(webs(&click_with(&otto, on, &["cmd", "shift"], false)), Vec::<Value>::new(), "a client's click");
+    // ⌘ alone: the browser, no pane.
     let reply = click_with(&otto, on, &["cmd"], true);
+    assert_eq!((webs(&reply).len(), reply["counts"]["link_opens"].as_u64()), (0, Some(1)), "⌘: the browser");
+    let reply = click_with(&otto, on, &["cmd", "shift"], true);
     assert_eq!(webs(&reply), [json!({"type": "web"})]);
-    assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(0), "not in the browser");
+    assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(1), "not in the browser");
     assert_eq!(otto.drawn()["titles"]["2"], "example.com");
     // Again: its pane is focused, not a second opened.
     otto.call(json!({"cmd": "focus", "pane": 1}));
-    let reply = click_with(&otto, on, &["cmd"], true);
+    let reply = click_with(&otto, on, &["cmd", "shift"], true);
     assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
 }
 
