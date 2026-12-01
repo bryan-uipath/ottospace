@@ -3,6 +3,7 @@
 # scenario's folder is dial's).
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WINDOW":"1024x674"}}
 {"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"fix the login loop >app"}
 {"cmd":"section","section":"tasks"}
