@@ -184,7 +184,7 @@ Design note: `docs/ai/attention/plan.md`.
     both rounded to whole numbers. `"button":"right"` makes a `down` or `up` the right button's
     (a right click: a Repos worktree row's menu), never a drag. `"button":"middle"` makes a `down` or
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
-    code city's pan).
+    code city's pan). `"tab"` sends it to that tab out's window instead, `x`, `y` from its top-left.
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
     client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
     the sidebar overlay).
