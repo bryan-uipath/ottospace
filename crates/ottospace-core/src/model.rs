@@ -5686,8 +5686,11 @@ impl Model {
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-            // A run starts an agent: the user's alone until a routine is armed.
+            // A run starts an agent: the user's alone until a routine is armed. ↵ on a row opens its run.
             Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+            Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
+                Some(crate::routines::USERS_ALONE)
+            }
             Action::ListChoose { .. } if self.sidebar == Some(Section::Projects) && self.rail_focus.is_none() => {
                 Some(crate::projects::USERS_ALONE)
             }
@@ -7292,7 +7295,7 @@ impl Model {
             // Nor Projects without a projects folder.
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
-            Action::ToggleSection { section: Section::Routines } if !self.routines.on => {}
+            Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -8840,17 +8843,19 @@ impl Model {
                 }
             }
             Action::SetRoutines { dir, listed, broken } => {
-                (self.routines.on, self.routines.dir) = (dir.is_some(), dir);
+                self.routines.dir = dir;
                 self.routines.set(listed, broken);
-                if !self.routines.on {
+                if !self.routines.on() {
                     self.section_gone(Section::Routines);
                 }
             }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
+            // Shows a run not done: opening a done one would take it up again (`revive`), which
+            // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
-                if let Some(id) = self.routine_last(&name).map(|task| task.id) {
+                if let Some(id) = self.routine_last(&name).filter(|task| task.undone()).map(|task| task.id) {
                     self.talk_to(Subject::Task(id), false, effects);
                 }
             }
@@ -10277,7 +10282,7 @@ impl Model {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
-            Section::Routines => self.routines.on,
+            Section::Routines => self.routines.on(),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
@@ -10285,17 +10290,22 @@ impl Model {
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
     /// the routines folder its folder, its `model` the agent) and started in its conversation, as
-    /// ⌘↵ starts a task. One already at work (running, or waiting on the user) is shown instead.
+    /// ⌘↵ starts a task. A run whose agent works or is starting is shown instead; the latest run,
+    /// if its agent never started (its start failed), is started again rather than filed twice.
     fn routine_run(&mut self, name: &str, effects: &mut Vec<Effect>) {
-        let listed = self.routines.listed.iter().find(|r| r.name == name).filter(|_| self.routines.on);
-        let Some(routine) = listed.cloned() else { return };
-        let live = |state: State| matches!(state, State::Running | State::NeedsYou);
-        if let Some(id) = self.routine_last(name).filter(|task| live(task.state)).map(|task| task.id) {
-            return self.talk_to(Subject::Task(id), false, effects);
+        let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { return };
+        let Some(dir) = self.routines.dir.clone() else { return };
+        let runs = self.tasks.list.iter().filter(|task| routine_of(task, name)).map(|task| Subject::Task(task.id));
+        if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
+            return self.talk_to(at_work, false, effects);
+        }
+        let unstarted = |task: &&Task| task.state == State::Captured && task.session.is_none() && !task.dismissed;
+        if let Some(id) = self.routine_last(name).filter(unstarted).map(|task| task.id) {
+            return self.talk_to(Subject::Task(id), true, effects);
         }
         let id = self.file(routine.name.clone(), 3, State::Captured);
         self.tasks.set_routine(id, name);
-        self.tasks.set_folder(id, self.routines.dir.clone());
+        self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions()));
         self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
         self.talk_to(Subject::Task(id), true, effects);
@@ -10303,7 +10313,7 @@ impl Model {
 
     /// The routine `name`'s latest run: its newest task.
     pub fn routine_last(&self, name: &str) -> Option<&Task> {
-        self.tasks.list.iter().filter(|task| task.routine.as_deref() == Some(name)).max_by_key(|task| task.id)
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
     }
 
     /// The routine `name`'s latest run, as its row says it.
@@ -12379,6 +12389,11 @@ impl Model {
 fn agent_commands(settings: &crate::settings::Settings) -> std::collections::BTreeMap<RunnerId, String> {
     let commands = settings.agent_commands.iter().flatten();
     commands.filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
+}
+
+/// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
+fn routine_of(task: &Task, name: &str) -> bool {
+    task.routine.as_deref().is_some_and(|of| of.eq_ignore_ascii_case(name))
 }
 
 #[cfg(test)]

@@ -24,6 +24,17 @@ pub enum Trigger {
     Event { watch: bool, every_ms: u64 },
 }
 
+impl Trigger {
+    /// `cron`, `event` or `watch`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Trigger::Cron { .. } => "cron",
+            Trigger::Event { watch: false, .. } => "event",
+            Trigger::Event { watch: true, .. } => "watch",
+        }
+    }
+}
+
 /// One routine file that read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Routine {
@@ -53,9 +64,8 @@ pub struct Broken {
 /// The section's list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {
-    /// There is a routines folder (the user's ottospace folder): the section shows (flag on).
-    pub on: bool,
     /// The folder, as an absolute path: where a run works, as ottobot's do in their skills root.
+    /// None: no section (`on`).
     pub dir: Option<String>,
     pub listed: Vec<Routine>,
     pub broken: Vec<Broken>,
@@ -74,7 +84,7 @@ pub struct Row {
     /// `cron`, `event`, `watch`, or `broken`.
     pub kind: &'static str,
     pub next_fire: Option<u64>,
-    /// It runs with `bypassPermissions`: no prompt stops it.
+    /// Its file asks for `bypassPermissions` (not honoured yet: every run asks).
     pub bypass: bool,
     /// Its latest run's task, if it has one: `task` (its id) and `state`.
     pub run: Option<Run>,
@@ -94,6 +104,11 @@ pub const USERS_ALONE: &str = "only the user runs a routine";
 pub(crate) const BYPASS: &str = "bypassPermissions";
 
 impl Routines {
+    /// There is a routines folder: the section shows (flag on).
+    pub fn on(&self) -> bool {
+        self.dir.is_some()
+    }
+
     /// A read of the folder: at most `MAX_ROUTINES` of each; a second file of a name is broken.
     pub fn set(&mut self, mut listed: Vec<Routine>, mut broken: Vec<Broken>) {
         for routine in &mut listed {
@@ -138,16 +153,9 @@ impl Routines {
     pub fn rows(&self, run: impl Fn(&str) -> Option<Run>) -> Vec<Row> {
         let row = |entry: Entry| match entry {
             Entry::Broken(_) => Row { kind: "broken", next_fire: None, bypass: false, run: None },
-            Entry::Routine(r) => Row {
-                kind: match r.trigger {
-                    Trigger::Cron { .. } => "cron",
-                    Trigger::Event { watch: false, .. } => "event",
-                    Trigger::Event { watch: true, .. } => "watch",
-                },
-                next_fire: r.next_fire,
-                bypass: r.bypasses(),
-                run: run(&r.name),
-            },
+            Entry::Routine(r) => {
+                Row { kind: r.trigger.kind(), next_fire: r.next_fire, bypass: r.bypasses(), run: run(&r.name) }
+            }
         };
         self.ordered().into_iter().map(row).collect()
     }
@@ -180,8 +188,7 @@ impl Routine {
     pub fn instructions(&self) -> String {
         let trigger = match &self.trigger {
             Trigger::Cron { pattern } => format!("cron {pattern}"),
-            Trigger::Event { watch: false, .. } => "event".into(),
-            Trigger::Event { watch: true, .. } => "watch".into(),
+            other => other.kind().into(),
         };
         format!(
             "You are running the routine `{}` (its file: {}, trigger: {trigger}) in ottospace, started by \
@@ -249,7 +256,7 @@ mod tests {
 
     #[test]
     fn broken_files_come_first_then_the_soonest_to_fire_then_events() {
-        let mut routines = Routines { on: true, ..Routines::default() };
+        let mut routines = Routines { dir: Some("/r".into()), ..Routines::default() };
         let listed =
             vec![event("b-watch"), cron("late", Some(90)), cron("gone", None), cron("soon", Some(10)), event("a")];
         let broken = vec![Broken { file: "z.md".into(), why: "no trigger".into() }];
@@ -284,7 +291,7 @@ mod tests {
         assert_eq!(quick.when(0), "event every 30s");
         assert!(!routine.bypasses());
         routine.permission = Some(BYPASS.into());
-        let routines = Routines { on: true, listed: vec![routine], ..Routines::default() };
+        let routines = Routines { dir: Some("/r".into()), listed: vec![routine], ..Routines::default() };
         let run = Some(Run { task: 4, state: crate::tasks::State::Running });
         let row = Row { kind: "cron", next_fire: Some(3 * 3_600_000), bypass: true, run: run.clone() };
         assert_eq!(routines.rows(|name| run.clone().filter(|_| name == "ci")), [row]);
@@ -357,10 +364,10 @@ mod tests {
         m.update(Action::RoutineRun { name: "nope".into() });
         assert!(m.tasks.list.is_empty());
         // No folder (the section gone): nothing, whatever was listed.
-        m.routines.on = false;
+        let dir = m.routines.dir.take();
         m.update(run.clone());
         assert!(m.tasks.list.is_empty());
-        m.routines.on = true;
+        m.routines.dir = dir;
         let effects = m.update(run.clone());
         let task = m.routine_last("ci").cloned().expect("a run");
         assert_eq!(
@@ -371,15 +378,48 @@ mod tests {
         assert!(body.contains("routine `ci`") && body.ends_with("Look at CI."), "{body}");
         let started = effects.iter().any(|e| matches!(e, Effect::StartAgent { task: Subject::Task(id), cwd, .. } if *id == task.id && cwd.as_deref() == Some("/r")));
         assert!(started, "{effects:?}");
-        // Its row says the run; another Run now while it is at work shows it, files none.
-        m.tasks.set_state(task.id, State::Running);
+        // Starting, and then at work: another Run now shows it, files none.
+        m.update(run.clone());
+        assert_eq!(m.tasks.list.len(), 1);
+        let subject = Subject::Task(task.id);
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 5 }.sent_by(Origin::System));
         let rows = m.routines.rows(|name| m.routine_run_of(name));
         assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running }));
         m.update(run.clone());
         assert_eq!(m.tasks.list.len(), 1);
-        // Done, it runs again: a second task, the latest.
-        m.tasks.set_state(task.id, State::Done);
-        m.update(run);
+        // Its agent ended (it waits on the user to look): Run now files a new run.
+        m.update(Action::AgentExited { task: subject }.sent_by(Origin::System));
+        m.update(run.clone());
         assert_eq!((m.tasks.list.len(), m.routine_last("ci").map(|t| t.id)), (2, Some(task.id + 1)));
+    }
+
+    #[test]
+    fn a_run_whose_start_failed_is_started_again_and_a_done_run_is_not_reopened() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::talk::Subject;
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(9))], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineRun { name: "ci".into() });
+        let first = m.routine_last("ci").map(|t| t.id).expect("a run");
+        // Its start failed: still Captured, no session. ▶ starts that one again.
+        m.update(Action::AgentExited { task: Subject::Task(first) }.sent_by(Origin::System));
+        let effects = m.update(Action::RoutineRun { name: "ci".into() });
+        assert_eq!(m.tasks.list.len(), 1);
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::StartAgent { task: Subject::Task(id), .. } if *id == first)),
+            "{effects:?}"
+        );
+        // Done: opening the routine leaves it done (nothing resumes it).
+        m.update(Action::AgentExited { task: Subject::Task(first) }.sent_by(Origin::System));
+        m.tasks.set_state(first, State::Done);
+        let effects = m.update(Action::RoutineOpen { name: "ci".into() });
+        assert_eq!(m.tasks.get(first).map(|t| t.state), Some(State::Done));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+        // A client's ↵ on the row opens nothing.
+        m.update(Action::ToggleSection { section: crate::model::Section::Routines });
+        let choose = Action::ListChoose { axis: crate::Axis::Right };
+        assert_eq!(m.refusal(&choose, Origin::Socket), Some(USERS_ALONE));
     }
 }

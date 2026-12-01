@@ -439,12 +439,8 @@ impl Workspace {
             }
             // A routine's ▶, by its row's place: Run now, the user's own act.
             ("routine-run", _) => {
-                name.parse::<usize>().ok().and_then(|at| match self.model.routines.ordered().get(at) {
-                    Some(ottospace_core::routines::Entry::Routine(r)) => {
-                        Some(Action::RoutineRun { name: r.name.clone() })
-                    }
-                    _ => None,
-                })
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineRun { name })
             }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {

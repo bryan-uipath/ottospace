@@ -59,7 +59,9 @@ Slices, each behind the `routines` flag, each shippable:
    its folder), asked ottospace's preamble and the routine's body, started as ⌘↵ starts one. The
    user's act: no new trust rule. `model:`'s first candidate an `@agent` tag can name; ottobot's
    aliases are not read (the default agent). Every run asks, `bypassPermissions` or not, until
-   slice 3. A run is an ordinary task, in Tasks: hiding normal runs comes with verdicts (4).
+   slice 3. One run a routine whose agent works or is starting; a run that never started is
+   started again. Opening a routine shows its latest run while it is not done (opening a done
+   one would revive it). A run is an ordinary task, in Tasks: hiding normal runs comes with verdicts (4).
 3. **Arming and scheduled fires.** The one exception to "only the user starts a task's agent"
    (`agents::USERS_ALONE`): a routine the user armed. Arming records the file's hash; a new or
    changed file (a run can edit one) is disarmed until armed again. Dedupe gate, pause all, Stop a

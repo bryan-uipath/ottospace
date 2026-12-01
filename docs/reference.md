@@ -1839,9 +1839,12 @@ Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. Every run asks
 for permissions, `bypassPermissions` or not: a prompt makes its task need you. ottobot's
 `$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
-what it would have written. While a run works or waits on you, the row says `running` or `needs
-you` and ▶ shows it instead of starting another; a click (or ↵) on the row shows the latest run.
-Only you run one: a client's click, ↵ or label runs nothing. Nothing fires by itself yet.
+what it would have written. The row says `running` or `needs you` while its latest run does. While
+a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
+agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
+shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
+with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
+client's click, ↵ or label runs nothing. Nothing fires by itself yet.
 The run is a task like any other, in Tasks. ottospace reads the
 folder only while the section is open (on opening, then every 10 s): no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a

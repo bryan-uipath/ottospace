@@ -476,7 +476,7 @@ impl Workspace {
             Start::Resume { runner, session } => {
                 let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
-                    self.in_checkout(dir)?;
+                    self.resumes_in(subject.task(), dir)?;
                 }
                 let added = crate::talk::resumed(subject.task().is_some(), *runner, self.see_apps(), server.as_ref());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, None, None, added)

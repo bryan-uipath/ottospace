@@ -28,6 +28,9 @@ pub struct Reader {
     open: bool,
     /// The folder the list is of: another one empties it.
     dir: Option<PathBuf>,
+    /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
+    /// label runs the routine it was drawn on, not whatever a read moved there since.
+    pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
 }
 
 impl Reader {
@@ -47,7 +50,7 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, dir: None }
+        Self { asks, reads, last: None, open: false, dir: None, drawn: Default::default() }
     }
 }
 
@@ -57,7 +60,7 @@ impl Workspace {
     pub(crate) fn tick_routines(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let dir = config::routines_dir();
         let named = |dir: &PathBuf| dir.to_string_lossy().into_owned();
-        if dir != self.routines.dir || dir.is_some() != self.model.routines.on {
+        if dir != self.routines.dir || dir.is_some() != self.model.routines.on() {
             let set = Action::SetRoutines { dir: dir.as_ref().map(named), listed: Vec::new(), broken: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
             (self.routines.last, self.routines.dir) = (None, dir.clone());
@@ -79,8 +82,8 @@ impl Workspace {
         }
     }
 
-    /// The Routines section: each routine's name and when it next fires (`bypass` if it runs
-    /// unasked), or its run at work; a file that did not read first, in red, its reason on hover.
+    /// The Routines section: each routine's name and when it next fires (`bypass` if its file
+    /// asks for it), or its run at work; a file that did not read first, in red, its reason on hover.
     /// A click shows its latest run; ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -91,6 +94,11 @@ impl Workspace {
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let mut children = Vec::new();
+        let drawn = ordered.iter().map(|entry| match entry {
+            Entry::Routine(routine) => Some(routine.name.clone()),
+            Entry::Broken(_) => None,
+        });
+        *self.routines.drawn.borrow_mut() = drawn.collect();
         for (at, entry) in ordered.into_iter().enumerate() {
             let row = sidebar_row(("routine", at), self.model.list == Some(at));
             let (row, tip) = match entry {
@@ -151,7 +159,7 @@ impl Workspace {
             row["row"] = serde_json::json!(marks.get(&Mark::Routine(at)).copied().map(rect));
             row
         };
-        let on = self.on(Feature::Routines) && self.model.routines.on;
+        let on = self.on(Feature::Routines) && self.model.routines.on();
         let rows = self.model.routines.rows(|name| self.model.routine_run_of(name)).into_iter().enumerate();
         let rows: Vec<serde_json::Value> = rows.filter(|_| on).map(row).collect();
         serde_json::json!({ "on": on, "rows": rows })

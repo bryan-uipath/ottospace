@@ -3304,18 +3304,13 @@ fn check(m: &Model) -> Result<(), String> {
     // a row for each routine and each file that did not read.
     let routines_shown =
         m.sidebar == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
-    ensure!(!routines_shown || m.routines.on, "the Routines section with no folder");
+    ensure!(!routines_shown || m.routines.on(), "the Routines section with no folder");
     let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
     ensure!(unique(&names), "routines named twice: {names:?}");
     let rows = m.routines.listed.len() + m.routines.broken.len();
     let drawn = m.routines.rows(|name| m.routine_run_of(name)).len();
     ensure!(drawn == rows, "routine rows {drawn} of {rows}");
-    // At most one run of a routine at work at once.
-    for name in &names {
-        let live = m.tasks.list.iter().filter(|t| t.routine.as_deref().map(str::to_lowercase).as_ref() == Some(name));
-        let live = live.filter(|t| matches!(t.state, State::Running | State::NeedsYou)).count();
-        ensure!(live <= 1, "{live} runs of {name} at work");
-    }
+
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
         m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
