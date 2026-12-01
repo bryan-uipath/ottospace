@@ -148,6 +148,16 @@ fn click_at(x: f64, y: f64, double: bool) {
     released(x, y);
 }
 
+/// A real double-click at `x, y`: clicks of click count 1 then 2, the button read up after each.
+/// False: the system dropped a release of either (`released` let go of it): no double-click.
+fn double_click_at(x: f64, y: f64) -> bool {
+    let at = objc2_core_foundation::CGPoint::new(x, y);
+    ottospace_mac::input::click(at, 1);
+    let first = released(x, y);
+    ottospace_mac::input::click(at, 2);
+    released(x, y) && first
+}
+
 /// Moves the pointer to `x, y` in many small steps, as a hand does: a panel of a background app
 /// hears its moves by a tracking area, which one jump may cross unheard.
 fn glide(x: f64, y: f64) {
@@ -159,18 +169,22 @@ fn glide(x: f64, y: f64) {
 /// Waits for the system to read the left button as up, releasing again at `x, y` until it does.
 /// About one `cliclick` release in six is not taken on a hosted runner; the button then reads as
 /// down for the tests after, and a wheel over a parked pane (a drag, to ottospace) enters nothing.
-fn released(x: f64, y: f64) {
+/// True: the button read up at the first look.
+fn released(x: f64, y: f64) -> bool {
+    let mut clean = true;
     let up = (0..20).any(|_| {
         std::thread::sleep(Duration::from_millis(150));
         if !ottospace_mac::input::left_button_down() {
             return true;
         }
         eprintln!("the system still reads the left button as down: releasing again");
+        clean = false;
         let again = Command::new("cliclick").arg(format!("du:{x:.0},{y:.0}")).status().expect("run cliclick");
         assert!(again.success(), "cliclick failed");
         false
     });
     assert!(up, "the system still reads the left button as down after 20 releases");
+    clean
 }
 
 fn rect(value: &Value) -> Option<[f64; 4]> {
@@ -1018,10 +1032,6 @@ fn a_refused_size_is_named_in_the_pane_header_and_fit_gives_the_window_room() {
         reply["error"].as_str().unwrap_or_else(|| panic!("{request} was not refused: {reply}")).to_string()
     };
     let ratio = |path: &[&str]| path.iter().fold(state()["state"]["layout"].clone(), |at, key| at[*key].clone());
-    // The Repos section, open at start, closes: on a CI runner's small screen the panes need
-    // its room.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
-
     // Three panes side by side, 1 | (2 | 3): ordinary, fixed size, a minimum width.
     otto.call(json!({"cmd": "open_app", "name": CANARY}));
     let whole = wait_for("the pane layout", || pane(1));
@@ -1230,9 +1240,6 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     );
     let state = || otto.call(json!({"cmd": "state"}));
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
-    // The Repos section closes: the draft takes the drawer's width, and on a CI runner's small
-    // screen the pane needs the room.
-    otto.call(json!({"cmd": "section", "section": "repos"}));
     otto.call(json!({"cmd": "open_app", "name": CANARY}));
     wait_for("the window to park with its title bar cropped", || {
         state()["crop"]["1"].as_f64().filter(|c| (16.0..=40.0).contains(c))
@@ -2651,7 +2658,22 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
         let tree = ottospace_mac::ax_tree::read(&window, limits, ottospace_mac::ax_tree::Fetch::Batched);
         named_frame(&serde_json::to_value(&tree.root).ok()?, name)
     };
-    let double_click = |icon: [f64; 4]| click_at(icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0, true);
+    // Double-clicks `icon` until the window shows folder `name`. One whose release the runner
+    // dropped (about one in three) is no double-click: it is tried again, up to 3 times. A clean
+    // one must open it.
+    let open_by_double_click = |what: &str, name: &str, icon: [f64; 4], seen: &dyn Fn() -> String| {
+        for _ in 0..3 {
+            if double_click_at(icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0) {
+                return wait_or(what, seen, || (title()? == name).then_some(()));
+            }
+            // Past the double-click interval: the next two clicks are a new double-click.
+            std::thread::sleep(Duration::from_millis(1000));
+            if title().is_some_and(|t| t == name) {
+                return;
+            }
+        }
+        panic!("{what}: the runner dropped a release of 3 double-clicks in a row; {}", seen());
+    };
     let original = wait_for("its frame", frame);
 
     let pid_text = pid.to_string();
@@ -2660,6 +2682,8 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     let state = || otto.call(json!({"cmd": "state"}));
     let reply = otto.call(json!({"cmd": "open_app", "name": "Finder"}));
     assert_eq!(reply["state"]["panes"][0]["kind"]["type"], "app", "{reply}");
+    let pane = reply["state"]["panes"][0]["id"].as_u64().expect("the pane's id");
+    let samples = || state()["counts"][format!("stream_samples_{pane}")].as_u64().unwrap_or(0);
     let spot = point(&state()["parking"]).expect("parking spot");
     wait_for("the Finder window to park", || frame().filter(|f| close(f[0], spot[0])));
     let seen = || format!("front {:?}; window at {:?}; mode {}", front_app(), frame(), state()["mode"]);
@@ -2671,14 +2695,18 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     wait_or("the pane to go live", seen, || (state()["mode"] == "app").then_some(()));
     let live = wait_or("the window over its pane", seen, || frame().filter(|f| !close(f[0], spot[0])));
     std::thread::sleep(Duration::from_millis(800));
+    // Live: its stream sends nothing (one sample may be on its way as it stops). Capture costs
+    // releases (#225), so a release lost from here on is the runner's, and may be tried again.
+    let sent = samples();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(samples() <= sent + 1, "the live window's stream sent {} while live", samples() - sent);
     // A real double-click on the folder inside opens it: Finder took both clicks. With the
     // window captured while live, macOS lost a release of most double-clicks.
     let icon = wait_for("the inner folder's icon", || icon_of(&inner));
     let (x, y) = (icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0);
     assert!(x > live[0] && x < live[0] + live[2] && y > live[1] && y < live[1] + live[3], "{icon:?} in {live:?}");
-    double_click(icon);
     let opened = || format!("title {:?}; icon {icon:?}; {}", title(), seen());
-    wait_or("the double-click to open the folder", opened, || (title()? == inner).then_some(()));
+    open_by_double_click("the double-click to open the folder", &inner, icon, &opened);
 
     // Quit: the window goes back where it was, and only the test's windows close.
     otto.call(json!({"cmd": "quit"}));
@@ -2689,9 +2717,8 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     press("keystroke \"[\" using command down");
     wait_for("the window back at the folder", || (title()? == outer).then_some(()));
     let icon = wait_for("the first folder's icon", || icon_of(&first));
-    double_click(icon);
     let control = || format!("title {:?}, icon {icon:?}, window {:?}, front {:?}", title(), frame(), front_app());
-    wait_or("the control double-click to open its folder", control, || (title()? == first).then_some(()));
+    open_by_double_click("the control double-click to open its folder", &first, icon, &control);
 }
 
 /// A global point in the middle of pane `pane`'s picture, once its stream shows.
@@ -2853,7 +2880,7 @@ fn a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it() {
 
     // The user starts task 1's agent: its workspace on show, its pass in the stand-in's record.
     otto.call(json!({"cmd": "task_new", "line": "canary >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     user_click(control("task:1", 0.3, 0.3));
     user_click(control("talk:talk-start", 0.5, 0.5));
     let pass = wait_for("its pass", || {

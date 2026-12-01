@@ -481,15 +481,32 @@ pub fn hidden_write(hidden: &[ottospace_core::sessions::Hidden]) {
 
 /// One session, read for a resume the user asked for: where it started, if it is at work or a
 /// process holds it, its title. One listing of the listed checkouts' session folders, as a round
-/// makes; no transcript is followed. Called off the window's thread. `None`: no checkout has it.
-pub fn read_one(runner: &str, id: &str, now: u64) -> Option<Found> {
-    let dirs = config::session_dirs()?;
+/// makes. Called off the window's thread. `None`: no checkout has it. With `past`, its file's
+/// events too (`conversation::past_of`): its earlier turns, for a chat that shows none.
+pub fn read_one(
+    runner: &str,
+    id: &str,
+    now: u64,
+    past: bool,
+) -> (Option<Found>, Vec<ottospace_core::transcript::Event>) {
+    let Some(dirs) = config::session_dirs() else { return (None, Vec::new()) };
     // Only that runner's folders.
-    let only = reader(RunnerId::named(runner)?, &dirs)?;
-    let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
-    let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
-    let repo = repo_of(&checkouts, session)?;
-    Some(Found { title: reader.title(session), ..as_found(session, repo, now) })
+    let Some(only) = RunnerId::named(runner).and_then(|runner| reader(runner, &dirs)) else {
+        return (None, Vec::new());
+    };
+    let read = || {
+        let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
+        let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
+        let repo = repo_of(&checkouts, session)?;
+        Some((Found { title: reader.title(session), ..as_found(session, repo, now) }, *reader, session.clone()))
+    };
+    let Some((found, reader, session)) = read() else { return (None, Vec::new()) };
+    if !past {
+        return (Some(found), Vec::new());
+    }
+    let events = crate::conversation::past_of(reader, &session);
+    // Listed again after a long read: another terminal may have taken it meanwhile.
+    (read().map(|(found, ..)| found), events)
 }
 
 /// What each task's session did, read on from where the last round stopped: tokens by model

@@ -664,7 +664,6 @@ mod tests {
         let closed = |name: &str| ListRow::Closed(path(name));
         let top = [ListRow::App("Finder".into()), closed("Zed"), closed("Slack"), closed("Notes"), ListRow::AllApps];
         assert_eq!(m.list_rows(), top);
-        m.update(Action::FocusList);
         // ↵ on "All apps" unfolds it, and the selection stays on the heading.
         m.update(Action::ListMove { delta: -1 });
         assert_eq!(m.update(Action::ListChoose { axis: Axis::Right }), []);
@@ -756,7 +755,6 @@ mod tests {
         assert_eq!((m.tasks.needs_you(), m.apps_bar().undo), (1, Some("Suggestion hidden")));
         // In another section `u` is that section's.
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         assert_eq!(m.update(Action::ListUndo), []);
         assert!(m.app_lists.can_undo());
     }
@@ -767,7 +765,8 @@ mod tests {
         // Only the Apps section has the filter.
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::AppsFilter { on: true });
-        assert_eq!((m.sidebar, m.field(), m.list), (Some(Section::Tasks), None, None));
+        // The list keeps the keyboard the user's opening gave it, on its first row.
+        assert_eq!((m.sidebar, m.field(), m.list), (Some(Section::Tasks), None, Some(0)));
         // There it unfolds the group, turns list mode on and selects the group's heading.
         m.update(Action::ToggleSection { section: Section::Apps });
         m.update(Action::AppsFilter { on: true });
@@ -827,9 +826,9 @@ mod tests {
         let mut m = Model::default();
         let dock: Vec<Installed> = (1..=15).map(|n| app(&format!("App {n:02}"))).collect();
         m.update(Action::SetDock { apps: dock });
+        // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: Section::Apps });
         assert_eq!((m.list_rows().len(), m.list_rows().last()), (13, Some(&ListRow::MoreApps)));
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: -1 });
         m.update(Action::ListChoose { axis: Axis::Right });
         // The selection follows the row to the end of the longer list.
