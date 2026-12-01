@@ -27,11 +27,11 @@ pub fn pill_size(label: &str) -> (f64, f64) {
 }
 
 /// A key's pill (`⌘⌃F`): smaller glyphs, so three fit under the top row's 32-point buttons.
-pub const KEY_PAD: f64 = 4.;
-pub const KEY_GLYPH: f64 = 9.;
+pub(crate) const KEY_PAD: f64 = 4.;
+pub(crate) const KEY_GLYPH: f64 = 9.;
 
 /// What `l`'s pill takes: its letters', or its key's.
-pub fn pill_of(l: &Labelled) -> (f64, f64) {
+pub(crate) fn pill_of(l: &Labelled) -> (f64, f64) {
     match l.target.key {
         Some(_) => (KEY_PAD + KEY_GLYPH * l.text().chars().count() as f64, PILL_H),
         None => pill_size(&l.label),

@@ -201,9 +201,14 @@ pub struct Target {
     /// Where a sneak label for it may be drawn: what its scroll area or pane shows. None: anywhere.
     #[serde(skip)]
     pub clip: Option<Frame>,
-    /// The control's own key: sneak mode gives it no letters (`sneak::assign`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The control's own key: sneak mode gives it no letters (`sneak::assign`). In the state only
+    /// a key its pill says.
+    #[serde(skip_serializing_if = "shows_none")]
     pub key: Option<Shortcut>,
+}
+
+fn shows_none(key: &Option<Shortcut>) -> bool {
+    !matches!(key, Some(Shortcut::Key(_)))
 }
 
 /// A control's key, which sneak mode shows in place of a label. In the state, its text.

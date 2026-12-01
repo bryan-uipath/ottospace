@@ -946,7 +946,9 @@ an app pane gets the keyboard, as `enter`), `home:new_task`, `home-row:<task>`, 
 A `close:`, `tab-close:` or `mark-remove:` label always has two letters. A control whose click a
 key does too has no letters: its pill shows the key (`key`: `top:split_right` `⌘E`, `top:fill`,
 `top:bug`, `tab:<id>` of the first nine `⌘1`–`⌘9`, `space:<n>` of the first nine not selected
-`⌘⌃1`–`⌘⌃9`, `drawer-rail:new` `⌘N`), and Home's rows, which draw their keys, get none: send the key.
+`⌘⌃1`–`⌘⌃9`, `drawer-rail:new`, `drawer:new_task` and Tasks' `bar:add` `⌘N`), and Home's rows, which
+draw their keys, get no pill. The key is shown for the user: while the mode is on a client's key
+is refused, so send `escape`, then the key.
 
 The labels are those of a frame painted after the request came. `sneak` fails with "the window
 has not been drawn" if no frame is painted (a hidden or minimised window), and unless `mode` is

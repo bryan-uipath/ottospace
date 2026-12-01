@@ -84,8 +84,10 @@ impl Workspace {
             && pane.is_none_or(|pane| self.model.focused == Some(pane));
         let row = |hint: Hint| -> Stateful<Div> {
             let stroke = stroke(&keymap, hint.command());
-            // Its caps say its key: sneak mode gives it no letters.
-            let drawn = stroke.as_ref().map(|_| Shortcut::Drawn);
+            // Its caps say its key: sneak mode gives it no letters. Not the explorer row of an empty
+            // pane not focused: its click opens there, ⌘⇧X beside the focused one.
+            let elsewhere = hint == Hint::Explorer && pane.is_some_and(|pane| self.model.focused != Some(pane));
+            let drawn = stroke.as_ref().filter(|_| !elsewhere).map(|_| Shortcut::Drawn);
             let fired = hint == Hint::OpenApp && picking;
             // Room for three caps (⌘⇧X), also with no key, so the labels line up.
             let keys = div().min_w(px(76.)).children(stroke.map(|stroke| key_caps(&stroke, held, fired)));

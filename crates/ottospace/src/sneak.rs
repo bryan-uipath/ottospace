@@ -73,10 +73,9 @@ pub fn chip() -> Div {
 struct Painted {
     /// Counts frames, so a caller can wait for the next one.
     frame: u64,
-    /// Each control's id, the part of it that shows and what its scroll area shows, in window points.
-    controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>)>,
-    /// The key of each control that has one (`mark_key`).
-    keys: BTreeMap<String, Shortcut>,
+    /// Each control's id, the part of it that shows, what its scroll area shows (window points),
+    /// and its key if it has one (`mark_key`).
+    controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>,
 }
 
 /// ottospace's own controls as the last frame drew them: what sneak mode puts labels on.
@@ -89,7 +88,6 @@ impl Controls {
         let mut painted = self.0.borrow_mut();
         painted.frame += 1;
         painted.controls.clear();
-        painted.keys.clear();
     }
 
     /// An invisible layer over its parent that notes where the parent is. Goes beside a control's
@@ -99,7 +97,7 @@ impl Controls {
     }
 
     /// As `mark`, for a control whose click a key does too: sneak mode shows `key`, not letters.
-    /// e.g. `top:bug` with `⌃⌘B`. `None`: no key, as `mark`.
+    /// e.g. `top:bug` with `⌘⌃B`. `None`: no key, as `mark`.
     pub fn mark_key(&self, id: impl Into<String>, key: Option<Shortcut>) -> AnyElement {
         let (painted, id) = (self.0.clone(), id.into());
         let note = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
@@ -107,11 +105,7 @@ impl Controls {
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
             if shown.size.width > px(1.) && shown.size.height > px(1.) {
-                let mut painted = painted.borrow_mut();
-                if let Some(key) = key.clone() {
-                    painted.keys.insert(id.clone(), key);
-                }
-                painted.controls.insert(id, (shown, clip));
+                painted.borrow_mut().controls.insert(id, (shown, clip, key.clone()));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
@@ -119,7 +113,7 @@ impl Controls {
 
     /// Where the control `id` was last drawn, if it was.
     pub fn bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
-        self.0.borrow().controls.get(id).map(|(shown, _)| *shown)
+        self.0.borrow().controls.get(id).map(|(shown, ..)| *shown)
     }
 
     /// Each control drawn whose id starts with `prefix`, and where.
@@ -129,7 +123,7 @@ impl Controls {
             .controls
             .iter()
             .filter(|(id, _)| id.starts_with(prefix))
-            .map(|(id, (shown, _))| (id.clone(), *shown))
+            .map(|(id, (shown, ..))| (id.clone(), *shown))
             .collect()
     }
 
@@ -142,14 +136,14 @@ impl Controls {
     }
 
     fn targets(&self) -> Vec<Target> {
-        let painted = self.0.borrow();
-        let target = |(id, (shown, clip)): (&String, &(Bounds<Pixels>, Bounds<Pixels>))| Target {
-            frame: frame(*shown),
-            source: Source::Own { id: id.clone() },
-            clip: Some(frame(*clip)),
-            key: painted.keys.get(id).cloned(),
-        };
-        painted.controls.iter().map(target).collect()
+        let target =
+            |(id, (shown, clip, key)): (&String, &(Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>))| Target {
+                frame: frame(*shown),
+                source: Source::Own { id: id.clone() },
+                clip: Some(frame(*clip)),
+                key: key.clone(),
+            };
+        self.0.borrow().controls.iter().map(target).collect()
     }
 }
 

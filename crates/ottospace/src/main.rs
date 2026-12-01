@@ -716,6 +716,17 @@ const SPLITS: [(&str, &str, &str, Axis); 2] = [
     ("split_down", "icons/split-down.svg", "Split down…  ⌘⇧E", Axis::Down),
 ];
 
+/// ⌘N, as sneak mode shows it on a control that starts a new task.
+pub(crate) fn new_task_key(cx: &App) -> Option<Shortcut> {
+    commands::key_of(&cx.key_bindings().borrow(), ottospace_core::commands::Command::NewTask).map(Shortcut::Key)
+}
+
+/// A numbered family's key for `n` (1–9), e.g. `⌘⌃2`: as the key reference writes it.
+fn number_key(binding: Binding, n: usize) -> Option<Shortcut> {
+    let keys = binding.keys()?.strip_suffix("1–9")?;
+    (1..=9).contains(&n).then(|| Shortcut::Key(format!("{keys}{n}")))
+}
+
 /// A rail cell's control id: `rail:tasks`. The Workspaces cell keeps `rail:workbook`, as the
 /// requests and the state keep that name.
 pub(crate) fn rail_id(label: &str) -> String {
@@ -6980,7 +6991,8 @@ impl Workspace {
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
-                    .child(self.controls.mark(mark))
+                    // Tasks' + is ⌘N: sneak mode shows the key.
+                    .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
             .child(
@@ -8896,10 +8908,12 @@ impl Workspace {
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
                 .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
                 // ⌘⌃1–9 select the first nine (`SpaceSelect`), as a click on one not selected.
-                .child(self.controls.mark_key(
-                    format!("space:{place}"),
-                    (!on && place < 9).then(|| Shortcut::Key(format!("⌘⌃{}", place + 1))),
-                ))
+                .child(
+                    self.controls.mark_key(
+                        format!("space:{place}"),
+                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                    ),
+                )
                 .children(bar)
                 // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
                 .when_some(book, |d, id| {
@@ -9211,10 +9225,7 @@ impl Workspace {
                         false => cut_text(tab.title.clone()).flex_1(),
                     })
                     // ⌘1–9 select the first nine (`SelectVisibleTab`).
-                    .child(
-                        self.controls
-                            .mark_key(format!("tab:{}", tab.id), (n < 9).then(|| Shortcut::Key(format!("⌘{}", n + 1)))),
-                    )
+                    .child(self.controls.mark_key(format!("tab:{}", tab.id), number_key(Binding::TabNumber, n + 1)))
                     .when(out, |d| d.child(self.fold_in_button(id, cx)))
                     .when(!out, |d| {
                         d.child(

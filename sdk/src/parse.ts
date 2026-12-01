@@ -2572,7 +2572,7 @@ function sneakTarget(value: unknown, at: string): SneakTarget {
   const o = fields(value, at);
   return {
     ...axTarget(value, at),
-    pill: frame(o.pill, `${at}.pill`),
+    ...(o.pill === undefined ? {} : { pill: frame(o.pill, `${at}.pill`) }),
     ...(o.key === undefined ? {} : { key: str(o.key, `${at}.key`) }),
   };
 }

@@ -4,8 +4,6 @@
 //! items, their order and which is selected are the core's (`ottospace_core::model::rail`).
 
 use gpui::{AnyElement, AnyView, Context, Div, ElementId, Stateful, Window, canvas, div, prelude::*, px, rgb, svg};
-use ottospace_core::ax::Shortcut;
-use ottospace_core::commands::Command;
 use ottospace_core::listen::Status;
 use ottospace_core::model::Owner;
 use ottospace_core::model::rail::{RailItem, RailSection};
@@ -94,8 +92,6 @@ impl Workspace {
             // Still pending, the tasks reordered (one now needs you): its place now.
             self.rail_pending.set(at.map(|at| (at, tries)));
         }
-        let keymap = cx.key_bindings();
-        let key = crate::commands::key_of(&keymap.borrow(), Command::NewTask).map(Shortcut::Key);
         let new = div()
             .id("drawer-rail-new")
             .relative()
@@ -110,7 +106,7 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
             .child(svg().path("icons/plus.svg").size(px(14.)).text_color(rgb(theme::MUTED)))
-            .child(self.controls.mark_key("drawer-rail:new", key))
+            .child(self.controls.mark_key("drawer-rail:new", crate::new_task_key(cx)))
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("New task in this workspace (⌘N)".into()))))
             .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
         // Cells flush, as the left rail's; the line toward the drawer on all but the selected one.
