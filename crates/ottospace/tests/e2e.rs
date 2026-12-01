@@ -5813,6 +5813,38 @@ fn cmd_q_knows_an_idle_shell_behind_login() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The log keeps one line a ⌘ shortcut: its keys, the mode and focus it met, and what took it (a
+/// binding's action, a key handler); never a plain key, which is typing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_log_says_what_took_each_cmd_shortcut() {
+    let home = user_folder("key-log", "{}");
+    let otto = Otto::launch_with("key-log", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.user_key("cmd-;");
+    otto.user_key("escape");
+    otto.user_key("q");
+    // ⌘1 goes to the key handler, not a binding: its line is there before another key.
+    otto.user_key("cmd-1");
+    let log = std::fs::read_to_string(home.join("log")).unwrap();
+    assert!(log.lines().last().is_some_and(|line| line.contains(r#""taken":"handler""#)), "{log}");
+    otto.user_key("cmd-/");
+    // A client's key name that is no key's (a path) is not logged as it was sent.
+    otto.call(json!({"cmd": "key", "keys": "cmd-/made/up/path"}));
+    // A held key's repeats: no line each.
+    otto.call(json!({"cmd": "key", "keys": "cmd-} cmd-}", "repeat": true, "as": "user"}));
+    let log = std::fs::read_to_string(home.join("log")).unwrap();
+    assert!(!log.contains("made"), "{log}");
+    let keys: Vec<Value> =
+        log.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).filter(|e| e["ev"] == "key").collect();
+    let said: Vec<(&str, &str)> =
+        keys.iter().map(|e| (e["keys"].as_str().unwrap(), e["taken"].as_str().unwrap())).collect();
+    assert_eq!(said.iter().map(|(k, _)| *k).collect::<Vec<_>>(), ["cmd-;", "cmd-1", "cmd-/", "cmd-other"], "{log}");
+    assert!(said[0].1.ends_with("SneakMode") && said[2].1.ends_with("ShowKeys"), "{log}");
+    assert_eq!(said[1].1, "handler", "{log}");
+    assert_eq!((&keys[0]["mode"], &keys[0]["by"]), (&json!("normal"), &json!("User")), "{log}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 type Labels = std::collections::BTreeMap<String, String>;
 
 /// Each labelled control's label, by the control's id, in a reply taken in sneak mode. A control
