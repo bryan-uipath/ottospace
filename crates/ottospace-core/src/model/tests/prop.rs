@@ -1383,7 +1383,12 @@ const MAKERS: &[Make] = &[
         fresh: g.rng.pick(&[true, false]),
         repos: g.repos(),
     },
-    |g| Action::WorktreeFailed { asked: g.asked(), fresh: g.rng.pick(&[true, false]), repos: g.repos() },
+    |g| Action::WorktreeFailed {
+        asked: g.asked(),
+        fresh: g.rng.pick(&[true, false]),
+        taken: g.rng.pick(&[true, false]),
+        repos: g.repos(),
+    },
     |g| {
         let branches = g.m.repos.iter().flat_map(|r| r.checkouts()).map(|c| crate::prs::Branch {
             path: c.path,
@@ -10415,7 +10420,7 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
             .into(),
         by(Origin::System, Action::SessionAdopt { runner: "claude".into(), id: "s2".into() }),
         session_work(work, Some("\r\n \0")).into(),
-        Action::WorktreeFailed { asked: "/code/app".into(), fresh: true, repos: vec![repo] }.into(),
+        Action::WorktreeFailed { asked: "/code/app".into(), fresh: true, taken: false, repos: vec![repo] }.into(),
     ])
     .unwrap();
 }
@@ -10993,11 +10998,11 @@ mod done_worktree_races {
     use super::*;
 
     const ROOT: &str = "/home/.ottospace/worktrees";
-    const WT: &str = "/home/.ottospace/worktrees/app/fix-login";
+    const WT: &str = "/home/.ottospace/worktrees/app/swift-robin";
 
     fn app(trees: &[&str]) -> Vec<crate::repos::Repo> {
         let tree =
-            |p: &&str| Worktree { name: "fix-login".into(), path: p.to_string(), branch: Some("fix-login".into()) };
+            |p: &&str| Worktree { name: "swift-robin".into(), path: p.to_string(), branch: Some("swift-robin".into()) };
         let worktrees = trees.iter().map(tree).collect();
         vec![crate::repos::Repo {
             name: "app".into(),

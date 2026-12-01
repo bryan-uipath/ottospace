@@ -238,16 +238,16 @@ pub fn branch_for(title: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// A new task's branch: two words picked by `seed` (`brisk-otter`), unlike any other task's
-/// whatever its prompt. Taken: the next seed's pair; past 64 of them, a number after one.
-pub fn branch_pair(seed: u64, taken: impl Fn(&str) -> bool) -> String {
-    let pair = |seed: u64| {
-        let mix = splitmix(seed);
-        let adjective = ADJECTIVES[(mix % ADJECTIVES.len() as u64) as usize];
-        let noun = NOUNS[((mix >> 32) % NOUNS.len() as u64) as usize];
-        format!("{adjective}-{noun}")
+/// whatever its prompt. Taken: the pairs after it in turn; every one taken, a number after it.
+pub(crate) fn branch_pair(seed: u64, taken: impl Fn(&str) -> bool) -> String {
+    let pairs = (ADJECTIVES.len() * NOUNS.len()) as u64;
+    let start = splitmix(seed) % pairs;
+    let pair = |n: u64| {
+        let at = ((start + n) % pairs) as usize;
+        format!("{}-{}", ADJECTIVES[at / NOUNS.len()], NOUNS[at % NOUNS.len()])
     };
-    let name = |n: u64| if n < 64 { pair(seed.wrapping_add(n)) } else { format!("{}-{n}", pair(seed)) };
-    (0..).map(name).find(|name| !taken(name)).unwrap_or_else(|| pair(seed))
+    let name = |n: u64| if n < pairs { pair(n) } else { format!("{}-{n}", pair(0)) };
+    (0..).map(name).find(|name| !taken(name)).unwrap_or_else(|| pair(0))
 }
 
 /// SplitMix64's step: seeds a millisecond apart give unrelated pairs.
@@ -458,10 +458,11 @@ mod tests {
         assert_eq!(first, branch_pair(1, none), "the same seed, the same pair");
         assert_ne!(first, branch_pair(2, none));
         assert!(check_branch(&first).is_ok() && first.split('-').count() == 2, "{first}");
-        // Taken: the next seed's pair.
-        assert_eq!(branch_pair(1, |b| b == first), branch_pair(2, none));
+        // Taken: another pair; all but one taken, that one.
+        assert!(![first.as_str(), ""].contains(&branch_pair(1, |b| b == first).as_str()));
+        assert_eq!(branch_pair(1, |b| b != "zippy-zephyr"), "zippy-zephyr");
         // Every pair taken: a number after the seed's.
-        assert_eq!(branch_pair(1, |b| !b.ends_with("-64")), format!("{first}-64"));
+        assert_eq!(branch_pair(1, |b| b.split('-').count() == 2), format!("{first}-4096"));
         for (list, n) in [(&ADJECTIVES, 64), (&NOUNS, 64)] {
             let mut sorted = list.to_vec();
             sorted.sort_unstable();

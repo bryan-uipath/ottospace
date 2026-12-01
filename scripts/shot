@@ -530,7 +530,7 @@ def run_scenario(binary, scenario, out, record=False):
         for step in inst.steps:
             # {NAME}: a value a `keep` step read from the state before (a branch the app picked).
             for name, value in kept.items():
-                step = json.loads(json.dumps(step).replace("{" + name + "}", value))
+                step = json.loads(json.dumps(step).replace("{" + name + "}", json.dumps(value)[1:-1]))
             if "keep" in step:
                 value = path_get(inst.state(), step["keep"])
                 if not isinstance(value, str):

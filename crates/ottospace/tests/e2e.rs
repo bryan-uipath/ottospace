@@ -9331,7 +9331,7 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
-/// there already: nothing made, the task kept, the notice says why.
+/// there already: the next pair's worktree, the agent there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
@@ -9393,7 +9393,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 
-    // A branch there already: refused, said, the task kept unstarted, the default as it was.
+    // A branch git has (one Done kept) though no checkout lists it: the next pair, unsaid.
     std::fs::remove_file(bin.join("claude.argv")).unwrap();
     otto.user_key("cmd-n");
     let typed = otto.user_key("d e p l o y");
@@ -9401,18 +9401,13 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_ne!(taken, branch, "a second box's own pair");
     git(Path::new(&app), &["branch", &taken]);
     otto.user_key("enter");
-    let said = format!("A branch {taken} is there already: no worktree made");
-    let refused = |o: &Otto| {
-        let s = o.call(json!({"cmd": "state"}));
-        (s["notice"] == said.as_str()).then_some(s)
+    let started_next = |o: &Otto| {
+        let argv = agent_argv(&bin, "claude")?;
+        let dir = argv.first().filter(|dir| dir.contains("/worktrees/app/") && **dir != made)?.clone();
+        (o.call(json!({"cmd": "state"}))["notice"].is_null()).then_some(dir)
     };
-    let state = otto.wait_for("the refusal", refused);
-    let tasks = state["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
-    let task = |title: &str| tasks.iter().find(|t| t["title"] == title).cloned().unwrap_or_default();
-    assert_eq!((&task("Fix the zoom")["repo"], &task("deploy")["repo"]), (&json!(made), &json!(made)), "{tasks:?}");
-    assert_eq!(task("deploy")["state"], "captured");
-    assert_eq!(space(&state)["worktree"], json!(made));
-    assert!(agent_argv(&bin, "claude").is_none(), "an agent started for the refused task");
+    let next = otto.wait_for("the agent, in the next pair's worktree", started_next);
+    assert!(!next.ends_with(&format!("/{taken}")) && Path::new(&next).join(".git").is_file(), "{next}");
     assert!(!home.join("worktrees/app").join(&taken).exists());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);

@@ -1056,10 +1056,12 @@ pub enum Action {
         repos: Vec<Repo>,
     },
     /// The shell could not make the worktree `Effect::AddWorktree` asked for at `asked` (it said
-    /// why): `repos` as read after. A new task's (`fresh`) waits, unstarted, in its checkout.
+    /// why): `repos` as read after. A new task's (`fresh`) waits, unstarted, in its checkout;
+    /// refused for a branch git has (`taken`), the box's asks for the next pair first.
     WorktreeFailed {
         asked: String,
         fresh: bool,
+        taken: bool,
         repos: Vec<Repo>,
     },
     /// The open pull requests of the repository at `repo`, as gh last told them, and its checkouts'
@@ -6949,13 +6951,15 @@ impl Model {
                     None => self.repo_click(path, Axis::Right, true, effects),
                 }
             }
-            Action::WorktreeFailed { asked, fresh, repos } => {
+            Action::WorktreeFailed { asked, fresh, taken, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
                 self.follow_moves();
                 // A new task's waits in its checkout, unstarted: its Start is the user's.
-                self.making.retain(|making| !fresh || making.asked != asked);
-                self.readded(&asked, false, effects);
+                if !(fresh && taken && self.retry_worktree(&asked, effects)) {
+                    self.making.retain(|making| !fresh || making.asked != asked);
+                    self.readded(&asked, false, effects);
+                }
             }
             Action::RestoreTasks { tasks, floor } => {
                 self.tasks.restore(tasks, floor);
@@ -13248,7 +13252,7 @@ mod tests {
             Action::RepoFold { path: text(), fold: None },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
-            Action::WorktreeFailed { asked: text(), fresh: true, repos: Vec::new() },
+            Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
@@ -16424,12 +16428,12 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         let app = m.space().clone();
         let row = |m: &Model| m.spaces.iter().filter(|s| !s.hidden).map(|s| s.of.clone()).collect::<Vec<_>>();
-        // Its branch, "amber-lark" (the box opened at 6), is listed before "app".
+        // Its branch, "amber-acorn" (the box opened at 6), is listed before "app".
         m.update(Action::Tick { now: 6 });
         m.update(Action::OpenCompose { text: "aaa task".into() });
         m.update(Action::ComposeEnter);
         assert_eq!((m.space(), row(&m)), (&task_space(1), vec![Owner::Home, task_space(1), app.clone()]));
-        // From Home, naming the repository: "bold-reef" (at 1) after both.
+        // From Home, naming the repository: "steady-badger" (at 1) after both.
         m.update(Action::Tick { now: 1 });
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenCompose { text: "bbb >app".into() });
@@ -16449,19 +16453,19 @@ mod tests {
         m.update(Action::OpenCompose { text: "Fix the zoom!".into() });
         let choice =
             |new, branch: &str| Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into() });
-        assert_eq!(m.compose_worktree(), choice(true, "sleepy-valley"), "a new worktree, by default");
+        assert_eq!(m.compose_worktree(), choice(true, "swift-robin"), "a new worktree, by default");
         let toggle = Action::ComposeWorktree { new: None };
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&toggle, origin), Some(repos::USERS_ALONE));
         }
         m.update(toggle.clone());
-        assert_eq!(m.compose_worktree(), choice(false, "sleepy-valley"));
+        assert_eq!(m.compose_worktree(), choice(false, "swift-robin"));
         m.update(toggle);
-        assert_eq!(m.compose_worktree(), choice(true, "sleepy-valley"));
+        assert_eq!(m.compose_worktree(), choice(true, "swift-robin"));
         // A workspace of its own: not this one.
         let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
-        let path = format!("{root}/app/sleepy-valley");
+        let path = format!("{root}/app/swift-robin");
         let asked = |branch: &str, path: &str| Effect::AddWorktree {
             repo: "/code/app".into(),
             branch: branch.into(),
@@ -16470,12 +16474,12 @@ mod tests {
             fresh: true,
         };
         let effects = m.update(Action::ComposeEnter);
-        assert!(effects.contains(&asked("sleepy-valley", &path)), "{effects:?}");
+        assert!(effects.contains(&asked("swift-robin", &path)), "{effects:?}");
         assert_eq!(started_in(&effects, 1), None, "nothing starts before the worktree is made");
         // In the workspace at once, its conversation open: it says what it waits for.
         let of = task_space(1);
         assert_eq!((m.space(), m.compose_worktree), (&of, true), "the box back to its default");
-        assert_eq!(m.talk_note().as_deref(), Some("making its worktree sleepy-valley…"));
+        assert_eq!(m.talk_note().as_deref(), Some("making its worktree swift-robin…"));
         assert_eq!((m.talk_resumes(), m.agent_dir(&Subject::Task(1))), (None, None));
         // Made: the agent starts there, and the workspace of one task follows.
         let mut repos = branched();
@@ -16484,7 +16488,7 @@ mod tests {
             path: path.into(),
             branch: Some(name.into()),
         };
-        repos[0].worktrees.push(listed("sleepy-valley", &path));
+        repos[0].worktrees.push(listed("swift-robin", &path));
         let made = |path: &str, repos: &[Repo]| Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: path.into(),
@@ -16499,10 +16503,10 @@ mod tests {
         m.update(Action::Tick { now: 1 });
         m.update(Action::OpenCompose { text: "fix the zoom".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
-        assert_eq!(m.compose_worktree(), choice(true, "bold-reef"));
-        let second = format!("{root}/app/bold-reef");
-        assert!(m.update(Action::ComposeEnter).contains(&asked("bold-reef", &second)));
-        repos[0].worktrees.push(listed("bold-reef", &second));
+        assert_eq!(m.compose_worktree(), choice(true, "steady-badger"));
+        let second = format!("{root}/app/steady-badger");
+        assert!(m.update(Action::ComposeEnter).contains(&asked("steady-badger", &second)));
+        repos[0].worktrees.push(listed("steady-badger", &second));
         let effects = m.update(made(&second, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 2), Some(Some(second.clone())));
         assert_eq!((m.task_worktree(2), m.space_worktree(&of)), (Some(&*second), Some(&*path)));
@@ -16512,9 +16516,10 @@ mod tests {
         m.update(Action::OpenCompose { text: "deploy".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
         m.update(Action::ComposeEnter);
-        let deploy = format!("{root}/app/fancy-mesa");
+        let deploy = format!("{root}/app/kind-ember");
         // A + answer at the same folder is not the task's: it still waits.
-        let theirs = |fresh| Action::WorktreeFailed { asked: deploy.clone(), fresh, repos: repos.clone() };
+        let theirs =
+            |fresh| Action::WorktreeFailed { asked: deploy.clone(), fresh, taken: false, repos: repos.clone() };
         let plus = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: deploy.clone(),
@@ -16524,7 +16529,7 @@ mod tests {
         };
         assert_eq!(started_in(&m.update(plus.sent_by(Origin::System)), 3), None);
         m.update(theirs(false).sent_by(Origin::System));
-        assert_eq!(m.talk_note().as_deref(), Some("making its worktree fancy-mesa…"));
+        assert_eq!(m.talk_note().as_deref(), Some("making its worktree kind-ember…"));
         let failed = theirs(true);
         assert_eq!(m.refusal(&failed, Origin::Socket), Some(repos::USERS_ALONE));
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
@@ -16535,6 +16540,39 @@ mod tests {
         m.update(Action::ComposeWorktree { new: Some(true) });
         let effects = m.update(Action::ComposeEnter.sent_by(Origin::Socket));
         assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. } | Effect::StartAgent { .. })));
+    }
+
+    /// A branch git has though no checkout lists it (one Done kept, a remote's): the next pair is
+    /// asked for, the workspace renamed with it; refused `RETRIES` times, the task waits.
+    #[test]
+    fn a_branch_git_has_already_asks_for_the_next_pair() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        let root = "/w";
+        m.update(Action::SetRepoDirs { dirs: repos::RepoDirs { worktrees: Some(root.into()), ..Default::default() } });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::OpenCompose { text: "i need help".into() });
+        let added = |effects: &[Effect]| {
+            effects.iter().find_map(|e| match e {
+                Effect::AddWorktree { branch, path, .. } => Some((branch.clone(), path.clone())),
+                _ => None,
+            })
+        };
+        let (mut branch, mut path) = added(&m.update(Action::ComposeEnter)).expect("a worktree asked for");
+        let refused =
+            |asked: &str| Action::WorktreeFailed { asked: asked.into(), fresh: true, taken: true, repos: branched() };
+        let name = |m: &Model| m.workbooks.bound_to(1).and_then(|id| m.workbooks.get(id)).map(|book| book.name.clone());
+        assert_eq!(name(&m).as_deref(), Some(&*branch));
+        for _ in 0..worktrees::RETRIES {
+            let (next, at) = added(&m.update(refused(&path).sent_by(Origin::System))).expect("the next pair");
+            assert!(next != branch && next.split('-').count() == 2, "{next} after {branch}");
+            assert_eq!(at, format!("{root}/app/{next}"));
+            assert_eq!(m.talk_note(), Some(format!("making its worktree {next}…")));
+            assert_eq!(name(&m).as_deref(), Some(&*next), "the workspace follows");
+            (branch, path) = (next, at);
+        }
+        assert_eq!(added(&m.update(refused(&path).sent_by(Origin::System))), None, "waits in its checkout");
+        assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
     }
 
     /// The choice is offered only where the task would work in a listed checkout, and there is

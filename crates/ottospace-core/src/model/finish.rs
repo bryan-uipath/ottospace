@@ -934,13 +934,13 @@ mod tests {
     }
 
     const ROOT: &str = "/home/.ottospace/worktrees";
-    const WORKTREE: &str = "/home/.ottospace/worktrees/app/sleepy-valley";
+    const WORKTREE: &str = "/home/.ottospace/worktrees/app/swift-robin";
 
     fn app(worktrees: &[&str]) -> Vec<crate::repos::Repo> {
         let tree = |path: &&str| crate::repos::Worktree {
-            name: "sleepy-valley".into(),
+            name: "swift-robin".into(),
             path: path.to_string(),
-            branch: Some("sleepy-valley".into()),
+            branch: Some("swift-robin".into()),
         };
         let worktrees = worktrees.iter().map(tree).collect();
         vec![crate::repos::Repo {
@@ -1117,7 +1117,7 @@ mod tests {
         let spaces = m.spaces.len();
         let add = Effect::AddWorktree {
             repo: "/code/app".into(),
-            branch: "sleepy-valley".into(),
+            branch: "swift-robin".into(),
             path: WORKTREE.into(),
             root: ROOT.into(),
             fresh: false,
@@ -1162,7 +1162,7 @@ mod tests {
             task: Some(1),
             repo: "/code/app".into(),
             path: WORKTREE.into(),
-            force: Some("sleepy-valley".into()),
+            force: Some("swift-robin".into()),
         };
         assert!(effects.contains(&force), "{effects:?}");
         assert_eq!((m.confirm.is_none(), m.done_notice().map(|n| n.text)), (true, Some("Done · fix login".into())));
@@ -1209,7 +1209,7 @@ mod tests {
     fn dones_tip_names_the_worktree_and_what_done_does_with_it() {
         let mut m = in_its_worktree();
         let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree sleepy-valley, unless it has changes"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
         // A terminal of its own workspace in it closes with it: the worktree goes still.
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
         let own = m.panes.last().map(|p| p.id).unwrap_or_default();
@@ -1220,14 +1220,14 @@ mod tests {
             shell: None,
         };
         m.update(Action::SetTerminals { terminals: vec![inside(own)], home: None }.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree sleepy-valley, unless it has changes"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
         // One of another workspace keeps it.
         split_beside(&mut m);
         let beside = m.panes.last().map(|p| p.id).unwrap_or_default();
         m.update(
             Action::SetTerminals { terminals: vec![inside(own), inside(beside)], home: None }.sent_by(Origin::System),
         );
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree sleepy-valley: a terminal is in it"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: a terminal is in it"));
         // Gone from the list: nothing to say of it.
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
         assert_eq!(m.done_tip(1), tip);
@@ -1238,7 +1238,7 @@ mod tests {
         if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == 1) {
             task.repo = Some(WORKTREE.into());
         }
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree sleepy-valley: the task did not make it"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: the task did not make it"));
     }
 
     /// Done's tip while git still makes the worktree says Done removes it once made; once its
@@ -1253,7 +1253,7 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
         let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree sleepy-valley once made, unless it has changes"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: WORKTREE.into(),
@@ -1262,7 +1262,7 @@ mod tests {
             repos: app(&[WORKTREE]),
         };
         m.update(made.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree sleepy-valley, unless it has changes"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
         let mut switched = app(&[WORKTREE]);
         switched[0].worktrees[0].branch = Some("login-v2".into());
         m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
@@ -1270,11 +1270,11 @@ mod tests {
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
-    /// A pull request of `sleepy-valley` from `o/app`, in `state` (`OPEN`, `MERGED`, `CLOSED`), at `oid`.
+    /// A pull request of `swift-robin` from `o/app`, in `state` (`OPEN`, `MERGED`, `CLOSED`), at `oid`.
     fn pr(state: &str, oid: &str) -> crate::prs::Pr {
         crate::prs::Pr {
             number: 7,
-            head_ref_name: Some("sleepy-valley".into()),
+            head_ref_name: Some("swift-robin".into()),
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "app".into() }),
             head_ref_oid: Some(oid.into()),
@@ -1287,7 +1287,7 @@ mod tests {
     fn read_prs(m: &mut Model, prs: Option<Vec<crate::prs::Pr>>) {
         let branch = crate::prs::Branch {
             path: WORKTREE.into(),
-            name: "sleepy-valley".into(),
+            name: "swift-robin".into(),
             slug: Some("o/app".into()),
             tracked: false,
             oid: Some("c1".into()),
@@ -1569,7 +1569,7 @@ mod tests {
         m.update(Action::SetRepoDirs { dirs });
         let kept = format!(
             r#"{{"id":1,"title":"x","state":"{state}","priority":3,"repo":"{path}","made":{{"repo":"/code/app",
-                "branch":"sleepy-valley","path":"{path}","asked":"{path}","root":"{root}","removed":{removed}}}}}"#
+                "branch":"swift-robin","path":"{path}","asked":"{path}","root":"{root}","removed":{removed}}}}}"#
         );
         let task: crate::tasks::Task = serde_json::from_str(&kept).expect("a task as kept");
         m.update(Action::RestoreTasks { tasks: vec![task], floor: 1 }.sent_by(Origin::System));
@@ -1579,7 +1579,7 @@ mod tests {
     /// Opened again: no worktree is made outside the worktrees folder the settings name.
     #[test]
     fn a_kept_record_adds_back_no_worktree_outside_the_worktrees_folder() {
-        let mut m = planted("done", true, "/Users/me/Dropbox/app/sleepy-valley", "/Users/me/Dropbox");
+        let mut m = planted("done", true, "/Users/me/Dropbox/app/swift-robin", "/Users/me/Dropbox");
         let effects = m.update(Action::TaskTalk { id: 1 });
         assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
     }
@@ -1595,7 +1595,7 @@ mod tests {
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(!effects.iter().any(|e| matches!(e, Effect::RemoveWorktree { .. })), "{effects:?}");
         // Its `asked` inside, git's `path` elsewhere, ending the same: not the one the box made there.
-        let mut m = planted("needs_you", false, "/code/app/sleepy-valley", ROOT);
+        let mut m = planted("needs_you", false, "/code/app/swift-robin", ROOT);
         if let Some(made) = m.tasks.list[0].made.as_mut() {
             made.asked = WORKTREE.into();
         }
@@ -1725,7 +1725,7 @@ mod tests {
         // Removed: said, and the list read again. Asked again meanwhile: no second removal.
         assert!(m.update(Action::WorktreeDelete { path: WORKTREE.into() }).is_empty() && m.confirm.is_none());
         let done = Action::WorktreeRemoved { task: None, path: WORKTREE.into(), kept: None, changes: 0 };
-        let told = Effect::Told { text: "Deleted the worktree of sleepy-valley · its branch is kept".into() };
+        let told = Effect::Told { text: "Deleted the worktree of swift-robin · its branch is kept".into() };
         assert_eq!(m.update(done.clone().sent_by(Origin::System)), [told, Effect::ReadRepos]);
         // The task's own worktree: removed, as its Done would have.
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(true));

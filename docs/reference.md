@@ -251,9 +251,9 @@ a click that would put it aside waits too.
   when the box opened (`brisk-otter`, another pair if a listed checkout has it), whatever the
   task says (its title stays the task's words), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
-  starts there once it is made, the workspace's default with it. A name a local or remote branch has already:
-  nothing is made, a toast says so, and the task waits unstarted in the checkout (its
-  Start starts it there). Only your choice and your ↵: a socket client's key, click or ↵
+  starts there once it is made, the workspace's default with it. A name a local or remote branch has already
+  (one Done kept): the next pair, the workspace renamed with it; refused 8 times, nothing is
+  made, a toast says so, and the task waits unstarted in the checkout (its Start starts it there). Only your choice and your ↵: a socket client's key, click or ↵
   makes no worktree.
 - **When it cannot.** A name the line has no room for (it holds 500 characters) is not put in
   in part: the line stays as it is and the box says "no room". ↵ then adds the task as typed.
