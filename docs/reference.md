@@ -1712,7 +1712,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 | `dictation` | Experimental | off | Dictation (Right ⌥): Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac |
 | `system_usage` | Experimental | off | System usage: The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high |
-| `place_box` | Experimental | off | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
+| `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 
 - `marks` off: no Marks cell or section, ⌘B, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,

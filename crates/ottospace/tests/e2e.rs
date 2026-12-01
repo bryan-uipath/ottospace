@@ -6388,8 +6388,9 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     };
     whole(&reply);
     for row in &rows {
-        // No group column, a flask for Experimental; the name has no id or stage in it.
-        assert_eq!((&row["group_rect"], &row["stage"]), (&Value::Null, &json!("Experimental")), "{row}");
+        // No group column, its stage's mark; the name has no id or stage in it.
+        let flag = ottospace_core::features::ALL.into_iter().find(|f| row["name"] == f.title()).expect("a flag");
+        assert_eq!((&row["group_rect"], &row["stage"]), (&Value::Null, &json!(flag.stage().label())), "{row}");
         assert!(!row["name"].as_str().unwrap_or("").contains('_'), "{row}");
     }
     assert_eq!((&rows[7]["name"], &rows[7]["on"]), (&json!("Code city"), &json!(false)));

@@ -137,8 +137,8 @@ impl Feature {
             | Feature::WebPanes
             | Feature::CityGoto
             | Feature::Dictation
-            | Feature::SystemUsage
-            | Feature::PlaceBox => Stage::Experimental,
+            | Feature::SystemUsage => Stage::Experimental,
+            Feature::PlaceBox => Stage::Preview,
         }
     }
 
@@ -313,6 +313,11 @@ impl Features {
         Ok(Self(ALL.into_iter().filter(|f| on.contains(f)).collect()))
     }
 
+    /// These, but those `keep` refuses.
+    pub fn only(&self, keep: impl Fn(Feature) -> bool) -> Self {
+        Self(self.0.iter().copied().filter(|f| keep(*f)).collect())
+    }
+
     pub fn on(&self, feature: Feature) -> bool {
         self.0.contains(&feature)
     }
@@ -383,15 +388,18 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(Vec::new()), "all are experimental today");
+        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox]), "the one preview today");
     }
 
     #[test]
     fn the_settings_turn_flags_on_and_off_and_the_rest_keep_their_default() {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
-        assert_eq!(Features::from_settings(&set(&[("marks", true)])), Features(vec![Feature::Marks]));
         assert_eq!(
-            Features::from_settings(&set(&[("marks", false), ("apps_section", true)])).0,
+            Features::from_settings(&set(&[("marks", true)])),
+            Features(vec![Feature::Marks, Feature::PlaceBox])
+        );
+        assert_eq!(
+            Features::from_settings(&set(&[("marks", false), ("apps_section", true), ("place_box", false)])).0,
             [Feature::AppsSection]
         );
         assert_eq!(
@@ -570,7 +578,7 @@ mod tests {
                     ("city_goto", false),
                     ("dictation", false),
                     ("system_usage", false),
-                    ("place_box", false)
+                    ("place_box", true)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
