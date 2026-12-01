@@ -5385,7 +5385,11 @@ impl Run {
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
@@ -5470,7 +5474,11 @@ impl Run {
             );
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),

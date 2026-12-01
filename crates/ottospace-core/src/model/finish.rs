@@ -90,6 +90,8 @@ pub struct DoneOffer {
     pub kept: Option<String>,
     /// Its own workspace left the row with it (`Some`: whether it was on show): Undo brings it back.
     pub(crate) hid: Option<bool>,
+    /// That workspace's entry in Workspaces, deleted with it (its file too): Undo adds it back.
+    pub(crate) book: Option<crate::workbook::Workbook>,
 }
 
 /// What a task's conversation header offers at its right end, given its agent (`Model::finish`).
@@ -203,9 +205,10 @@ impl Model {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 self.put_task_away(id, State::Done, effects);
                 let kept = self.remove_worktree(id, effects);
-                let hid = self.hide_done_space(id, effects);
+                let (hid, book) = self.hide_done_space(id, effects).unzip();
                 let until = self.now.saturating_add(DONE_MS);
-                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid });
+                let book = book.flatten();
+                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
                 if shown {
                     effects.push(Effect::Seal { task: id });
                 }
@@ -234,6 +237,9 @@ impl Model {
                 let before = if offer.before == State::Running { State::NeedsYou } else { offer.before };
                 self.tasks.set_state(offer.task, before);
                 self.finish.away.retain(|id| *id != offer.task);
+                if let Some(book) = offer.book {
+                    self.workbooks.add(book);
+                }
                 self.readd_worktree(offer.task, effects);
                 match offer.hid {
                     Some(true) => self.open_space(Owner::Task { id: offer.task }, effects),
@@ -287,21 +293,25 @@ impl Model {
     }
 
     /// Done on the last task of the workspace made for it (with its own worktree, `Task::made`),
-    /// no pane in it: the workspace leaves the row, as its × would. `Some`: whether it was on show.
-    fn hide_done_space(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<bool> {
+    /// no pane in it: the workspace leaves the row and Workspaces. `Some`: whether it was on show,
+    /// and its workbook, taken off the list (the shell deletes its file).
+    fn hide_done_space(
+        &mut self,
+        id: TaskId,
+        effects: &mut Vec<Effect>,
+    ) -> Option<(bool, Option<crate::workbook::Workbook>)> {
         let of = Owner::Task { id };
         let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_some_and(|t| t.state == State::Done);
         let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
-        let panes = self.tab_panes();
-        let empty = self.space_tabs(&of).into_iter().all(|at| panes[at].is_empty());
         let made = self.tasks.get(id).is_some_and(|t| t.made.is_some());
-        if !alone || !empty || !made {
+        if !alone || self.space_holds(&of) || !made {
             return None;
         }
         let at = self.shown_spaces().iter().position(|space| space.of == of)?;
         let shown = *self.shown_space() == of;
         self.hide_space(Some(at), effects);
-        Some(shown)
+        let book = self.workbooks.bound_to(id).and_then(|book| self.workbooks.take(book));
+        Some((shown, book))
     }
 
     /// Off the rail, the next task of its workspace in front, the drawer folded. Its agent as it is.
@@ -864,10 +874,9 @@ mod tests {
     }
 
     /// Done removes the worktree the task's box made; the branch stays (git's `worktree remove`
-    /// keeps it). Its workspace leaves the row; opened again from Workspaces, its default is the
-    /// repository: ⌘N there starts the next task in it, from `app`, a new worktree offered as ever.
+    /// keeps it). Its workspace goes with it.
     #[test]
-    fn done_removes_its_own_clean_worktree_and_a_new_task_there_starts_from_the_repository() {
+    fn done_removes_its_own_clean_worktree_and_its_workspace() {
         let mut m = in_its_worktree();
         let of = m.space().clone();
         assert!(removes(&m.update(Action::TaskDone { id: 1 })));
@@ -878,30 +887,24 @@ mod tests {
         assert_eq!(removed(&mut m, None), [Effect::ReadRepos]);
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(true));
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
-        assert_ne!(m.space(), &of);
-        m.update(Action::SpaceOpen { space: of.clone() });
-        assert_eq!((m.space(), m.space_worktree(&of)), (&of, Some("/code/app")));
-        // ⌘N in the workspace: the box is in it, its folder the repository, a new worktree offered.
-        m.update(Action::OpenCompose { text: "write docs".into() });
-        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"), "the repository, by name");
-        assert!(m.compose_worktree().is_some_and(|choice| choice.new && choice.repo == "app"));
-        m.update(Action::ComposeWorktree { new: Some(false) });
-        m.update(Action::ComposeEnter);
-        assert_eq!((m.task_space(2), m.front(&of)), (of.clone(), Some(2)));
-        assert_eq!(m.tasks.get(2).and_then(|t| t.dir().cloned()).as_deref(), Some("/code/app"));
+        assert_eq!((m.space() == &of, m.workbooks.bound_to(1)), (false, None), "its workspace gone");
     }
 
-    /// Done on the one task of the workspace made for it: the workspace leaves the row, the
-    /// neighbour on show. Undo brings it back, on show, the drawer on its task.
+    /// Done on the one task of the workspace made for it: the workspace leaves the row and
+    /// Workspaces, the neighbour on show. Undo brings it back, on show, the drawer on its task.
     #[test]
     fn done_on_the_one_task_of_its_own_workspace_takes_the_workspace_off_the_row() {
         let mut m = in_its_worktree();
         let of = m.space().clone();
         let on_row = |m: &Model| m.shown_spaces().iter().any(|space| space.of == of);
+        let book = m.workbooks.bound_to(1);
+        assert!(book.is_some(), "the box's workspace is bound to it");
         m.update(Action::TaskDone { id: 1 });
         assert_eq!((on_row(&m), m.space() == &of), (false, false));
+        assert_eq!(m.workbooks.bound_to(1), None, "off Workspaces too");
         m.update(Action::DoneUndo);
         assert_eq!((on_row(&m), m.space() == &of, m.front(&of)), (true, true, Some(1)));
+        assert_eq!(m.workbooks.bound_to(1), book, "back in Workspaces");
         assert!(!m.drawer_collapsed());
         // Its time up, the task opened again from Tasks: the workspace is back too.
         m.update(Action::TaskDone { id: 1 });

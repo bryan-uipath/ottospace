@@ -502,7 +502,7 @@ impl Workbooks {
     }
 
     /// Adds a workbook, with a name no other has. `id` 0: a new id.
-    fn add(&mut self, mut book: Workbook) -> WorkbookId {
+    pub(crate) fn add(&mut self, mut book: Workbook) -> WorkbookId {
         if book.id == 0 {
             self.next += 1;
             book.id = self.next;
@@ -544,6 +544,12 @@ impl Workbooks {
         if let Some(offer) = offer.filter(|offer| offer.tabs.iter().any(|tab| ids.contains(tab))) {
             offer.made = Some(made);
         }
+    }
+
+    /// Takes workbook `id` off the list: its file goes at the next store.
+    pub(crate) fn take(&mut self, id: WorkbookId) -> Option<Workbook> {
+        let at = self.list.iter().position(|book| book.id == id)?;
+        Some(self.list.remove(at))
     }
 
     /// The workbook bound to task `task`.

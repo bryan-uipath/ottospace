@@ -14908,7 +14908,7 @@ fn branch_there(app: &str, branch: &str) -> bool {
 
 /// Done on a task whose box made its worktree: dirty (an untracked file), it is kept and the
 /// line says why; clean, git removes it (no `--force`) and its branch stays. The workspace made
-/// for it leaves the row with it, so its card offers no New task here.
+/// for it goes with it (the row, Workspaces), so its card offers no New task here.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_the_row() {
@@ -14951,11 +14951,13 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
         (gone && listed == Some(0)).then_some(())
     });
     assert!(branch_there(&app, "fix-login"), "the branch stays");
-    // Its workspace, empty and its one task done, left the row: no New task here.
+    // Its workspace, empty and its one task done, left the row and Workspaces: no New task here.
     let state = otto.call(json!({"cmd": "state"}));
     let rows = state["spaces"].as_array().cloned().unwrap_or_default();
     let own = rows.iter().find(|s| s["of"] == json!({"kind": "task", "id": 1})).cloned().unwrap_or_default();
     assert_eq!((&own["hidden"], &own["selected"]), (&json!(true), &json!(false)), "{own}");
+    let books = state["workbooks"].as_array().cloned().unwrap_or_default();
+    assert!(!books.iter().any(|b| b["task"] == json!(1)), "off Workspaces too: {books:?}");
     let bar = top_card(&state).clone();
     assert_eq!((&bar["text"], &bar["new_task"]), (&json!("Done · fix login"), &Value::Null), "{bar}");
     drop(otto);

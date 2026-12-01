@@ -30,7 +30,8 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
 
 - The workspace made for the task (it has `Task::made`), with no pane and no other task not done,
   leaves the top row on Done (`hide_done_space`, as its × would: hidden, nothing ends), the
-  neighbour on show. Undo puts it back, on show if it was; opening the task again (Tasks) does too.
+  neighbour on show, and its workbook leaves Workspaces (taken off the list: the shell deletes its
+  file). Undo puts both back, on show if it was; opening the task again (Tasks) gives it a space again.
   Otherwise (a pane in it, another task) it stays, as before. New task here is offered only while
   the workspace is on show, so not after it left.
 
