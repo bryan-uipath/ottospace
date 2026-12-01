@@ -1206,6 +1206,12 @@ click in an empty pane focuses it. What differs, on purpose: Home has its headin
 its legend; a pane a mark could not fill says why first (and Open *app*, for an app's pane); a
 slot that waits says what for; an app's replaced window offers the new one.
 
+With `place_box`, an empty tab (or ⌘T's empty pane alone in it) keeps the new-task box at its foot
+instead of the New task row, and its city fits above it. Your own arrival there (⌘T, a tab's last
+pane closed, a tab or workspace chosen) opens the box, typing; a client's step opens none. Esc
+puts its line aside: the box stays, blurred, with that line, and a click or ⌘N brings it back.
+⌘D, ⌘E, ⌘⇧X or a move to another tab or workspace puts the line aside the same way.
+
 ## File viewer
 
 A file, read only, in a pane: markdown drawn by the conversation's renderer (headings by level,
@@ -1706,6 +1712,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 | `dictation` | Experimental | off | Dictation (Right ⌥): Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac |
 | `system_usage` | Experimental | off | System usage: The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high |
+| `place_box` | Experimental | off | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 
 - `marks` off: no Marks cell or section, ⌘B, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,
@@ -1740,6 +1747,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 - `projects` off: no Projects cell or section, and `section` `projects` answers
   `feature off: projects`. `projects_dir` is not read; the state's `projects_bar` is off and empty.
   On, see [Projects](#projects) (design: [projects.md](ai/projects.md)).
+- `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
+  [Empty places](#empty-places).
 - `terminal_tasks` off: terminal sessions are Elsewhere's rows only. On (it reads the sessions in
   panes, as `session_waits` does), each live `claude` or `codex` you started in a terminal (in one of ottospace's
   panes, anywhere; elsewhere, in a listed repository while Tasks is open) is a card under Needs you

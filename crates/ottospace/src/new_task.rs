@@ -796,13 +796,13 @@ impl Workspace {
             .child(self.new_task_body(cx).flex_1().min_h_0())
     }
 
-    /// The box centred over the dimmed panes (`Model::compose_centred`), `width` points wide: the
+    /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide: the
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
-    pub(crate) fn render_new_task_centred(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
         let lifted = ui::lifted(div())
             .id("new-task-centred")
             .relative()
-            .w(px(width))
+            .w_full()
             .occlude()
             .child(self.new_task_body(cx))
             .child(self.controls.mark("new-task-centred"))
@@ -814,7 +814,7 @@ impl Workspace {
             blur_radius: px(120.),
             spread_radius: px(0.),
         };
-        div().rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
+        div().w(width).rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
     }
 
     /// The new-task state's box (or, closed, the line to open it), under the line that says where it goes.

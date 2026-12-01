@@ -8034,6 +8034,42 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// `place_box` turned on over an empty tab: a client's refused step after it opened nothing.
+#[test]
+fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
+    replay(&[
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None }.sent_by(Origin::User),
+        Action::CloseTabAsked {
+            index: None,
+            running: vec![
+                Running { pane: 1, program: None, background: false },
+                Running { pane: 2, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::System),
+        Action::NewEmptyTab.sent_by(Origin::User),
+        set_features(&[
+            "marks",
+            "decisions",
+            "code_city",
+            "projects",
+            "decision_sources",
+            "city_live_layer",
+            "city_behind",
+            "city_wall_names",
+            "web_panes",
+            "city_goto",
+            "dictation",
+            "system_usage",
+            "routines",
+            "place_box",
+        ])
+        .sent_by(Origin::User),
+        Action::DictateCancel.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// An agent sent a message at the clock's end: when its `Sent` mood ends overflowed.
 #[test]
 fn seed_212_a_message_sent_at_the_clocks_end_does_not_overflow() {
