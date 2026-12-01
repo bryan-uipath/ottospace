@@ -68,6 +68,14 @@ fn log_start(audio: &AppAudio) {
     event_log::event("listen_audio", fields);
 }
 
+/// `fields` with the app's age and its Mach ports: a speech service unreachable after hours
+/// (`speech::Status::Unreachable`) may be a leak.
+fn process_fields(mut fields: serde_json::Value) -> serde_json::Value {
+    fields["up_min"] = (crate::loop_ms() / 60_000).into();
+    fields["ports"] = speech::ports().into();
+    fields
+}
+
 /// Why `pid` may not be heard in this run: a test run hears only the app it names.
 pub(crate) fn refusal(pid: i32) -> Option<&'static str> {
     let host_only: Option<i32> = std::env::var("OTTOSPACE_HOST_ONLY").ok().and_then(|pid| pid.parse().ok());
@@ -87,7 +95,9 @@ pub(crate) fn available() -> Option<bool> {
 
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
 pub(crate) fn ready() -> Result<bool, String> {
-    match speech::status(None) {
+    let status = speech::status(None);
+    event_log::event("listen_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
+    match status {
         Status::Installed => Ok(true),
         Status::NotInstalled | Status::Downloading => {
             if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -98,6 +108,7 @@ pub(crate) fn ready() -> Result<bool, String> {
         }
         Status::Unsupported => Err("the system's language has no speech model".into()),
         Status::Unavailable => Err("this Mac cannot run Apple's speech recogniser".into()),
+        Status::Unreachable => Err(speech::UNREACHABLE.into()),
         Status::Absent => Err(ottospace_core::listen::NO_SOURCE.into()),
     }
 }
@@ -133,7 +144,7 @@ impl Live {
         };
         let rate = f64::from(app_audio::RATE);
         let recogniser = Recogniser::new(None, rate, heard).map_err(|why| {
-            event_log::event("listen_failed", serde_json::json!({ "why": why.code() }));
+            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
             format!("the recogniser did not start: {why}")
         })?;
         let recogniser = Arc::new(recogniser);
