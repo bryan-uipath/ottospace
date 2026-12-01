@@ -237,6 +237,45 @@ pub fn branch_for(title: &str, taken: impl Fn(&str) -> bool) -> String {
     free.unwrap_or(name)
 }
 
+/// A new task's branch: two words picked by `seed` (`brisk-otter`), unlike any other task's
+/// whatever its prompt. Taken: the next seed's pair; past 64 of them, a number after one.
+pub fn branch_pair(seed: u64, taken: impl Fn(&str) -> bool) -> String {
+    let pair = |seed: u64| {
+        let mix = splitmix(seed);
+        let adjective = ADJECTIVES[(mix % ADJECTIVES.len() as u64) as usize];
+        let noun = NOUNS[((mix >> 32) % NOUNS.len() as u64) as usize];
+        format!("{adjective}-{noun}")
+    };
+    let name = |n: u64| if n < 64 { pair(seed.wrapping_add(n)) } else { format!("{}-{n}", pair(seed)) };
+    (0..).map(name).find(|name| !taken(name)).unwrap_or_else(|| pair(seed))
+}
+
+/// SplitMix64's step: seeds a millisecond apart give unrelated pairs.
+fn splitmix(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+const ADJECTIVES: [&str; 64] = [
+    "amber", "bold", "brave", "breezy", "bright", "brisk", "calm", "clever", "cosmic", "crisp", "curious", "dapper",
+    "eager", "early", "fancy", "fleet", "fresh", "gentle", "giddy", "glad", "golden", "grand", "happy", "hardy",
+    "humble", "jolly", "keen", "kind", "lively", "lucky", "lunar", "merry", "mellow", "misty", "nimble", "noble",
+    "plucky", "polar", "proud", "quick", "quiet", "rapid", "rosy", "rustic", "shiny", "silent", "silver", "sleepy",
+    "snappy", "solar", "spry", "steady", "stellar", "sunny", "swift", "tidy", "tranquil", "vivid", "warm", "wild",
+    "wise", "witty", "zesty", "zippy",
+];
+
+const NOUNS: [&str; 64] = [
+    "acorn", "badger", "beacon", "birch", "bison", "breeze", "brook", "canyon", "cedar", "comet", "coral", "crane",
+    "dune", "eagle", "ember", "falcon", "fern", "finch", "fjord", "fox", "glacier", "harbor", "hare", "heron",
+    "island", "lark", "lagoon", "lantern", "maple", "meadow", "mesa", "moose", "nebula", "newt", "oak", "orbit",
+    "otter", "owl", "panda", "pebble", "pine", "plover", "quail", "raven", "reef", "ridge", "river", "robin",
+    "sparrow", "spruce", "summit", "swan", "thistle", "tide", "tiger", "trail", "tundra", "valley", "walrus", "willow",
+    "wolf", "wren", "yak", "zephyr",
+];
+
 /// The most of git's message the status bar shows, in characters.
 const MAX_SAID: usize = 200;
 
@@ -409,6 +448,25 @@ mod tests {
             assert!(check_branch(branch).is_ok());
             let dir = worktree_dir("/w", "/code/app", &[], branch);
             assert_eq!(dir.matches('/').count(), 3, "{dir}");
+        }
+    }
+
+    #[test]
+    fn a_tasks_branch_is_a_word_pair_of_its_seed_never_one_taken() {
+        let none = |_: &str| false;
+        let first = branch_pair(1, none);
+        assert_eq!(first, branch_pair(1, none), "the same seed, the same pair");
+        assert_ne!(first, branch_pair(2, none));
+        assert!(check_branch(&first).is_ok() && first.split('-').count() == 2, "{first}");
+        // Taken: the next seed's pair.
+        assert_eq!(branch_pair(1, |b| b == first), branch_pair(2, none));
+        // Every pair taken: a number after the seed's.
+        assert_eq!(branch_pair(1, |b| !b.ends_with("-64")), format!("{first}-64"));
+        for (list, n) in [(&ADJECTIVES, 64), (&NOUNS, 64)] {
+            let mut sorted = list.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), n, "a word twice");
         }
     }
 

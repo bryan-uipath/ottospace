@@ -220,7 +220,7 @@ impl Model {
                 || self.repos.iter().any(|r| paths(r).any(|path| path == dir))
                 || self.making.iter().any(|making| making.asked == dir)
         };
-        let branch = crate::repos::branch_for(&draft.title, taken);
+        let branch = crate::repos::branch_pair(self.compose_seed, taken);
         Some(NewWorktree { repo: repo.path.clone(), branch, root })
     }
 
