@@ -236,7 +236,7 @@ impl Feature {
                 "A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city)"
             }
             Feature::WebPanes => {
-                "A link you ⌘⇧-click in a terminal, or click in a chat, opens beside it, drawn by Chromium, read-only (a build with the web feature); ⌘-click still opens the browser"
+                "A link you click in a chat, or Shift-Command-click in a terminal, opens beside it, drawn by Chromium, read-only (a build with the web feature); Command-click opens the browser"
             }
             Feature::CityGoto => {
                 "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
