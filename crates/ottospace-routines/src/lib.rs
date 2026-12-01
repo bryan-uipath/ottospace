@@ -5,7 +5,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use chrono::{Local, TimeZone};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use ottospace_core::projects::md_stem;
 use ottospace_core::routines::{Broken, MAX_ROUTINES, Routine, Trigger};
 use serde::Deserialize;
@@ -87,7 +88,7 @@ fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
     let front: Front = serde_norway::from_str(front).map_err(|e| format!("frontmatter: {e}"))?;
     let Spec { cron, event, watch, check_every } = front.trigger;
     let every = |default: Duration| match &check_every {
-        Some(text) => humantime::parse_duration(text).map_err(|e| format!("check_every {text:?}: {e}")),
+        Some(text) => duration(text).ok_or_else(|| format!("check_every {text:?}: not a duration, e.g. 30m")),
         None => Ok(default),
     };
     let ms = |every: Duration| every.as_millis() as u64;
@@ -110,15 +111,22 @@ fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
     Ok(Routine { name, file: file.into(), trigger, next_fire, model, permission: front.permission_mode })
 }
 
-/// The first time after `now` (ms) that `pattern` matches, in local time; 5 or 6 fields, as
-/// ottobot reads them. Ok(None): it never matches again.
+/// The first time after `now` (ms) that `pattern` matches, in local time. Read as ottobot's
+/// croner 2 reads it: 5 or 6 fields (seconds first), no year, `0/10` as `0-59/10`.
 pub(crate) fn next_fire(pattern: &str, now: u64) -> Result<Option<u64>, String> {
-    // croner 2 as ottobot pins it: the same patterns read, the same refused.
-    let cron = croner::Cron::new(pattern).with_seconds_optional().parse();
-    let cron = cron.map_err(|e| format!("cron {pattern:?}: {e}"))?;
-    let Some(after) = Local.timestamp_millis_opt(now as i64).single() else { return Ok(None) };
-    let next = cron.find_next_occurrence(&after, false).ok();
-    Ok(next.map(|at| at.timestamp_millis().max(0) as u64))
+    use croner::parser::{CronParser, Seconds, Year};
+    let parser = CronParser::builder().seconds(Seconds::Optional).year(Year::Disallowed).sloppy_ranges(true);
+    let cron = parser.build().parse(pattern).map_err(|e| format!("cron {pattern:?}: {e}"))?;
+    let Ok(after) = Timestamp::from_millisecond(now as i64) else { return Ok(None) };
+    let next = cron.find_next_occurrence(&after.to_zoned_datetime(TimeZone::system()), false).ok();
+    Ok(next.map(|at| at.timestamp().as_millisecond().max(0) as u64))
+}
+
+/// ottobot's durations (humantime's): `30m`, `2h`, `1h 30m`, `90s`, `7d`. None: not one, or not
+/// above zero.
+fn duration(text: &str) -> Option<Duration> {
+    let span: SignedDuration = text.trim().parse().ok()?;
+    Duration::try_from(span).ok().filter(|span| !span.is_zero())
 }
 
 /// The frontmatter between a first line `---` and the next line `---`.
@@ -202,6 +210,8 @@ mod tests {
         assert_eq!(flow.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
         assert_eq!(event.name, "watcher");
         assert_eq!(event.trigger, Trigger::Event { watch: false, every_ms: 30 * 60_000 });
+        assert_eq!(duration("1h 30m"), Some(Duration::from_secs(5400)));
+        assert_eq!((duration("0s"), duration("-5m")), (None, None));
         assert_eq!(event.model.as_deref(), Some("claude/opus@high | codex/gpt-6-astra"));
         assert!(event.bypasses());
         let watch = parse("w.md", "---\ntrigger:\n  watch: anything odd?\n---\n", 0).unwrap().unwrap();
@@ -225,13 +235,17 @@ mod tests {
 
     #[test]
     fn the_next_fire_is_strictly_after_now_in_local_time() {
-        let now = Local.with_ymd_and_hms(2026, 12, 1, 7, 30, 0).unwrap().timestamp_millis() as u64;
+        let local = |day: i8| {
+            let at = jiff::civil::date(2026, 12, day).at(7, 30, 0, 0).to_zoned_datetime(TimeZone::system());
+            at.unwrap().timestamp().as_millisecond() as u64
+        };
+        let (now, tomorrow) = (local(1), local(2));
         let next = next_fire("30 7 * * *", now).unwrap().unwrap();
-        let tomorrow = Local.with_ymd_and_hms(2026, 12, 2, 7, 30, 0).unwrap().timestamp_millis() as u64;
         assert_eq!(next, tomorrow);
         // ottobot's croner: `0/10` reads, a year does not.
         assert!(next_fire("0/10 * * * *", now).unwrap().is_some());
         assert!(next_fire("0 0 0 1 1 * 2030", now).is_err());
+        assert_eq!(next_fire("0/10 * * * *", now).unwrap(), Some(now + 10 * 60_000));
         // Six fields: seconds first.
         assert_eq!(next_fire("*/10 * * * * *", now).unwrap(), Some(now + 10_000));
     }

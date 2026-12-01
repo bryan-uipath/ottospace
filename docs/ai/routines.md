@@ -43,7 +43,7 @@ Decided (Bryan):
 
 What moves from ottobot: the format and parsing (`skill.rs`), the cron trigger (`trigger.rs`),
 later routing (`route.rs`) and the ledger (`ledger.rs`), into `crates/ottospace-routines`: pure,
-std plus serde_norway, croner, chrono, humantime. Not the scheduler, tokio, the daemon, the TUI or
+std plus serde_norway, croner (its `sloppy_ranges`, no year: as ottobot's croner 2 reads) and jiff (chrono and humantime are unmaintained, RUSTSEC-2026-0543 and -0542). Not the scheduler, tokio, the daemon, the TUI or
 the tray. Due, dedupe, cooldown and one active run a routine are decided in the core, with tests;
 the shell passes the next fire times in.
 
