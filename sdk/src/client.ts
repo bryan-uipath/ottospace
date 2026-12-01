@@ -19,6 +19,8 @@ import {
   inboxReply,
   markReply,
   marksReply,
+  settingsReply,
+  settingsProposeReply,
   refusal,
   snapshot,
   taskBriefReply,
@@ -69,6 +71,8 @@ import type {
   MarkRenameArgs,
   MarkReply,
   MarksReply,
+  SettingsReply,
+  SettingsProposeReply,
   RecordReply,
   AudioProbeReply,
   TraceReply,
@@ -671,7 +675,7 @@ export class Client {
    * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
    * (the `dictation` flag). Rejects outside a test run.
    */
-  optionKey(args: { down: boolean; at?: number }): Promise<Snapshot> {
+  optionKey(args: { down: boolean; at?: number; shift?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });
   }
   /**
@@ -742,6 +746,17 @@ export class Client {
    */
   async focusSet(args: FocusSetArgs): Promise<FocusSetReply> {
     return focusSetReply(await this.send({ cmd: "focus_set", ...args }));
+  }
+  /** The user's `settings.json` now, private keys only named. Read-only: only the user changes it. */
+  async settings(): Promise<SettingsReply> {
+    return settingsReply(await this.send({ cmd: "settings" }));
+  }
+  /**
+   * Proposes one setting (`decision_sources`): it writes nothing; a card in Decisions waits for the
+   * user's ↵. `value` is the key's whole new value. Only a key `settings` lists in `proposable`.
+   */
+  async settingsPropose(args: { key: string; value: unknown; why?: string }): Promise<SettingsProposeReply> {
+    return settingsProposeReply(await this.send({ cmd: "settings_propose", ...args }));
   }
   /** The marks, in the user's order. */
   async marks(): Promise<MarksReply> {

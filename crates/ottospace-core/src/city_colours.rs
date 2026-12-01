@@ -61,6 +61,11 @@ impl Tone {
     pub fn top_and_edge(self) -> (u32, u32) {
         (hsl(self.hue, self.saturation, 0.34), hsl(self.hue, (self.saturation + 0.1).min(1.), 0.64))
     }
+
+    /// The same in a folder drawn small (`city_draw`): a hint of its hue, darker, its edges dim.
+    pub fn muted(self) -> (u32, u32) {
+        (hsl(self.hue, self.saturation / 4., 0.3), hsl(self.hue, self.saturation / 4., 0.48))
+    }
 }
 
 /// The colour by name, or why there is none.
@@ -124,12 +129,16 @@ fn hashed(name: &str) -> Tone {
     Tone { hue: if hue < 25. { hue } else { hue + 40. }, saturation: 0.28 }
 }
 
-/// Each block's top and edge colours: a building's by its folder (`FolderColours::of`); none for
+/// Each block's top and edge colours: a building's by its folder (`FolderColours::of`), muted in a
+/// folder drawn small; none for
 /// the ground, a district or a lit building (its task's colour).
 pub fn tints(atlas: &Atlas, blocks: &[Block], rule: &FolderColours) -> Vec<Option<(u32, u32)>> {
     (blocks.iter())
         .map(|b| match (b.kind, b.place) {
-            (Kind::Building, Some(i)) => rule.of(&atlas.places.get(i)?.id).map(Tone::top_and_edge),
+            (Kind::Building, Some(i)) => {
+                let place = atlas.places.get(i)?;
+                rule.of(&place.id).map(|tone| if place.quiet { tone.muted() } else { tone.top_and_edge() })
+            }
             _ => None,
         })
         .collect()
@@ -226,6 +235,19 @@ mod tests {
         }
         assert_eq!(before["r.md"], None);
         assert_eq!(before["docs/a.md"], Some(tone("green").top_and_edge()));
+    }
+
+    /// A building in a folder drawn small is its folder's colour muted: darker, less saturated.
+    #[test]
+    fn a_building_drawn_small_is_muted() {
+        let files: Vec<(String, u64)> = [("docs/a.md", 900), ("src/x.rs", 900)].map(|(p, l)| (p.into(), l)).into();
+        let plan = atlas(&crate::atlas::quieted(repo(&files), &|id| id == "docs"));
+        let s = scene(&plan, &[], 1.6, &View::default());
+        let tints = tints(&plan, &s.blocks, &rule());
+        let of = |id: &str| s.blocks.iter().zip(&tints).find(|(b, _)| b.place.is_some_and(|i| plan.places[i].id == id));
+        assert_eq!(of("docs/a.md").and_then(|(_, t)| *t), Some(tone("green").muted()));
+        assert_eq!(of("src/x.rs").and_then(|(_, t)| *t), Some(tone("blue").top_and_edge()));
+        assert_ne!(tone("green").muted(), tone("green").top_and_edge());
     }
 
     /// The user's names go over the built-in ones; a wrong colour or name is refused. Every

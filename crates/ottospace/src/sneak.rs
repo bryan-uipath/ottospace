@@ -208,14 +208,17 @@ impl Workspace {
                     return drop(reply.send(control::error(why)));
                 }
                 // Enter only: if ⌘; / ⌘⌃G or another caller got here first, the mode stays on.
-                let targets = this.controls.targets();
-                this.dispatch(Action::SneakEnter { targets }, Origin::Socket, window, cx);
+                let enter = Action::SneakEnter { targets: this.controls.targets() };
+                let refused = this.model.refusal(&enter, Origin::Socket);
+                this.dispatch(enter, Origin::Socket, window, cx);
                 this.sync_sneak(window, cx);
                 match this.model.sneak {
                     // In a test run, once the labels are drawn too.
                     Some(_) => this.answer(reply, window, cx),
                     None => {
-                        let why = "sneak mode starts from normal, list or talk mode: leave the app or close the box";
+                        let why = refused.unwrap_or(
+                            "sneak mode starts from normal, list or talk mode: leave the app or close the box",
+                        );
                         drop(reply.send(control::error(why)))
                     }
                 }
@@ -378,7 +381,7 @@ impl Workspace {
                 self.click_apps_control(kind, window, cx);
                 None
             }
-            ("repo", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);

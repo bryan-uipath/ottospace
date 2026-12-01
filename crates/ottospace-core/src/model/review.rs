@@ -372,6 +372,7 @@ mod tests {
             slug: Some("o/app".into()),
             tracked: false,
             oid: None,
+            prs: None,
         };
         let pr = crate::prs::Pr {
             number: 7,

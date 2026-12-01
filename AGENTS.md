@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 
 Rules:
 
@@ -157,6 +157,10 @@ Design note: `docs/ai/attention/plan.md`.
   An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
   paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
   never reads the user's Dock.
+- `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
+  bytes) is the Mac's load the status bar says with `system_usage`, read only under `OTTOSPACE_E2E`; a
+  test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
+  (its `text` and `rect`) is null while none shows.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
@@ -247,8 +251,8 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎): sneak mode labels none while its
-    line has the keyboard.
+    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎). Sneak mode over the box
+    labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
     while it shows) were drawn; never the words. Null outside a test run.
@@ -351,8 +355,14 @@ Design note: `docs/ai/attention/plan.md`.
   mic hears: timed lines (`{"after_ms":50,"settled":"made-up words","volatile":"guess"}`) replayed
   while it is open, the rest at its close. With none, a start fails with "no microphone in a test
   run": never the mic. The state's `dictation` (target, press, start) never carries the words.
-  `dictate_rects` (null outside a test run): where its `mic`, `strip`, `cancel`, `keep`, `ring` and
-  the status bar's `status` were drawn; never the words.
+  `dictate_rects` (null outside a test run): where its `mic`, `strip`, `cancel`, `keep`, `ring`,
+  the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
+  stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
+  never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
+  given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
+  (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
+  `claude`.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
@@ -501,14 +511,30 @@ Design note: `docs/ai/attention/plan.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
   shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+- **An agent merges its own pull request once it is validated**, without asking: it marks the draft
+  ready and squash-merges when all four hold, on its latest commit:
+  1. Its local `scripts/e2e-for --run --ci-size` summary is green and pasted in the body (run again
+     after `main` is merged in).
+  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
+     body pastes that job's own test run locally instead.
+  4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
+     calls) listed in the body.
+
+  Only a pull request the agent opened for the user; never another author's, never a force-push or
+  a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  left open) waits for them.
 
 ## Install scripts
 
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
 - `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`.
-  Change them in `scripts/package.sh`, `build.yml` and `scripts/osi` together.
+  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+  Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
+- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
+  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
+  update and rollback leave it alone, uninstall removes it.
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).

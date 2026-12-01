@@ -70,7 +70,7 @@ impl Claude {
 
 impl Claude {
     fn tail(&self, session: &SessionRef) -> Tail {
-        self.tails.get(&session.path, || tail(&session.path)).map(|(tail, _)| tail).unwrap_or_default()
+        self.tails.get(&session.path, || tail(&session.path)).map(|(tail, ..)| tail).unwrap_or_default()
     }
 }
 
@@ -139,7 +139,7 @@ impl SessionReader for Claude {
                     let Some(id) = path.file_stem().and_then(|s| s.to_str()).filter(|s| station::is_name(s)) else {
                         continue;
                     };
-                    let Some((head, modified)) = self.heads.get(&path, || head(&path)) else { continue };
+                    let Some((head, modified, len)) = self.heads.get(&path, || head(&path)) else { continue };
                     if !dirs.iter().any(|dir| head.cwd.starts_with(dir)) {
                         continue;
                     }
@@ -157,6 +157,7 @@ impl SessionReader for Claude {
                         path,
                         started,
                         last_activity,
+                        len: Some(len),
                         model,
                         pid,
                         busy,
@@ -212,6 +213,7 @@ impl SessionReader for Claude {
                 path,
                 started: None,
                 last_activity: last_activity.map(|d| d.as_millis() as u64),
+                len: None,
                 model: None,
                 pid: None,
                 busy: None,

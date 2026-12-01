@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents;
 use crate::apps;
-use crate::ax::Target;
+use crate::ax::{Source, Target};
 use crate::calendar::{self, Calendar};
 use crate::capture::{self, Content, Facts, Tool};
 use crate::capture_model::Collection;
@@ -905,6 +905,19 @@ pub enum Action {
     /// Show or hide the key reference.
     ToggleKeys,
     CloseKeys,
+    /// The user's click on a chat's picture: that message's pictures (checked by the shell), the
+    /// one clicked on show over the window (`quick_look`). The user's alone.
+    QuickLookOpen {
+        pictures: Vec<String>,
+        at: usize,
+    },
+    /// The next (positive) or an earlier picture of its message; it stops at either end.
+    QuickLookStep {
+        delta: i32,
+    },
+    QuickLookClose,
+    /// The picture on show in a viewer beside the focused pane; the overlay goes.
+    QuickLookPane,
     /// A key the user pressed ran `binding`, at `at` (ms): one more use of it. No input to a
     /// mode or a view. Only the user's own keys count, never the palette or a menu.
     KeyUsed {
@@ -2115,6 +2128,23 @@ pub enum Action {
     FocusEditSave {
         at: u64,
     },
+    /// An agent proposes one setting (`settings_propose`): a card for the user; it writes nothing.
+    /// `value` and `current` (the file's value of `key` now, read by the shell) are JSON text.
+    SettingPropose {
+        key: String,
+        value: String,
+        why: String,
+        current: Option<String>,
+        now: u64,
+    },
+    /// ↵ on the setting card: the proposal of `revision`, the one shown, is written.
+    SettingAccept {
+        revision: u32,
+    },
+    /// N on the setting card: the file stays as it is.
+    SettingDecline {
+        revision: u32,
+    },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
     ZoomOut,
@@ -2526,6 +2556,8 @@ pub enum Action {
         down: bool,
         id: String,
         at: u64,
+        /// ⇧ held as it went down: into a terminal, as said, never translated.
+        shift: bool,
     },
     /// The box's mic button, or its ✓: starts one hands-free, else stops and keeps.
     DictateToggle {
@@ -2548,6 +2580,27 @@ pub enum Action {
     /// The shell's: the mic of `id` closed and its last words came: a kept one is inserted now.
     DictateClosed {
         id: String,
+    },
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
+    /// whether they may go to the translator (`dictation::route`).
+    DictateCard {
+        pane: PaneId,
+        words: String,
+        ask: bool,
+    },
+    /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
+    /// drop the command, type as said after a failure.
+    DictateCardKey {
+        enter: bool,
+    },
+    /// Another key typed into the card's terminal, or a program came in front of its shell: the
+    /// card goes, inserting nothing.
+    DictateCardDrop,
+    /// The shell's: the translator's answer for card `card` over `pane`, or why there is none.
+    DictateTranslated {
+        pane: PaneId,
+        card: u64,
+        answer: Result<String, String>,
     },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
@@ -2879,6 +2932,7 @@ impl Action {
             | Action::OpenCompose { .. }
             | Action::QuickOpen { .. }
             | Action::ToggleKeys
+            | Action::QuickLookOpen { .. }
             | Action::ToggleVisual
             | Action::ToggleAxOverlay
             | Action::ZoomOut
@@ -2971,6 +3025,9 @@ impl Action {
             | Action::InspectorMove { .. }
             | Action::InspectorFilter { on: false }
             | Action::CloseKeys
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane
             | Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
@@ -3312,6 +3369,9 @@ impl Action {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
             | Action::CityDiff { .. }
@@ -3326,7 +3386,11 @@ impl Action {
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. } => false,
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. } => false,
         }
     }
 
@@ -3386,7 +3450,10 @@ impl Action {
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. } => Some(Feature::DecisionSources),
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. } => Some(Feature::DecisionSources),
             Action::SessionUnhide { .. } | Action::HiddenPeek { .. } => Some(Feature::TerminalTasks),
             Action::ZoomOut
             | Action::ZoomMove { .. }
@@ -3414,7 +3481,11 @@ impl Action {
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. } => Some(Feature::Dictation),
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -3540,6 +3611,10 @@ impl Action {
             | Action::InspectorFilter { .. }
             | Action::ToggleKeys
             | Action::CloseKeys
+            | Action::QuickLookOpen { .. }
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane
             | Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
@@ -3959,6 +4034,11 @@ pub enum Effect {
     RemoveDecision {
         id: u64,
     },
+    /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
+    WriteSetting {
+        key: String,
+        value: String,
+    },
     /// The week's focus changed: write `<home>/focus.json`.
     SaveFocus {
         kept: crate::focus::Kept,
@@ -4076,6 +4156,29 @@ pub enum Effect {
     /// Close it: its last words, then `DictateClosed`.
     MicClose {
         id: String,
+    },
+    /// Kept words for terminal `pane`, as said: a paste, never a ↵. How they are typed is
+    /// `dictation::typed_for`, by what runs there.
+    DictateType {
+        pane: PaneId,
+        words: String,
+        /// Said with ⇧, or typed after the card: never to the translator.
+        as_said: bool,
+    },
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    Translate {
+        pane: PaneId,
+        card: u64,
+        words: String,
+    },
+    /// A command the user took from the card, into `pane` as a paste: never with a ↵.
+    TypeCommand {
+        pane: PaneId,
+        text: String,
+    },
+    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    SaveTranslate {
+        on: bool,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -4420,6 +4523,7 @@ pub mod overlay;
 mod pick;
 pub mod pickers;
 pub mod quick;
+pub mod quick_look;
 pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
@@ -4714,6 +4818,8 @@ pub struct Model {
     pub clip: Option<Clip>,
     /// The key reference overlay is showing.
     pub keys: bool,
+    /// A chat's picture over the window, while it shows.
+    pub quick_look: Option<quick_look::QuickLook>,
     /// How much the user uses each key. Never in the snapshot: it describes the user's habits.
     #[serde(skip)]
     pub key_use: KeyUse,
@@ -4802,6 +4908,12 @@ pub struct Model {
     /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
     #[serde(skip)]
     left: (Vec<(String, String)>, Option<u64>),
+    /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
+    #[serde(skip)]
+    pub(crate) resume_left: Vec<crate::tasks::TaskId>,
+    /// Those whose session is being read (`resume_agents`): resumed only if the read finds it idle.
+    #[serde(skip)]
+    resume_reads: Vec<crate::tasks::TaskId>,
     /// The title of each session conversation opened this run, as it was when opened.
     #[serde(skip)]
     talk_titles: Vec<(String, String, String)>,
@@ -4881,6 +4993,10 @@ pub struct Model {
     pub focus: crate::focus::Focus,
     /// The week's focus editor while open: counts and ticks, no words.
     pub focus_edit: Option<focus::Edit>,
+    /// An agent's proposal of one setting, waiting for the user (`decision_sources`). Not in the
+    /// state: its words are an agent's (the card's `week` says one waits).
+    #[serde(skip)]
+    pub setting_asks: crate::setting_ask::SettingAsks,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -4917,6 +5033,11 @@ pub struct Model {
     /// The dictation on, if one is (`dictation`). In the state: its target, gesture and start,
     /// never its words.
     pub dictation: Option<crate::dictation::On>,
+    /// The command card over a terminal, if one is: its pane and stage, never its words or command.
+    pub dictate_card: Option<crate::dictation::Card>,
+    /// The next card's id: an answer for one gone never lands on a newer one.
+    #[serde(skip)]
+    pub dictate_cards: u64,
     /// Today's finished transcripts, and the one open read-only (`listen::Today`).
     pub transcripts: listen::Today,
     /// Each app pane's agent mode level and the task it is given to, the default, the menu.
@@ -5071,6 +5192,7 @@ impl Default for Model {
             keys_known_open: false,
             visual: None,
             ax_overlay: false,
+            quick_look: None,
             sneak: None,
             marks: Marks::default(),
             workbooks: Workbooks::default(),
@@ -5098,6 +5220,8 @@ impl Default for Model {
             read_sessions: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
+            resume_left: Vec::new(),
+            resume_reads: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
@@ -5138,6 +5262,7 @@ impl Default for Model {
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
+            setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
@@ -5152,6 +5277,8 @@ impl Default for Model {
             editor_note: None,
             listen: Listening::default(),
             dictation: None,
+            dictate_card: None,
+            dictate_cards: 0,
             transcripts: listen::Today::default(),
             agent: crate::agent_mode::AgentMode::default(),
             slots: Default::default(),
@@ -5275,7 +5402,7 @@ impl Model {
     /// mode, sneak mode or the quit question has the keyboard.
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
-        let boxed = boxed || self.palette.is_some() || self.clone.is_some();
+        let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         // The Apps section's filter is a text field with the keyboard, as the picker's is.
         let filtering = self.app_lists.filtering;
@@ -5298,6 +5425,10 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
+            // A timer's draft never opens the drawer the user folded: it waits behind the rail.
+            Action::OpenCompose { .. } if origin == Origin::System && self.drawer_collapsed() => {
+                Some(rail::DRAWER_USERS)
+            }
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
@@ -5308,15 +5439,20 @@ impl Model {
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
             // What was heard, and that the mic closed, only the shell says.
-            Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+            Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateTranslated { .. }
                 if origin == Origin::Socket =>
             {
                 Some(crate::dictation::SHELLS_ALONE)
             }
-            // Only the user opens their microphone, or ends what they are saying.
-            Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                Some(crate::dictation::USERS_ALONE)
-            }
+            // Only the user opens their microphone, ends what they are saying, or takes a command.
+            Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
             // A notice is said to the user: no client takes it off the bar.
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
@@ -5428,6 +5564,12 @@ impl Model {
                 if origin == Origin::Socket && self.moves_slot(action) =>
             {
                 Some(crate::slot::SLOT_PANE)
+            }
+            // Over the box the user is typing: no client's labels take their next letter.
+            Action::Sneak { .. } | Action::SneakEnter { .. }
+                if self.sneak.is_none() && self.mode() == Mode::Compose =>
+            {
+                Some(crate::sneak::BOX_USERS)
             }
             // A label in another app presses there: only the user's own letters spell one.
             Action::SneakType { text } if self.sneak.as_ref().is_some_and(|s| s.reaches_app(text)) => {
@@ -5634,6 +5776,7 @@ impl Model {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+            Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
             }
@@ -5783,6 +5926,8 @@ impl Model {
             // A capture hands over a pane's picture and its text: no client's request, key or
             // label asks for one. Sneak mode and the quit question say their own reason first.
             Action::CaptureStart { .. } if self.confirm.is_none() => Some(capture::USERS_ALONE),
+            // A picture over the window is the user's ask: no client covers their work with one.
+            Action::QuickLookOpen { .. } if self.confirm.is_none() => Some(quick_look::USERS_ALONE),
             // Its brief says the ask, the notes and the drawings are the user's: so they are.
             action if self.capture.is_some() && self.drafts(action) => Some(capture::DRAFT_USERS),
             action if self.confirm.is_some() && action.takes_keyboard() => Some(CONFIRM_UP),
@@ -5897,6 +6042,10 @@ impl Model {
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
             return Some("the key reference is open");
+        }
+        // A picture over the window covers the panes the same way.
+        if self.quick_look.is_some() && !named_close && (for_panes || picker) {
+            return Some(quick_look::OPEN);
         }
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
@@ -6323,7 +6472,7 @@ impl Model {
         // The capture key is the user's "now": what lies over the workspace gives way to it.
         // (Visual mode ends after the picture is asked for: see `capture_start`.)
         if user && matches!(action, Action::CaptureStart { .. }) {
-            (self.keys, self.picker, self.palette) = (false, None, None);
+            self.clear_overlays();
         }
         let action = self.capture_route(action);
         // From the new task in the drawer, focus moves on, as the box waits pane actions.
@@ -6711,6 +6860,7 @@ impl Model {
                     self.note_cards(effects);
                 }
                 self.left.1.get_or_insert(now);
+                self.resume_agents(effects);
                 self.tasks.tick(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
@@ -7316,7 +7466,8 @@ impl Model {
                     if self.by_user && self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == shown) {
                         self.act(Action::TalkToggle, effects);
                     }
-                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false });
+                    let len = self.listed(&runner, &id).and_then(|s| s.len);
+                    self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false, len });
                     self.hidden = sessions::hidden_kept(std::mem::take(&mut self.hidden));
                     if cards {
                         effects.push(Effect::SaveHiddenSessions { hidden: self.hidden.clone() });
@@ -7790,11 +7941,15 @@ impl Model {
                     // It opens with what is known folded, in place of the box's tags.
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
-                    (self.picker, self.palette) = (None, None);
+                    (self.picker, self.palette, self.quick_look) = (None, None, None);
                     self.leave(effects);
                 }
             }
             Action::CloseKeys => self.keys = false,
+            Action::QuickLookOpen { .. }
+            | Action::QuickLookStep { .. }
+            | Action::QuickLookClose
+            | Action::QuickLookPane => self.quick_look(action, effects),
             // Only while there is something known to show.
             Action::KeysKnown => {
                 let known = self.key_use.uses().any(|(binding, _)| self.key_use.known(binding, self.now));
@@ -7828,11 +7983,18 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk) && !self.keys {
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk)
+                    && !self.keys
+                    && self.quick_look.is_none()
+                {
                     // An app pane in focus: its elements get labels once read, beside these.
                     let app =
                         self.focused.and_then(|id| self.pane(id)).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
                     self.sneak = Sneak::leaving_room(targets, app);
+                } else if self.mode() == Mode::Compose && !self.keys {
+                    // Over the box: only its own controls; Esc gives its line the keys back.
+                    let own = |t: &Target| matches!(&t.source, Source::Own { id } if crate::sneak::in_compose(id));
+                    self.sneak = Sneak::leaving_room(targets.into_iter().filter(own).collect(), false);
                 }
                 // Two sets of chips from one alphabet would not say which a letter means.
                 if let Some(sneak) = &mut self.sneak {
@@ -7867,6 +8029,8 @@ impl Model {
             }
             // The user's that enters became `Enter` (`app_wheel`).
             Action::AppWheel { .. } => {}
+            // Over the new-task box only its own controls have labels: none in an app behind it.
+            Action::SneakApp { .. } if self.compose_keys() => {}
             Action::SneakApp { pane, read } => {
                 // Zoomed out the pane is a tile: its app's controls are not where its tree says.
                 let shown = self.pane(pane).is_some() && self.live != Some(pane) && self.zoom.is_none();
@@ -8277,7 +8441,10 @@ impl Model {
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. }) => self.focus_act(action, effects),
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }) => self.focus_act(action, effects),
             Action::ZoomOut => self.zoom_toggle(effects),
             Action::ZoomMove { dir } => self.zoom_move(dir),
             Action::ZoomCamera { step } => self.zoom_camera(step),
@@ -8439,7 +8606,13 @@ impl Model {
                 self.awaiting.retain(|subject| !answered.contains(subject));
                 // What this read found counts, whatever an older listing since said.
                 let busy = self.read_sessions[0].2.as_ref().is_some_and(|found| self.in_use(found));
-                for subject in answered.into_iter().filter(|_| !busy) {
+                // A resume by itself goes on only on proof: the read found the session, and idle.
+                let idle = self.read_sessions[0].2.as_ref().is_some_and(|found| !self.in_use(found));
+                let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
+                let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
+                self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
+                let auto = auto.into_iter().filter(|_| idle);
+                for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
                         self.starting.push((subject.clone(), None));
@@ -8450,6 +8623,7 @@ impl Model {
             Action::TaskStop { id } => {
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
+                self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
@@ -8589,7 +8763,11 @@ impl Model {
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. }) => self.dictate_act(action, effects),
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -8675,6 +8853,20 @@ impl Model {
     /// True if the conversation's agent runs in the drawer, or is about to.
     pub fn agent_runs(&self, subject: &Subject) -> bool {
         self.agents.contains(subject) || self.starting.iter().any(|(id, _)| id == subject)
+    }
+
+    /// The live tasks whose agent runs in the drawer, or is about to (also a restored one not
+    /// resumed yet): kept in the layout file.
+    pub(crate) fn running_tasks(&self) -> Vec<crate::tasks::TaskId> {
+        // Not one the user stopped that has not exited yet.
+        let starting = self.starting.iter().map(|(subject, _)| subject);
+        let subjects = self.agents.iter().chain(starting).chain(&self.awaiting).filter(|s| !self.ending.contains(s));
+        let left = self.resume_left.iter().chain(&self.resume_reads).copied();
+        let tasks = subjects.filter_map(Subject::task).chain(left);
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        tasks
     }
 
     /// True if its agent runs, or is to once its session is read: the conversation keeps the keyboard.
@@ -8878,6 +9070,19 @@ impl Model {
                 self.tasks.set_state(id, State::NeedsYou);
             }
             self.tasks.followed(id, State::NeedsYou);
+        }
+    }
+
+    /// The agents that ran when ottospace last quit, gone on with once `left` knows when this run
+    /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Each is
+    /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
+    fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
+        for task in std::mem::take(&mut self.resume_left) {
+            let subject = Subject::Task(task);
+            let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
+            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+            self.resume_reads.push(task);
+            effects.push(Effect::ReadSession { runner, id });
         }
     }
 
@@ -9534,7 +9739,7 @@ impl Model {
     }
 
     /// The one line under the box: what ↵ does with the line as it is, then the other keys. `None`:
-    /// the box is closed. `↵ start · ⌘⇧↵ later · Esc`, `↵ takes >app · Esc closes the list`,
+    /// the box is closed. `↵ start · ⌘⇧↵ later · ⌃G editor · Esc`, `↵ takes >app · Esc closes the list`,
     /// `↵ file for later · ⌘↵ start now · Esc`.
     pub fn compose_status(&self) -> Option<String> {
         let plan = self.compose_plan()?;
@@ -9575,7 +9780,9 @@ impl Model {
         // A workspace with something in it is about to be the task's: said, whatever else is.
         // Not "this workspace" while the box goes to another: its pinned line names that one.
         let takes = if self.compose_binds() && !self.compose_elsewhere() { BINDS_TOO } else { "" };
-        Some(format!("↵ start{takes} · ⌘⇧↵ later · Esc"))
+        // ⌃G only where it edits this line: not a capture's title in the bar.
+        let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
+        Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
@@ -10777,11 +10984,27 @@ impl Model {
             // Work seen since the hide: its record busy, or its file written after it. Idle (a turn
             // just ended), a dialog, or a read that misses it are no work.
             let (needs, last) = self.needs_now(&runner, &id);
-            let busy = self.in_panes.iter().any(|p| (&p.runner, &p.id) == (&runner, &id) && p.busy)
-                || self.listed(&runner, &id).is_some_and(|s| s.held && s.active);
-            let wrote = last.is_some_and(|last| last > since);
+            // Its length, where known (listed, or in one of our panes), tells a write from a touch,
+            // also after a restart, where a touched file's time reads as new: a write changed it
+            // after the hide. Growth before the hide only moves the length kept.
+            let pane = self.in_panes.iter().find(|p| (&p.runner, &p.id) == (&runner, &id));
+            let len = self.listed(&runner, &id).and_then(|s| s.len).or(pane.and_then(|p| p.len));
+            let after = last.is_some_and(|last| last > since);
+            let (wrote, same) = match (self.hidden[at].len, len) {
+                (Some(was), Some(now)) => (now != was && after, now == was),
+                // Kept but not read now: wait for a read that has it.
+                (Some(_), None) => (false, true),
+                (None, _) => (after, false),
+            };
+            // A runner's busy record, or a listing's recent time unless the length says it is a touch.
+            let busy =
+                pane.is_some_and(|p| p.busy) || self.listed(&runner, &id).is_some_and(|s| s.held && s.active && !same);
             if self.hidden_runs(&runner, &id) && !self.hidden[at].worked && needs.is_none() && (busy || wrote) {
                 self.hidden[at].worked = true;
+                changed = true;
+            }
+            if !wrote && len.is_some() && self.hidden[at].len != len {
+                self.hidden[at].len = len;
                 changed = true;
             }
         }
@@ -11687,6 +11910,14 @@ impl Model {
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
     }
 
+    /// The branch checked out at `path` as last read with its pull requests, if it is the one
+    /// listed now.
+    pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {
+        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
+        let (_, _, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
+        branches.iter().find(|b| b.path == path).filter(|b| b.name == now)
+    }
+
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
     /// or the group whose folder's row it is on.
     pub fn selected_repo(&self) -> Option<String> {
@@ -12283,6 +12514,10 @@ mod tests {
         Action::InspectorFilter { .. },
         Action::ToggleKeys,
         Action::CloseKeys,
+        Action::QuickLookOpen { .. },
+        Action::QuickLookStep { .. },
+        Action::QuickLookClose,
+        Action::QuickLookPane,
         Action::KeyUsed { .. },
         Action::ResetKeyUse,
         Action::RestoreKeyUse { .. },
@@ -12590,6 +12825,9 @@ mod tests {
         Action::FocusEditMove { .. },
         Action::FocusEditToggle { .. },
         Action::FocusEditSave { .. },
+        Action::SettingPropose { .. },
+        Action::SettingAccept { .. },
+        Action::SettingDecline { .. },
         Action::ZoomOut,
         Action::ZoomMove { .. },
         Action::ZoomEnter { .. },
@@ -12641,6 +12879,10 @@ mod tests {
         Action::DictateHeard { .. },
         Action::DictateEnded { .. },
         Action::DictateClosed { .. },
+        Action::DictateCard { .. },
+        Action::DictateCardKey { .. },
+        Action::DictateCardDrop,
+        Action::DictateTranslated { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -12742,6 +12984,10 @@ mod tests {
             Action::InspectorFilter { on: true },
             Action::ToggleKeys,
             Action::CloseKeys,
+            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0 },
+            Action::QuickLookStep { delta: 1 },
+            Action::QuickLookClose,
+            Action::QuickLookPane,
             Action::KeyUsed { binding: Binding::Copy, at: 1 },
             Action::ResetKeyUse,
             Action::RestoreKeyUse { uses: KeyUse::default() },
@@ -13064,6 +13310,9 @@ mod tests {
             Action::FocusEditMove { delta: 1 },
             Action::FocusEditToggle { row: None },
             Action::FocusEditSave { at: 0 },
+            Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
+            Action::SettingAccept { revision: 1 },
+            Action::SettingDecline { revision: 1 },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -13111,12 +13360,16 @@ mod tests {
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
-            Action::DictateKey { down: true, id: text(), at: 0 },
+            Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
             Action::DictateClosed { id: text() },
+            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCardKey { enter: true },
+            Action::DictateCardDrop,
+            Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -13672,6 +13925,9 @@ mod tests {
                 sneak(&mut m, 3);
                 let refused = match action {
                     _ if origin == Origin::User => None,
+                    Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
+                        Some(rail::DRAWER_USERS)
+                    }
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
@@ -13728,10 +13984,15 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
-                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                        Some(crate::dictation::USERS_ALONE)
-                    }
-                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                    Action::DictateKey { .. }
+                    | Action::DictateToggle { .. }
+                    | Action::DictateCancel
+                    | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
+                    Action::DictateHeard { .. }
+                    | Action::DictateEnded { .. }
+                    | Action::DictateClosed { .. }
+                    | Action::DictateCard { .. }
+                    | Action::DictateTranslated { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
@@ -13792,6 +14053,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
@@ -13920,12 +14182,26 @@ mod tests {
         m.update(Action::Enter { pane: 1 });
         assert_eq!((sneak(&mut m, 3), m.mode(), m.live), (vec![], Mode::App, Some(1)));
         m.update(Action::Leave);
-        // The picker, the new-task box and the key reference cover the controls.
+        // The picker and the key reference cover the controls.
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
         assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Pick));
         m.update(Action::ClosePicker);
+        // Over the new-task box: its own controls alone, and Esc gives its line the keys back.
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose));
+        assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose), "none of the box's");
+        let box_controls = vec![
+            control("c0", 0.),
+            control("pick:worktree", 30.),
+            control("picker:#", 60.),
+            control("snapshot:0", 90.),
+        ];
+        let client = Action::Sneak { targets: box_controls.clone() };
+        assert_eq!(m.refusal(&client, Origin::Socket), Some(crate::sneak::BOX_USERS), "the user is typing");
+        assert_eq!((m.update(Action::Sneak { targets: box_controls }), m.mode()), (vec![], Mode::Sneak));
+        assert_eq!((label_of(&m, "c0"), label_of(&m, "pick:worktree").is_some()), (None, true));
+        assert_eq!(label_of(&m, "snapshot:0").map(|l| l.len()), Some(2), "it drops the snapshot");
+        m.update(Action::LeaveSneak);
+        assert_eq!(m.mode(), Mode::Compose);
         m.update(Action::CloseCompose);
         m.update(Action::ToggleKeys);
         assert_eq!((sneak(&mut m, 3), m.sneak.is_none()), (vec![], true));
@@ -14936,7 +15212,7 @@ mod tests {
         let before = (pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone());
         m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · Esc")));
+        assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc")));
         let effects = m.update(Action::ComposeEnter);
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         assert_eq!((m.tab_task(), m.mode(), m.tabs.len()), (Some(1), Mode::Talk, 3));
@@ -14969,7 +15245,7 @@ mod tests {
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone());
         assert_eq!(row(&m), [home.clone(), (book.clone(), false, vec![0, 1])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeEnter);
         // The workspace is the task's space: where it was on the row, with all its tabs. It is
         // still listed, bound to the task, and its row opens the task's space.
@@ -15107,7 +15383,7 @@ mod tests {
         let mut m = workspace_of_one_task();
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m));
         m.update(Action::OpenCompose { text: "second".into() });
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
         // No space is made, no pane moves; the new one is in front, in the first one's folder.
@@ -15288,7 +15564,9 @@ mod tests {
         join(&mut m, "second");
         join(&mut m, "third");
         m.update(Action::TalkFront { task: 2 });
-        let layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        let mut layout = crate::layout_file::parse(&crate::layout_file::write(&m.layout_file(&[], &[], 0))).unwrap();
+        // Stopped before the quit: none resumes by itself, each by the user's ↵.
+        layout.drawer.running.clear();
         let ids = [(1, IDLE), (2, HELD), (3, BUSY)];
         let kept = |task: &Task| {
             let id = ids.iter().find(|(id, _)| *id == task.id).map(|(_, session)| *session).unwrap();
@@ -15355,7 +15633,7 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
         term(&mut m);
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
         let cwd = effects.iter().find_map(|effect| match effect {
@@ -15391,7 +15669,7 @@ mod tests {
         assert_eq!((m.space(), m.workbooks.list[0].task), (&Owner::Workbook { id: 1 }, None));
         // For later: no.
         m.update(Action::OpenCompose { text: "later".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!(m.workbooks.list[0].task, None);
         // The user's ↵: bound, with nothing said, since it takes nothing.
@@ -15772,7 +16050,7 @@ mod tests {
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::OpenCompose { text: "first".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         let cwd = |effects: &[Effect], id: TaskId| {
             effects.iter().find_map(|effect| match effect {
                 Effect::StartAgent { task: Subject::Task(task), cwd, .. } if *task == id => cwd.clone(),
@@ -15932,7 +16210,7 @@ mod tests {
         m.update(toggle);
         assert_eq!(m.compose_worktree(), choice(true, "fix-the-zoom"));
         // A workspace of its own: not this one.
-        let said = "↵ start · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let path = format!("{root}/app/fix-the-zoom");
         let asked = |branch: &str, path: &str| Effect::AddWorktree {
@@ -16941,7 +17219,7 @@ mod tests {
         keys(&mut m, " folder");
         // ↵ will start the agent there; the path stays in the title as typed.
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("~/notes/"));
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // ↵ at once, before the shell read the line again: the folder is where its listing was.
         m.update(Action::ComposeSubmit { open: false });
@@ -17559,7 +17837,7 @@ mod tests {
         assert_eq!((m.compose_status(), m.compose_hint()), (None, None), "closed");
         m.update(Action::OpenCompose { text: String::new() });
         // Empty: what ↵ will do once there is a title. No tags until asked for.
-        let said = "↵ start · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!((m.compose_status().as_deref(), m.compose_hint()), (Some(said), None));
         // The sheet: "?" or ⌘/ (the key reference's key) while the line has the keyboard.
         m.update(Action::ComposeSheet);
@@ -17579,11 +17857,11 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
         m.update(Action::ComposeComplete);
         assert_eq!(line(&m), "fix zoom >app ");
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         keys(&mut m, "fix zoom");
         m.update(Action::ComposePick { mark: '@', name: Some("codex-gpt-6-astra".into()) });
-        let said = "↵ start · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // A saved agent as the default: ↵ starts nothing, and the box says so.
         m.update(Action::ComposePick { mark: '@', name: None });
@@ -18027,6 +18305,7 @@ mod tests {
             cwd,
             repo,
             started,
+            len: None,
             last_activity,
             active,
             station,
@@ -18968,6 +19247,7 @@ mod tests {
             pane,
             runner: runner.into(),
             id: id.into(),
+            len: None,
             last_activity: Some(now - ago),
             waits_for,
             cwd: None,
@@ -19025,6 +19305,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19056,7 +19337,7 @@ mod tests {
     /// A session in a pane of ours, last written `ago` before `now`.
     fn in_pane(pane: PaneId, runner: &str, id: &str, last: u64, waits_for: Option<WaitsFor>) -> sessions::InPane {
         let (runner, id, cwd) = (runner.into(), id.into(), Some("/code/app/crates".into()));
-        sessions::InPane { pane, runner, id, last_activity: Some(last), waits_for, cwd, busy: false }
+        sessions::InPane { pane, runner, id, len: None, last_activity: Some(last), waits_for, cwd, busy: false }
     }
 
     /// The cards as (id, state).
@@ -19339,7 +19620,13 @@ mod tests {
         assert_eq!(m.needs_you(), 1);
         // Hidden: gone from the list in that step, counted nowhere, kept on disk. A client may hide too.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "c".into() }.sent_by(Origin::Socket));
-        let kept = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: false }];
+        let kept = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: false,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: kept.clone() }]);
         assert_eq!((m.needs_you(), m.session_cards().len()), (0, 0));
         assert_eq!(m.hidden_live(), [("claude".to_string(), "c".to_string())], "the section's \"1 hidden\"");
@@ -19354,7 +19641,13 @@ mod tests {
         assert_eq!(again.needs_you(), 0);
         // Answered, it works (a new turn begins), and asks again at once: within the least time, hidden.
         let effects = read(&mut m, works(now + 3_000));
-        let worked = vec![sessions::Hidden { runner: "claude".into(), id: "c".into(), since: Some(now), worked: true }];
+        let worked = vec![sessions::Hidden {
+            runner: "claude".into(),
+            id: "c".into(),
+            since: Some(now),
+            worked: true,
+            len: None,
+        }];
         assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: worked }]);
         read(&mut m, waits(now + 4_000));
         assert_eq!(m.needs_you(), 0, "never back within MIN_HIDE_MS");
@@ -19396,6 +19689,58 @@ mod tests {
         // The user's hide of a session no longer read: said, not silently nothing.
         let effects = m.update(Action::SessionHide { runner: "claude".into(), id: "gone".into() });
         assert!(matches!(&effects[..], [Effect::Notice { text }] if text.contains("no longer listed")), "{effects:?}");
+    }
+
+    #[test]
+    fn a_hidden_session_touched_while_closed_stays_hidden_and_one_written_comes_back() {
+        // Held outside our panes, quiet: its turn. Hidden with its file's length.
+        let now = 100 * sessions::QUIET_MS;
+        // As the shell lists it: `active` while its file's time is recent.
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let active = m.now.saturating_sub(last) <= 30_000;
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", active, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        let mut m = cards_model(now);
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        assert_eq!(m.hidden[0].len, Some(100));
+        // A new run, the hide read from its file; the file's time new (touched meanwhile, read as
+        // at work), later quiet. In one of our panes, read there before any listing.
+        let later = now + sessions::MIN_HIDE_MS + 1;
+        for (pane, len, back) in [(false, 100, false), (true, 100, false), (false, 101, true), (true, 101, true)] {
+            let mut m2 = cards_model(later);
+            m2.update(Action::SetHiddenSessions { hidden: m.hidden.clone() });
+            if pane {
+                let at = sessions::InPane { len: Some(len), ..in_pane(1, "claude", "h", later - 1_000, None) };
+                m2.update(Action::SessionsInPanes { found: vec![at] }.sent_by(Origin::System));
+            }
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden.first().map(|h| h.worked), Some(back), "length {len}, pane {pane}");
+            let quiet = later + sessions::QUIET_MS;
+            m2.update(Action::Tick { now: quiet }.sent_by(Origin::System));
+            read(&mut m2, len, later - 1_000);
+            assert_eq!(m2.hidden_live().is_empty(), back, "length {len}, pane {pane}: back {back}");
+        }
+    }
+
+    #[test]
+    fn a_hide_on_a_stale_listing_does_not_count_the_write_before_it() {
+        // Listed at 100 bytes; it writes (101) and goes quiet before a listing sees it; then hidden.
+        let now = 100 * sessions::QUIET_MS;
+        let mut m = cards_model(now);
+        let read = |m: &mut Model, len: u64, last: u64| {
+            let held = Found { held: true, len: Some(len), ..session("claude", "h", "/code/app", false, last) };
+            m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        };
+        read(&mut m, 100, now - sessions::QUIET_MS);
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        // The next listing has the write, from before the hide: no work, the length kept moves.
+        read(&mut m, 101, now - 1_000);
+        assert_eq!((m.hidden[0].worked, m.hidden[0].len), (false, Some(101)));
+        m.update(Action::Tick { now: now + sessions::MIN_HIDE_MS + 1 }.sent_by(Origin::System));
+        read(&mut m, 101, now - 1_000);
+        assert_eq!(m.hidden_live().len(), 1, "still hidden");
     }
 
     #[test]
@@ -19538,6 +19883,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "a".into(),
+            len: None,
             last_activity: Some(now),
             waits_for,
             cwd: None,
@@ -19572,6 +19918,7 @@ mod tests {
             pane: 1,
             runner: "claude".into(),
             id: "s1".into(),
+            len: None,
             last_activity: Some(now),
             waits_for: Some(sessions::WaitsFor::Permission),
             cwd: None,
@@ -21575,6 +21922,9 @@ mod tests {
                 let user = origin == Origin::User;
                 let refused = match action {
                     _ if user => None,
+                    Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
+                        Some(rail::DRAWER_USERS)
+                    }
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
@@ -21631,10 +21981,15 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
-                    Action::DictateKey { .. } | Action::DictateToggle { .. } | Action::DictateCancel => {
-                        Some(crate::dictation::USERS_ALONE)
-                    }
-                    Action::DictateHeard { .. } | Action::DictateEnded { .. } | Action::DictateClosed { .. }
+                    Action::DictateKey { .. }
+                    | Action::DictateToggle { .. }
+                    | Action::DictateCancel
+                    | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
+                    Action::DictateHeard { .. }
+                    | Action::DictateEnded { .. }
+                    | Action::DictateClosed { .. }
+                    | Action::DictateCard { .. }
+                    | Action::DictateTranslated { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
@@ -21695,6 +22050,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }

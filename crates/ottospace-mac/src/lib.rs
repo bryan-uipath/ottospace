@@ -25,6 +25,7 @@ pub mod right_option;
 pub mod speech;
 pub mod status_item;
 pub mod time;
+pub mod usage;
 pub mod wake;
 pub mod wheel;
 pub mod window;

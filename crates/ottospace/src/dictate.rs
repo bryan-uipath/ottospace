@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
-use ottospace_core::dictation::{Ended, On, Press, Target};
+use ottospace_core::dictation::{self, Ended, On, Press, Route, Runs, Target};
 use ottospace_core::features::Feature;
+use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
 use serde::Deserialize;
@@ -34,6 +35,24 @@ pub(crate) enum Sound {
     Starting(String, Arc<AtomicBool>),
     Open(LiveMic),
     Closing(Closing),
+}
+
+/// Where dictation is drawn: a box, or a terminal pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Spot {
+    Compose,
+    Reply,
+    Pane(PaneId),
+}
+
+impl Spot {
+    fn holds(self, target: &Target) -> bool {
+        match (self, target) {
+            (Spot::Compose, Target::Compose) | (Spot::Reply, Target::Reply(_)) => true,
+            (Spot::Pane(pane), Target::Terminal(into)) => pane == *into,
+            _ => false,
+        }
+    }
 }
 
 /// What the strip shows of the real mic: since when, its level, the last sound. Draw-only.
@@ -87,17 +106,21 @@ fn new_id(at: u64) -> String {
 impl Workspace {
     /// Right Option alone, down or up: the user's own key (heard only in ottospace's windows), or
     /// a test run's `option_key` standing for it.
-    pub(crate) fn dictate_key(&mut self, down: bool, at: u64, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::DictateKey { down, id: new_id(at), at }, Origin::User, window, cx);
+    pub(crate) fn dictate_key(&mut self, down: bool, at: u64, shift: bool, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
     /// keeping nothing; its key has gone on as pressed.
     pub(crate) fn dictate_presses(&mut self, presses: Vec<Change>, window: &Window, cx: &mut Context<Self>) {
+        // The overview has the keys: no terminal under it is dictated into.
+        if self.model.zoom.is_some() {
+            return;
+        }
         for press in presses {
             match press {
-                Change::Down { at } => self.dictate_key(true, at, window, cx),
-                Change::Up { at } => self.dictate_key(false, at, window, cx),
+                Change::Down { at, shift } => self.dictate_key(true, at, shift, window, cx),
+                Change::Up { at } => self.dictate_key(false, at, false, window, cx),
                 Change::Chord
                     if matches!(self.model.dictation.as_ref().map(|on| on.press), Some(Press::Held { .. })) =>
                 {
@@ -114,6 +137,17 @@ impl Workspace {
             return false;
         }
         self.dispatch(Action::DictateCancel, self.input, window, cx);
+        true
+    }
+
+    /// ↵ while hands-free (true): keeps the words, as ✓ does; while they close, nothing. Held, ↵ is
+    /// a chord's key and goes on.
+    pub(crate) fn dictate_enter(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        match self.model.dictation.as_ref().map(|on| on.press) {
+            Some(Press::HandsFree) => self.dictate_toggle(window, cx),
+            Some(Press::Closing) => {}
+            _ => return false,
+        }
         true
     }
 
@@ -139,6 +173,7 @@ impl Workspace {
                     self.dictate_later(Action::DictateEnded { id: id.clone(), why: Ended::Failed }, window, cx);
                 }
             },
+            Effect::DictateType { pane, words, as_said } => self.dictate_type(*pane, words, *as_said, window, cx),
             Effect::MicClose { id } => {
                 // A fixture's last words come at once, then the close.
                 if let Some(feed) = self.dictate_feed.take_if(|feed| feed.id == *id) {
@@ -169,10 +204,38 @@ impl Workspace {
         }
     }
 
+    /// Kept words into terminal `pane`: a shell's command line, or prose to a program
+    /// (`dictation::typed_for`). Only as a bracketed paste: without brackets a program may take
+    /// letters as keys (Vim in Normal mode), so the words stay out and the status bar says so.
+    fn dictate_type(&mut self, pane: PaneId, words: &str, as_said: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(terminal) = self.terminals.get(&pane) else { return };
+        // Its own shell in front: not an editor or a program the pane was started as.
+        let runs = if terminal.is_shell && terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
+        let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate);
+        match dictation::route(runs, as_said, translate) {
+            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs)),
+            route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
+        }
+    }
+
+    /// `text` into `pane` as a bracketed paste, never a ↵; a program that asked for none gets
+    /// nothing, and the status bar says so.
+    pub(crate) fn dictate_paste(&mut self, pane: PaneId, text: &str) {
+        let Some(terminal) = self.terminals.get(&pane) else { return };
+        // Checked once: brackets whatever the program says meanwhile.
+        if terminal.bracketed() {
+            terminal.write(ottospace_core::clip::paste_bytes(text, true));
+        } else {
+            self.error = Some("not typed: the program in this terminal takes no paste".into());
+        }
+    }
+
     /// Opens the mic for dictation `id`, off the main thread (the permission's question waits).
     fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         let stop = Arc::new(AtomicBool::new(false));
         self.dictate_sound = Some(Sound::Starting(id.clone(), stop.clone()));
+        // At once, also over a terminal: the first words are said as the key goes down. A chord
+        // (Meta's ⌥B) cancels it, keeping nothing heard.
         cx.spawn_in(window, async move |this, cx| {
             let opening = id.clone();
             let opened = cx.background_executor().spawn(async move { LiveMic::open(opening, stop) }).await;
@@ -317,17 +380,17 @@ impl Workspace {
         .detach();
     }
 
-    /// The dictation into the box `reply` names (the new-task box, or the reply shown), if on.
-    fn dictating(&self, reply: bool) -> Option<&On> {
-        self.model.dictation.as_ref().filter(|on| matches!(on.target, Target::Reply(_)) == reply)
+    /// The dictation into `spot`, if on.
+    fn dictating(&self, spot: Spot) -> Option<&On> {
+        self.model.dictation.as_ref().filter(|on| spot.holds(&on.target))
     }
 
     /// The box's mic: starts hands-free, as a tap of Right ⌥, on the box that would take the words
     /// (the one with the keyboard); pressed while it takes them, and a click keeps them.
-    pub(crate) fn dictate_mic(&self, reply: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let on = self.dictating(reply).is_some();
-        let starts = self.model.dictation.is_none()
-            && self.model.dictate_target().is_some_and(|target| matches!(target, Target::Reply(_)) == reply);
+    pub(crate) fn dictate_mic(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let on = self.dictating(spot).is_some();
+        let starts =
+            self.model.dictation.is_none() && self.model.dictate_target().is_some_and(|target| spot.holds(&target));
         let state = if on { ui::State::Pressed } else { ui::State::Rest };
         ((on || starts) && self.model.features.on(Feature::Dictation)).then(|| {
             ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
@@ -360,11 +423,15 @@ impl Workspace {
         true
     }
 
-    /// The box's red ring while its mic is open: over its border, so nothing moves.
-    pub(crate) fn dictate_ring(&self, reply: bool) -> Option<Div> {
-        self.dictating(reply).filter(|on| on.press != Press::Closing).map(|_| {
+    /// The box's or pane's red ring while its mic is open: over its border, so nothing moves.
+    pub(crate) fn dictate_ring(&self, spot: Spot) -> Option<Div> {
+        self.dictating(spot).filter(|on| on.press != Press::Closing).map(|_| {
             // The reply's field has no border or padding of its own: room round its text.
-            let edge = px(if reply { -4. } else { -1. });
+            let edge = px(match spot {
+                Spot::Reply => -4.,
+                Spot::Compose => -1.,
+                Spot::Pane(_) => 0.,
+            });
             let line = div().absolute().inset_0().rounded(px(crate::dialog::INNER_RADIUS)).border_2();
             // Noted outside its line: the ring's whole box.
             let ring = div().absolute().top(edge).left(edge).right(edge).bottom(edge);
@@ -374,8 +441,8 @@ impl Workspace {
 
     /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
     /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
-    pub(crate) fn dictate_strip(&self, reply: bool, cx: &mut Context<Self>) -> Option<Div> {
-        let on = self.dictating(reply)?;
+    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(spot)?;
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
@@ -434,6 +501,14 @@ impl Workspace {
         )
     }
 
+    /// The chip floating over a terminal pane's foot while dictating into it: the strip, the
+    /// words never in the pty until kept (what a shell is sent cannot be taken back).
+    pub(crate) fn dictate_chip(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let strip = self.dictate_strip(Spot::Pane(pane), cx)?;
+        let chip = div().id("dictate-chip").absolute().left_3().right_3().bottom_3().h(px(36.)).flex().rounded_md();
+        Some(chip.occlude().bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip))
+    }
+
     /// The status bar's `● Listening · new task`, while the mic is open: seen with the box out of sight.
     pub(crate) fn dictate_status(&self) -> Option<Div> {
         let line = div().relative().flex_none().text_color(rgb(theme::RECORDING));
@@ -443,7 +518,12 @@ impl Workspace {
     /// The status bar's line as text, for its width too.
     pub(crate) fn dictate_status_text(&self) -> Option<String> {
         let on = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing)?;
-        Some(format!("● Listening · {}", if matches!(on.target, Target::Reply(_)) { "reply" } else { "new task" }))
+        let into = match on.target {
+            Target::Compose => "new task",
+            Target::Reply(_) => "reply",
+            Target::Terminal(_) => "terminal",
+        };
+        Some(format!("● Listening · {into}"))
     }
 
     /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,
@@ -451,7 +531,12 @@ impl Workspace {
     pub(crate) fn dictate_rects(&self) -> Option<BTreeMap<&'static str, [f32; 4]>> {
         std::env::var_os("OTTOSPACE_E2E")?;
         let marks = self.marks.borrow();
-        let marked = [("ring", Mark::DictateRing), ("strip", Mark::DictateStrip), ("status", Mark::StatusDictation)];
+        let marked = [
+            ("ring", Mark::DictateRing),
+            ("strip", Mark::DictateStrip),
+            ("status", Mark::StatusDictation),
+            ("card", Mark::DictateCard),
+        ];
         let marked = marked.into_iter().filter_map(|(name, at)| Some((name, crate::rect(*marks.get(&at)?))));
         let controls = [("mic", "dictate-mic"), ("cancel", "dictate-cancel"), ("keep", "dictate-keep")];
         let controls =

@@ -65,7 +65,20 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
     &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
-const CONTROLS: &[&str] = &["rail:apps", "pane:1", "close:1", "tab:1", "tab-close:1", "mark-remove:1", "c0", "c1"];
+const CONTROLS: &[&str] = &[
+    "rail:apps",
+    "pane:1",
+    "close:1",
+    "tab:1",
+    "tab-close:1",
+    "mark-remove:1",
+    "c0",
+    "c1",
+    "compose-start",
+    "pick:worktree",
+    "snapshot:0",
+    "drawer:close",
+];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
 struct Gen<'a> {
@@ -462,6 +475,14 @@ impl Gen<'_> {
             };
             (source, key.to_string())
         })
+    }
+
+    /// The waiting setting proposal's revision most of the time, else a stray one.
+    fn setting_revision(&mut self) -> u32 {
+        match self.m.setting_asks.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
+            Some(revision) => revision,
+            None => self.rng.pick(&[0, 1, 2, u32::MAX]),
+        }
     }
 
     /// The waiting proposal's revision most of the time, else a stray one.
@@ -891,6 +912,7 @@ impl Gen<'_> {
             cwd: self.repo_path(),
             repo: self.repo_path(),
             started: self.rng.coin().then(|| self.time()),
+            len: self.rng.coin().then(|| self.rng.below(3) as u64),
             last_activity: self.rng.coin().then(|| self.time()),
             active: self.rng.coin(),
             station: self.rng.coin().then(|| self.name(&["shell", "files"])),
@@ -1283,6 +1305,14 @@ const MAKERS: &[Make] = &[
     |g| Action::InspectorFilter { on: g.rng.coin() },
     |_| Action::ToggleKeys,
     |_| Action::CloseKeys,
+    |g| {
+        let n = g.rng.below(4);
+        let pictures = (0..n).map(|i| format!("/repo/shot-{i}.png")).collect();
+        Action::QuickLookOpen { pictures, at: g.rng.below(4) }
+    },
+    |g| Action::QuickLookStep { delta: g.delta() },
+    |_| Action::QuickLookClose,
+    |_| Action::QuickLookPane,
     |g| Action::KeyUsed { binding: g.rng.pick(crate::key_use::ALL), at: g.key_time() },
     |_| Action::ResetKeyUse,
     |_| Action::KeysKnown,
@@ -1516,7 +1546,8 @@ const MAKERS: &[Make] = &[
             ];
             let (pane, last_activity, waits_for) = (g.pane(), g.rng.coin().then(|| g.time()), g.rng.pick(&kinds));
             let cwd = g.rng.coin().then(|| g.repo_path());
-            InPane { pane, runner, id, last_activity, waits_for, cwd, busy: false }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            InPane { pane, runner, id, len, last_activity, waits_for, cwd, busy: false }
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
     },
@@ -1544,7 +1575,8 @@ const MAKERS: &[Make] = &[
     |g| {
         let hidden = |g: &mut Gen| {
             let (runner, id) = g.session();
-            Hidden { runner, id, since: g.rng.coin().then(|| g.time()), worked: g.rng.coin() }
+            let len = g.rng.coin().then(|| g.rng.below(3) as u64);
+            Hidden { runner, id, since: g.rng.coin().then(|| g.time()), worked: g.rng.coin(), len }
         };
         Action::SetHiddenSessions { hidden: (0..g.rng.below(3)).map(|_| hidden(g)).collect() }
     },
@@ -2168,6 +2200,20 @@ const MAKERS: &[Make] = &[
     |g| Action::FocusEditMove { delta: g.rng.pick(&[-1, 1, 5, i32::MIN]) },
     |g| Action::FocusEditToggle { row: g.rng.maybe(|r| r.below(7)) },
     |g| Action::FocusEditSave { at: g.time() },
+    // A setting: right, wrong, private, or what the file says already.
+    |g| {
+        let (key, value) = g.rng.pick(&[
+            ("opacity", "0.8"),
+            ("opacity", "\"high\""),
+            ("tasks_view", "\"project\""),
+            ("calendar_ics", "\"https://made-up\""),
+            ("nope", "1"),
+        ]);
+        let current = g.rng.maybe(|r| r.pick(&["1", "0.8"]).to_string());
+        Action::SettingPropose { key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
+    },
+    |g| Action::SettingAccept { revision: g.setting_revision() },
+    |g| Action::SettingDecline { revision: g.setting_revision() },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -2412,7 +2458,7 @@ const MAKERS: &[Make] = &[
         let names = ["2026-11-16-0900-zoom.md", "2026-11-16-1000-chrome.md", "x.md"];
         Action::ListenOpenPast { name: g.rng.coin().then(|| g.rng.pick(&names).to_string()) }
     },
-    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
@@ -2421,6 +2467,16 @@ const MAKERS: &[Make] = &[
         Action::DictateEnded { id: g.dictate_id(), why }
     },
     |g| Action::DictateClosed { id: g.dictate_id() },
+    |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
+    |g| Action::DictateCardKey { enter: g.rng.coin() },
+    |_| Action::DictateCardDrop,
+    |g| {
+        let pane = g.m.dictate_card.as_ref().map(|card| card.pane).unwrap_or_else(|| g.pane());
+        let card = g.m.dictate_card.as_ref().map_or(0, |card| card.id);
+        let answers = [r#"{"command":"git status","risk":"read"}"#, r#"{"command":"rm -rf x","risk":"delete"}"#, "no"];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::DictateTranslated { pane, card, answer }
+    },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },
@@ -2532,6 +2588,7 @@ const WAYS_OUT: &[Action] = &[
     Action::CloneClose { cancel: false },
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
+    Action::QuickLookClose,
     Action::LeaveVisual,
     Action::CloseCompose,
     Action::LeaveSneak,
@@ -2852,7 +2909,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     // The week's card on show: no question or triage with it, and the card is the one waiting.
     if let Some(card) = run.week {
         ensure!(run.task.is_none() && run.sort.is_none(), "the week's card with another on show");
-        ensure!(m.week_card() == Some(card), "week card {card:?} on show, {:?} waiting", m.week_card());
+        let next = m.next_week_card(run.weeked);
+        ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
         ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
@@ -2877,9 +2935,9 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     );
     ensure!(m.tab_of(run.pane) == Some(run.tab), "its card is in tab {:?}", m.tab_of(run.pane));
     let triage = usize::from(run.sort.is_some() || (!run.sorted && m.sortable()));
-    let week = usize::from(run.week.is_some() || (!run.weeked && m.week_card().is_some()));
-    // The week's card and triage, dealt with in this run, count as one done each.
-    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted);
+    let week = m.week_cards(run.weeked);
+    // The week's card and triage, dealt with in this run, count as one done each; each setting's too.
+    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
     let of = done + queue.len() + triage + week;
     ensure!(run.at == done + 1 && run.of == of, "{} of {}, not of {of}", run.at, run.of);
     ensure!(tabs[0].title == format!("Decisions · {} of {}", run.at, run.of), "its tab reads {:?}", tabs[0].title);
@@ -3023,12 +3081,7 @@ fn check(m: &Model) -> Result<(), String> {
     // A dictation on has its flag on; one that keeps its words, its box open.
     if let Some(on) = &m.dictation {
         ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
-        ensure!(
-            !on.keep || m.dictate_field(&on.target).is_some(),
-            "dictation {:?} into {:?}, closed",
-            on.id,
-            on.target
-        );
+        ensure!(!on.keep || m.dictate_open(&on.target), "dictation {:?} into {:?}, closed", on.id, on.target);
     }
     check_cards(m)?;
     check_slots(m)?;
@@ -3660,6 +3713,12 @@ fn check(m: &Model) -> Result<(), String> {
         crate::sneak_place::place(&mut again);
         let placed = sneak.targets.iter().all(|t| t.pill.is_some());
         ensure!(placed && format!("{again:?}") == format!("{:?}", sneak.targets), "a pill is stale or missing");
+        // Over the new-task box: its own controls alone, none of an app's.
+        let own =
+            |t: &crate::ax::Labelled| matches!(&t.target.source, Source::Own { id } if crate::sneak::in_compose(id));
+        let over_box = m.compose_keys() && sneak.targets.iter().all(own);
+        ensure!(!m.compose_keys() || over_box, "a label over the new-task box is not the box's");
+        let boxed = boxed && !over_box;
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some() || m.mark_input.is_some();
         ensure!(!covered && !m.ax_overlay && m.confirm.is_none(), "sneak mode is on under something else");
         let _ = sneak.visible().count();
@@ -4760,6 +4819,7 @@ impl Run {
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
+        let setting_before = m.setting_asks.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
@@ -4850,6 +4910,7 @@ impl Run {
             _ => None,
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
+        let setting_before_card = m.setting_asks.pending.clone();
         let effects = m.update(sent);
         check(m)?;
         {
@@ -4862,6 +4923,11 @@ impl Run {
                     Some((On::Week, *revision))
                 }
                 Action::FocusCarry { .. } if m.focus != week_before => Some((On::Week, 0)),
+                Action::SettingAccept { revision } | Action::SettingDecline { revision }
+                    if m.setting_asks.pending != setting_before_card =>
+                {
+                    Some((On::Setting, *revision))
+                }
                 Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
                 _ => None,
             };
@@ -5996,6 +6062,30 @@ impl Run {
                     let open = dictate_before.as_ref().is_some_and(|(on, press)| on == id && *press != Press::Closing);
                     ensure!(open, "{action:?} closed the mic of {id:?}, not open");
                 }
+                // Typed into a terminal only at the close of a kept dictation into it, or by the
+                // user's key on its card.
+                Effect::DictateType { pane, .. } => {
+                    let into = dictate_before.as_ref().is_some_and(|(_, press)| *press == Press::Closing);
+                    let closed = matches!(action, Action::DictateClosed { .. }) && into;
+                    let card = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
+                    let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
+                    ensure!((closed || card) && terminal, "{origin:?}'s {action:?} typed into {pane}");
+                }
+                // A command goes in, and the answer is kept, only by the user's key on the card.
+                Effect::TypeCommand { pane, .. } => {
+                    let user = matches!(action, Action::DictateCardKey { enter: true }) && origin == Origin::User;
+                    ensure!(user && m.pane(*pane).is_some(), "{origin:?}'s {action:?} typed a command into {pane}");
+                }
+                Effect::SaveTranslate { .. } => {
+                    let user = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
+                    ensure!(user, "{origin:?}'s {action:?} answered the card's question");
+                }
+                // Words go to the translator only while a card translates them.
+                Effect::Translate { .. } => {
+                    let translating =
+                        m.dictate_card.as_ref().is_some_and(|card| card.stage == crate::dictation::Stage::Translating);
+                    ensure!(translating, "{action:?} translated with no card translating");
+                }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
                     // Or with its pane, in a workspace the user closed (`closed_with`).
@@ -6301,7 +6391,16 @@ impl Run {
                     // Read for a resume the user asks for now: a task's session, not listed.
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
-                    ensure!(user && waits && !listed, "{origin:?} read {runner} {id}: no resume waits on it");
+                    // Or at the first tick, for an agent that ran at quit (`resume_agents`).
+                    let left = m
+                        .resume_reads
+                        .iter()
+                        .any(|t| m.session_of(&Subject::Task(*t)) == Some((runner.clone(), id.clone())));
+                    let ticked = origin == Origin::System && matches!(action, Action::Tick { .. }) && left;
+                    ensure!(
+                        (user && waits && !listed) || ticked,
+                        "{origin:?} read {runner} {id}: no resume waits on it"
+                    );
                 }
                 Effect::StopAgent { task } => {
                     ensure!(user && m.agent_runs(task), "{origin:?} stops the agent of {task:?}, or none runs");
@@ -6429,6 +6528,17 @@ impl Run {
                                 | Action::FocusCarry { .. }
                         );
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
+                }
+                // Only the user's ↵ on the setting card writes a setting: the proposal of the revision it names, as it was.
+                Effect::WriteSetting { key, value } => {
+                    let named = match &action {
+                        Action::SettingAccept { revision } => {
+                            setting_before.as_ref().filter(|p| p.revision == *revision)
+                        }
+                        _ => None,
+                    };
+                    let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
+                    ensure!(user && same, "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown");
                 }
                 // Only the user's P, or their Z of it, writes what skips triage; and it is what is held.
                 Effect::SaveTrust { trusted } => {
@@ -6942,6 +7052,7 @@ const BASES: &[(&str, Setup)] = &[
                     repo: cwd.clone(),
                     cwd,
                     started: Some(1),
+                    len: None,
                     last_activity: Some(999_000),
                     active: true,
                     station: None,
@@ -7939,6 +8050,7 @@ fn resuming_a_session_opened_in_place_keeps_the_tab_on_show() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity: Some(5),
         active: false,
         station: None,
@@ -7968,6 +8080,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity: Some(last),
         active,
         station: None,
@@ -7982,6 +8095,7 @@ fn going_to_an_agent_in_a_terminal_selects_its_tab() {
         pane: 1,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for: Some(WaitsFor::Turn),
         cwd: None,
@@ -8177,6 +8291,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         pane,
         runner: "claude".into(),
         id: id.into(),
+        len: None,
         last_activity: None,
         waits_for,
         cwd: None,
@@ -8188,6 +8303,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity,
         active,
         station: None,
@@ -8460,7 +8576,7 @@ fn seed_60520_the_selection_history_never_names_a_tab_out() {
 fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
     replay(&[
         Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }] }] }.sent_by(Origin::User),
-        Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
+        Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
@@ -9452,6 +9568,7 @@ fn a_brief_goes_with_its_tab() {
                     cwd: "/code/app".into(),
                     repo: "/code/app".into(),
                     started: Some(1),
+                    len: None,
                     last_activity: Some(999000),
                     active: true,
                     station: None,
@@ -9468,6 +9585,7 @@ fn a_brief_goes_with_its_tab() {
                     cwd: "/code/app".into(),
                     repo: "/code/app".into(),
                     started: Some(1),
+                    len: None,
                     last_activity: Some(5),
                     active: false,
                     station: None,
@@ -10126,6 +10244,7 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
         cwd: "/code/app".into(),
         repo: "/code/app".into(),
         started: Some(1),
+        len: None,
         last_activity,
         active,
         station: None,
@@ -10675,13 +10794,15 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
         pane: 2,
         runner: "claude".into(),
         id: "s1".into(),
+        len: None,
         last_activity: Some(1),
         waits_for: Some(WaitsFor::Turn),
         cwd: Some("/code/canvas".into()),
         busy: false,
     };
-    let s2 = Hidden { runner: "claude".into(), id: "s2".into(), since: Some(201_060_000), worked: false };
-    let hidden = vec![Hidden { runner: "claude".into(), id: "s1".into(), since: None, worked: true }, s2.clone()];
+    let s2 = Hidden { runner: "claude".into(), id: "s2".into(), since: Some(201_060_000), worked: false, len: None };
+    let hidden =
+        vec![Hidden { runner: "claude".into(), id: "s1".into(), since: None, worked: true, len: None }, s2.clone()];
     let steps = [
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
@@ -10699,7 +10820,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
     }
     // Today (the owner's "hide doesn't work"): a hide kept from before its time was known starts
     // its least time at this read, written with the other one.
-    let s1 = Hidden { runner: "claude".into(), id: "s1".into(), since: Some(1_000_000), worked: true };
+    let s1 = Hidden { runner: "claude".into(), id: "s1".into(), since: Some(1_000_000), worked: true, len: None };
     assert_eq!(effects, [Effect::SaveHiddenSessions { hidden: vec![s1, s2] }]);
 }
 
@@ -10946,4 +11067,22 @@ fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
         Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+#[test]
+fn seed_1812_a_swap_moves_no_window_another_pane_holds() {
+    replay(&[
+            Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+            Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+            slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+            Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+            Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+            Action::NewEmptyTab.sent_by(Origin::Socket),
+            adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$\",\"name\":\"app\"}", Some(1), "{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}").sent_by(Origin::System),
+            Action::Focus { pane: 2 }.sent_by(Origin::User),
+            adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE \\u001b[31m$\\t\",\"name\":\"app\"}", None, "{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN \\u001b[31m$\\t\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}").sent_by(Origin::System),
+            slot_make(6, 0, "{\"select\":{\"title\":\"*w1\",\"identifier\":\"*.main\"},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+            Action::SlotSwap { pane: 6, with: 2 }.sent_by(Origin::User),
+        ])
+        .unwrap();
 }

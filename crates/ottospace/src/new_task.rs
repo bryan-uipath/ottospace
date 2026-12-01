@@ -379,7 +379,7 @@ impl Workspace {
         // The folder taken from the dropdown: the agent runs there. × leaves the path in the line.
         let folder = self.model.compose_folder().map(|folder| {
             let text = format!("runs in {}", ottospace_core::transcript::clean(folder));
-            let x = off("compose-folder-clear".into(), None, Action::ComposeFolderClear);
+            let x = off("compose-folder-clear".into(), Some("compose-folder-clear".into()), Action::ComposeFolderClear);
             ui::chip(text, None).id("compose-folder").child(x).into_any_element()
         });
         let images = self.image_chips(self.model.compose_images(), "compose-image", cx);
@@ -612,6 +612,19 @@ impl Workspace {
                     }),
                 )
         });
+        // ⌃G as a button: room for a long brief (a spec) in the user's editor.
+        let editor = self.model.bar_draft().is_none().then(|| {
+            ui::button("compose-editor", ui::Button::Ghost(ui::Face::Icon("icons/editor.svg")), ui::State::Rest)
+                .child(self.controls.mark("compose-editor"))
+                .tooltip(tip("Write it in your editor · ⌃G"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(Action::EditorOpen, this.input, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        });
         let quick = self.model.quick_pills().is_some();
         let line = div()
             .relative()
@@ -630,12 +643,13 @@ impl Workspace {
         let edge =
             div().id("compose-edge").relative().h(px(40.)).px_1().flex().items_center().gap_1().overflow_hidden();
         // While dictating, the strip takes the row: no button moves under the pointer.
-        let edge = match self.dictate_strip(false, cx) {
+        let edge = match self.dictate_strip(crate::dictate::Spot::Compose, cx) {
             Some(strip) => edge.child(strip),
             None => edge
                 .child(attach)
                 .children(pen)
-                .children(self.dictate_mic(false, cx))
+                .children(editor)
+                .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
                 .child(div().flex_1())
                 .children(self.agent_picker(cx))
                 .child(self.compose_button(quick, cx)),
@@ -644,7 +658,7 @@ impl Workspace {
             .child(line)
             .children(attached)
             .child(edge.child(self.controls.mark("compose-edge")))
-            .children(self.dictate_ring(false));
+            .children(self.dictate_ring(crate::dictate::Spot::Compose));
         // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
         let pickers = self.pickers(cx);
         let place = (!pickers.is_empty()).then(|| {

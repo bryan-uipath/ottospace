@@ -93,6 +93,7 @@ mod decisions;
 mod dial;
 mod dialog;
 mod dictate;
+mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
@@ -593,6 +594,8 @@ impl AssetSource for Assets {
             "icons/fold-in.svg" => Some(include_bytes!("../assets/icons/fold-in.svg")),
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
+            "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
+            "icons/editor.svg" => Some(include_bytes!("../assets/icons/editor.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -673,9 +676,11 @@ const MODE_WORDS: [&str; 5] = ["APP", "LIST", "SELECT", "GO TO", "LETTER"];
 const RESTING_MODE: &str = "NORMAL";
 /// How narrow a space of the top row gets before the row clips, and how wide.
 const MIN_SPACE: f32 = 72.;
-/// What a space wants with its title: past the row's room for that many, the others are badges.
+/// The least the selected space has: its title.
 const TITLED_SPACE: f32 = 150.;
 const MAX_SPACE: f32 = 220.;
+/// Narrower than this, a space not selected has no ×.
+const NARROW_SPACE: f32 = 100.;
 /// Home's item on the top row: a house.
 const HOME_ICON: &str = "icons/home.svg";
 /// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
@@ -803,6 +808,7 @@ enum Mark {
     StatusPlace,
     StatusMeeting,
     StatusAgents,
+    StatusUsage,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
     ToastCard(usize),
@@ -834,6 +840,8 @@ enum Mark {
     DictateRing,
     DictateStrip,
     StatusDictation,
+    /// The command card over a terminal.
+    DictateCard,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1225,6 +1233,8 @@ struct Workspace {
     sneak_spent: bool,
     /// The key that left the overview is still down: its repeats are typed nowhere.
     zoom_spent: bool,
+    /// The key that worked the command card is held: its repeats go nowhere.
+    dictate_card_spent: bool,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
     /// Scrolls held for an app pane the wheel entered, and counts.
@@ -1327,6 +1337,9 @@ struct Workspace {
     /// The status bar: the focused folder's checkout, read off the main thread; how its segments
     /// were last shortened; the meeting it last said (`id`, minutes to go, Join), to draw again on a change.
     status_git: status_bar::Reader,
+    /// The Mac's load as last sampled (`system_usage`), and its sampler while the flag is on.
+    status_usage: ottospace_core::status_bar::Usage,
+    usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
     city: city::Reader,
@@ -1714,6 +1727,7 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.read_status_usage(cx);
                     this.listen_menu_bar(window, cx);
                     if ticks.every(60, 0) {
                         this.listen_read_past(window, cx);
@@ -1943,6 +1957,7 @@ impl Workspace {
         let keeping = kept.error.is_none();
         // A pasted image no kept task names (a draft's, before a quit) goes now.
         conversation::clean_images(&kept.tasks);
+        config::tidy_shared();
         model.update(Action::RestoreTasks { tasks: kept.tasks, floor: kept.highest }.sent_by(Origin::System));
         // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
@@ -2055,6 +2070,7 @@ impl Workspace {
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
+            dictate_card_spent: false,
             sneak_reads: sneak_apps::Reads::default(),
             wheel: app_wheel::Wheel::default(),
             input: Origin::User,
@@ -2090,6 +2106,8 @@ impl Workspace {
             space_pulse_frames: Cell::default(),
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
+            status_usage: Default::default(),
+            usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),
             explorer_reader: explorer_pane::Reader::new(),
@@ -2186,8 +2204,8 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
-        // Chromium's work for web panes on this thread, ~120 times a second while it runs. It
-        // starts with the app, when the flag is on (`web::Pages::start`).
+        // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); its
+        // pages' paints are drawn ~120 times a second.
         if this.model.features.on(Feature::WebPanes) {
             this.web.start();
         }
@@ -2195,7 +2213,7 @@ impl Workspace {
             cx.spawn(async move |this, cx| {
                 while this
                     .update(cx, |this, cx| {
-                        if this.web.pump() {
+                        if this.web.painted() {
                             cx.notify()
                         }
                     })
@@ -2583,6 +2601,15 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // The user's ↵ on an agent's proposal: the file watcher applies it, as a hand edit.
+                Effect::WriteSetting { key, value } => {
+                    let written = serde_json::from_str(value)
+                        .map_err(|err| err.to_string())
+                        .and_then(|value| config::save_value(key, &value));
+                    if let Err(why) = written {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveDefaultAgent { agent } => {
                     if let Err(why) = config::save_value("default_agent", &serde_json::json!(agent)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -2660,7 +2687,14 @@ impl Workspace {
                 | Effect::ListenPauseStreams { .. }
                 | Effect::ListenResumeStreams { .. }
                 | Effect::ListenClose { .. } => self.listen_effect(effect, window, cx),
-                Effect::MicOpen { .. } | Effect::MicClose { .. } => self.dictate_effect(effect, window, cx),
+                Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
+                    self.dictate_effect(effect, window, cx)
+                }
+                Effect::Translate { pane, card, words } => {
+                    self.dictate_translate(*pane, *card, words.clone(), window, cx)
+                }
+                Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
+                Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -3691,6 +3725,49 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::SettingsPropose { key, value, why } => {
+                    // A card the user cannot reach is no proposal: Decisions must be on too.
+                    if !self.on(Feature::Decisions) {
+                        let _ = reply.send(control::error(Feature::Decisions.off()));
+                        continue;
+                    }
+                    let (now, value) = (now_ms(), value.to_string());
+                    // The file's value of `key` now: the same proposed makes no card.
+                    let current =
+                        ottospace_core::settings::value_of(&config::settings_text().unwrap_or_default(), &key);
+                    let refused = self.model.setting_asks.refusal(&key, &value, now);
+                    let asked = (key.clone(), value.clone());
+                    // Sent all the same: a refused proposal counts against the hour.
+                    self.dispatch(Action::SettingPropose { key, value, why, current, now }, Origin::Socket, window, cx);
+                    // Pending only if the card waiting is this one: another key's says nothing of it.
+                    let pending = (self.model.setting_asks.pending.as_ref())
+                        .filter(|p| refused.is_none() && (&p.key, &p.value) == (&asked.0, &asked.1));
+                    let message = match (&refused, pending) {
+                        (Some(why), _) => control::error(why),
+                        (None, Some(p)) => {
+                            serde_json::json!({ "ok": true, "status": "pending", "revision": p.revision }).to_string()
+                        }
+                        (None, None) => {
+                            serde_json::json!({ "ok": true, "status": "same", "revision": null }).to_string()
+                        }
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
+                Request::Settings => {
+                    // A file there that cannot be read is not "no file": say so.
+                    let Some(text) =
+                        config::settings_text().or_else(|| config::settings_stamp().is_none().then(String::new))
+                    else {
+                        let _ = reply.send(control::error("settings.json could not be read"));
+                        continue;
+                    };
+                    let mut seen = ottospace_core::settings::for_clients(&text);
+                    seen["ok"] = true.into();
+                    seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
+                    let _ = reply.send(seen.to_string());
+                    continue;
+                }
                 Request::Note { task } => {
                     let _ = reply.send(self.serve_note(task));
                     continue;
@@ -3970,8 +4047,8 @@ impl Workspace {
                     None
                 }
                 // A test run only: Right Option alone, as the user's.
-                Request::OptionKey { down, at } => {
-                    self.dictate_key(down, at.unwrap_or_else(now_ms), window, cx);
+                Request::OptionKey { down, at, shift } => {
+                    self.dictate_key(down, at.unwrap_or_else(now_ms), shift, window, cx);
                     None
                 }
                 Request::Pinch { x, y, magnification, by } => {
@@ -4119,9 +4196,12 @@ impl Workspace {
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
+                // Ready to delete (`worktree_done`): × in its dot's place.
+                let done = self.model.worktree_done(&checkout.path);
+                row["done"] = done.into();
                 let drawn = drawn(Mark::Checkout(index));
-                // A folded row draws no dot: no pulse plays on it.
-                let pulsing = dot.pulse.is_some() && drawn.is_some();
+                // A folded row draws no dot, nor one with ×: no pulse plays on it.
+                let pulsing = dot.pulse.is_some() && drawn.is_some() && !done;
                 (row["activity"], row["pulsing"]) = (serde_json::json!(dot.activity), pulsing.into());
                 row["row"] = serde_json::json!(drawn);
                 index += 1;
@@ -4960,12 +5040,13 @@ impl Workspace {
             // Where dictation's mic, strip, ring and status line were drawn; never the words.
             // Null outside a test run.
             "dictate_rects": self.dictate_rects(),
-            // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`): sneak
-            // mode does not label them while the line has the keyboard. Null outside a test run.
+            // Where the open box's controls were drawn, by id (`compose-attach`, `compose-sheet`).
+            // Null outside a test run.
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
                 let ids = [
                     "compose-attach",
                     "compose-pen",
+                    "compose-editor",
                     "compose-sheet",
                     "compose-edge",
                     "compose-tags",
@@ -5358,6 +5439,7 @@ impl Workspace {
         // forward either, which would only take the app away from the user. Sneak mode waits
         // too: the core keeps the keyboard under the labels.
         if self.model.keys
+            || self.model.quick_look.is_some()
             || matches!(
                 self.model.mode(),
                 Mode::Pick | Mode::Palette | Mode::Compose | Mode::Visual | Mode::Sneak | Mode::Confirm
@@ -5666,13 +5748,48 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
-        // While dictating, Esc drops the words and goes no further.
+        // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
+        // never reaches the box or the shell under them.
+        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        if self.dictate_card_spent && event.is_held {
+            return cx.stop_propagation();
+        }
+        self.dictate_card_spent = false;
+        // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
+        if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
+            self.dictate_card_spent = key.key == "enter";
+            return cx.stop_propagation();
+        }
         if key.key == "escape" && self.dictate_escape(window, cx) {
+            return cx.stop_propagation();
+        }
+        if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
         if self.model.bug.is_some() {
             return self.bug_key(event, window, cx);
+        }
+        // Quick Look takes the keyboard: Esc closes, ← → step, ↵ opens it in a pane; other plain
+        // keys reach nothing behind it. ⌘ shortcuts go to their bindings (pane actions wait); sneak
+        // mode's letters go to its labels.
+        if self.model.quick_look.is_some() && self.model.sneak.is_none() {
+            let plain = !(key.modifiers.platform || key.modifiers.control || key.modifiers.alt);
+            let action = match key.key.as_str() {
+                "escape" => Some(Action::QuickLookClose),
+                "left" if plain => Some(Action::QuickLookStep { delta: -1 }),
+                "right" if plain => Some(Action::QuickLookStep { delta: 1 }),
+                "enter" if plain => Some(Action::QuickLookPane),
+                _ => None,
+            };
+            if let Some(action) = action {
+                self.dispatch(action, self.input, window, cx);
+            }
+            // Only ⌘ shortcuts pass: a ⌃C never reaches the terminal under the picture.
+            if !key.modifiers.platform || key.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
         }
         // The key reference takes the keyboard: Esc closes it, and no other key reaches the
         // terminal or the picker behind it. (⌘ shortcuts go to their bindings; the core ignores
@@ -7568,24 +7685,35 @@ impl Workspace {
             // Its state is the dot's to say: the badge has none, and is the dot's task if it has one.
             let dot = self.model.checkout_dot(&checkout.path, now);
             let badge = dot.task.or(task).and_then(|id| self.task_badge_plain(id, 16.));
-            pulsing.set(pulsing.get() || dot.pulse.is_some());
+            // Ready to delete: × in the dot's place, so no pulse.
+            let done = self.model.worktree_done(&checkout.path);
+            pulsing.set(pulsing.get() || (dot.pulse.is_some() && !done));
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
             let pr = self.pr_marker("repo-pr", &checkout.path, cx);
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
-            // The repository's own folder says so, where a pull request would be.
+            // The repository's own folder says so, where a pull request would be; a worktree
+            // ready to delete, `done` (it has no open pull request).
             let default = (checkout.default && pr.is_none()).then(|| row_meta("default"));
-            let tip = match checkout.default {
-                true => format!("{} · the repository's own folder", checkout.path),
-                false => checkout.path.clone(),
+            let finished = done.then(|| row_meta("done"));
+            let tip = match (checkout.default, done) {
+                (true, _) => format!("{} · the repository's own folder", checkout.path),
+                (false, true) => format!("{} · its tasks are done, nothing left to merge", checkout.path),
+                (false, false) => checkout.path.clone(),
+            };
+            // Done with: × in the dot's place asks to delete it (the question, as the menu's).
+            let lead = match done {
+                true => self.repo_delete(&checkout.path, cx).into_any_element(),
+                false => self.activity_dot(dot).into_any_element(),
             };
             sidebar_row(("repo", index), selected)
                 .group("repo-row")
-                .child(self.activity_dot(dot))
+                .child(lead)
                 .child(cut_text(checkout.branch).flex_1())
                 .children(default)
+                .children(finished)
                 .children(pr.map(|(marker, _)| marker.flex_none()))
                 .children(badge.map(|badge| badge.flex_none()))
                 .children(terminal.map(|words| words.top(px(3.5)).right(px(room - 2.))))
@@ -7740,6 +7868,31 @@ impl Workspace {
         )
     }
 
+    /// × in a done worktree's dot's place: Delete worktree…'s question, as the user's.
+    fn repo_delete(&self, path: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (control, path) = (format!("repo-delete:{path}"), path.to_string());
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .flex_none()
+            .w(px(8.))
+            .flex()
+            .justify_center()
+            .text_size(px(12.))
+            .text_color(rgb(theme::MUTED))
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .cursor_pointer()
+            .child("×")
+            .child(self.controls.mark(control))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Delete worktree…: its tasks are done".into()))))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                // Where each shell is now: a worktree a terminal is in is not deleted.
+                this.tell_terminals();
+                this.dispatch(Action::WorktreeDelete { path: path.clone() }, this.input, window, cx);
+            }))
+    }
+
     /// A checkout's dot: grey while idle, the task's colour (or a session's) while at work, the
     /// needs-you colour; a commit's pulse is a ring that widens and fades from it.
     fn activity_dot(&self, dot: ottospace_core::model::repo_dots::Dot) -> Div {
@@ -7839,8 +7992,8 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; under the pointer, + (a worktree) and
-    /// the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
+    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         n: usize,
@@ -7866,6 +8019,16 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
+        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        let go = {
+            let path = path.clone();
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
+                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+            };
+            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
+        };
         // Folded: one dot for its checkouts, none while all are idle.
         let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
         // Its name drags it to another place: one the settings name as itself.
@@ -7882,8 +8045,10 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
                 words::words("repo-name", selected)
+                    .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()
@@ -8251,6 +8416,9 @@ impl Workspace {
                 .children(flash)
                 .children(target)
                 .child(scrollbar)
+                .children(self.dictate_ring(dictate::Spot::Pane(id)))
+                .children(self.dictate_chip(id, cx))
+                .children(self.dictate_card_view(id))
                 .into_any_element()
         } else {
             match pane.kind {
@@ -8401,16 +8569,28 @@ impl Workspace {
     fn render_spaces(&self, left: f32, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.model.shown_space().clone();
         let shown = self.model.shown_spaces();
-        // Home is its icon alone, always. Short of room, a space not selected is its badge
-        // alone, its title on hover. Shorter still, the badges that do not fit after the selected
-        // one give way to a count: the selected space always shows.
-        let compact = HOME_SPACE + shown.len().saturating_sub(1) as f32 * TITLED_SPACE > room;
-        let tight = compact && room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE;
-        let selected_width = if tight { MIN_SPACE } else { TITLED_SPACE };
+        // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
+        // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
+        // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
+        // to a count: the selected space always shows.
         let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
-        let fits = |n: usize| HOME_SPACE + selected_width + n as f32 * BADGE_SPACE <= room;
-        let badges =
-            if !compact || fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
+        let titled = usize::from(selected != Owner::Home);
+        let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
+        let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
+        let share = if titled == 0 || even >= selected_width {
+            even
+        } else {
+            (room - HOME_SPACE - selected_width) / others.max(1) as f32
+        };
+        let share = share.clamp(BADGE_SPACE, MAX_SPACE).floor();
+        let selected_width = selected_width.max(share);
+        let compact = share < MIN_SPACE;
+        let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
+        let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
+        // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
+        let titles: Vec<String> =
+            shown.iter().filter(|_| compact).map(|space| self.model.space_title(&space.of)).collect();
+        let letters = ottospace_core::talk::monograms(&titles.iter().map(String::as_str).collect::<Vec<_>>());
         let mut room_for = badges;
         let mut shown: Vec<(usize, &Space)> = shown
             .into_iter()
@@ -8480,7 +8660,8 @@ impl Workspace {
                     let space = self.model.space_activity(&of);
                     let badges: Vec<Div> = tasks
                         .iter()
-                        .take(5)
+                        // Small, as many as its share holds: each 11 points past the first's 18.
+                        .take(if small { ((share - 18.) / 11.) as usize + 1 } else { 5 }.min(5))
                         .enumerate()
                         .filter_map(|(at, id)| {
                             let least = if at == 0 { space } else { repo_dots::Activity::Idle };
@@ -8502,11 +8683,31 @@ impl Workspace {
                     breathing.set(breathing.get() || working && breath.is_some());
                     let dot = self.activity_dot(repo_dots::Dot { activity, task: None, pulse: None });
                     let opacity = breath.filter(|_| working).unwrap_or(1.);
-                    Some(div().flex_none().p(px(3.)).opacity(opacity).child(dot).into_any_element())
+                    let dot = div().flex_none().p(px(3.)).opacity(opacity).child(dot);
+                    // Its icon alone: its letters, a lit dot at their corner (Chrome's favicon, not a blank).
+                    let lead = match small {
+                        false => dot,
+                        true => div()
+                            .relative()
+                            .flex_none()
+                            .w(px(22.))
+                            .h(px(18.))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(theme::BORDER_STRONG))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .when(temporary, |d| d.italic())
+                            .child(letters[place].clone())
+                            .when(activity != repo_dots::Activity::Idle, |d| {
+                                d.child(dot.absolute().top(px(-6.)).right(px(-6.)))
+                            }),
+                    };
+                    Some(lead.into_any_element())
                 }
-                (_, Owner::Session { .. }) if small => {
-                    Some(div().child(ottospace_core::talk::monogram(&self.model.space_title(&of))).into_any_element())
-                }
+                (_, Owner::Session { .. }) if small => Some(div().child(letters[place].clone()).into_any_element()),
                 (Glyph::Home, _) => {
                     let ink = if on { theme::TEXT } else { theme::MUTED };
                     let house = svg().path(HOME_ICON).size(px(16.)).flex_none().text_color(rgb(ink));
@@ -8542,7 +8743,7 @@ impl Workspace {
             });
             // A temporary workspace's …: its menu, Keep (`MenuOf::Space`).
             let dots = match &of {
-                Owner::Workbook { id } if temporary && !small => {
+                Owner::Workbook { id } if temporary && !small && (on || share >= NARROW_SPACE) => {
                     let (id, control) = (*id, format!("space-menu:{id}"));
                     let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Space(id));
                     Some(
@@ -8590,19 +8791,23 @@ impl Workspace {
                 })
                 .relative()
                 .h_full()
-                // The selected space keeps its name; the others give way first.
-                .when(!small, |d| d.min_w(px(MIN_SPACE)).max_w(px(MAX_SPACE)).flex_shrink())
-                .when(on && compact && !small, |d| d.min_w(px(selected_width)))
-                .when(small || temporary, |d| {
+                // Each its share of the row; the selected keeps its name (`selected_width`).
+                // Its name typed: room for it, as the selected's.
+                .when(of != Owner::Home, |d| d.w(px(if on || renaming { selected_width } else { share })))
+                // Its title may be cut: whole on hover.
+                .tooltip({
                     let tip = tip.clone();
-                    d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+                    move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))
                 })
-                .when(small, |d| d.flex_none())
+                .flex_none()
+                // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
+                .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
-                // Home's house alone: as much room right as left. After `pr_1`, which would win.
-                .when(of == Owner::Home, |d| d.pr_3())
+                // An icon alone, in the middle; Home's house as much room right as left. After `pr_1`, which would win.
+                .when(small, |d| d.px_0().justify_center())
+                .when(of == Owner::Home, |d| d.px_3())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -8632,7 +8837,8 @@ impl Workspace {
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
                 )
                 .children(dots)
-                .children(hide.filter(|_| !small))
+                // Narrow, only the selected keeps its ×, as Chrome's tabs.
+                .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
                 .child(self.controls.mark(format!("space:{place}")))
                 .children(bar)
                 // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
@@ -9116,7 +9322,8 @@ impl Workspace {
                     }))
                     .children(clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip))),
             )
-            // What's next, and who's working.
+            // The Mac's load, what's next, and who's working.
+            .children(segments.usage)
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
@@ -10082,6 +10289,7 @@ impl Render for Workspace {
                     | Mark::StatusPlace
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
+                    | Mark::StatusUsage
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)
                     | Mark::OfferTip
@@ -10090,6 +10298,7 @@ impl Render for Workspace {
                     | Mark::DictateRing
                     | Mark::DictateStrip
                     | Mark::StatusDictation
+                    | Mark::DictateCard
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));
@@ -10275,6 +10484,7 @@ impl Render for Workspace {
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
+            .children(self.render_quick_look(window, cx))
             // Over the window's own controls: the bug report's frozen picture.
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))

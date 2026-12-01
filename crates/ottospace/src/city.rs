@@ -130,13 +130,26 @@ const CLEAR: f32 = 12.;
 const FEATHER: f32 = 40.;
 const LAYERS: usize = 16;
 
-/// What a folder's read was asked with: the folders git may run in, `city_exclude` as written
+/// What a folder's read was asked with: the folders git may run in, `Rules` as written
 /// (its keys resolved on the read's thread), and the files lit then, each with whether its call
 /// ran (a file an agent wrote may be new, once the call ends).
-type Asked = (Vec<String>, Exclude, Vec<(String, bool)>);
+type Asked = (Vec<String>, Rules, Vec<(String, bool)>);
 
-/// `city_exclude`: by checkout key (`*`, or a path), its entries.
-type Exclude = Vec<(String, Vec<String>)>;
+/// `city_exclude`, and `city_draw`'s folders drawn small: by checkout key (`*`, or a path), entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Rules {
+    exclude: Vec<(String, Vec<String>)>,
+    small: Vec<(String, Vec<String>)>,
+}
+
+impl Rules {
+    /// As the settings are now.
+    fn live() -> Rules {
+        let settings = crate::config::live();
+        let exclude = settings.city_exclude.clone().unwrap_or_default().into_iter().collect();
+        Rules { exclude, small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default() }
+    }
+}
 
 /// A thread of its own that answers each job with `work`, in order: of the jobs waiting, only
 /// the last of each `key` (a newer ask for the same thing replaces the older), the others answered
@@ -170,8 +183,8 @@ where
     (jobs, answers)
 }
 
-/// A folder's read: the folder, the folders git may run in, and `city_exclude`.
-type ReadJob = (String, Vec<String>, Exclude);
+/// A folder's read: the folder, the folders git may run in, and `Rules`.
+type ReadJob = (String, Vec<String>, Rules);
 
 /// Reads checkouts' files on a thread of its own: a folder when it comes on show, or the files
 /// its agents are at change, once each (`latest_each`). No timer of its own.
@@ -277,11 +290,10 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
 }
 
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
-/// `city_exclude` left out: for `city-replay`.
+/// `city_exclude` left out and `city_draw` drawn: for `city-replay`.
 pub(crate) fn plan_of(dir: &Path) -> Option<Atlas> {
     let roots = [dir.to_string_lossy().into_owned()];
-    let exclude: Exclude = crate::config::live().city_exclude.clone().unwrap_or_default().into_iter().collect();
-    read(dir, &roots, &exclude, &mut Kept::default(), &|| false)
+    read(dir, &roots, &Rules::live(), &mut Kept::default(), &|| false)
 }
 
 /// What a checkout's last read found, so the next (its agents moved on) reads only what changed:
@@ -293,18 +305,18 @@ struct Kept {
     log: Option<(String, Arc<strata::History>, Instant)>,
 }
 
-/// The plan of the checkout at `dir` (`checkout_files`), less the folders `exclude` leaves out
+/// The plan of the checkout at `dir` (`checkout_files`), less the folders `rules` leaves out
 /// for it (`city_filter`): dropped before the count and the layout, an untracked one never
-/// listed by git. Each file sized by its lines, as tall as its commits; what `kept` has of the
-/// last read is not read again. `None`: no city, or `gone` (its place closed) said to stop.
+/// listed by git. Each file sized by its lines, as tall as its commits; a folder `rules` draws
+/// small, quieted (`atlas::quieted`). What `kept` has of the last read is not read again. `None`: no city, or `gone` (its place closed) said to stop.
 fn read(
     dir: &Path,
     roots: &[String],
-    exclude: &[(String, Vec<String>)],
+    rules: &Rules,
     kept: &mut Kept,
     gone: &(dyn Fn() -> bool + Sync),
 ) -> Option<Atlas> {
-    let rule = city_filter::Exclude::new(&exclude_for(dir, exclude));
+    let rule = city_filter::Exclude::new(&exclude_for(dir, &rules.exclude));
     let keep = |name: &str| !rule.excludes(name);
     let limits = (MOST_FILES, MOST_BYTES, TIMEOUT);
     let (files, _) = checkout_files(dir, roots, limits, true, &rule.git_patterns(), &keep, gone)?;
@@ -332,7 +344,12 @@ fn read(
             commits
         }
     };
-    Some(atlas::atlas(&atlas::repo_with(&lined, &commits)))
+    let (small, plan) = (exclude_for(dir, &rules.small), atlas::repo_with(&lined, &commits));
+    let small = (!small.is_empty()).then(|| city_filter::Exclude::only(&small));
+    Some(atlas::atlas(&match small {
+        Some(small) => atlas::quieted(plan, &|folder| small.holds(folder)),
+        None => plan,
+    }))
 }
 
 /// Each of `files` (path, bytes) with its lines: git's count of the commit checked out (`head`)
@@ -1497,7 +1514,7 @@ impl Workspace {
             return;
         }
         let mut roots = None;
-        let exclude: Exclude = crate::config::live().city_exclude.clone().unwrap_or_default().into_iter().collect();
+        let exclude = Rules::live();
         let mut on_show: HashMap<String, Asked> = HashMap::new();
         let mut floors = HashSet::new();
         for at in self.city_places() {
@@ -3837,18 +3854,26 @@ mod tests {
         let top = top.canonicalize().unwrap();
         let roots = [top.to_string_lossy().into_owned()];
         let ids = |exclude: &[&str]| {
-            let exclude: Exclude = vec![("*".into(), exclude.iter().map(|e| e.to_string()).collect())];
+            let exclude = Rules {
+                exclude: vec![("*".into(), exclude.iter().map(|e| e.to_string()).collect())],
+                ..Rules::default()
+            };
             let read = read(&top, &roots, &exclude, &mut Kept::default(), &|| false);
             read.map(|atlas| atlas.places.into_iter().map(|p| p.id).collect::<Vec<_>>())
         };
         assert_eq!(ids(&["notes/archive"]), Some(vec!["src".into(), "src/a.rs".into()]));
         // A key that is this checkout's path: its own entries too.
-        let own: Exclude = vec![(top.to_string_lossy().into_owned(), vec!["src".into()])];
+        let own = Rules { exclude: vec![(top.to_string_lossy().into_owned(), vec!["src".into()])], ..Rules::default() };
         let left = read(&top, &roots, &own, &mut Kept::default(), &|| false);
         let left = left.map(|a| a.places.into_iter().map(|p| p.id).collect::<Vec<_>>());
         assert!(left.is_some_and(|ids| !ids.iter().any(|id| id.starts_with("src"))));
+        // `city_draw`'s small folder stays, quiet; the others are not.
+        let small = Rules { small: vec![("*".into(), vec!["notes".into()])], ..Rules::default() };
+        let quiet = read(&top, &roots, &small, &mut Kept::default(), &|| false).expect("a plan");
+        assert!(quiet.places.iter().all(|p| p.quiet == p.id.starts_with("notes")), "{quiet:?}");
+        assert!(quiet.places.iter().any(|p| p.quiet));
         // Its place closed while it read: no plan.
-        assert!(read(&top, &roots, &[], &mut Kept::default(), &|| true).is_none());
+        assert!(read(&top, &roots, &Rules::default(), &mut Kept::default(), &|| true).is_none());
         let all = ids(&["!node_modules"]).unwrap();
         assert!(
             all.contains(&"node_modules/m/i.js".to_string()) && all.contains(&"notes/archive/old.md".into()),
@@ -4303,15 +4328,15 @@ mod tests {
             let top = Path::new(dir).canonicalize().unwrap();
             let roots = [top.to_string_lossy().into_owned()];
             let (started, mut kept) = (Instant::now(), Kept::default());
-            let places = read(&top, &roots, &[], &mut kept, &|| false).map(|atlas| atlas.places.len());
+            let places = read(&top, &roots, &Rules::default(), &mut kept, &|| false).map(|atlas| atlas.places.len());
             let all = started.elapsed().as_secs_f64() * 1000.;
             // Its tab closed as it read: how long until the read lets go.
             let at = Instant::now();
-            drop(read(&top, &roots, &[], &mut Kept::default(), &|| true));
+            drop(read(&top, &roots, &Rules::default(), &mut Kept::default(), &|| true));
             println!("{dir}: a read whose place closed ends in {:.0} ms", at.elapsed().as_secs_f64() * 1e3);
             // Read again, nothing changed: what is kept is not read again.
             let started = Instant::now();
-            read(&top, &roots, &[], &mut kept, &|| false);
+            read(&top, &roots, &Rules::default(), &mut kept, &|| false);
             let again = started.elapsed().as_secs_f64() * 1000.;
             // Its parts: the list (and a stat each), every file's lines, the log.
             let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.;

@@ -86,8 +86,7 @@ impl Model {
         let checkout = self.checkout_at(dir);
         let repo = self.repos.iter().find(|repo| checkout.is_some_and(|at| paths(repo).any(|path| path == at)));
         let tree = repo.and_then(|repo| repo.worktrees.iter().find(|tree| Some(tree.path.as_str()) == checkout));
-        let worktree =
-            tree.map(|tree| Checkout { name: tree.branch.as_deref().unwrap_or(&tree.name), path: &tree.path });
+        let worktree = tree.map(|tree| Checkout { name: tree.label(), path: &tree.path });
         let repo = repo.map(|repo| Checkout { name: &repo.name, path: &repo.path });
         crate::talk::where_of(dir, home, repo, worktree)
     }
@@ -328,7 +327,7 @@ impl Model {
     fn checkout_title(&self, path: &str) -> Option<String> {
         self.repos.iter().find_map(|repo| {
             let worktree = repo.worktrees.iter().find(|worktree| worktree.path == path);
-            let named = worktree.map(|worktree| worktree.branch.clone().unwrap_or_else(|| worktree.name.clone()));
+            let named = worktree.map(|worktree| worktree.label().to_string());
             named.or((repo.path == path).then(|| repo.name.clone()))
         })
     }
@@ -445,6 +444,34 @@ impl Model {
         };
         let inside = |t: &crate::tasks::Task| self.task_worktree(t.id).is_some_and(|w| sessions::below(w, path));
         self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
+    }
+
+    /// A worktree the new-task box made for a task, ready to delete: listed on the branch it was
+    /// made on; each task it was made for done or dismissed, its agent stopped; nothing left to
+    /// merge by its branch's own read (`prs::nothing_to_merge`: unread is never "none"); no
+    /// session working there; deletable. Repos draws × in its dot's place. One the box did not
+    /// make (the user's own, an outside session's) is never marked.
+    pub fn worktree_done(&self, path: &str) -> bool {
+        let Some((repo, tree)) = self.linked_worktree(path) else { return false };
+        let made = |t: &&crate::tasks::Task| {
+            t.made.as_ref().is_some_and(|m| {
+                !m.removed && m.path == path && m.repo == repo.path && tree.branch.as_deref() == Some(m.branch.as_str())
+            })
+        };
+        let mut owners = self.tasks.list.iter().filter(made).peekable();
+        if owners.peek().is_none() {
+            return false;
+        }
+        let finished = |t: &crate::tasks::Task| {
+            (t.state == crate::tasks::State::Done || t.dismissed) && !self.agent_runs(&crate::talk::Subject::Task(t.id))
+        };
+        // Any session at work there, adopted or not: a dismissed task's goes on.
+        let session = self.at_work.iter().any(|s| s.repo == path);
+        owners.all(finished)
+            && !session
+            && self.checkout_branch(path).is_some_and(crate::prs::nothing_to_merge)
+            && self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle
+            && self.deletable(path)
     }
 
     /// The user may be asked to delete it: a listed linked worktree, nothing in it, not being

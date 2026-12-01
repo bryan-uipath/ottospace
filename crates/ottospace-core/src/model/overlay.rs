@@ -87,7 +87,8 @@ impl Model {
     /// reference): a click outside an overlay is its own, and dismisses neither.
     fn popped(&self) -> bool {
         let menu = self.row_menu.is_some() || self.agent.menu.is_some() || self.slot_dialog.is_some();
-        menu || self.palette.is_some() || self.picker.is_some() || self.confirm.is_some() || self.keys
+        let shown = self.keys || self.quick_look.is_some();
+        menu || self.palette.is_some() || self.picker.is_some() || self.confirm.is_some() || shown
     }
 
     /// A click outside both overlays and both rails: each closes.

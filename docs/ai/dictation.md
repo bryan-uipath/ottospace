@@ -34,7 +34,7 @@ cannot tell right ⌥ alone.
 | Tap (under 300 ms) | Hands-free: a second tap, or ↵, stops and inserts |
 | ⇧ held as it starts | As said: no translation (§4) |
 | Esc | Stop, insert nothing |
-| Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. If the hold had passed 300 ms, the mic was open for that while: the ring showed it |
+| Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. The mic opens as the key goes down, so its dot may flash; nothing heard is kept |
 
 A setting, `dictate_key` (`"right_option"`, `"off"`), for keyboards without one in reach. Each box
 also has a mic button that does the same by mouse. Rejected: 🌐 fn (macOS claims it for emoji,
@@ -110,6 +110,12 @@ Chosen by what runs in the pane, with ⇧ as the one way out:
   Normal mode) takes letters as commands. Line breaks and control characters are taken out of
   dictated words and of every card.
 
+As built (slice 2, as said): the pane focused takes the words; while heard they are in a chip
+over its foot and the pane is ringed. Kept, they are pasted only if the program asked for
+brackets, else nothing is typed and the status bar says so. The shell in front (`front_pid` none)
+takes a command line through the spoken-symbol table; any program, prose, one line
+(`dictation::typed_for`). Translation, ⇧ and the OSC 133 evidence come with the command card.
+
 The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" `-p`, "pipe" `|`,
 "slash" `/`, "tilde" `~`, "dot" `.`, "quote … end quote" `"…"`, and so on.
 
@@ -124,6 +130,20 @@ The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" 
 - Before the first translation, never after: a one-time question says what leaves the Mac (the
   words, the folder's path, the shell and the OS, to the user's own agent CLI; not the
   scrollback) and asks to go on. Declined, the shell prompt takes words as said.
+
+As built (slice 4): the card shows after words kept at the shell in front (`front_pid` none, the
+pane started as a shell; OSC 133 marks are not read yet, so a builtin `read` looks the same: the
+card shows, nothing is typed until ↵). A red command is inserted on a second ↵, as it is: a `#`
+does not make it inert (zsh's prompt takes no comments by default, and `# a; rm b` still runs
+`rm`). The command's own words can only raise its risk (`dictation::floor`: `rm`, `sudo`, `push`,
+`--force`, `reset --hard` are red; `;`, `|`, `$(`, a redirect at least amber). `⇧` + Right ⌥ types
+as said. `translate_runner` other than `claude` is refused: Codex's wire cannot turn tools off.
+The translator runs from an empty folder of its own with `--setting-sources user`: no repository's
+hooks or `CLAUDE.md` load. Its answer must be exactly one JSON object (a code fence round it is
+allowed); its command is kept as given, refused if it holds a line break. Green only for a known
+reader with nothing joined; anything unknown is amber. The card takes ↵ and Esc only while its
+terminal has the keyboard and no dictation is on; any other key drops it; a held ↵'s repeats reach
+nothing; a program in front of the shell gets no command.
 
 **The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with its
 tools off: it answers in text and can run nothing. A runner whose wire cannot turn tools off does

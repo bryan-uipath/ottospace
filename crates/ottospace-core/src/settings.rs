@@ -140,6 +140,9 @@ pub struct Settings {
     /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
+    /// Dictation's command card (`dictation` flag): `{"translate": true, "translate_model": "haiku"}`.
+    #[serde(default)]
+    pub dictation: Option<Dictation>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane (`agent_mode` flag).
     #[serde(default)]
@@ -217,6 +220,10 @@ pub struct Settings {
     /// (`city_filter`).
     #[serde(default)]
     pub city_exclude: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    /// How the code city draws folders, by checkout, as `city_exclude` names them:
+    /// `{"~/notes": {"archives": "small"}}` (`city_filter::small`).
+    #[serde(default)]
+    pub city_draw: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, CityDraw>>>,
     /// How opaque terminals' and explorers' backgrounds are over their tab's city
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
@@ -266,6 +273,14 @@ pub enum NotifyFor {
     #[default]
     All,
     Links,
+}
+
+/// How the code city draws a folder `city_draw` names: `small`, a quarter of its ground, low and
+/// muted, still opening as the camera nears. (A folder it does not name is drawn as any other.)
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CityDraw {
+    Small,
 }
 
 /// How opaque a pane's background may be over the city behind its tab.
@@ -409,6 +424,15 @@ impl Settings {
                 return Err(format!("{name:?} is not `claude`, `codex` or one with a model, as `codex-gpt-6-astra`"));
             }
         }
+        // Only a runner whose tools can be turned off translates; its model, a name.
+        if let Some(dictation) = &settings.dictation {
+            if dictation.translate_runner.as_deref().is_some_and(|runner| runner != "claude") {
+                return Err("dictation.translate_runner: only `claude` translates (it runs with no tools)".into());
+            }
+            if !crate::agents::is_name(dictation.model()) {
+                return Err(not_a_model(&format!("{:?}", dictation.model())));
+            }
+        }
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
             return Err(not_a_model(&format!("{id:?}")));
         }
@@ -451,6 +475,14 @@ impl Settings {
         }
         if let Some(exclude) = settings.city_exclude.as_ref() {
             crate::city_filter::check_setting(exclude)?;
+        }
+        if let Some(draw) = settings.city_draw.as_ref() {
+            // `!target` keeps a folder `city_exclude` would leave out: it names none to draw.
+            if let Some(kept) = draw.values().flat_map(|folders| folders.keys()).find(|f| f.starts_with('!')) {
+                return Err(format!("city_draw names folders, not {kept:?}: write {:?}", &kept[1..]));
+            }
+            let folders = draw.iter().map(|(key, folders)| (key.clone(), folders.keys().cloned().collect()));
+            crate::city_filter::check_setting(&folders.collect())?;
         }
         if let Some(colours) = settings.city_folder_colors.as_ref() {
             crate::city_colours::FolderColours::new(colours)?;
@@ -673,6 +705,29 @@ fn problems(text: &str) -> (Settings, Vec<String>) {
     (settings, said.into_iter().map(clean).collect())
 }
 
+/// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dictation {
+    /// The card's one-time question, answered: `true` translates, `false` types as said. Unset:
+    /// the card asks.
+    #[serde(default)]
+    pub translate: Option<bool>,
+    /// The agent CLI that translates: `claude` (default), the one that can run with no tools.
+    #[serde(default)]
+    pub translate_runner: Option<String>,
+    /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
+    #[serde(default)]
+    pub translate_model: Option<String>,
+}
+
+impl Dictation {
+    /// The model to translate with.
+    pub fn model(&self) -> &str {
+        self.translate_model.as_deref().unwrap_or("haiku")
+    }
+}
+
 /// The keys of `now` that differ from `started` and are read only at start. Every field is
 /// named: a new one does not compile until it is put on a side.
 fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
@@ -701,6 +756,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         default_agent: _,
         conversation_view: _,
+        // Read each time a card translates.
+        dictation: _,
         agent_mode: _,
         capture_key,
         return_double_cmd,
@@ -726,6 +783,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_folder_colors: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
+        city_draw: _,
         // Told to the core again on each good read.
         opacity: _,
         // Told to the core again on each good read, as Features… writes them.
@@ -870,6 +928,18 @@ pub fn with_value(text: &str, key: &str, value: &serde_json::Value) -> Result<St
     Ok(format!("{bom}{}", spliced.unwrap_or_else(fresh)))
 }
 
+/// `text` with `dictation.translate` set to `on`: the other `dictation` keys, and every other key,
+/// as the file has them now.
+pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> {
+    let mut keys = match object(text)?.remove("dictation") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(keys)) => keys,
+        Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
+    };
+    keys.insert("translate".into(), on.into());
+    with_value(text, "dictation", &serde_json::Value::Object(keys))
+}
+
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
 /// e.g. `{"features": {"marks": true}}` and `apps_section` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
@@ -880,6 +950,34 @@ pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> 
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
+}
+
+/// The file's value of top-level `key` as JSON text, read as the app reads it (a BOM first is
+/// fine). `None`: not set, or the file is no JSON object.
+pub fn value_of(text: &str, key: &str) -> Option<String> {
+    object(text).ok()?.get(key).map(serde_json::Value::to_string)
+}
+
+/// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
+/// command may name one.
+pub const WITHHELD: [&str; 3] = ["calendar_ics", "calendar_email", "agent_commands"];
+
+/// The file as the `settings` request gives it: `values` (its keys, those of `WITHHELD` left
+/// out), `withheld` (those of them it sets) and `wrong` (what is wrong, `Settings::read`'s lines;
+/// a withheld key's line without its words). e.g. `{"calendar_ics": "https://…", "opacity": 2}` →
+/// `{"values": {"opacity": 2}, "withheld": ["calendar_ics"], "wrong": ["opacity: …"]}`.
+pub fn for_clients(text: &str) -> serde_json::Value {
+    let (mut keys, mut wrong) = match object(text) {
+        Ok(keys) => (keys, Settings::read(text).1),
+        Err(why) => (serde_json::Map::new(), vec![why]),
+    };
+    let withheld: Vec<&str> = WITHHELD.into_iter().filter(|key| keys.remove(*key).is_some()).collect();
+    for line in &mut wrong {
+        if let Some(key) = WITHHELD.iter().find(|key| line.starts_with(&format!("{key}:"))) {
+            *line = format!("{key}: not as it should be (its value is withheld)");
+        }
+    }
+    serde_json::json!({ "values": keys, "withheld": withheld, "wrong": wrong })
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
@@ -1004,6 +1102,24 @@ pub fn expand_home(path: &str, home: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client sees every key but the private ones, which it is told are set; a mistake in one
+    /// is said without its words.
+    #[test]
+    fn a_client_sees_the_settings_without_their_secrets() {
+        let text = r#"{"calendar_ics": "https://cal.example/s3cret.ics", "calendar_email": 7,
+            "agent_commands": {"claude": "ja claude"}, "opacity": 0.8, "nope": 1}"#;
+        let seen = for_clients(text);
+        assert_eq!(seen["values"], serde_json::json!({ "opacity": 0.8, "nope": 1 }));
+        assert_eq!(seen["withheld"], serde_json::json!(["calendar_ics", "calendar_email", "agent_commands"]));
+        let wrong: Vec<&str> = seen["wrong"].as_array().unwrap().iter().filter_map(|l| l.as_str()).collect();
+        assert!(wrong.contains(&"calendar_email: not as it should be (its value is withheld)"), "{wrong:?}");
+        assert!(wrong.iter().any(|l| l.starts_with("nope:")), "{wrong:?}");
+        assert!(!seen.to_string().contains("s3cret") && !seen.to_string().contains("ja claude"));
+        let empty = serde_json::json!({ "values": {}, "withheld": [], "wrong": [] });
+        assert_eq!(for_clients(""), empty, "no file: the defaults");
+        assert_eq!(for_clients("[1]")["wrong"], serde_json::json!(["the file must be a JSON object: { ... }"]));
+    }
 
     #[test]
     fn a_value_is_set_in_the_file_as_it_is() {
@@ -1249,6 +1365,24 @@ mod tests {
         }
     }
 
+    /// `city_draw` names folders as `city_exclude` does, each `small`; anything else refused.
+    #[test]
+    fn city_draw_names_folders_inside_the_checkout_small_or_city() {
+        let (ok, wrong) = Settings::read(r#"{"city_draw": {"~/notes": {"archives": "small"}}}"#);
+        assert_eq!((ok.city_draw.map(|c| c["~/notes"]["archives"]), wrong.len()), (Some(CityDraw::Small), 0));
+        let bad = [
+            r#"{"*": {"../x": "small"}}"#,
+            r#"{"*": {"a": "pile"}}"#,
+            r#"{"*": {"a": "city"}}"#,
+            r#"{"*": {"!target": "small"}}"#,
+        ];
+        for bad in bad.map(|b| format!(r#"{{"city_draw": {b}}}"#)) {
+            let bad = bad.as_str();
+            let (bad, wrong) = Settings::read(bad);
+            assert!(bad.city_draw.is_none() && wrong.len() == 1 && wrong[0].starts_with("city_draw: "), "{wrong:?}");
+        }
+    }
+
     /// `city_exclude` names folders by checkout; one outside the checkout is refused, said.
     #[test]
     fn city_exclude_names_folders_inside_the_checkout() {
@@ -1473,7 +1607,7 @@ mod tests {
             wrong,
             [
                 "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation"
+                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
@@ -1502,7 +1636,8 @@ mod tests {
             .with(crate::features::Feature::CityKinds, false)
             .with(crate::features::Feature::WebPanes, false)
             .with(crate::features::Feature::CityGoto, false)
-            .with(crate::features::Feature::Dictation, false);
+            .with(crate::features::Feature::Dictation, false)
+            .with(crate::features::Feature::SystemUsage, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
         assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));

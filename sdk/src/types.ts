@@ -1080,6 +1080,8 @@ export interface CheckoutRow {
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
   pulsing: boolean;
+  /** A linked worktree whose tasks are all done, nothing in it: marked `done`, for the user's Delete worktree…. */
+  done: boolean;
   /** Where the row was laid out, scrolled out of view or not. Null while the section is not drawn. */
   row: Rect | null;
 }
@@ -1450,6 +1452,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
+  tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
@@ -1629,6 +1633,8 @@ export interface Model {
   /** "Copied 3 lines", while it shows. */
   clip: Clip | null;
   keys: boolean;
+  /** A chat's picture over the window (Quick Look), while it shows: its place among its message's pictures. Never a path. Only the user opens one. */
+  quick_look: { at: number; of: number } | null;
   /** The terminal pane in visual mode. */
   visual: PaneId | null;
   ax_overlay: boolean;
@@ -1658,6 +1664,9 @@ export interface Model {
   /** The dictation on (the `dictation` flag), or null. Never its words: they are the user's once
    * inserted, as typed. Only the user starts or stops one. */
   dictation: Dictation | null;
+  /** The command card over a terminal after words kept at its shell prompt: its pane and stage
+   * (the risk of the command it proposes), never its words or command. */
+  dictate_card: DictateCard | null;
   /** Today's finished transcripts (`transcripts_dir`), newest first: file name, start, length;
    * never their text. `open`: the one the user opened read-only in the drawer, or null. */
   transcripts: { today: PastTranscript[]; open: string | null };
@@ -1711,8 +1720,11 @@ export interface Decisions {
   ticket: number | null;
   /** Triage on show (`decision_sources`): its card (`item` null) or the item being sorted. */
   sort: DecisionSorting | null;
-  /** The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`. */
-  week: { proposal: number } | "carry" | null;
+  /**
+   * The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`; or
+   * an agent's proposal of one setting (`{"setting": revision}`).
+   */
+  week: { proposal: number } | { setting: number } | "carry" | null;
   /** The card on show changed since it was first drawn: the user's next key only says they saw it. */
   changed: boolean;
   at: number;
@@ -1818,13 +1830,22 @@ export interface PastTranscript {
   length_ms: number;
 }
 
+export interface DictateCard {
+  pane: number;
+  /** The question, translating, the proposed command's risk (`read`, `change`, `delete`), a red one's
+   * second ↵ (`confirm`), or no command (`failed`). */
+  stage: "ask" | "translating" | "read" | "change" | "delete" | "confirm" | "failed";
+}
+
 export interface Dictation {
   /** Where the words go: the new-task box, or the reply of a conversation on show. */
-  target: "compose" | { reply: Subject };
+  target: "compose" | { reply: Subject } | { terminal: number };
   /** Right Option held, hands-free after a tap or the mic button, or closing (its last words to come). */
   press: "held" | "hands_free" | "closing";
   /** When it started, ms (the key's clock). */
   started_ms: number;
+  /** Started with ⇧: into a terminal as said, never translated. */
+  as_said: boolean;
 }
 
 export interface Listen {
@@ -2475,7 +2496,7 @@ export interface Snapshot {
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
   compose_plan: { agent: string; starts: boolean; dir: string | null; branch: string | null } | null;
-  /** The one line under the box: what ↵ does, then the other keys (`↵ start · ⌘⇧↵ later · Esc`; who and where are the pickers'). Null while the box is closed. */
+  /** The one line under the box: what ↵ does, then the other keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`; who and where are the pickers'). Null while the box is closed. */
   compose_status: string | null;
   /** Images pasted in the new-task box: how many, never their names. */
   compose_images: number;
@@ -2649,7 +2670,9 @@ export interface Snapshot {
   /**
    * The status bar's segments: the focused pane's folder and branch, or its app (`place`, null on
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
-   * title); the agents of every workspace; how many steps a narrow window shortened them (0 to 3).
+   * title); the agents of every workspace; with `system_usage`, the Mac's load (`usage`: its text,
+   * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); how many
+   * steps a narrow window shortened them (0 to 4).
    */
   status_bar: {
     /** The mode's block at the bar's left, while it names a mode (APP, LIST, SELECT, GO TO, LETTER). */
@@ -2670,6 +2693,7 @@ export interface Snapshot {
       needs_you: number;
       terminal: Rect | null;
     };
+    usage: { text: string; rect: Rect | null } | null;
     shrink: number;
   };
   /**
@@ -2798,6 +2822,23 @@ export interface Scrollbar {
   track: Rect;
   thumb: Rect;
   opacity: number;
+}
+
+/** The user's `settings.json` now: its keys, the private ones only named in `withheld`. */
+export interface SettingsReply {
+  ok: true;
+  values: Record<string, unknown>;
+  withheld: string[];
+  wrong: string[];
+  /** The keys `settingsPropose` may name. */
+  proposable: string[];
+}
+
+/** What a settings proposal came to: a card waiting (its revision), or what the file says already. */
+export interface SettingsProposeReply {
+  ok: true;
+  status: "pending" | "same";
+  revision: number | null;
 }
 
 export interface MarksReply {
