@@ -22,8 +22,8 @@ pub enum Binding {
     PickPane,
     /// ⌘⇧X: a file explorer of the checkout on show.
     FileExplorer,
-    /// ⌘B: a web page beside, its address to type (`web_panes`). `mark_pane` was ⌘B's too: its
-    /// count is of that key, so it is kept for ⌘⇧B, Mark Tab.
+    /// ⌘B: a web page beside, its address to type (`web_panes`). ⌘B was Mark Pane's: `mark_pane`'s
+    /// count, of ⌘B and ⌘⇧B, is not read.
     NewWebPage,
     ClosePane,
     FocusNext,

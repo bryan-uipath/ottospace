@@ -8278,7 +8278,7 @@ impl Workspace {
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             Kind::Web { .. } => "Web".into(),
         };
-        // A marked pane says so, with its letter: ⌘B gives no other sign while the Marks list is shut.
+        // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
         let marked = marked.map(|mark| mark.key.map_or("◆".to_string(), |key| format!("◆ {}", key.to_uppercase())));
@@ -10316,9 +10316,12 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.ask_close_tab(None, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &crate::commands::NewWebPage, window, cx| {
-                this.dispatch(Action::WebNew, this.input, window, cx);
-            }))
+            .on_action(cx.listener(
+                |this, _: &crate::commands::NewWebPage, window, cx| match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebNew, this.input, window, cx)),
+                    false => cx.propagate(),
+                },
+            ))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))

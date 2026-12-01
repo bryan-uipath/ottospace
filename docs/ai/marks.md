@@ -90,10 +90,10 @@ seconds: a directory on a mount that hangs does not freeze the window.
 
 ## Taking a mark off
 
-⌘B on a marked pane, × on a row, or `x` in list mode. The Marks section then offers "Mark
+Mark Pane on a marked pane, × on a row, or `x` in list mode. The Marks section then offers "Mark
 removed · Undo" for six seconds, the same line the Tasks section uses. `u` in list mode puts
 the last removed mark back while the Marks section is open (in other sections `u` is a task's
-undo). ⌘B again on the same pane or tab within the six seconds puts the same mark back, with
+undo). Marking the same pane or tab again within the six seconds puts the same mark back, with
 its name and letter.
 
 ## Decisions
