@@ -1040,8 +1040,8 @@ pub enum Action {
     PrOpen {
         path: String,
     },
-    /// The user's ⌘-click on a terminal's link (`term_links::link_at`): it opens in the browser,
-    /// or with `web_panes` beside `pane`, the terminal clicked.
+    /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
+    /// viewer's: it opens in the browser, or with `web_panes` beside `pane` (none: the focused one).
     LinkOpen {
         url: String,
         pane: Option<PaneId>,
