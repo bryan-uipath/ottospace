@@ -16262,8 +16262,8 @@ fn a_message_right_after_stop_resumes_once_and_nothing_says_it_cannot() {
 }
 
 /// A task's agent ran here and ottospace quit. On the same home again: its agent ended with the
-/// app, nothing says another terminal has its session, its file's past shows, and the user's
-/// message goes on with the same session (`--resume <id>`).
+/// app, it is gone on with by itself in the same session (`--resume <id>`), nothing says another
+/// terminal has it, and the user's message goes to it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_talked_to_before_a_restart_is_gone_on_with_after_it() {
@@ -16307,26 +16307,26 @@ fn a_task_talked_to_before_a_restart_is_gone_on_with_after_it() {
         let state = o.call(json!({"cmd": "state"}));
         (state["state"]["talk"]["task"] == 1 && state["state"]["talk"]["open"] == true).then_some(state)
     });
-    assert_eq!((&back["drawer"]["note"], starts()), (&Value::Null, 1), "{}", back["drawer"]);
-    // What its file has of before (here one message), not as another terminal's: no read-only banner.
-    let past = otto.wait_for("its past", |o| {
+    assert_eq!(back["drawer"]["note"], Value::Null, "{}", back["drawer"]);
+    // It ran at quit: gone on with by itself, in the same session (#610), not as another
+    // terminal's: no read-only banner.
+    let past = otto.wait_for("the resume", |o| {
         let past = chat(o)["transcript"].clone();
-        (past["entries"].as_array()?.len() == 1).then_some(past)
+        (starts() == 2 && past["live"] == true).then_some(past)
     });
-    assert_eq!((&past["watched"], &past["live"]), (&json!(false), &json!(false)), "{past}");
-    // A client's key resumes nothing; the user's message does, in the same session.
-    otto.call(json!({"cmd": "key", "keys": "x enter"}));
-    assert_eq!(starts(), 1, "a client's key started it");
-    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
-    otto.user_key("s a y space h e l l o enter");
-    otto.wait_for("the resume, and the message", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        assert_eq!(state["drawer"]["note"], Value::Null, "nothing says it cannot");
-        (starts() == 2 && read("stdin").contains(r#""text":"say hello""#)).then_some(())
-    });
+    assert_eq!(past["watched"], json!(false), "{past}");
     let argv = read("argv");
     let resumed = argv.lines().skip_while(|a| *a != "--resume").nth(1);
     assert_eq!(resumed, Some(session.as_str()), "{argv}");
+    // The user's message goes to it, and starts nothing more.
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("s a y space h e l l o enter");
+    otto.wait_for("the message", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        assert_eq!(state["drawer"]["note"], Value::Null, "nothing says it cannot");
+        read("stdin").contains(r#""text":"say hello""#).then_some(())
+    });
+    assert_eq!(starts(), 2, "once");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -16355,6 +16355,8 @@ fn an_agent_resumed_at_the_next_start_shows_its_earlier_turns() {
 
     let otto = launch_env("restart-past-2", &env);
     otto.wait_for("the resume", |o| (starts() == 2 && chat(o)["transcript"]["live"] == true).then_some(()));
+    // The restore folds the sidebar: the user opens Tasks.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let resumed = chat(&otto)["transcript"].clone();
     // Its file's message first, then the quiet divider: one conversation.
@@ -19104,7 +19106,7 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
 
 /// With `web_panes` the user's ⌘-click on a terminal's link opens it in a web pane beside, not in
 /// the browser; a client's opens nothing. Its URL is not in the state: the title is the host.
-/// A test run starts no browser: the pane says so.
+/// Clicked again, its pane is focused. A test run starts no browser: the pane says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
@@ -19119,6 +19121,10 @@ fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
     assert_eq!(webs(&reply), [json!({"type": "web"})]);
     assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(0), "not in the browser");
     assert_eq!(otto.drawn()["titles"]["2"], "example.com");
+    // Again: its pane is focused, not a second opened.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    let reply = click_with(&otto, on, &["cmd"], true);
+    assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
