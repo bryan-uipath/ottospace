@@ -243,7 +243,7 @@ impl Feature {
                 "The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high"
             }
             Feature::Routines => {
-                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire: listed, not run yet"
+                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task"
             }
         }
     }

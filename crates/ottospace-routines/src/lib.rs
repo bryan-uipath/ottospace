@@ -74,17 +74,17 @@ pub fn read(dir: &Path, now: u64) -> (Vec<Routine>, Vec<Broken>) {
 
 /// One file's text as a routine. None: no frontmatter with a `trigger:`, so no routine.
 pub(crate) fn parse(file: &str, text: &str, now: u64) -> Option<Result<Routine, String>> {
-    let front = frontmatter(text)?;
+    let (front, body) = frontmatter(text)?;
     // A top-level `trigger` key, block or flow style (`{trigger: {cron: ..}}`). YAML that does not
     // read is a routine only if it seems to mean one, so a note's odd frontmatter is no error.
     let keyed = match serde_norway::from_str::<serde_norway::Value>(front) {
         Ok(value) => value.get("trigger").is_some(),
         Err(_) => front.contains("trigger"),
     };
-    keyed.then(|| routine(file, front, now))
+    keyed.then(|| routine(file, front, body, now))
 }
 
-fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
+fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, String> {
     let front: Front = serde_norway::from_str(front).map_err(|e| format!("frontmatter: {e}"))?;
     let Spec { cron, event, watch, check_every } = front.trigger;
     let every = |default: Duration| match &check_every {
@@ -108,7 +108,8 @@ fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
         Model::One(one) => one,
         Model::Many(many) => many.join(" | "),
     });
-    Ok(Routine { name, file: file.into(), trigger, next_fire, model, permission: front.permission_mode })
+    let (permission, body) = (front.permission_mode, body.trim().to_string());
+    Ok(Routine { name, file: file.into(), trigger, next_fire, model, permission, body })
 }
 
 /// The first time after `now` (ms) that `pattern` matches, in local time. Read as ottobot's
@@ -129,11 +130,12 @@ fn duration(text: &str) -> Option<Duration> {
     Duration::try_from(span).ok().filter(|span| !span.is_zero())
 }
 
-/// The frontmatter between a first line `---` and the next line `---`.
-fn frontmatter(text: &str) -> Option<&str> {
+/// The frontmatter between a first line `---` and the next line `---`, and what follows it.
+fn frontmatter(text: &str) -> Option<(&str, &str)> {
     let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
     let end = rest.find("\n---")?;
-    Some(&rest[..end])
+    let after = rest[end + 4..].trim_start_matches('-');
+    Some((&rest[..end], after.trim_start_matches(['\r', '\n'])))
 }
 
 /// The `.md` files under `dir`, at most `MAX_ENTRIES` entries looked at in all. Notes that are no
@@ -204,6 +206,7 @@ mod tests {
         assert_eq!(ci.trigger, Trigger::Cron { pattern: "30 7 * * *".into() });
         assert_eq!((ci.model.as_deref(), ci.permission.as_deref()), (Some("investigate"), None));
         assert!(ci.next_fire.is_some());
+        assert_eq!(ci.body, "Body.");
         let event = "---\nmodel: [claude/opus@high, codex/gpt-6-astra]\npermission_mode: bypassPermissions\ntrigger:\n  event: \"New \\\"errors\\\" in logs\"\n  check_every: 30m\n  cooldown: 30m\n---\nBody";
         let event = parse("logs/watcher.md", event, 0).unwrap().unwrap();
         let flow = parse("f.md", "---\n{trigger: {watch: CI failed}}\n---\n", 0).unwrap().unwrap();

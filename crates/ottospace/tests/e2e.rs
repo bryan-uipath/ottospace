@@ -22915,3 +22915,87 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
+    // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
+    // a command: the run asks by default, so it needs the user.
+    let root = support::temp(&format!("ottospace-e2e-routine-run-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let ask = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh run list","description":"List runs"},"tool_use_id":"toolu_r1"}}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), format!("{ask}\n")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-run", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\nmodel: claude/claude-haiku-5-5@high\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-run", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    otto.wait_for("the routine drawn", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"].as_array()?.clone();
+        (rows.len() == 1 && !rows[0]["row"].is_null()).then_some(())
+    });
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let last = std::cell::Cell::new(None);
+    let play = otto.wait_for("▶ at rest", |o| {
+        let now = o.control("routine-run:0");
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+
+    // A client's click on ▶ runs nothing.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": play[0], "y": play[1]}));
+    }
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["tasks"]["list"], json!([]), "{}", state["state"]["tasks"]);
+    assert!(state["routines_bar"]["rows"][0]["run"].is_null());
+
+    // The user's: a task, the routine's run, its agent asked the routine, in the routines folder.
+    otto.user_click(play);
+    let row = otto.wait_for("the run needs the user", |o| {
+        let row = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0].clone();
+        (row["run"]["state"] == "needs_you").then_some(row)
+    });
+    let task = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+    assert_eq!(
+        (&task["id"], &task["routine"], &task["title"]),
+        (&row["run"]["task"], &json!("made-up-ci"), &json!("made-up-ci"))
+    );
+    let routines = dir.canonicalize().unwrap();
+    let folder = task["folder"].as_str().map(|f| Path::new(f).canonicalize().unwrap());
+    assert_eq!(folder.as_deref(), Some(routines.as_path()), "{task}");
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains("Task: made-up-ci") && stdin.contains("routine `made-up-ci`"), "{stdin}");
+    assert!(stdin.contains("Made-up instructions."), "{stdin}");
+    let argv = std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(argv.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--model", "claude-haiku-5-5"]), "{argv}");
+    assert!(!argv.contains("bypassPermissions"), "a run asks: {argv}");
+
+    // ▶ again while it waits (the run's conversation put the section away): no second run.
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let again = otto.wait_for("▶ drawn again", |o| {
+        let now = o.control_opt("routine-run:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(again);
+    let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().unwrap().len();
+    assert_eq!(tasks, 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
