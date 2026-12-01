@@ -8,6 +8,9 @@ use ottospace_core::model::PaneId;
 
 use crate::theme;
 
+/// Rung as a page paints, from Chromium's work: the workspace draws again.
+pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
+
 /// Why a web pane shows no page.
 fn unavailable(why: &str, url: &str) -> AnyElement {
     div()
@@ -29,10 +32,6 @@ pub(crate) struct Pages;
 #[cfg(not(feature = "web"))]
 impl Pages {
     pub(crate) fn running(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn painted(&mut self) -> bool {
         false
     }
 
@@ -67,7 +66,6 @@ mod cef_pages {
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
-        fresh: bool,
     }
 
     pub(crate) struct Page {
@@ -91,9 +89,13 @@ mod cef_pages {
     struct Host;
 
     wrap_app! {
-        struct HostApp { app: Host }
+        struct HostApp { pumper: BrowserProcessHandler }
 
         impl App {
+            fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+                Some(self.pumper.clone())
+            }
+
             fn on_before_command_line_processing(
                 &self,
                 _process_type: Option<&CefStringUtf16>,
@@ -103,6 +105,17 @@ mod cef_pages {
                 if let Some(line) = command_line {
                     line.append_switch(Some(&"use-mock-keychain".into()));
                 }
+            }
+        }
+    }
+
+    wrap_browser_process_handler! {
+        struct Pumper { host: Host }
+
+        impl BrowserProcessHandler {
+            // Chromium has work in `delay_ms`; asked on any thread.
+            fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+                schedule(delay_ms);
             }
         }
     }
@@ -154,10 +167,9 @@ mod cef_pages {
                 if status != 0 || buffer.is_null() {
                     return;
                 }
-                let mut frame = self.painter.frame.borrow_mut();
                 // SAFETY: made above, owned here.
-                frame.surface = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
-                frame.fresh = true;
+                self.painter.frame.borrow_mut().surface = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
+                super::PAINTED.ring();
             }
         }
     }
@@ -205,7 +217,6 @@ mod cef_pages {
             };
             let settings = Settings {
                 root_cache_path: home.join("web").to_string_lossy().as_ref().into(),
-                // An event-driven pump comes next.
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
@@ -214,7 +225,7 @@ mod cef_pages {
             let started = initialize(
                 Some(args.as_main_args()),
                 Some(&settings),
-                Some(&mut HostApp::new(Host)),
+                Some(&mut HostApp::new(Pumper::new(Host))),
                 std::ptr::null_mut(),
             );
             if started != 1 {
@@ -226,13 +237,6 @@ mod cef_pages {
 
         pub(crate) fn running(&self) -> bool {
             matches!(self, Pages::Running(_))
-        }
-
-        /// True if a page painted since the last call.
-        pub(crate) fn painted(&mut self) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            // Taken here, not by the draw: a page not on show must not ask for frames forever.
-            pages.values().filter(|page| std::mem::take(&mut page.frame.borrow_mut().fresh)).count() > 0
         }
 
         /// A page for each web pane in `panes` (pane, url, on show); the page of a pane gone is
@@ -305,23 +309,56 @@ mod cef_pages {
         }
     }
 
-    /// Chromium's work, ~120 times a second, from a main run loop timer: outside GPUI's updates.
-    /// The work runs AppKit's events; inside an update GPUI could not take them and dropped them
-    /// (every key). Default mode: not inside a menu's or a modal's loop, nor a live resize's.
+    /// The main run loop's timer that does Chromium's work, made once Chromium started.
+    static TIMER: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    /// Chromium's work when it asks (`schedule`), and ~30 times a second at least (as CEF's own
+    /// sample's pump), from a main run loop timer: outside GPUI's updates. The work runs AppKit's
+    /// events; inside an update GPUI could not take them and dropped them (every key). Default
+    /// mode: not inside a menu's or a modal's loop, nor a live resize's.
     fn pump() {
-        use core_foundation::{date::CFDate, runloop::*};
+        use core_foundation::{base::TCFType, date::CFDate, runloop::*};
         // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
         extern "C" fn work(_: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
             do_message_loop_work();
         }
-        let timer = CFRunLoopTimer::new(CFDate::now().abs_time(), 0.008, 0, 0, work, std::ptr::null_mut());
+        let timer = CFRunLoopTimer::new(CFDate::now().abs_time(), 1. / 30., 0, 0, work, std::ptr::null_mut());
         // SAFETY: a constant of CoreFoundation's. The run loop retains the timer, for the app's life.
         CFRunLoop::get_main().add_timer(&timer, unsafe { kCFRunLoopDefaultMode });
+        TIMER.store(timer.as_concrete_TypeRef().cast(), std::sync::atomic::Ordering::Release);
+    }
+
+    /// The timer fires in `delay_ms` (none: at once), if that is sooner than it would: an ask
+    /// never puts off another's. From any thread.
+    fn schedule(delay_ms: i64) {
+        use core_foundation::{
+            date::CFDate,
+            runloop::{CFRunLoopTimerGetNextFireDate, CFRunLoopTimerSetNextFireDate},
+        };
+        let timer = TIMER.load(std::sync::atomic::Ordering::Acquire);
+        if timer.is_null() {
+            return; // Before it started: its first firing is at once.
+        }
+        // Its read and its move as one: two threads' asks must not cross.
+        static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _moving = MOVING.lock();
+        let now = CFDate::now().abs_time();
+        let at = now + delay_ms.max(0) as f64 / 1000.;
+        // SAFETY: the run loop holds the timer for the app's life.
+        unsafe {
+            let next = CFRunLoopTimerGetNextFireDate(timer.cast());
+            // A date past: the timer is firing now (Chromium asks from inside its work), and
+            // CoreFoundation keeps a date set then.
+            if at < next || next <= now {
+                CFRunLoopTimerSetNextFireDate(timer.cast(), at);
+            }
+        }
     }
 
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
     fn open(url: &str) -> Option<Page> {
-        let frame = Rc::new(RefCell::new(Frame { size: (800, 600), scale: 2., surface: None, fresh: false }));
+        let frame = Rc::new(RefCell::new(Frame { size: (800, 600), scale: 2., surface: None }));
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
