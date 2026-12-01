@@ -5814,12 +5814,20 @@ fn cmd_q_knows_an_idle_shell_behind_login() {
 
 type Labels = std::collections::BTreeMap<String, String>;
 
-/// Each labelled control's label, by the control's id, in a reply taken in sneak mode.
+/// Each labelled control's label, by the control's id, in a reply taken in sneak mode. A control
+/// with a key has none (`sneak_keys`).
 fn sneak_labels(reply: &Value) -> Labels {
     assert_eq!(reply["mode"], "sneak", "{reply}");
     let targets = reply["sneak"]["targets"].as_array().expect("targets");
     let label = |t: &Value| Some((t["source"]["id"].as_str()?.to_string(), t["label"].as_str()?.to_string()));
-    targets.iter().map(|t| label(t).expect("an id and a label")).collect()
+    targets.iter().map(|t| label(t).expect("an id and a label")).filter(|(_, label)| !label.is_empty()).collect()
+}
+
+/// Each control's key that sneak mode shows in place of letters, by the control's id.
+fn sneak_keys(reply: &Value) -> Labels {
+    let targets = reply["sneak"]["targets"].as_array().expect("targets");
+    let key = |t: &Value| Some((t["source"]["id"].as_str()?.to_string(), t["key"].as_str()?.to_string()));
+    targets.iter().filter_map(key).collect()
 }
 
 /// Enters sneak mode: the reply, and each control's label by the control's id.
@@ -5874,13 +5882,19 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     for id in ["rail:apps", "rail:workbook", "rail:tasks", "rail:repos", "bar:add", "bar:close", row.as_str()] {
         assert!(ids.contains(&id), "no label for {id}: {ids:?}");
     }
-    for id in ["space:0", "top:new_workspace", "top:split_right", "top:split_down"] {
+    for id in ["space:0", "top:new_workspace"] {
         assert!(ids.contains(&id), "no label for {id}: {ids:?}");
     }
     assert!(!ids.contains(&"top:new_tab"), "no + for a tab: {ids:?}");
-    for id in ["home:open_app", "home:terminal", "home-row:1", "home-node:1", "top:new_workspace"] {
+    for id in ["home-row:1", "home-node:1", "top:new_workspace"] {
         assert!(ids.contains(&id), "no label for {id}: {ids:?}");
     }
+    // A button with a key of its own shows its key, not letters; Home's rows draw theirs already.
+    let keys = sneak_keys(&reply);
+    assert_eq!((keys["top:split_right"].as_str(), keys["top:split_down"].as_str()), ("⌘E", "⌘⇧E"), "{keys:?}");
+    assert_eq!(keys["top:fill"], "⌘⌃F", "{keys:?}");
+    let on_show = |id: &str| reply["sneak"]["targets"].as_array().unwrap().iter().any(|t| t["source"]["id"] == id);
+    assert!(!on_show("home:open_app") && !on_show("home:terminal"), "its caps are its key");
     let mut unique: Vec<&String> = labels.values().collect();
     unique.sort();
     unique.dedup();
@@ -5970,7 +5984,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     assert_eq!(refused["error"], ottospace_core::sneak::BOX_USERS, "{refused}");
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "compose", "a client's key starts none");
     otto.user_key("escape");
-    assert_eq!(sneak_to(&otto, "top:split_down")["state"]["picker"]["axis"], "down");
+    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-shift-e"}))["state"]["picker"]["axis"], "down");
     assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
     otto.call(json!({"cmd": "picker_close"}));
 
@@ -5991,9 +6005,11 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "select_tab", "index": place - 1}));
     let drawn = otto.bounds(&[1, 2, 3]);
     let (reply, labels) = sneak(&otto);
-    for id in ["header:1", "close:1", "pane:1", "header:3", "close:3", "pane:3", tab.as_str(), tab_close.as_str()] {
+    for id in ["header:1", "close:1", "pane:1", "header:3", "close:3", "pane:3", tab_close.as_str()] {
         assert!(labels.contains_key(id), "no label for {id}: {labels:?}");
     }
+    // A tab shows its ⌘ number, not letters.
+    assert_eq!(sneak_keys(&reply).get(&tab).map(String::as_str), Some("⌘2"), "{labels:?}");
     assert!(!labels.contains_key("home:terminal"), "the home screen is gone: {labels:?}");
     // A pane's own label covers its body.
     let body = reply["sneak"]["targets"].as_array().unwrap().iter().find(|t| t["source"]["id"] == "pane:2").unwrap();
@@ -6013,8 +6029,8 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     assert_eq!(sneak_to(&otto, "header:2")["state"]["focused"], 2);
     let reply = sneak_to(&otto, "close:3");
     assert_eq!((pane_ids(&reply), &reply["mode"]), (vec![1, 2], &json!("normal")));
-    // A tab's label selects it; its × closes it.
-    let selected = sneak_to(&otto, &tab);
+    // A tab's ⌘2 selects it; its ×'s label closes it.
+    let selected = otto.call(json!({"cmd": "key", "keys": "cmd-2"}));
     let count = selected["state"]["tabs"].as_array().unwrap().len();
     assert_eq!(selected["state"]["active"], place);
     let reply = sneak_to(&otto, &tab_close);
@@ -17217,8 +17233,10 @@ fn only_the_users_key_green_button_or_top_button_fills_the_display_and_a_test_ru
     fills(&otto.call(json!({"cmd": "mouse", "action": "down", "x": button[0] + 14., "y": button[1] + 11.})), false);
     otto.call(json!({"cmd": "mouse", "action": "up", "x": button[0] + 14., "y": button[1] + 11.}));
     fills(&otto.user_click(at(button, 0.5, 0.5)), true);
-    // Its sneak label is a client's here: refused. The user's ⌃⌘F ends it.
-    fills(&sneak_to(&otto, "top:fill"), true);
+    // Sneak mode shows its key, not letters. The user's ⌃⌘F ends it.
+    let (reply, _) = sneak(&otto);
+    assert_eq!(sneak_keys(&reply)["top:fill"], "⌘⌃F");
+    otto.call(json!({"cmd": "key", "keys": "escape"}));
     fills(&otto.user_key("cmd-ctrl-f"), false);
     assert_eq!(otto.control("top:fill"), button, "the button stays where it was");
 }

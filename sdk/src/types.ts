@@ -2026,6 +2026,8 @@ export interface Sneak {
 export interface SneakTarget extends AxTarget {
   /** Where the label is drawn: beside a small control, touching it; inside a large one. */
   pill: Frame;
+  /** A control with a key of its own (`⌘E`): its pill says it, and `label` is empty. */
+  key?: string;
 }
 
 export interface SneakApp {

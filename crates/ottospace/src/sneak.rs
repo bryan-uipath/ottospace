@@ -14,7 +14,7 @@ use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, Pixels,
     Window, black, canvas, div, point, prelude::*, px, rgb,
 };
-use ottospace_core::ax::{Frame, Labelled, Source, Target};
+use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::marks::Field;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
@@ -75,6 +75,8 @@ struct Painted {
     frame: u64,
     /// Each control's id, the part of it that shows and what its scroll area shows, in window points.
     controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>)>,
+    /// The key of each control that has one (`mark_key`).
+    keys: BTreeMap<String, Shortcut>,
 }
 
 /// ottospace's own controls as the last frame drew them: what sneak mode puts labels on.
@@ -87,18 +89,29 @@ impl Controls {
         let mut painted = self.0.borrow_mut();
         painted.frame += 1;
         painted.controls.clear();
+        painted.keys.clear();
     }
 
     /// An invisible layer over its parent that notes where the parent is. Goes beside a control's
     /// click handler; `Workspace::activate` must know the id. e.g. `rail:apps`, `tab:2`, `pane:1`.
     pub fn mark(&self, id: impl Into<String>) -> AnyElement {
+        self.mark_key(id, None)
+    }
+
+    /// As `mark`, for a control whose click a key does too: sneak mode shows `key`, not letters.
+    /// e.g. `top:bug` with `⌃⌘B`. `None`: no key, as `mark`.
+    pub fn mark_key(&self, id: impl Into<String>, key: Option<Shortcut>) -> AnyElement {
         let (painted, id) = (self.0.clone(), id.into());
         let note = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
             // Only the part that shows: a row scrolled out of its list gets no label.
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
             if shown.size.width > px(1.) && shown.size.height > px(1.) {
-                painted.borrow_mut().controls.insert(id, (shown, clip));
+                let mut painted = painted.borrow_mut();
+                if let Some(key) = key.clone() {
+                    painted.keys.insert(id.clone(), key);
+                }
+                painted.controls.insert(id, (shown, clip));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
@@ -129,12 +142,14 @@ impl Controls {
     }
 
     fn targets(&self) -> Vec<Target> {
+        let painted = self.0.borrow();
         let target = |(id, (shown, clip)): (&String, &(Bounds<Pixels>, Bounds<Pixels>))| Target {
             frame: frame(*shown),
             source: Source::Own { id: id.clone() },
             clip: Some(frame(*clip)),
+            key: painted.keys.get(id).cloned(),
         };
-        self.0.borrow().controls.iter().map(target).collect()
+        painted.controls.iter().map(target).collect()
     }
 }
 
@@ -151,7 +166,7 @@ pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
         .filter(|t| t.pill.is_some_and(|p| !p.intersects(&t.target.frame)))
         .map(|t| rect(t.target.frame).rounded_sm().border_1().border_color(Hsla::from(tint(t)).opacity(0.6)));
     let pills = sneak.visible().filter_map(|t| {
-        let (typed, rest) = t.label.split_at(sneak.typed.len().min(t.label.len()));
+        let (typed, rest) = t.text().split_at(sneak.typed.len().min(t.label.len()));
         let chip = chip()
             .bg(tint(t))
             .size_full()
@@ -163,6 +178,11 @@ pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
             .font_weight(FontWeight::BOLD)
             .child(div().text_color(dim).child(typed.to_uppercase()))
             .child(rest.to_uppercase());
+        // A key, not letters: outlined, as a key cap, so it does not read as a label to type.
+        let chip = match t.target.key.is_some() {
+            true => chip.bg(rgb(theme::BACKGROUND)).text_color(tint(t)).border_1().border_color(tint(t)),
+            false => chip,
+        };
         // At the core's rect and size, so what the state says is what shows.
         Some(rect(t.pill?).child(chip))
     });

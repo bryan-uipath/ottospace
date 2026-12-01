@@ -28,6 +28,7 @@ use gpui::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
+use ottospace_core::ax::Shortcut;
 use ottospace_core::calendar::DayStep;
 use ottospace_core::clip::{self, Verb};
 use ottospace_core::compose;
@@ -7543,7 +7544,7 @@ impl Workspace {
                 .child(div().flex_1().child("New task"))
                 .child(div().text_xs().text_color(rgb(theme::MUTED)).child("⌘N"))
                 .relative()
-                .child(self.controls.mark("task-new"))
+                .child(self.controls.mark_key("task-new", Some(Shortcut::Drawn)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
             div().flex().flex_col().gap_2().child(div().px_2().pt_1().text_sm().child(title)).child(new)
         });
@@ -8894,7 +8895,11 @@ impl Workspace {
                 .children(dots)
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
                 .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
-                .child(self.controls.mark(format!("space:{place}")))
+                // ⌘⌃1–9 select the first nine (`SpaceSelect`), as a click on one not selected.
+                .child(self.controls.mark_key(
+                    format!("space:{place}"),
+                    (!on && place < 9).then(|| Shortcut::Key(format!("⌘⌃{}", place + 1))),
+                ))
                 .children(bar)
                 // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
                 .when_some(book, |d, id| {
@@ -9047,7 +9052,11 @@ impl Workspace {
     /// Whole Display, its arrows out while off and in while on.
     fn render_top_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Each the same: an icon, its sneak label, its tip.
-        let button = |id: ElementId, icon: &'static str, name: String, tip: &'static str| {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        // Its key, which sneak mode shows in place of letters.
+        let key = |action: &dyn gpui::Action| commands::action_key(&keymap, action).map(Shortcut::Key);
+        let button = |id: ElementId, icon: &'static str, name: String, tip: &'static str, key: Option<Shortcut>| {
             div()
                 .id(id)
                 .w(px(28.))
@@ -9059,24 +9068,25 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .child(svg().path(icon).size(px(16.)).text_color(rgb(theme::MUTED)))
-                .child(self.controls.mark(format!("top:{name}")))
+                .child(self.controls.mark_key(format!("top:{name}"), key))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
         let splits = SPLITS.iter().enumerate().map(|(i, (name, icon, tip, axis))| {
             let axis = *axis;
-            button(("split", i).into(), icon, name.to_string(), tip)
+            let pick: &dyn gpui::Action = if axis == Axis::Right { &PickPane } else { &PickPaneDown };
+            button(("split", i).into(), icon, name.to_string(), tip, key(pick))
                 .on_click(cx.listener(move |this, _, window, cx| this.top_button(axis, window, cx)))
         });
         let on = self.model.fill_display;
         let tip = if on { "Back from the whole display  ⌃⌘F" } else { "Fill the whole display  ⌃⌘F" };
-        let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip).on_click(
-            cx.listener(|this, _, window, cx| {
+        let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip, key(&FillDisplay))
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.dispatch(Action::FillWindow { out: None }, this.input, window, cx);
-            }),
-        );
+            }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
-            button("report-bug".into(), BUG_ICON, "bug".into(), "Report a bug in ottospace  ⌃⌘B").on_click(cx.listener(
+            let tip = "Report a bug in ottospace  ⌃⌘B";
+            button("report-bug".into(), BUG_ICON, "bug".into(), tip, key(&ReportBug)).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.error = this.bug_start(this.input, window, cx).err();
                     cx.notify();
@@ -9115,8 +9125,11 @@ impl Workspace {
             };
             canvas(ask, |_, _, _, _| {}).absolute().size_0()
         });
-        let tabs =
-            places.into_iter().filter_map(|place| Some((place, self.model.tabs.get(place)?))).map(|(place, tab)| {
+        let tabs = places
+            .into_iter()
+            .enumerate()
+            .filter_map(|(n, place)| Some((n, place, self.model.tabs.get(place)?)))
+            .map(|(n, place, tab)| {
                 let (active, id) = (place == main, tab.id);
                 let out = self.model.is_out(id);
                 let title = SharedString::from(tab.title.clone());
@@ -9197,7 +9210,11 @@ impl Workspace {
                             .child(self.render_field("name", cx)),
                         false => cut_text(tab.title.clone()).flex_1(),
                     })
-                    .child(self.controls.mark(format!("tab:{}", tab.id)))
+                    // ⌘1–9 select the first nine (`SelectVisibleTab`).
+                    .child(
+                        self.controls
+                            .mark_key(format!("tab:{}", tab.id), (n < 9).then(|| Shortcut::Key(format!("⌘{}", n + 1)))),
+                    )
                     .when(out, |d| d.child(self.fold_in_button(id, cx)))
                     .when(!out, |d| {
                         d.child(

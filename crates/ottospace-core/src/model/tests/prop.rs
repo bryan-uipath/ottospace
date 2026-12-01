@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::agent_mode::{AppUse, Level};
-use crate::ax::{Frame, Source};
+use crate::ax::{Frame, Shortcut, Source};
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
@@ -943,6 +943,11 @@ impl Gen<'_> {
                 _ => Source::Own { id: g.name(CONTROLS) },
             },
             clip: None,
+            key: match g.rng.below(6) {
+                0 => Some(Shortcut::Key("⌘E".into())),
+                1 => Some(Shortcut::Drawn),
+                _ => None,
+            },
         };
         (0..n).map(|i| target(self, i)).collect()
     }
@@ -3699,7 +3704,14 @@ fn check(m: &Model) -> Result<(), String> {
         );
     }
     if let Some(sneak) = &m.sneak {
-        let labels: Vec<&str> = sneak.targets.iter().map(|t| t.label.as_str()).collect();
+        // A control with a key of its own has no letters; one that draws its key, no pill.
+        let keyed = |t: &&crate::ax::Labelled| t.target.key.is_some();
+        let lettered = sneak.targets.iter().filter(|t| !keyed(t));
+        ensure!(sneak.targets.iter().filter(keyed).all(|t| t.label.is_empty()), "a control with a key has letters");
+        ensure!(lettered.clone().all(|t| !t.label.is_empty()), "a control without a key has no letters");
+        let drawn = sneak.targets.iter().any(|t| t.target.key == Some(crate::ax::Shortcut::Drawn));
+        ensure!(!drawn, "a control that draws its key has a pill");
+        let labels: Vec<&str> = lettered.map(|t| t.label.as_str()).collect();
         ensure!(!labels.is_empty(), "sneak mode is on with no label");
         let prefix = |a: &&str, b: &&str| a.starts_with(*b);
         let free =
@@ -7406,6 +7418,7 @@ fn code(sent: &Envelope) -> String {
         ("heading", "Heading"),
         ("section", "Section"),
         ("source", "Source"),
+        ("key", "Shortcut"),
         ("of", "MarkOf"),
         ("mark", "MarkRef"),
         ("field", "marks::Field"),
@@ -8888,6 +8901,7 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
         frame: Frame { x, y: 0., w: 20., h: 20. },
         source: Source::Own { id: id.into() },
         clip: None,
+        key: None,
     };
     // 17 controls take one letter each; the ×'s two-letter label starts with the 18th, `o`.
     let mut targets: Vec<Target> = (0..17).map(|i| own(&format!("c{i}"), i as f64 * 30.)).collect();
@@ -8915,8 +8929,12 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
 /// An app's control had a one-letter label (`s`): one stray key pressed it. (Found by review.)
 #[test]
 fn one_key_never_presses_in_an_app() {
-    let own =
-        Target { frame: Frame { x: 0., y: 0., w: 20., h: 20. }, source: Source::Own { id: "c0".into() }, clip: None };
+    let own = Target {
+        frame: Frame { x: 0., y: 0., w: 20., h: 20. },
+        source: Source::Own { id: "c0".into() },
+        clip: None,
+        key: None,
+    };
     let button = crate::ax::Node {
         role: "AXButton".into(),
         actions: vec!["AXPress".into()],
@@ -10726,6 +10744,7 @@ fn seed_42928_a_pen_round_ends_with_its_tab_put_away() {
         frame: Frame { x: 0.0, y: 20.0, w: -4.0, h: 0.0 },
         source: Source::Own { id: "rail:apps".into() },
         clip: None,
+        key: None,
     };
     replay(&[
         Action::Open { kind: slack, axis: Axis::Right, beside: None }.sent_by(Origin::User),
