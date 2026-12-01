@@ -3709,8 +3709,8 @@ fn check(m: &Model) -> Result<(), String> {
         let lettered = sneak.targets.iter().filter(|t| !keyed(t));
         ensure!(sneak.targets.iter().filter(keyed).all(|t| t.label.is_empty()), "a control with a key has letters");
         ensure!(lettered.clone().all(|t| !t.label.is_empty()), "a control without a key has no letters");
-        let drawn = sneak.targets.iter().any(|t| t.target.key == Some(crate::ax::Shortcut::Drawn));
-        ensure!(!drawn, "a control that draws its key has a pill");
+        let drawn = |t: &crate::ax::Labelled| t.target.key == Some(crate::ax::Shortcut::Drawn);
+        ensure!(sneak.targets.iter().filter(|t| drawn(t)).all(|t| t.pill.is_none()), "a drawn key has a pill");
         let labels: Vec<&str> = lettered.map(|t| t.label.as_str()).collect();
         ensure!(!labels.is_empty(), "sneak mode is on with no label");
         let prefix = |a: &&str, b: &&str| a.starts_with(*b);
@@ -3735,7 +3735,7 @@ fn check(m: &Model) -> Result<(), String> {
         // Every label is drawn where its targets now place it (`{:?}`: a NaN frame is never `==`).
         let mut again = sneak.targets.clone();
         crate::sneak_place::place(&mut again);
-        let placed = sneak.targets.iter().all(|t| t.pill.is_some());
+        let placed = sneak.targets.iter().filter(|t| !drawn(t)).all(|t| t.pill.is_some());
         ensure!(placed && format!("{again:?}") == format!("{:?}", sneak.targets), "a pill is stale or missing");
         // Over the new-task box: its own controls alone, none of an app's.
         let own =

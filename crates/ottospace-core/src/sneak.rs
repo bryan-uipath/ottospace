@@ -71,11 +71,10 @@ fn own_id(target: &Target) -> Option<&str> {
 /// row first, and never on a destructive control; the letters left over start the two-letter ones.
 /// e.g. a tab, its × and a pane: `a`, `da`, `s`. `spare`: labels left unused, as for that many
 /// more controls, so an app's elements can be labelled later without changing these.
-/// A control with a key of its own gets no letters: its pill says its key (label `""`, after the
-/// rest), or none if it draws the key already.
+/// A control with a key of its own gets no letters (label `""`, after the rest): its pill says its
+/// key, or none is drawn if it draws the key already.
 fn assign(targets: Vec<Target>, spare: usize) -> Vec<Labelled> {
-    let targets = targets.into_iter().filter(|t| t.key != Some(Shortcut::Drawn));
-    let (keyed, targets): (Vec<Target>, Vec<Target>) = targets.partition(|t| t.key.is_some());
+    let (keyed, targets): (Vec<Target>, Vec<Target>) = targets.into_iter().partition(|t| t.key.is_some());
     let keyed = keyed.into_iter().map(|target| Labelled { label: String::new(), target, pill: None });
     let mut labelled = lettered(targets, spare);
     labelled.extend(keyed);
@@ -177,8 +176,8 @@ impl Sneak {
     /// control gets none until the mode starts again. An app's labels follow its reads instead.
     pub fn redraw(&mut self, drawn: &[Target]) {
         // A control that gained or lost a key goes too: its letters, or its key, no longer say it.
-        let same_kind =
-            |now: &Target, t: &Target| now.key.is_some() == t.key.is_some() && now.key != Some(Shortcut::Drawn);
+        let kind = |key: &Option<Shortcut>| key.as_ref().map(std::mem::discriminant);
+        let same_kind = |now: &Target, t: &Target| kind(&now.key) == kind(&t.key);
         self.targets.retain_mut(|t| match drawn.iter().find(|d| d.source == t.target.source) {
             _ if own_id(&t.target).is_none() => true,
             Some(now) if same_kind(now, &t.target) => {
@@ -264,13 +263,14 @@ mod tests {
         let caps = key("home:terminal", 30., Shortcut::Drawn);
         let mut sneak = Sneak::new(vec![bug.clone(), caps, own("rail:apps", 60., 0.)]).unwrap();
         assert_eq!((label_of(&sneak, "rail:apps"), label_of(&sneak, "top:bug")), ("a", ""));
-        assert_eq!(sneak.targets.len(), 2, "no pill on a control that draws its key");
+        let drawn = sneak.targets.iter().find(|t| own_id(&t.target) == Some("home:terminal")).unwrap();
+        assert_eq!((drawn.label.as_str(), drawn.pill), ("", None), "no pill on a control that draws its key");
         let pill = sneak.targets.iter().find(|t| t.target == bug).unwrap();
         assert_eq!(
             (pill.text(), pill.pill.map(|p| p.w)),
             ("⌃⌘B", Some(sneak_place::KEY_PAD + 3. * sneak_place::KEY_GLYPH))
         );
-        assert_eq!(sneak.visible().count(), 2);
+        assert_eq!(sneak.visible().filter(|t| t.pill.is_some()).count(), 2);
         assert_eq!(sneak.type_letter('x'), Typed::NoLabel, "a key is not typed as letters");
         assert_eq!(sneak.type_letter('a'), Typed::Chosen("rail:apps".into()));
         // Keys alone: nothing to type, no mode.

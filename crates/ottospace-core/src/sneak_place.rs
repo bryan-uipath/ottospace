@@ -2,7 +2,7 @@
 //! sits beside it, touching its edge, so it never hides what it names; on a large one (a pane) it
 //! sits inside, as it always did. The shell draws the pills at these rects.
 
-use crate::ax::{Frame, Labelled, Source};
+use crate::ax::{Frame, Labelled, Shortcut, Source};
 
 /// A pill's height in points. Its width is padding and a letter's advance each: the shell draws it
 /// this size, so what the state says is what shows.
@@ -121,7 +121,8 @@ pub fn place(labels: &mut [Labelled]) {
     let size: Vec<(f64, f64)> = labels.iter().map(pill_of).collect();
     let small: Vec<bool> = labels.iter().zip(&size).map(|(l, size)| hides(&l.target.frame, *size)).collect();
     let app: Vec<bool> = labels.iter().map(|l| matches!(l.target.source, Source::App { .. })).collect();
-    let mut order: Vec<usize> = (0..labels.len()).collect();
+    // A control that draws its key gets no pill; others still keep off it.
+    let mut order: Vec<usize> = (0..labels.len()).filter(|&i| labels[i].target.key != Some(Shortcut::Drawn)).collect();
     order.sort_by_key(|&i| (app[i], small[i]));
     let mut pills: Vec<Option<Frame>> = vec![None; labels.len()];
     for i in order {

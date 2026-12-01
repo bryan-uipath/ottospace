@@ -5893,8 +5893,19 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     let keys = sneak_keys(&reply);
     assert_eq!((keys["top:split_right"].as_str(), keys["top:split_down"].as_str()), ("⌘E", "⌘⇧E"), "{keys:?}");
     assert_eq!(keys["top:fill"], "⌘⌃F", "{keys:?}");
-    let on_show = |id: &str| reply["sneak"]["targets"].as_array().unwrap().iter().any(|t| t["source"]["id"] == id);
-    assert!(!on_show("home:open_app") && !on_show("home:terminal"), "its caps are its key");
+    let pill = |id: &str| {
+        reply["sneak"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["source"]["id"] == id)
+            .map(|t| t["pill"].clone())
+    };
+    assert_eq!(
+        (pill("home:open_app"), pill("home:terminal")),
+        (Some(Value::Null), Some(Value::Null)),
+        "its caps are its key"
+    );
     let mut unique: Vec<&String> = labels.values().collect();
     unique.sort();
     unique.dedup();
@@ -5908,7 +5919,10 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     };
     let meet =
         |a: [f64; 4], b: [f64; 4]| a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
-    let targets = reply["sneak"]["targets"].as_array().unwrap();
+    // Each with a pill: a row that draws its key has none.
+    let targets: Vec<Value> =
+        reply["sneak"]["targets"].as_array().unwrap().iter().filter(|t| !t["pill"].is_null()).cloned().collect();
+    let targets = &targets;
     for t in targets {
         for [x, y, w, h] in [rect(&t["frame"]), rect(&t["pill"])] {
             assert!(x >= 0.0 && y >= 0.0 && w > 1.0 && h > 1.0, "{t}");
