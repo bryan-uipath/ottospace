@@ -14619,6 +14619,82 @@ fn the_user_selects_and_copies_transcript_text_and_a_client_cannot() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Made-up stream-json for a long conversation: 60 replies, each a paragraph and a code block.
+fn long_fixtures() -> Vec<(&'static str, String)> {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    let mut turn = vec![init.to_string()];
+    for n in 0..60 {
+        let code: Vec<String> = (0..8).map(|i| format!("    let made_up_{i} = step({n}, {i});")).collect();
+        let text = format!("Made-up step {n} of the run.\n\n```rust\nfn step_{n}() {{\n{}\n}}\n```", code.join("\n"));
+        let block = json!({"type": "text", "text": text});
+        turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#));
+    }
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
+    vec![("turn1.jsonl", turn.join("\n"))]
+}
+
+/// A long conversation draws in full only the rows near the view: the rest stand in at their
+/// height, each text of one at its place (`shown_rows`). ⌘A and ⌘C still take every row's text,
+/// and scrolled back to the top, its first reply is drawn in full again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_transcript_draws_the_rows_near_the_view_and_still_copies_them_all() {
+    let (root, _record, env) = native_setup("chat-long", &long_fixtures(), &[]);
+    let otto = launch_env("chat-long", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.drawn()["drawer"]["native"]["chats"]["1"].clone();
+    otto.start_task(1);
+    otto.wait_for("the turn's end", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
+    let texts = |o: &Otto| -> Vec<(String, [f64; 4])> {
+        let texts = chat(o)["selection"]["texts"].as_array().cloned().unwrap_or_default();
+        texts.iter().map(|t| (t[0].as_str().unwrap_or("").to_string(), rect(&t[1]))).collect()
+    };
+    // The first reply's texts, `1:<entry>.<block>`: its paragraph and its code (`code:1:<entry>.<block>`).
+    let first = |o: &Otto| -> Vec<[f64; 4]> {
+        let texts = texts(o);
+        let entry = texts.iter().find(|(key, _)| key.starts_with("1:")).and_then(|(key, _)| key.split('.').next());
+        let entry = entry.expect("the first reply's texts").to_string();
+        let of = |key: &str| key.trim_start_matches("code:").starts_with(&format!("{entry}."));
+        texts.iter().filter(|(key, _)| of(key)).map(|(_, r)| *r).collect()
+    };
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    // At the latest, far below it: standing in, its texts at one place, above the view.
+    let far = first(&otto);
+    assert!(far.len() >= 2 && far.windows(2).all(|w| w[0] == w[1]), "one stand-in: {far:?}");
+    assert!(far[0][1] + far[0][3] < body[1], "above the view: {far:?} over {body:?}");
+    // The user's click on the last text gives the transcript the keys; ⌘A ⌘C copy every row.
+    let last = texts(&otto).last().map(|(_, r)| *r).expect("a text");
+    otto.user_click(at(last, 0.5, 0.5));
+    otto.user_key("cmd-a");
+    let copied = otto.user_key("cmd-c")["copied"].as_str().unwrap_or_default().to_string();
+    for n in [0, 30, 59] {
+        assert!(copied.contains(&format!("Made-up step {n} of the run.")), "step {n} in {} chars", copied.len());
+    }
+    // Back to the top: its first reply is drawn in full, each text at its own place, in the view.
+    for _ in 0..200 {
+        if first(&otto).first().is_some_and(|r| r[1] >= body[1]) {
+            break;
+        }
+        otto.wheel([body[0] + body[2] / 2., body[1] + body[3] / 2.], 20., false);
+    }
+    let near = first(&otto);
+    assert!(near[0][1] >= body[1] && near[0][1] < body[1] + body[3], "in view: {near:?} in {body:?}");
+    assert!(near.windows(2).all(|w| w[1][1] > w[0][1]), "drawn in full: {near:?}");
+    // Jump to latest from there: the rows it lands on are drawn in full, not standing in.
+    otto.user_click(at(otto.control("talk:chat-latest"), 0.5, 0.5));
+    let shown: Vec<[f64; 4]> = texts(&otto)
+        .into_iter()
+        .map(|(_, r)| r)
+        .filter(|r| r[1] + r[3] > body[1] && r[1] < body[1] + body[3])
+        .collect();
+    assert!(shown.len() >= 3 && shown.windows(2).all(|w| w[1][1] > w[0][1]), "in view, in full: {shown:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Made-up stream-json for the dial: a turn of calls of each kind, one failing, a hook and the
 /// context at 75%; the next with an edit, `cargo test` still running and the context at 92%.
 fn dial_fixtures() -> Vec<(&'static str, String)> {
