@@ -8061,7 +8061,6 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
             "city_goto",
             "dictation",
             "system_usage",
-            "routines",
             "place_box",
         ])
         .sent_by(Origin::User),
