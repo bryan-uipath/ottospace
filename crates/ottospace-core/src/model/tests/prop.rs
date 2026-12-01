@@ -3153,14 +3153,11 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
-    // A snoozed task is put away with its agent running; once it has worked, only while it works.
+    // A snoozed task's agent runs (put away, or opened since: a preview); once it has worked, only while it works.
     for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
         let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
         let alive = m.agent_runs(&Subject::Task(id));
-        ensure!(
-            m.put_away(id) && alive && (running || !worked),
-            "snoozed task {id}: worked {worked}, running {running}"
-        );
+        ensure!(alive && (running || !worked), "snoozed task {id}: worked {worked}, running {running}");
     }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
     ensure!(offered.is_none_or(|id| m.put_away(id)), "Done of task {offered:?} offered back, not put away");

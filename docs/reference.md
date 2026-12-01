@@ -337,8 +337,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    **✓ Done**. Two choices: keep working and come back to me, or I'm completely done. Snooze
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
-   next thing that needs you: its turn ends, it asks a question, or it exits. ↵ or a click on its
-   row in Tasks brings it back sooner. Hover ✓ Done for what it will do with the task's worktree:
+   next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile it is last
+   under Needs you. ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc Esc) stops only the turn. The
