@@ -26,7 +26,6 @@ use crate::model::reorder::{Reorder, ReorderItem};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Broken, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::sneak_apps;
@@ -2359,23 +2358,6 @@ const MAKERS: &[Make] = &[
         Action::SetProjects { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| project(g)).collect() }
     },
     |g| {
-        // A few made-up routines, a name sometimes twice, and files that did not read.
-        let routine = |g: &mut Gen| Routine {
-            name: format!("routine-{}", g.rng.below(4)),
-            file: format!("{}.md", g.rng.below(6)),
-            trigger: match g.rng.coin() {
-                true => Trigger::Cron { pattern: "0 7 * * *".into() },
-                false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
-            },
-            next_fire: g.rng.coin().then(|| g.time()),
-            model: g.rng.coin().then(|| g.text()),
-            permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
-        };
-        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
-        let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
-        Action::SetRoutines { on: g.rng.coin(), listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
-    },
-    |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
         Action::RestoreProjects { placed, used }
@@ -3286,15 +3268,6 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(unique(&order) && order.len() == m.projects.listed.len(), "projects listed as {order:?}");
     let rows = m.projects.rows();
     ensure!(rows.windows(2).all(|w| w[0].placed || !w[1].placed), "a placed project after one not placed");
-    // Routines is open, or has the rail's keyboard, only while there is a folder; each name once,
-    // a row for each routine and each file that did not read.
-    let routines_shown =
-        m.sidebar == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
-    ensure!(!routines_shown || m.routines.on, "the Routines section with no folder");
-    let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
-    ensure!(unique(&names), "routines named twice: {names:?}");
-    let rows = m.routines.listed.len() + m.routines.broken.len();
-    ensure!(m.routines.rows().len() == rows, "routine rows {} of {rows}", m.routines.rows().len());
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
         m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
@@ -7415,8 +7388,6 @@ fn code(sent: &Envelope) -> String {
         "ColorRule",
         "PickWindow",
         "Project",
-        "Routine",
-        "Broken",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("verb", "Verb"),
@@ -7470,7 +7441,6 @@ fn code(sent: &Envelope) -> String {
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
-        ("trigger", "Trigger"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {

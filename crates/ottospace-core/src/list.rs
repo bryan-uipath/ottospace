@@ -36,10 +36,6 @@ pub enum ListRow {
     Meeting(u64),
     /// A project of the Projects section, by its path.
     ProjectEntry(String),
-    /// A routine of the Routines section, by its name.
-    Routine(String),
-    /// A file of the Routines section that did not read, by its path in the folder.
-    RoutineFile(String),
 }
 
 /// What a key does in list mode.
