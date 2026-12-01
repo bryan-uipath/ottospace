@@ -308,8 +308,9 @@ impl Gen<'_> {
 
     /// A row for `RowMenu`: mostly a workbook's or one of its tabs', listed or not; or the transcript's header.
     fn menu_row(&mut self) -> MenuOf {
-        match self.rng.below(9) {
+        match self.rng.below(10) {
             0 => ListRow::Task(self.task()).into(),
+            8 => MenuOf::Link(crate::links::Target::Web("https://example.com/a".into())),
             7 => MenuOf::Tab(self.tab_id()),
             1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
@@ -3983,6 +3984,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Tab(id) => m.space_tabs(m.shown_space()).iter().any(|at| m.tabs[*at].id == *id),
             MenuOf::Explorer(pane, _) => m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(pane)),
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
+            MenuOf::Link(_) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             // A pane's ⋯: on show, an app pane or a slot, `slots` on.
             MenuOf::Pane(id) => {

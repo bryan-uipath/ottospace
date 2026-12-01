@@ -18929,6 +18929,55 @@ fn a_code_file_is_coloured_by_its_grammar_or_the_lexer_when_it_has_none_or_is_to
     }
 }
 
+/// A right click on a link: its menu at the pointer (Open link, Copy link), the link not opened.
+/// Copy link puts its address on the clipboard; Open link opens it as its click does. A
+/// client's right click opens no menu and no link.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_right_click_on_a_link_offers_open_link_and_copy_link() {
+    let dir = support::temp(&format!("ottospace-e2e-link-menu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::fs::canonicalize(&dir).unwrap().join("links.md");
+    let url = "https://example.com/docs";
+    std::fs::write(&file, format!("[made-up words of a link across the first line]({url})\n\nMore text.\n")).unwrap();
+    let otto = Otto::launch("link-menu");
+    otto.call(json!({"cmd": "open_file", "path": file}));
+    viewer_read(&otto, 1, 3);
+    let pane = rect(&otto.drawn()["bounds"]["1"]);
+    let right = |p: [f64; 2], user: bool| {
+        for action in ["down", "up"] {
+            let mut event = json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1]});
+            if user {
+                event["as"] = json!("user");
+            }
+            otto.call(event);
+        }
+        otto.drawn()
+    };
+    // No link's place is in the state: down the pane's top until a right click finds it.
+    let p = (0..40)
+        .map(|n| [pane[0] + 60., pane[1] + 4. + f64::from(n) * 4.])
+        .find(|p| {
+            let menu = right(*p, true)["row_menu"].clone();
+            assert!(menu.is_null() || menu["items"][0]["item"] == "open_link", "another menu: {menu}");
+            !menu.is_null()
+        })
+        .expect("the link's menu");
+    let state = otto.drawn();
+    let labels: Vec<&str> =
+        state["row_menu"]["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["Open link", "Copy link"]);
+    assert_eq!(state["counts"]["link_opens"], 0, "the right click opened the link");
+    let item = |state: &Value, n: usize| at(rect(&state["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
+    let copied = otto.user_click(item(&state, 1));
+    assert_eq!((&copied["copied"], &copied["row_menu"]), (&json!(url), &Value::Null));
+    let state = right(p, true);
+    otto.user_click(item(&state, 0));
+    assert_eq!(otto.drawn()["counts"]["link_opens"], 1, "Open link");
+    let state = right(p, false);
+    assert_eq!((&state["row_menu"], &state["counts"]["link_opens"]), (&Value::Null, &json!(1)), "a client's");
+}
+
 /// The fixture's structure as drawn: callouts, footnotes at the foot, task boxes; a code line
 /// and a table wider than the pane scroll across, their right edge fading as the cue.
 #[test]

@@ -81,6 +81,10 @@ impl Workspace {
 
     /// Where a row's … was last painted.
     fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
+        // A link's: where it was right-clicked; it has no control of its own.
+        if let (MenuOf::Link(_), Some(at)) = (row, self.row_menu_at) {
+            return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
+        }
         let control = |name: Option<String>| self.controls.bounds(&name?);
         let at = control(dots_control(row));
         let at = if self.row_menu_at.is_some() { control(self.clicked_control(row)).or(at) } else { at };

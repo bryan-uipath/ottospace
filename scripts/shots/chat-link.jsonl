@@ -1,0 +1,15 @@
+# A link in a native chat's reply, right-clicked: its menu at the pointer (Open link, Copy link);
+# before, a right click on it opened the link and no menu. The stand-in `claude` replays chat-link/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"draft the reply >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":1500}
+{"shot":"transcript"}
+# On the reply's first words, the link (left of its Copy, which a build without the menu has too).
+{"click":"chat-copy:1:1","at":[-6.0,0.6],"button":"right"}
+{"settle":500}
+{"shot":"menu"}
