@@ -9168,10 +9168,6 @@ impl Model {
     /// began. Each session is read first: `SessionRead` resumes it only if it found it idle. Each is
     /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
     fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
-        // Not before Repos is listed: a resume goes on only in a listed folder (`resume_dir`).
-        if self.repos.is_empty() {
-            return;
-        }
         for task in std::mem::take(&mut self.resume_left) {
             let subject = Subject::Task(task);
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };

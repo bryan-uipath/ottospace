@@ -1241,17 +1241,6 @@ mod tests {
             r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System));
             assert!(r.update(answer(unsure)).is_empty());
         }
-        // Repos not listed yet: the read waits for them, else its answer would find no folder.
-        let (mut r, _) = restored(&m, file.clone(), &[], false);
-        assert!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)).is_empty());
-        assert_eq!(r.running_tasks(), [1], "kept while it waits");
-        r.update(Action::SetRepos { repos: vec![app.clone()] });
-        assert_eq!(r.update(Action::Tick { now: 6_000 }.sent_by(Origin::System)), [read.clone()]);
-        let resumed = r.update(answer(Some(found(false))));
-        assert!(
-            matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }]),
-            "{resumed:?}"
-        );
         // A Codex task's too: it records no live holder, but the task is ottospace's own.
         let (mut r, _) = back(&m);
         if let Some(link) = r.tasks.list[0].session.as_mut() {
