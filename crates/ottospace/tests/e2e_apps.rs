@@ -141,11 +141,12 @@ fn bring_forward(pid: u32, who: &str) {
 }
 
 /// A real click at a global screen point, or with `double` a real double-click.
-fn click_at(x: f64, y: f64, double: bool) {
+/// A click at `x, y`. False: the system dropped a release and it was released again (`released`).
+fn click_at(x: f64, y: f64, double: bool) -> bool {
     let kind = if double { "dc" } else { "c" };
     let status = Command::new("cliclick").arg(format!("{kind}:{x:.0},{y:.0}")).status().expect("run cliclick");
     assert!(status.success(), "cliclick failed");
-    released(x, y);
+    released(x, y)
 }
 
 /// Moves the pointer to `x, y` in many small steps, as a hand does: a panel of a background app
@@ -159,18 +160,22 @@ fn glide(x: f64, y: f64) {
 /// Waits for the system to read the left button as up, releasing again at `x, y` until it does.
 /// About one `cliclick` release in six is not taken on a hosted runner; the button then reads as
 /// down for the tests after, and a wheel over a parked pane (a drag, to ottospace) enters nothing.
-fn released(x: f64, y: f64) {
+/// True: the first release was taken.
+fn released(x: f64, y: f64) -> bool {
+    let mut clean = true;
     let up = (0..20).any(|_| {
         std::thread::sleep(Duration::from_millis(150));
         if !ottospace_mac::input::left_button_down() {
             return true;
         }
         eprintln!("the system still reads the left button as down: releasing again");
+        clean = false;
         let again = Command::new("cliclick").arg(format!("du:{x:.0},{y:.0}")).status().expect("run cliclick");
         assert!(again.success(), "cliclick failed");
         false
     });
     assert!(up, "the system still reads the left button as down after 20 releases");
+    clean
 }
 
 fn rect(value: &Value) -> Option<[f64; 4]> {
@@ -2651,7 +2656,22 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
         let tree = ottospace_mac::ax_tree::read(&window, limits, ottospace_mac::ax_tree::Fetch::Batched);
         named_frame(&serde_json::to_value(&tree.root).ok()?, name)
     };
-    let double_click = |icon: [f64; 4]| click_at(icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0, true);
+    // Double-clicks `icon` until the window shows folder `name`. A double-click whose release the
+    // runner dropped (one in three) is no double-click: it is tried again, up to 3 times. A clean
+    // one must open it: ottospace losing a release (#225) still fails.
+    let open_by_double_click = |what: &str, name: &str, icon: [f64; 4], seen: &dyn Fn() -> String| {
+        for _ in 0..3 {
+            if click_at(icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0, true) {
+                return wait_or(what, seen, || (title()? == name).then_some(()));
+            }
+            // Past the double-click interval: the next two clicks are a new double-click.
+            std::thread::sleep(Duration::from_millis(1000));
+            if title().is_some_and(|t| t == name) {
+                return;
+            }
+        }
+        panic!("{what}: the runner dropped a release of 3 double-clicks in a row; {}", seen());
+    };
     let original = wait_for("its frame", frame);
 
     let pid_text = pid.to_string();
@@ -2676,9 +2696,8 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     let icon = wait_for("the inner folder's icon", || icon_of(&inner));
     let (x, y) = (icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0);
     assert!(x > live[0] && x < live[0] + live[2] && y > live[1] && y < live[1] + live[3], "{icon:?} in {live:?}");
-    double_click(icon);
     let opened = || format!("title {:?}; icon {icon:?}; {}", title(), seen());
-    wait_or("the double-click to open the folder", opened, || (title()? == inner).then_some(()));
+    open_by_double_click("the double-click to open the folder", &inner, icon, &opened);
 
     // Quit: the window goes back where it was, and only the test's windows close.
     otto.call(json!({"cmd": "quit"}));
@@ -2689,9 +2708,8 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     press("keystroke \"[\" using command down");
     wait_for("the window back at the folder", || (title()? == outer).then_some(()));
     let icon = wait_for("the first folder's icon", || icon_of(&first));
-    double_click(icon);
     let control = || format!("title {:?}, icon {icon:?}, window {:?}, front {:?}", title(), frame(), front_app());
-    wait_or("the control double-click to open its folder", control, || (title()? == first).then_some(()));
+    open_by_double_click("the control double-click to open its folder", &first, icon, &control);
 }
 
 /// A global point in the middle of pane `pane`'s picture, once its stream shows.
