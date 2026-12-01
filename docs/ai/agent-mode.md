@@ -220,12 +220,14 @@ default ("keep default the permissions to see + act like we added to agent mode"
   `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
   `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
   unnamed grouping nodes give way to their children; text runs, line breaks and a text repeating
-  its parent's name go; a credential field (`SECRET_FIELDS`: `type=password`, also one the user
-  shows as text, `autocomplete` `current-password`, `new-password`, `one-time-code`), found by
-  `DOM.querySelectorAll` before each read, is an `AXSecureTextField`, so `seen` drops its value
+  its parent's name go; each field of the tree (`textbox`, `searchbox`, `combobox`,
+  `spinbutton`) is asked of the DOM after the tree (`DOM.describeNode` by its `backendDOMNodeId`,
+  so a shadow root's too); a credential one (`ax_web::secret`: `type=password`, also one the user
+  shows as text, `autocomplete` `current-password`, `new-password`, `one-time-code`), one the DOM
+  cannot describe, and any past the first 200 are an `AXSecureTextField`, so `seen` drops its value
   and children; so is a value of bullets. Chromium gives a password field no value at all
-  (checked). Not covered: such a field in a shadow root or a frame; a look's picture shows what
-  the page shows (a password the user reveals included). The reply adds `captured.url`, the address the page committed (`Page.getNavigationHistory`: not
+  (checked). Not covered: a field in another frame; a look's picture shows what the page shows (a
+  password the user reveals included). The reply adds `captured.url`, the address the page committed (`Page.getNavigationHistory`: not
   one still loading) without its query or fragment (a
   sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;

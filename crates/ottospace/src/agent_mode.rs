@@ -809,28 +809,30 @@ async fn web_read(
     let history = ask(this, cx, pane, who, "Page.getNavigationHistory", json!({})).await?;
     let at = history["currentIndex"].as_u64().unwrap_or_default() as usize;
     let url = history["entries"][at]["url"].as_str().and_then(|url| url.split(['?', '#']).next()).map(str::to_string);
-    // Password and one-time-code fields, by the DOM: their values never go, shown or not.
-    let document = ask(this, cx, pane, who, "DOM.getDocument", json!({ "depth": 0 })).await?;
-    let root = document["root"]["nodeId"].as_u64().unwrap_or_default();
-    let found = ask(
-        this,
-        cx,
-        pane,
-        who,
-        "DOM.querySelectorAll",
-        json!({ "nodeId": root, "selector": ottospace_core::ax_web::SECRET_FIELDS }),
-    )
-    .await?;
-    let mut secret = Vec::new();
-    for id in found["nodeIds"].as_array().into_iter().flatten().filter_map(|id| id.as_u64()).take(64) {
-        let node = ask(this, cx, pane, who, "DOM.describeNode", json!({ "nodeId": id })).await?;
-        secret.extend(node["node"]["backendNodeId"].as_u64());
-    }
     #[derive(serde::Deserialize)]
     struct Full {
         nodes: Vec<ottospace_core::ax_web::CdpNode>,
     }
     let full = ask(this, cx, pane, who, "Accessibility.getFullAXTree", json!({})).await?;
     let full: Full = serde_json::from_value(full).map_err(|_| "the page's tree could not be read")?;
+    // Each field of this tree asked of the DOM: a credential one (a password, shown as text or not,
+    // a one-time code) keeps no value. One the DOM cannot describe, or past the most asked, is
+    // taken for one.
+    let mut secret = Vec::new();
+    for (at, id) in
+        full.nodes.iter().filter(|node| node.field()).filter_map(|node| node.backend_dom_node_id).enumerate()
+    {
+        let attributes = match at < ottospace_core::ax_web::FIELDS_ASKED {
+            true => ask(this, cx, pane, who, "DOM.describeNode", json!({ "backendNodeId": id })).await.ok(),
+            false => None,
+        };
+        let attributes: Option<Vec<String>> = attributes.and_then(|node| {
+            let list = node["node"]["attributes"].as_array()?;
+            Some(list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        });
+        if attributes.is_none_or(|attributes| ottospace_core::ax_web::secret(&attributes)) {
+            secret.push(id);
+        }
+    }
     Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), url))
 }
