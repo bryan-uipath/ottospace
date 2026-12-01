@@ -2381,7 +2381,13 @@ impl Workspace {
         // The centred box: where it was, for its ghost once it leaves.
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
         let shut = (self.model.sidebar.is_none(), self.model.drawer_collapsed());
+        let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
+        if closed && self.model.compose_placed() {
+            self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+            self.tell_compose_context(cx);
+        }
         // A client's or the system's step that opened an overlay over the user's panes: logged, not refused.
         let opened =
             [("sidebar", shut.0 && self.model.sidebar.is_some()), ("drawer", shut.1 && !self.model.drawer_collapsed())];

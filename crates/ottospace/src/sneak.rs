@@ -470,7 +470,7 @@ impl Workspace {
                 self.new_task(window, cx);
                 None
             }
-            ("home", "new_task") => {
+            ("home", "new_task") | ("place-box", _) => {
                 self.new_task(window, cx);
                 None
             }
