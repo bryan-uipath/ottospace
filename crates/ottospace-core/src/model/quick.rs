@@ -1,4 +1,4 @@
-//! The quick note box (⌘⇧N, `overlay_panels`): the new-task box centred over the panes, with a pill
+//! The quick note box (⌘⇧N): the new-task box centred over the panes, with a pill
 //! for each piece of context it will attach (`docs/ai/attention/plan.md` §6). ↵ files a note for
 //! later, nothing starts; ⌘↵ starts it now in its own space and goes there. Nothing without a pill
 //! is attached, and × on a pill leaves it out. Only the user opens it, or takes a pill off.
@@ -174,7 +174,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::Axis;
-    use crate::features::{Feature, Features};
     use crate::listen::Source;
     use crate::model::{Kind, Origin};
     use crate::tasks::State;
@@ -182,7 +181,7 @@ mod tests {
     const WORD: &str = "k3f9a2c41b7d";
     const TITLE: &str = "Made-up review SECRET";
 
-    /// A workspace of one terminal, a meeting on from 0 to 30 minutes, `overlay_panels` on.
+    /// A workspace of one terminal, a meeting on from 0 to 30 minutes.
     fn model() -> Model {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -201,8 +200,6 @@ mod tests {
         };
         let days = std::array::from_fn(|n| n as u64 * 86_400_000);
         m.update(Action::CalendarRead { events: Some(vec![event]), days, at: 0, held_from: 0 }.sent_by(Origin::System));
-        let features = Features::all().with(Feature::OverlayPanels, true);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         m
     }
 
@@ -381,8 +378,6 @@ mod tests {
     #[test]
     fn the_empty_box_of_nothing_open_becomes_the_quick_note() {
         let mut m = Model::default();
-        let features = Features::all().with(Feature::OverlayPanels, true);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         m.update(Action::OpenCompose { text: String::new() });
         // A choice the box's pickers made is not the note's: it files under its own project.
         m.compose_picked.agent = Some("codex".into());
@@ -391,7 +386,7 @@ mod tests {
         assert_eq!(m.compose_picked, super::super::Picked::default());
     }
 
-    /// No client opens it or takes off a pill; the flag off, ⌘⇧N does nothing.
+    /// No client opens it or takes off a pill.
     #[test]
     fn only_the_user_opens_it_or_takes_off_a_pill() {
         let mut m = model();
@@ -416,9 +411,5 @@ mod tests {
         }
         assert!(m.quick_pills().is_some() && m.compose_line().is_some_and(String::is_empty));
         m.update(Action::ComposeEscape);
-        let off = Features::all().with(Feature::OverlayPanels, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        open(&mut m, 600_000);
-        assert!(m.compose.is_none());
     }
 }

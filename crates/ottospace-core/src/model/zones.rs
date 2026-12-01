@@ -270,17 +270,14 @@ mod tests {
         assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Apps));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
         assert_eq!(user(&mut m, Dir::Right), Target::Pane(1));
-        // With the section open, left of the panes is its list.
-        assert!(matches!(user(&mut m, Dir::Left), Target::List(_)));
-        assert_eq!(user(&mut m, Dir::Right), Target::Pane(1));
+        // The keys left the sidebar for the pane: it closed, and left of the panes is the rail again.
+        assert_eq!(m.sidebar, None);
         // A client's key on a rail does nothing, with a reason.
-        user(&mut m, Dir::Left);
-        user(&mut m, Dir::Left);
-        let rail = m.focus_target();
+        let rail = user(&mut m, Dir::Left);
         assert_eq!(m.refusal(&Action::ListMove { delta: 1 }, Origin::Socket), Some(RAILS_USERS));
         // Esc leaves to the pane.
         m.update(Action::LeaveList.sent_by(Origin::User));
-        assert_eq!((rail, m.focus_target()), (Target::Rail(Section::Apps), Target::Pane(1)));
+        assert_eq!((rail, m.focus_target()), (Target::Rail(Section::Repos), Target::Pane(1)));
     }
 
     /// The Tasks cell's dot showed only while Tasks was open.
@@ -310,8 +307,7 @@ mod tests {
         user(&mut m, Dir::Left);
         m.update(Action::Focus { pane: 1 }.sent_by(Origin::User));
         assert_eq!((m.focus_target(), m.mode()), (Target::Pane(1), Mode::Normal));
-        // A list left by Esc comes back on its row.
-        m.update(Action::ToggleSection { section: Section::Tasks });
+        // The user's opening gives its list the keyboard; Esc closes it, back to the pane.
         m.update(Action::TaskAdd {
             title: "a".into(),
             priority: 3,
@@ -326,12 +322,12 @@ mod tests {
             tab: None,
             assign: Default::default(),
         });
-        let first = user(&mut m, Dir::Left);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let first = m.focus_target();
         m.update(Action::ListMove { delta: 1 }.sent_by(Origin::User));
+        assert_eq!((first, m.focus_target()), (Target::List(1), Target::List(2)));
         m.update(Action::LeaveList.sent_by(Origin::User));
-        assert_eq!((first, user(&mut m, Dir::Left)), (Target::List(1), Target::List(2)));
-        m.update(Action::LeaveList.sent_by(Origin::User));
-        m.update(Action::CloseSidebar.sent_by(Origin::User));
+        assert_eq!((m.sidebar, m.focus_target()), (None, Target::Pane(1)));
         // Esc on the rail goes back to the pane focused.
         assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Repos));
         m.update(Action::LeaveList.sent_by(Origin::User));

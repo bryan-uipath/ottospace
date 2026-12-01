@@ -1,0 +1,9 @@
+# After a restart: a task whose agent ran when ottospace last quit (`drawer.running` in its layout
+# file) is gone on with by itself, its conversation not on show. Opened once its agent runs, its
+# chat shows the session's past above the resume, not "Earlier turns are in its file".
+{"settle":4000}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"until":"drawer.native.chats.1.transcript.live","is":true}
+{"settle":1500}
+{"shot":"resumed"}

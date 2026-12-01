@@ -184,8 +184,9 @@ Design note: `docs/ai/attention/plan.md`.
     (a right click: a Repos worktree row's menu), never a drag. `"button":"middle"` makes a `down` or
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
     code city's pan).
-  - `"as":"user"` on `key`, `mouse` and `drag`: the event is `Origin::User`, for what a socket
-    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section).
+  - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
+    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
+    the sidebar overlay).
     Every key and pointer event a client sends is otherwise the client's. Zoom-out (`zoom_out`)
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
     Outside a test run a client that passed for the user could quit over running programs, end the

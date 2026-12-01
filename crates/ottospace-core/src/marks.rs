@@ -2000,8 +2000,8 @@ mod tests {
             m.update(Action::MarkAdd { of, name: Some(title.into()), key: None, uid: uid(), cwds: Vec::new() });
         }
         let a = m.panes[0].id;
+        // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: crate::Section::Marks });
-        m.update(Action::FocusList);
         assert_eq!((m.mode(), m.list, m.list_rows().len()), (Mode::List, Some(0), 3));
         // ⇧J moves the mark down, and the selection goes with it.
         m.update(Action::ListReorder { delta: 1 });
@@ -2016,8 +2016,9 @@ mod tests {
             (m.update(Action::ListChoose { axis: Right }), m.mode(), m.focused),
             (vec![], Mode::Normal, Some(a))
         );
-        // x removes the selected mark; the next row comes under the selection.
-        m.update(Action::FocusList);
+        // x removes the selected mark; the next row comes under the selection. The move closed the
+        // sidebar: the user opens it again.
+        m.update(Action::ToggleSection { section: crate::Section::Marks });
         m.update(Action::ListDismiss);
         assert_eq!((names(&m), m.list), (vec!["a!", "c"], Some(0)));
         // On a row that is no mark, ⇧J only moves the selection.

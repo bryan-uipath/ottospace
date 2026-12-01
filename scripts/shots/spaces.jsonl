@@ -37,5 +37,6 @@
 {"cmd":"open_space","space":{"kind":"task","id":7}}
 {"cmd":"open_space","space":{"kind":"task","id":8}}
 {"cmd":"open_space","space":{"kind":"task","id":9}}
+{"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"shot":"many"}
