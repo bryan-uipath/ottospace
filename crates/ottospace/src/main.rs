@@ -6413,7 +6413,7 @@ impl Workspace {
     /// ⌘C: copies the open text field's selection, else the focused terminal's, in visual mode too. With nothing selected it
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.web_edit(web::WebEdit::Copy) || self.transcript_copy(cx) || self.field_copy(false, window, cx) {
+        if self.transcript_copy(cx) || self.web_edit(web::WebEdit::Copy) || self.field_copy(false, window, cx) {
             return;
         }
         let Some(id) = self.copy_pane() else { return };
@@ -6421,10 +6421,12 @@ impl Workspace {
         self.copy_text(text, Some(id), Verb::Copied, cx);
     }
 
-    /// An Edit menu command to the web pane with the keyboard, if one has it: true then.
+    /// An Edit menu command to the web pane with the keyboard, if one has it: true then. Its
+    /// clipboard's (copy, cut, paste) only as the user's: a client never hands a page the clipboard.
     fn web_edit(&self, edit: web::WebEdit) -> bool {
         let id = self.model.keyboard_web();
-        if let Some(id) = id {
+        let clipboard = matches!(edit, web::WebEdit::Copy | web::WebEdit::Cut | web::WebEdit::Paste);
+        if let Some(id) = id.filter(|_| !clipboard || self.input == Origin::User) {
             self.web.edit(id, edit);
         }
         id.is_some()
@@ -10003,7 +10005,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.web_edit(web::WebEdit::SelectAll) && !this.transcript_select_all(cx) {
+                if !this.transcript_select_all(cx) && !this.web_edit(web::WebEdit::SelectAll) {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))

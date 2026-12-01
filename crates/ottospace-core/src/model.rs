@@ -5403,9 +5403,13 @@ impl Model {
     }
 
     /// The focused web pane, while ottospace has the keyboard and nothing over it does (a box,
-    /// a menu, the week's focus editor): its page takes the keys and shows its caret.
+    /// a menu, a text field, the week's focus editor): its page takes the keys and shows its caret.
     pub fn keyboard_web(&self) -> Option<PaneId> {
-        let free = self.mode() == Mode::Normal && !self.holds_keyboard() && self.focus_edit.is_none();
+        // An open text field (the slot dialog's title words, a mark's name) has the keys.
+        let free = self.mode() == Mode::Normal
+            && !self.holds_keyboard()
+            && self.focus_edit.is_none()
+            && self.field().is_none();
         let menu = self.row_menu().is_some() || self.agent.menu.is_some();
         let id = self.focused.filter(|_| free && !menu)?;
         matches!(self.pane(id)?.kind, Kind::Web { .. }).then_some(id)
@@ -20933,6 +20937,11 @@ mod tests {
         m.keys = true;
         assert_eq!(m.keyboard_web(), None);
         m.keys = false;
+        // A text field open (a new worktree's branch) has them.
+        m.mark_input = Some(MarkInput::Worktree { repo: "/code/app".into(), text: Default::default() });
+        assert_eq!(m.keyboard_web(), None, "{:?}", m.field());
+        m.mark_input = None;
+        assert_eq!(m.keyboard_web(), web);
         // Another pane focused: not the page's.
         m.focused = terminal;
         assert_eq!(m.keyboard_web(), None);
