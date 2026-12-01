@@ -6429,7 +6429,8 @@ impl Model {
         );
         // A name being typed is a text field: an edit of it is the wait's own, too.
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
-        let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. }));
+        // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
+        let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         if user && !own_mark {
             self.mark_input = None;
         }
@@ -6826,7 +6827,7 @@ impl Model {
                 }
             }
             // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
-            Action::WebAddressEdit { pane } => self.web_address_edit(pane),
+            Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
                     effects.push(Effect::WebGo { pane, step });

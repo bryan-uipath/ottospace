@@ -6071,9 +6071,15 @@ impl Workspace {
                 .px_1()
                 .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
                 .child(glyph)
-                .child(self.controls.mark(format!("{name}:{id}")))
-                // The press must not reach the header: an unsteady click would start a drag.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // The press focuses the pane, and does not reach the header: an unsteady click
+                // would start a drag.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
+                    }),
+                )
                 .when(on, |d| {
                     d.cursor_pointer().hover(|s| s.text_color(rgb(theme::PRIMARY))).on_click(cx.listener(
                         move |this, _, window, cx| {
@@ -6103,7 +6109,6 @@ impl Workspace {
                 .min_w_0()
                 .cursor(CursorStyle::IBeam)
                 .child(cut_text(url.to_string()))
-                .child(self.controls.mark(format!("address:{id}")))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     drop(this.dispatch(Action::WebAddressEdit { pane: id }, this.input, window, cx))

@@ -5909,10 +5909,13 @@ impl Run {
                 | Action::TabEdit { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
+                // And of a web pane's address.
+                | Action::WebAddressEdit { .. }
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
-        let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. }));
+        // And a copy from it (`Copied`): the name typed so far stays.
+        let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -5952,6 +5955,9 @@ impl Run {
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+            // An address being typed goes with its pane (`settle_web_address`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // Marks turned off take a mark's wait with them; an action of a feature off ends none.
             let gone = gone || (!m.features.on(Feature::Marks) && matches!(action, Action::SetFeatures { .. }));
             let kept =

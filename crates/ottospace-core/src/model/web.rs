@@ -24,40 +24,49 @@ pub enum WebStep {
     Reload,
 }
 
-/// What a typed address opens: as typed with `http` or `https`, else with `https://` before it
-/// (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
+/// A web page's address as it is kept and shown: `http` or `https`, no space or control
+/// character, at most `MAX_ADDRESS` bytes; escapes (`%20`) kept as they are. Its host may be any:
+/// Chromium judges it.
+pub(crate) fn web_url(url: &str) -> Option<String> {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    (web && clean && url.len() > "https://".len() && url.len() <= MAX_ADDRESS).then(|| url.to_string())
+}
+
+/// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
+/// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
+/// `https://` (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
 pub(crate) fn address(typed: &str) -> Option<String> {
     let typed = typed.trim();
-    if typed.is_empty() || typed.contains(char::is_whitespace) {
-        return None;
-    }
     let lower = typed.to_ascii_lowercase();
-    let full = if lower.starts_with("http://") || lower.starts_with("https://") {
-        typed.to_string()
-    } else if typed.contains("://") || lower.split_once(':').is_some_and(|(scheme, _)| !scheme.contains('.')) {
-        // `javascript:x`, `file:///etc`: a scheme of its own, not a host. (`localhost:3000` has a
-        // port, no dot: it is let through below as a host.)
-        if !lower.starts_with("localhost:") {
-            return None;
-        }
-        format!("http://{typed}")
-    } else {
-        format!("https://{typed}")
-    };
-    match crate::links::target(&full, None) {
-        Some(crate::links::Target::Web(url)) => Some(url),
-        _ => None,
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return web_url(typed);
     }
+    let host_port = typed.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => (host, true),
+        // A colon with no port after it: a scheme of its own (`javascript:x`, `mailto:a@b`).
+        Some(_) => return None,
+        None => (host_port, false),
+    };
+    let local = host == "localhost" || host.starts_with("127.") || host == "[::1]";
+    let scheme = if port || local { "http" } else { "https" };
+    web_url(&format!("{scheme}://{typed}"))
 }
 
 impl Model {
-    /// The user's click on web pane `pane`'s address: its URL in a field there, all selected.
-    pub(crate) fn web_address_edit(&mut self, pane: PaneId) {
+    /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
+    /// after ↵), its URL in a field there, all selected.
+    pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url }) = self.pane(pane).map(|p| &p.kind) else { return };
-        if !self.mark_input_may_start() {
+        // Only a pane on show has its address to click: none of another tab.
+        if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
             return;
         }
-        let mut text = Field::new(url, MAX_ADDRESS);
+        let url = url.clone();
+        self.focus(pane, effects);
+        let mut text = Field::new(&url, MAX_ADDRESS);
         text.apply(Edit::SelectAll);
         self.mark_input = Some(MarkInput::Address { pane, text });
     }
@@ -78,7 +87,7 @@ impl Model {
     /// The page of web pane `pane` went to `url` (a link, its history): kept as its own, a web
     /// address only.
     pub(crate) fn web_at(&mut self, pane: PaneId, url: &str) {
-        let Some(crate::links::Target::Web(url)) = crate::links::target(url, None) else { return };
+        let Some(url) = web_url(url) else { return };
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was } = &mut found.kind
         {
@@ -136,13 +145,22 @@ mod tests {
         );
         m.update(Action::FieldEdit { edit: Edit::Insert("example.org/b".into()) });
         let effects = m.update(Action::MarkSubmit);
-        assert_eq!(effects, [Effect::WebLoad { pane, url: "https://example.org/b".into() }]);
+        assert!(effects.contains(&Effect::WebLoad { pane, url: "https://example.org/b".into() }), "{effects:?}");
+        assert_eq!(m.keyboard_web(), Some(pane));
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
         assert!(m.mark_input.is_none());
         // Not a web address: the field stays, nothing loads.
         m.update(Action::WebAddressEdit { pane });
         m.update(Action::FieldEdit { edit: Edit::Insert("javascript:alert(1)".into()) });
         assert_eq!(m.update(Action::MarkSubmit), []);
+        assert!(m.field().is_some());
+        // A copy from it keeps it open, the words typed so far too.
+        m.update(Action::Copied {
+            pane: None,
+            verb: crate::clip::Verb::Copied,
+            amount: Default::default(),
+            range: None,
+        });
         assert!(m.field().is_some());
         // Esc leaves it as it was.
         m.update(Action::MarkCancel);
@@ -167,9 +185,12 @@ mod tests {
         );
         m.update(Action::WebAt { pane, url: "https://example.net/c".into() }.sent_by(Origin::System));
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.net/c"));
+        // An escaped address, as Chromium shows it.
+        m.update(Action::WebAt { pane, url: "https://example.org/Q4%20report".into() }.sent_by(Origin::System));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/Q4%20report"));
         // Not a web address (a page's `about:blank`): kept as it was.
         m.update(Action::WebAt { pane, url: "about:blank".into() }.sent_by(Origin::System));
-        assert_eq!(url(&m, pane).as_deref(), Some("https://example.net/c"));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/Q4%20report"));
         // A client types in no address the user opened.
         m.update(Action::WebAddressEdit { pane });
         assert_eq!(m.refusal(&Action::FieldEdit { edit: Edit::Insert("x".into()) }, Origin::Socket), Some(USERS_ALONE));

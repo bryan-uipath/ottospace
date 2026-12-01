@@ -212,8 +212,13 @@ pub enum MarkInput {
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
     /// workbook's name is. The user's alone.
     Worktree { repo: String, text: crate::edit::Field },
-    /// A web pane's address is being typed in its header (`model::web`). The user's alone.
-    Address { pane: PaneId, text: crate::edit::Field },
+    /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
+    /// text is never in the state: an address may carry a token.
+    Address {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
