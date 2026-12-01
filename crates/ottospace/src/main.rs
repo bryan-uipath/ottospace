@@ -6204,10 +6204,12 @@ impl Workspace {
         }
         let Some(at) = self.cell_under(id, event.position) else { return };
         // ⌘-click on a link: the browser, if the core says so (the user's click, a web page).
+        // ⌘⇧-click: with `web_panes`, a pane beside.
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id) }, self.input, window, cx);
+            let browser = !event.modifiers.shift;
+            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
             // A page's pane took focus: the pane's own click would take it back.
             if self.model.focused != Some(id) {
                 cx.stop_propagation();
