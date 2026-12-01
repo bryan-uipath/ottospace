@@ -41,7 +41,7 @@ impl Model {
             .tab_panes()
             .into_iter()
             .flatten()
-            .filter(|id| matches!(self.pane(*id).map(|pane| &pane.kind), Some(Kind::App { .. })))
+            .filter(|id| self.pane(*id).is_some_and(|pane| agent_mode::grantable(&pane.kind)))
             .collect();
         // Who filled each app pane: the step it first was one in. Emptied and filled again, anew.
         self.agent.by_user.retain(|pane, _| apps.contains(pane));
@@ -60,7 +60,7 @@ impl Model {
         let mut panes = std::collections::BTreeMap::new();
         for ids in self.tab_panes() {
             for id in ids {
-                if !matches!(self.pane(id).map(|pane| &pane.kind), Some(Kind::App { .. })) {
+                if !self.pane(id).is_some_and(|pane| agent_mode::grantable(&pane.kind)) {
                     continue;
                 }
                 let working = self.pane_tasks(id);
@@ -206,7 +206,9 @@ impl Model {
             Caller::Unknown => return Err(STALE_PASS.into()),
             Caller::Task(task) => task,
         };
-        let Some(grant) = self.agent.panes.get(&pane) else { return Err(format!("pane {pane} is not an app pane")) };
+        let Some(grant) = self.agent.panes.get(&pane) else {
+            return Err(format!("pane {pane} is not an app or web pane"));
+        };
         if grant.task != Some(task) {
             return Err(format!(
                 "pane {pane} is not in task {task}'s workspace: a task sees only its own workspace's apps"
@@ -360,6 +362,8 @@ impl Model {
         }
         let app = match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { name, .. }) if !name.is_empty() => crate::capture::plain(name, 60),
+            // Its address is never in a transcript: it may carry a token.
+            Some(Kind::Web { .. }) => "a web page".to_string(),
             _ => "an app".to_string(),
         };
         let failed = refused.is_some();

@@ -108,6 +108,10 @@ impl Pages {
         Vec::new()
     }
 
+    pub(crate) fn devtools(&mut self, _pane: PaneId, _method: &str, _params: serde_json::Value) -> Option<Answer> {
+        None
+    }
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -115,6 +119,9 @@ impl Pages {
 
 #[cfg(feature = "web")]
 pub(crate) use cef_pages::Pages;
+
+/// A DevTools method's result, as JSON, once the page answers; None: it failed.
+pub(crate) type Answer = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
 
 #[cfg(feature = "web")]
 mod cef_pages {
@@ -176,6 +183,8 @@ mod cef_pages {
         focused: bool,
         /// The profile it was opened in (none: the default): another, and it opens again.
         profile: Option<String>,
+        /// Its DevTools answers' listener (`Pages::devtools`), from the first ask.
+        tools: Option<Live<Registration>>,
     }
 
     #[derive(Default)]
@@ -571,6 +580,32 @@ mod cef_pages {
         }
     }
 
+    thread_local! {
+        /// The DevTools answers awaited, by message id: each to its asker.
+        static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
+    }
+
+    /// The next DevTools message's id.
+    static ASK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+
+    wrap_dev_tools_message_observer! {
+        struct Answers { host: Host }
+
+        impl DevToolsMessageObserver {
+            fn on_dev_tools_method_result(
+                &self,
+                _browser: Option<&mut Browser>,
+                message_id: ::std::os::raw::c_int,
+                success: ::std::os::raw::c_int,
+                result: Option<&[u8]>,
+            ) {
+                if let Some(asker) = ASKED.with_borrow_mut(|asked| asked.remove(&message_id)) {
+                    let _ = asker.send((success != 0).then(|| result.unwrap_or_default().to_vec()));
+                }
+            }
+        }
+    }
+
     wrap_keyboard_handler! {
         struct Keys { host: Host }
 
@@ -806,6 +841,31 @@ mod cef_pages {
                 .collect();
             names.sort();
             names
+        }
+
+        /// A DevTools method (`Accessibility.getFullAXTree`) on pane `pane`'s page: its result on the
+        /// channel. None: no page open there.
+        pub(crate) fn devtools(
+            &mut self,
+            pane: PaneId,
+            method: &str,
+            params: serde_json::Value,
+        ) -> Option<super::Answer> {
+            let Pages::Running(pages) = self else { return None };
+            let page = pages.get_mut(&pane)?;
+            let host = page.browser.host()?;
+            if page.tools.is_none() {
+                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+            }
+            let id = ASK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (asker, answer) = std::sync::mpsc::channel();
+            ASKED.with_borrow_mut(|asked| asked.insert(id, asker));
+            let message = serde_json::json!({ "id": id, "method": method, "params": params }).to_string();
+            if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+                ASKED.with_borrow_mut(|asked| asked.remove(&id));
+                return None;
+            }
+            Some(answer)
         }
 
         /// Where each page went since the last look.
@@ -1260,6 +1320,6 @@ mod cef_pages {
             context.as_mut(),
         )?;
         let profile = profile.map(str::to_string);
-        Some(Page { browser: Live::new(browser), frame, hidden: false, focused: false, profile })
+        Some(Page { browser: Live::new(browser), frame, hidden: false, focused: false, profile, tools: None })
     }
 }

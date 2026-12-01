@@ -3239,7 +3239,7 @@ fn check(m: &Model) -> Result<(), String> {
             .tab_panes()
             .into_iter()
             .flatten()
-            .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::App { .. })))
+            .filter(|id| m.pane(*id).is_some_and(|p| crate::agent_mode::grantable(&p.kind)))
             .collect();
         let known: Vec<PaneId> = m.agent.panes.keys().copied().collect();
         ensure!(

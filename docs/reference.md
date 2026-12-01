@@ -1972,7 +1972,10 @@ empty and not renamed, and the main window shows the tab again.
   the last 10 kept, gone when the level goes below See and at the next start; none while the pane is live), at See or more, one read and one look a second; `ax_tree` is
   `app_read`'s older name. Every use and refusal is a row in that task's conversation and a spoke
   of the dial's Apps station. A pane that moves to another task's workspace, or whose task ends,
-  is Off; grants are not kept over a restart. See and act presses nothing yet (stage (c)).
+  is Off; grants are not kept over a restart. See and act presses nothing yet (stage (c)). A web
+  pane (`web_panes`) has the same robot and grant: a page you opened in a task's workspace starts at
+  the default; `app_read` answers with the page's accessibility tree from the browser (and its
+  address, to that task only), `app_look` with a picture of the page.
 
 ### Zoom out
 

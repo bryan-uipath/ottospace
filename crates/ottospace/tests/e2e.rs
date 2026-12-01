@@ -15834,6 +15834,57 @@ fn agent_mode_a_level_picked_before_a_task_is_offered_to_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Agent mode on a web page: the user's own page in a task's workspace is that task's at the
+/// default, and only its pass reads it (a test run opens no browser: the read is let through and
+/// finds no page).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode,web_panes")];
+    let (root, record, env) = native_setup("agent-web", &[], &extra);
+    let otto = launch_env("agent-web", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |o: &Otto, task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        o.start_task(task);
+        o.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let second = pass_of(&otto, 2);
+    let first = pass_of(&otto, 1);
+    // Task 1's workspace is on show, no pane in it: an empty one there, the user's click on it (the
+    // chat had the keys), ⌘B, an address, ↵.
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.5, 0.5));
+    otto.user_key("cmd-b");
+    otto.user_key("e x a m p l e . c o m enter");
+    let panes = otto.call(json!({"cmd": "state"}))["state"]["agent_mode"]["panes"].clone();
+    let (page, grant) = panes.as_object().and_then(|p| p.iter().next()).map(|(k, v)| (k.clone(), v.clone())).unwrap();
+    assert_eq!(grant, json!({"level": "act", "task": 1}), "{panes}");
+    let page: u64 = page.parse().unwrap();
+    let ask = |cmd: &str, pass: Option<&str>| {
+        let mut line = json!({"cmd": cmd, "pane": page});
+        if let Some(pass) = pass {
+            line["pass"] = json!(pass);
+        }
+        let reply = otto.raw(&line.to_string());
+        assert_eq!(reply["ok"], false, "{line} -> {reply}");
+        reply["error"].as_str().unwrap_or_default().to_string()
+    };
+    let says = |error: String, part: &str| assert!(error.contains(part), "{error:?} has no {part:?}");
+    says(ask("app_read", None), "only a task's agent");
+    says(ask("app_read", Some(&second)), "not in task 2's workspace");
+    says(ask("app_read", Some(&first)), "no page open");
+    says(ask("app_look", Some(&first)), "no page open");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Agent mode over a restart: only a level the user picked is kept in `layout.json`, and read back
 /// it is an offer, never a grant (an agent of the same user can write the file). A level planted
 /// there for a pane the user never picked is offered the same way, and gives nothing by itself; a

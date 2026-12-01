@@ -207,6 +207,25 @@ A small script printed the variable and tried to connect.
   pass: a client's `open_app` at Off refused; the user's See gives the tree (the canary's button
   in it, `untrusted`) and a 0600 PNG; the user's Off refuses the next read and removes the folder.
 
+## Web panes: See (2026-12-01)
+
+The owner: agents should drive the browser, exposed through MCP, with agent mode's levels and
+default ("keep default the permissions to see + act like we added to agent mode").
+
+- **The grant.** A web pane (`Kind::Web`) is grantable as an app pane is (`agent_mode::grantable`):
+  same `Grant`, robot, menu, default, refusals and property rules. Web panes are opened by the user
+  alone (⌘B, a link's ⌘-click), so one in a task's workspace starts at the default; a restored one
+  at Off. No level is kept over a restart for a web pane (`keep_levels` keeps app panes' only).
+- **See.** `app_read` on a web pane asks Chromium's DevTools (`Accessibility.getFullAXTree`, over
+  `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
+  `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
+  unnamed grouping nodes give way to their children; text runs, line breaks and a text repeating
+  its parent's name go; a value of bullets (a password field's mask) makes the node an
+  `AXSecureTextField`, so `seen` drops it. Chromium gives a password field no value at all
+  (checked). The reply adds `captured.url`, the page's address: to the task granted, never in the
+  state. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look.
+- **Act**: next (clicks, typing, going to an address, by a node the last read gave).
+
 ## What exists today
 
 | Piece | Where | What it means here |
