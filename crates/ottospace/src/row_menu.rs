@@ -79,12 +79,12 @@ impl Workspace {
         Some(format!("space:{place}"))
     }
 
-    /// Where a row's … was last painted.
     /// The controls of the window the open menu is in: the main one's, or its tab out's.
     fn menu_controls(&self) -> &crate::sneak::Controls {
-        if self.row_menu_out.is_some() { &self.out_controls } else { &self.controls }
+        self.row_menu_out.and_then(|tab| self.out_controls.get(&tab)).unwrap_or(&self.controls)
     }
 
+    /// Where a row's … was last painted.
     fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
         // A link's: where it was right-clicked; it has no control of its own.
         if let (MenuOf::Link(..), Some(at)) = (row, self.row_menu_at) {
@@ -100,10 +100,7 @@ impl Workspace {
     /// Opens a row's menu (on the row whose menu is open: closes it). `keys`: by a key or a
     /// label, so the keys are on its first item.
     pub(crate) fn open_row_menu(&mut self, row: MenuOf, keys: bool, window: &Window, cx: &mut Context<Self>) {
-        self.row_menu_at = None;
-        self.row_menu_out = self.out_of(window.window_handle());
-        let dots = self.dots_at(&row);
-        self.row_menu_act(Action::RowMenu { row, dots, keys }, window, cx);
+        self.open_menu_in(row, None, keys, window, cx);
     }
 
     /// A right click's menu: at the pointer, on the row or item it opened on.
@@ -114,10 +111,35 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.row_menu_at = Some(at);
-        self.row_menu_out = self.out_of(window.window_handle());
+        self.open_menu_in(row, Some(at), false, window, cx);
+    }
+
+    /// Opens `row`'s menu in `window`, at the pointer `at` (a right click's). Refused, the open
+    /// menu keeps its window and place.
+    fn open_menu_in(
+        &mut self,
+        row: MenuOf,
+        at: Option<gpui::Point<gpui::Pixels>>,
+        keys: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was = (self.row_menu_at, self.row_menu_out);
+        (self.row_menu_at, self.row_menu_out) = (at, self.out_of(window.window_handle()));
         let dots = self.dots_at(&row);
-        self.row_menu_act(Action::RowMenu { row, dots, keys: false }, window, cx);
+        let action = Action::RowMenu { row, dots, keys };
+        if self.model.refusal(&action, self.input).or(self.model.waits(&action)).is_some() {
+            (self.row_menu_at, self.row_menu_out) = was;
+        }
+        self.row_menu_act(action, window, cx);
+    }
+
+    /// A row menu open in another window than `here` (a tab out's; none: the main one) closes:
+    /// the user went to that window.
+    pub(crate) fn close_menu_away(&mut self, here: Option<u32>, window: &Window, cx: &mut Context<Self>) {
+        if self.model.row_menu().is_some() && self.row_menu_out != here {
+            self.dispatch(Action::RowMenuClose, Origin::User, window, cx);
+        }
     }
 
     /// Sends a menu action as whoever is acting; refused, the status bar says why.

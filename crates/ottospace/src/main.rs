@@ -1107,6 +1107,8 @@ struct Workspace {
     held: bool,
     /// Releases a button no request came back for. Replaced, so stopped, by each `mouse` request.
     abandoned: Option<gpui::Task<()>>,
+    /// The tab out's window a test's held press is in (`mouse`'s `tab`): its release goes there.
+    held_out: Option<gpui::AnyWindowHandle>,
     /// The pointer event in hand came from a `mouse` or `drag` request, not from the user.
     injected: bool,
     /// A launched app's window is being looked for, some time after the click that started it.
@@ -1210,7 +1212,7 @@ struct Workspace {
     /// Where the main window was last drawn, for a pane's window placed from a tab out's window.
     main_geo: Option<Geo>,
     /// The controls a tab out's window draws, apart from the main window's (`out_window`).
-    out_controls: sneak::Controls,
+    out_controls: HashMap<u32, sneak::Controls>,
     /// A terminal's or hosted window's output asked for a frame not drawn yet: a stall too.
     output: bool,
     /// What the home screen last drew, and the lattice lines kept between frames.
@@ -1277,7 +1279,7 @@ struct Workspace {
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
     /// The tab out whose window the open row menu was opened in, and is drawn in; none: the main one.
-    pub(crate) row_menu_out: Option<u32>,
+    row_menu_out: Option<u32>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed temporary workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -1586,12 +1588,10 @@ impl Workspace {
                 cx.notify();
                 if !window.is_window_active() {
                     this.left_on_activation = None;
-                    // The user went to another window: a row menu open in this one closes.
-                    if this.row_menu_out.is_none() && this.model.row_menu().is_some() {
-                        this.dispatch(Action::RowMenuClose, Origin::User, window, cx);
-                    }
                     return;
                 }
+                // The user came to this window: a row menu open in a tab out's closes.
+                this.close_menu_away(None, window, cx);
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
                 if settled {
                     // The click that caused this may still be on its way: see `click_pane`.
@@ -2009,6 +2009,7 @@ impl Workspace {
             reorder_room: 0.,
             held: false,
             abandoned: None,
+            held_out: None,
             injected: false,
             launched_later: false,
             marks: Marks::default(),
@@ -2066,7 +2067,7 @@ impl Workspace {
             out_filled: HashMap::new(),
             out_geos: HashMap::new(),
             main_geo: None,
-            out_controls: sneak::Controls::default(),
+            out_controls: HashMap::new(),
             output: false,
             home: home::Shared::default(),
             controls: sneak::Controls::default(),
@@ -3249,6 +3250,17 @@ impl Workspace {
                 let _ = reply.send(control::error(CONFIRM_UP));
                 continue;
             }
+            // A tab out's window, when the request names one: checked before a press is held.
+            let out = match &request {
+                Request::Mouse { tab: Some(tab), .. } => match self.out_windows.iter().find(|(id, _)| id == tab) {
+                    Some((_, Some(handle))) => Some(*handle),
+                    _ => {
+                        let _ = reply.send(control::error("no window of that tab out"));
+                        continue;
+                    }
+                },
+                _ => None,
+            };
             // So do pointer events, through the window's own handlers: a drag is GPUI's state.
             let events = match &request {
                 Request::Mouse { action, button, x, y, clicks, modifiers, dx, dy, precise, .. } => {
@@ -3306,17 +3318,7 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                // A tab out's window, when the request names one.
-                let out = match &request {
-                    Request::Mouse { tab: Some(tab), .. } => match self.out_windows.iter().find(|(id, _)| id == tab) {
-                        Some((_, Some(handle))) => Some(*handle),
-                        _ => {
-                            let _ = reply.send(control::error("no window of that tab out"));
-                            continue;
-                        }
-                    },
-                    _ => None,
-                };
+                self.held_out = out.filter(|_| self.held);
                 self.inject(events, origin, out, reply, window, cx);
                 continue;
             }
@@ -4596,7 +4598,8 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                this.inject(vec![up], Origin::Socket, None, std::sync::mpsc::channel().0, window, cx);
+                let out = this.held_out.take();
+                this.inject(vec![up], Origin::Socket, out, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }

@@ -18978,7 +18978,8 @@ fn a_right_click_on_a_link_offers_open_link_and_copy_link() {
     assert_eq!((&state["row_menu"], &state["counts"]["link_opens"]), (&Value::Null, &json!(1)), "a client's");
 }
 
-/// A link's menu in a tab out's window: drawn there, at the pointer, and its items taken there.
+/// A link's menu in a tab out's window: drawn there, at the pointer, and its items taken there,
+/// while another tab out's window draws.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_links_menu_opens_in_a_tab_outs_window() {
@@ -18990,14 +18991,21 @@ fn a_links_menu_opens_in_a_tab_outs_window() {
     let otto = Otto::launch_with("link-menu-out", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
     let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
     let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
-    otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
+    let third = json!({"uid": "third", "frame": [3648, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [main, other, third], "main": "main"}));
     otto.call(json!({"cmd": "open_file", "path": file}));
     viewer_read(&otto, 1, 3);
+    // The viewer's tab out; then (⌘T, in the main window) a terminal's tab out too.
     let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
     let tab = state["out"][0]["tab"].as_u64().expect("a tab out");
-    otto.wait_for("the tab out's window", |o| {
+    otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
+    let terminal = pane_ids(&otto.call(json!({"cmd": "split"}))).into_iter().max().expect("a terminal");
+    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
+    assert_eq!(state["out"].as_array().map(Vec::len), Some(2), "{}", state["out"]);
+    otto.wait_for("both windows", |o| {
         let state = o.call(json!({"cmd": "state"}));
-        state["windows"][1]["frames"].as_u64().filter(|n| *n > 0)
+        let drawn = |n: usize| state["windows"][n]["frames"].as_u64().is_some_and(|f| f > 0);
+        (drawn(1) && drawn(2)).then_some(())
     });
     let event = |action: &str, button: &str, p: [f64; 2]| json!({"cmd": "mouse", "action": action, "button": button, "x": p[0], "y": p[1], "as": "user", "tab": tab});
     let right = |p: [f64; 2]| {
@@ -19014,6 +19022,9 @@ fn a_links_menu_opens_in_a_tab_outs_window() {
             !menu.is_null()
         })
         .expect("the link's menu");
+    // The other tab out's window draws meanwhile: the menu's items stay its own window's.
+    otto.call(json!({"cmd": "type", "pane": terminal, "text": "echo drawn-$((6*7))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": terminal, "pattern": "^drawn-42$"}));
     // Drawn in the tab out's window, at the pointer there.
     let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
     assert!((item[0] - p[0]).abs() < 8.0 && (item[1] - p[1]).abs() < 60.0, "not at the pointer: {item:?} {p:?}");

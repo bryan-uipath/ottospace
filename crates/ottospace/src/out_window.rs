@@ -45,6 +45,7 @@ impl Workspace {
         self.out_geos.retain(|tab, _| out.iter().any(|(id, _)| id == tab));
         // Kept while out: a fill turned off still finds the frame to go back to.
         self.out_filled.retain(|tab, _| out.iter().any(|(id, _)| id == tab));
+        self.out_controls.retain(|tab, _| out.iter().any(|(id, _)| id == tab));
         for (tab, handle) in std::mem::take(&mut self.out_windows) {
             if out.iter().any(|(id, _)| *id == tab) {
                 self.out_windows.push((tab, handle));
@@ -192,7 +193,8 @@ impl Workspace {
         self.out_frames.insert(tab, (frame, drawn, number));
         self.out_geos.insert(tab, crate::Geo::of(window, cx));
         // Its controls are its window's: noted apart, never as the main window's (sneak, tests).
-        std::mem::swap(&mut self.controls, &mut self.out_controls);
+        let own = self.out_controls.entry(tab).or_default().clone();
+        let main = std::mem::replace(&mut self.controls, own);
         self.controls.begin();
         // Its own modifiers light its empty panes' caps.
         self.caps_drawn.set(keycaps::held(window));
@@ -210,7 +212,7 @@ impl Workspace {
         // A row menu opened in this window is drawn here, its items noted with its controls.
         let menu = self.render_row_menu(window, cx).filter(|_| self.row_menu_out == Some(tab));
         let drawn = root.child(self.out_strip(at, cx)).child(body).children(menu).into_any_element();
-        std::mem::swap(&mut self.controls, &mut self.out_controls);
+        self.controls = main;
         drawn
     }
 
@@ -369,9 +371,15 @@ fn open(ws: WeakEntity<Workspace>, tab: u32, frame: ottospace_core::ax::Frame, q
             let activation = cx.observe_window_activation(window, move |_: &mut OutWindow, window, cx| {
                 if window.is_window_active() {
                     in_main(&keys, Action::KeyWindow { tab }, Origin::User, cx);
-                } else if keys.read_with(cx, |ws, _| ws.row_menu_out == Some(tab)).unwrap_or(false) {
-                    // The user went to another window: a row menu open in this one closes.
-                    in_main(&keys, Action::RowMenuClose, Origin::User, cx);
+                    // A row menu open in another window closes, judged when it runs.
+                    let (ws, main) = (keys.clone(), keys.read_with(cx, |ws, _| ws.main_window));
+                    if let Ok(main) = main {
+                        cx.defer(move |cx| {
+                            let _ = main.update(cx, |_, window, cx| {
+                                ws.update(cx, |ws, cx| ws.close_menu_away(Some(tab), window, cx))
+                            });
+                        });
+                    }
                 }
             });
             let filled = ws.clone();

@@ -600,6 +600,10 @@ mod tests {
         m.update(Action::SetDisplays { displays, main: Some("left".into()) }.sent_by(Origin::System));
         m.update(Action::TabOut { tab: None });
         assert!(m.out_tab_of(id).is_some(), "out");
+        // The keyboard back in the main window: the explorer is not the tab on show there.
+        let main = m.tabs[m.main_at()].id;
+        m.update(Action::KeyWindow { tab: main }.sent_by(Origin::User));
+        assert!(!m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(&id)), "not in the main layout");
         let row = crate::row_menu::MenuOf::Explorer(id, "build.rs".into());
         m.update(Action::RowMenu { row, dots: None, keys: false });
         assert_eq!(m.row_menu().map(|(_, items)| items.last().copied()), Some(Some(Item::CopyPath)));
