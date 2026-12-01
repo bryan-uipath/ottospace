@@ -309,12 +309,13 @@ impl Gen<'_> {
 
     /// A row for `RowMenu`: mostly a workbook's or one of its tabs', listed or not; or the transcript's header.
     fn menu_row(&mut self) -> MenuOf {
-        match self.rng.below(10) {
+        match self.rng.below(11) {
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
             ),
+            9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
             1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
@@ -2247,6 +2248,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkDenyNote,
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
+    |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
@@ -2710,6 +2712,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::OpenDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
+            // A link a web pane already shows focuses that pane, in its tab (#656).
+            | Action::LinkOpen { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -4036,6 +4040,10 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
+            // The shown conversation's agent runs natively on a runner that changes models.
+            MenuOf::Model(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
+            }
             // A pane's ⋯: on show, an app pane or a slot, `slots` on.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
@@ -5845,6 +5853,7 @@ impl Run {
                     | Effect::AgentAnswer { .. }
                     | Effect::AgentAnswers { .. }
                     | Effect::AgentInterrupt { .. }
+                    | Effect::AgentSetModel { .. }
                     | Effect::StartAgent { .. }
                     | Effect::StopAgent { .. }
             )
@@ -6453,7 +6462,9 @@ impl Run {
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
                         agents::Start::New(launch) => launch.command(uuid, None, true, None),
-                        agents::Start::Resume { runner, session } => agents::resume(*runner, session, Vec::new()),
+                        agents::Start::Resume { runner, session, model } => {
+                            agents::resume(*runner, session, model.as_deref(), Vec::new())
+                        }
                     };
                     ensure!(command.is_some(), "an agent that cannot be started is asked for: {start:?}");
                     // Its prompt is the task's title alone: nothing captured from a pane or an app
@@ -6486,7 +6497,8 @@ impl Run {
                 | Effect::AgentSendWith { task, .. }
                 | Effect::AgentAnswer { task, .. }
                 | Effect::AgentAnswers { task, .. }
-                | Effect::AgentInterrupt { task } => {
+                | Effect::AgentInterrupt { task }
+                | Effect::AgentSetModel { task, .. } => {
                     // Shown when it was sent: in Decisions the drawer moves on with the next card.
                     let open_on =
                         |talk: &Option<crate::talk::Talk>| talk.as_ref().is_some_and(|t| t.open && t.task == *task);
@@ -8090,6 +8102,36 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A link a web pane of another tab showed: the user's click brought that tab forward, as #656
+/// means it to, and the check took it for a tab changed by itself.
+#[test]
+fn seed_1129_a_link_open_in_another_tabs_pane_shows_that_tab() {
+    let found = |id: &str, last_activity, active| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(last_activity),
+        len: None,
+        active,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found("s1", 999000, true), found("s2", 5, false)], day: 0 }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: None }.into(),
+        Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: Some(3) }.into(),
+    ])
+    .unwrap();
+}
 
 /// `place_box` turned on over an empty tab: a client's refused step after it opened nothing.
 #[test]

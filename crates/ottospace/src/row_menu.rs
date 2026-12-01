@@ -34,6 +34,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
         MenuOf::Transcript => Some("listen-menu".into()),
         MenuOf::ReposAdd => Some("bar:add".into()),
+        MenuOf::Model(_) => Some("talk:talk-model".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
@@ -323,7 +324,12 @@ impl Workspace {
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.menu_controls().bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
-            serde_json::json!({"item": item, "label": item.label(), "why": why, "rect": drawn})
+            // A model's: its short name (a label, `haiku-5.5`), its check too.
+            let label = match item {
+                ottospace_core::row_menu::Item::Model(_) => self.model.menu_label(*item),
+                item => item.label().into(),
+            };
+            serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
         };
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({

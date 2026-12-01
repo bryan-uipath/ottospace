@@ -135,6 +135,8 @@ pub struct Structured {
     /// A message sent while a turn runs reaches the agent in that turn. False: "send now" stops
     /// the turn first (`Action::TalkSendNow`).
     pub mid_turn: bool,
+    /// The model can change while its process runs: from the next model call on.
+    pub set_model: bool,
     /// A message may carry images: Claude Code as base64 image blocks in its stream-json user
     /// message, Codex as `localImage` paths in `turn/start`.
     pub images: bool,
@@ -234,6 +236,9 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         // Probe 2026-11-25 (2.1.332): a user line sent mid-turn reaches the model at the next tool
         // boundary, one `result` for both; with no call left it is a turn of its own after.
         mid_turn: true,
+        // Probe 2026-12-01 (2.1.333): `control_request` `set_model`, also mid-turn: the next
+        // model call uses it, and each turn's `system/init` names it.
+        set_model: true,
         images: true,
     },
     // `sessions/<pid>.json` names the process; each record carries the `cwd` the agent is in.
@@ -275,6 +280,8 @@ const CODEX: RunnerSpec = RunnerSpec {
         side_question: false,
         // `turn/steer` (`threadId`, `input`, `expectedTurnId`) in the app-server's protocol.
         mid_turn: true,
+        // `turn/start` takes a `model` for its turn: not sent yet.
+        set_model: false,
         // Its `localImage` is a path read when the turn starts: off until the file is kept that long.
         images: false,
     },
@@ -348,6 +355,7 @@ mod tests {
         table += &row("interrupt", &|spec| spec.structured.interrupt.to_string());
         table += &row("asks the user", &|spec| format!("{:?}", spec.structured.asks));
         table += &row("side question (btw)", &|spec| spec.structured.side_question.to_string());
+        table += &row("model set mid-flight", &|spec| spec.structured.set_model.to_string());
         table += &row("held (live holder on disk)", &|spec| spec.disk.held.to_string());
         table += &row("cwd on disk", &|spec| spec.disk.cwd.to_string());
         table += &row("cwd moves with the agent", &|spec| spec.disk.cwd_moves.to_string());
