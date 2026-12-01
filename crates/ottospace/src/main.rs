@@ -2204,22 +2204,18 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
-        // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); its
-        // pages' paints are drawn ~120 times a second.
+        // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); a
+        // page's paint draws the workspace again.
         if this.model.features.on(Feature::WebPanes) {
             this.web.start();
         }
         if this.web.running() {
             cx.spawn(async move |this, cx| {
-                while this
-                    .update(cx, |this, cx| {
-                        if this.web.painted() {
-                            cx.notify()
-                        }
-                    })
-                    .is_ok()
-                {
-                    cx.background_executor().timer(Duration::from_millis(8)).await;
+                loop {
+                    web::PAINTED.rung().await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
                 }
             })
             .detach();
