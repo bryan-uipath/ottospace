@@ -2266,11 +2266,13 @@ pub enum Action {
         task: Subject,
     },
     /// A session read for a resume the user asked for (`Effect::ReadSession`): where it started,
-    /// whether it is at work or a process holds it. `None`: no listed checkout has it.
+    /// whether it is at work or a process holds it. `None`: no listed checkout has it. `past`:
+    /// its file's events, if asked (`ReadSession::past`): what came before, shown above the resume.
     SessionRead {
         runner: String,
         id: String,
         found: Option<Found>,
+        past: Vec<crate::transcript::Event>,
     },
     /// The session id an agent was started with has no file now its agent is gone: it never
     /// wrote one (`claude` not found, stopped at once). The task stops following it, so the
@@ -4427,10 +4429,12 @@ pub enum Effect {
     Clip {
         text: String,
     },
-    /// Read this one session now, off the main thread, and answer `SessionRead`.
+    /// Read this one session now, off the main thread, and answer `SessionRead`. `past`: its
+    /// file's events too, for a conversation with none of them on show (a restart since).
     ReadSession {
         runner: String,
         id: String,
+        past: bool,
     },
     /// The agent started for `from` (a session, since adopted) is `to`'s now: keep its terminal
     /// under that name.
@@ -5902,6 +5906,9 @@ impl Model {
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+            Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
+                Some(chat::RUNNERS_ALONE)
+            }
             // On a rail list keys move over the rail: the user's, as the move that got there.
             Action::ListMove { .. } | Action::ListChoose { .. } | Action::LeaveList if self.rail_focus.is_some() => {
                 Some(zones::RAILS_USERS)
@@ -8597,7 +8604,7 @@ impl Model {
                     self.chat_restart(subject, effects);
                 }
             }
-            Action::SessionRead { runner, id, found } => {
+            Action::SessionRead { runner, id, found, past } => {
                 let found = found.and_then(|found| sessions::kept(vec![found]).pop());
                 let found = found.filter(|found| (&found.runner, &found.id) == (&runner, &id));
                 self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
@@ -8619,6 +8626,8 @@ impl Model {
                 for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
+                        // Its earlier turns on show first: the resume then goes on below them.
+                        self.chat_past(&subject, &past);
                         self.starting.push((subject.clone(), None));
                         effects.push(self.start_effect(subject, start, cwd, None));
                     }
@@ -9084,7 +9093,8 @@ impl Model {
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.resume_reads.push(task);
-            effects.push(Effect::ReadSession { runner, id });
+            let past = self.past_wanted(&subject);
+            effects.push(Effect::ReadSession { runner, id, past });
         }
     }
 
@@ -9199,7 +9209,8 @@ impl Model {
         if let Some((runner, id)) = read.filter(unlisted) {
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.awaiting.push(subject.clone());
-            effects.push(Effect::ReadSession { runner, id });
+            let past = self.past_wanted(&subject);
+            effects.push(Effect::ReadSession { runner, id, past });
         }
         let start = Some(&subject).filter(|s| start && !self.talk_live(s)).and_then(|s| self.agent_start(s));
         self.leave(effects);
@@ -13231,7 +13242,7 @@ mod tests {
             Action::AgentSessions { found: Vec::new(), home: None, now: 0 },
             Action::SessionMissing { task: 1, id: String::new() },
             Action::AgentExited { task: Subject::Task(1) },
-            Action::SessionRead { runner: "claude".into(), id: String::new(), found: None },
+            Action::SessionRead { runner: "claude".into(), id: String::new(), found: None, past: Vec::new() },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
             Action::TaskAwait { id: 1 },
@@ -13972,6 +13983,9 @@ mod tests {
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
+                        Some(chat::RUNNERS_ALONE)
+                    }
                     _ if in_palette(action) && action_is_palettes(action) => Some(commands::USERS_ALONE),
                     _ if in_palette(action) => Some(inspect::USERS_ALONE),
                     Action::InspectorRead { .. } | Action::InspectorFailed { .. } if origin == Origin::Socket => {
@@ -18675,12 +18689,17 @@ mod tests {
             let idle = of_session("claude", IDLE);
             // No dead end: Resume session shows, and nothing says it cannot.
             assert_eq!((m.talk_note(), m.talk_resumes(), m.take_over_ready(&idle)), (None, Some(true), true));
-            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into() };
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: false };
             assert_eq!(m.update(Action::TalkStart), [read]);
             assert!(m.talk_live(&idle) && m.talk_note().is_none());
             m
         };
-        let read = |found: Option<Found>| Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found };
+        let read = |found: Option<Found>| Action::SessionRead {
+            runner: "claude".into(),
+            id: IDLE.into(),
+            found,
+            past: Vec::new(),
+        };
         let below = Found { repo: "/code/app".into(), ..session("claude", IDLE, "/code/app/crates/core", false, 1) };
         let mut m = closed();
         let resumes = [resumed(of_session("claude", IDLE), "claude", IDLE, "/code/app/crates/core")];
@@ -18740,7 +18759,7 @@ mod tests {
         m.update(Action::TaskStop { id: idle.clone() });
         m.update(Action::AgentExited { task: idle.clone() }.sent_by(Origin::System));
         m.update(Action::SetSessions { found: Vec::new(), day: 0 }.sent_by(Origin::System));
-        let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into() };
+        let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: false };
         assert_eq!(m.update(Action::TalkStart), [read]);
     }
 
@@ -18806,7 +18825,8 @@ mod tests {
         system(&mut m, Action::SetSessions { found: Vec::new(), day: 0 });
         assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }).len(), 1);
         let held = Found { held: true, repo: "/code/app".into(), ..session("claude", IDLE, "/code/app", false, now) };
-        let read = Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found: Some(held) };
+        let read =
+            Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found: Some(held), past: Vec::new() };
         assert_eq!(system(&mut m, read), []);
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
@@ -18947,12 +18967,17 @@ mod tests {
             let mut m = Model::default();
             m.update(Action::SetRepos { repos: listed() });
             m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
-            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into() };
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
             assert_eq!(started(&mut m, Action::TaskTalk { id: 7 }), [read]);
             assert_eq!((m.mode(), m.agent_runs(&Subject::Task(7)), m.talk_note()), (Mode::Talk, false, None));
             m
         };
-        let read = |found: Option<Found>| Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found };
+        let read = |found: Option<Found>| Action::SessionRead {
+            runner: "claude".into(),
+            id: IDLE.into(),
+            found,
+            past: Vec::new(),
+        };
         let below = Found { repo: "/code/app".into(), ..session("claude", IDLE, "/code/app/crates/core", false, 1) };
         let mut m = closed();
         let resumes = [resumed(Subject::Task(7), "claude", IDLE, "/code/app/crates/core")];
@@ -20250,9 +20275,9 @@ mod tests {
         // Its terminal gone, a click goes on with that session: nothing of the task is sent again.
         system(&mut m, Action::AgentExited { task: Subject::Task(2) });
         let resume = agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into() };
-        let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into() };
+        let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: false };
         assert_eq!(started(&mut m, Action::TaskTalk { id: 2 }), [read]);
-        let none = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None };
+        let none = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past: Vec::new() };
         assert_eq!(system(&mut m, none), [asked(2, resume, None)]);
         // An agent the shell could not start is not running: the keyboard stays in its native
         // composer, whose ↵ goes on with it (never in nothing).
@@ -21973,6 +21998,9 @@ mod tests {
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
+                        Some(chat::RUNNERS_ALONE)
+                    }
                     _ if in_palette(action) && action_is_palettes(action) => Some(commands::USERS_ALONE),
                     _ if in_palette(action) => Some(inspect::USERS_ALONE),
                     Action::InspectorRead { .. } | Action::InspectorFailed { .. } if origin == Origin::Socket => {

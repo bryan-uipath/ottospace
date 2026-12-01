@@ -268,16 +268,16 @@ impl Workspace {
 
     /// Reads one session on a thread of its own, for a resume waiting on it. Sessions not read
     /// at all (`"sessions": false`): answered at once, with nothing known.
-    pub(crate) fn read_session(&mut self, runner: &str, id: &str) -> Option<Action> {
+    pub(crate) fn read_session(&mut self, runner: &str, id: &str, past: bool) -> Option<Action> {
         let (runner, id) = (runner.to_string(), id.to_string());
         if crate::config::session_dirs().is_none() {
-            return Some(Action::SessionRead { runner, id, found: None });
+            return Some(Action::SessionRead { runner, id, found: None, past: Vec::new() });
         }
         let (send, read) = std::sync::mpsc::channel();
         self.drawer.session_reads.push((runner.clone(), id.clone(), read));
         std::thread::spawn(move || {
-            let found = crate::sessions::read_one(&runner, &id, crate::now_ms());
-            let _ = send.send(Action::SessionRead { runner, id, found });
+            let (found, past) = crate::sessions::read_one(&runner, &id, crate::now_ms(), past);
+            let _ = send.send(Action::SessionRead { runner, id, found, past });
             ottospace_mac::wake::post();
         });
         None
@@ -350,7 +350,12 @@ impl Workspace {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                read.push(Action::SessionRead { runner: runner.clone(), id: id.clone(), found: None });
+                read.push(Action::SessionRead {
+                    runner: runner.clone(),
+                    id: id.clone(),
+                    found: None,
+                    past: Vec::new(),
+                });
                 false
             }
         });

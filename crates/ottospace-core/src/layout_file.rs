@@ -1201,7 +1201,7 @@ mod tests {
         m.update(started.sent_by(Origin::System));
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         assert_eq!(file.drawer.running, [1]);
-        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into() };
+        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into(), past: true };
         let found = |held: bool| {
             let at = serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/code/app", "repo": "/code/app", "active": false, "held": held });
             serde_json::from_value::<crate::sessions::Found>(at).unwrap()
@@ -1212,8 +1212,10 @@ mod tests {
             back.update(Action::SetRepos { repos: vec![app.clone()] });
             (back, effects)
         };
-        let answer =
-            |found| Action::SessionRead { runner: "claude".into(), id: ID.into(), found }.sent_by(Origin::System);
+        let answer = |found| {
+            Action::SessionRead { runner: "claude".into(), id: ID.into(), found, past: Vec::new() }
+                .sent_by(Origin::System)
+        };
         // Not on restore: at the first tick, the session read first; idle, it is gone on with.
         let (mut r, effects) = back(&m);
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
@@ -1236,11 +1238,12 @@ mod tests {
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into() };
+        // A Codex task is drawn in its terminal: no past read for a chat it has not.
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: false };
         assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
         let mut idle = found(false);
         idle.runner = "codex".into();
-        let codex = Action::SessionRead { runner: "codex".into(), id: ID.into(), found: Some(idle) };
+        let codex = Action::SessionRead { runner: "codex".into(), id: ID.into(), found: Some(idle), past: Vec::new() };
         let resumed = r.update(codex.sent_by(Origin::System));
         assert!(
             matches!(
@@ -1257,6 +1260,77 @@ mod tests {
         assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
+    }
+
+    /// Gone on with at the next start, its earlier turns are on show again: read from its file
+    /// before the resume, above it, not "in its file".
+    #[test]
+    fn an_agent_resumed_at_the_next_start_shows_its_earlier_turns() {
+        use crate::transcript::{Entry, Event, Notice, Text};
+        const ID: &str = "0d6f2c1e-7b1a-4c2e-9f3a-1b2c3d4e5f60";
+        let mut m = Model::default();
+        task(&mut m, "fix zoom");
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        m.update(
+            Action::AgentStarted { task: Subject::Task(1), session: Some(ID.into()), at: 1 }.sent_by(Origin::System),
+        );
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        let (mut r, _) = restored(&m, file, &[], false);
+        r.update(Action::SetRepos {
+            repos: vec![crate::repos::Repo {
+                name: "app".into(),
+                path: "/code/app".into(),
+                branch: None,
+                worktrees: vec![],
+            }],
+        });
+        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into(), past: true };
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
+        let found = serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/code/app", "repo": "/code/app", "active": false, "held": false });
+        let found = serde_json::from_value::<crate::sessions::Found>(found).ok();
+        let past = vec![
+            Event::WatchFromStart,
+            Event::UserText { text: Text::new("fix the zoom") },
+            Event::Text { text: Text::new("on it") },
+            // A call cut at the quit: its file never ended it.
+            Event::ToolStart {
+                id: "t1".into(),
+                parent: None,
+                tool: "Bash".into(),
+                station: crate::activity::Station::Shell,
+                label: "cargo test".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: None,
+            },
+            Event::CaughtUp,
+        ];
+        // Only ottospace's own reader says what a file holds.
+        let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found, past };
+        assert_eq!(r.update(read.clone().sent_by(Origin::Socket)), []);
+        assert!(r.chat(&Subject::Task(1)).is_none_or(|chat| chat.transcript.items().len() == 0));
+        let resumed = r.update(read.sent_by(Origin::System));
+        assert!(matches!(&resumed[..], [Effect::StartAgent { .. }]), "{resumed:?}");
+        r.update(Action::AgentStarted { task: Subject::Task(1), session: None, at: 6_000 }.sent_by(Origin::System));
+        let entries: Vec<&Entry> =
+            r.chat(&Subject::Task(1)).expect("its chat").transcript.items().map(|i| &i.entry).collect();
+        assert!(
+            matches!(
+                entries[..],
+                [
+                    Entry::User { .. },
+                    Entry::Assistant { .. },
+                    Entry::Tool { state: crate::transcript::Call::Failed, .. },
+                    Entry::Notice(Notice::Resumed { here: true, .. })
+                ]
+            ),
+            "the cut call ended, not running: {entries:?}"
+        );
+        // Its turns on show already: not read again.
+        r.update(Action::TaskStop { id: Subject::Task(1) });
+        r.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
+        assert!(!r.chat_unread(&Subject::Task(1)));
     }
 
     #[test]

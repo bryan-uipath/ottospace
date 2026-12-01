@@ -15929,6 +15929,41 @@ fn a_task_talked_to_before_a_restart_is_gone_on_with_after_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A task's agent ran at quit: at the next start it is gone on with by itself, and its file's
+/// past shows above the resume, not "in its file" (#65).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_resumed_at_the_next_start_shows_its_earlier_turns() {
+    let fixtures = [("turn1.jsonl", recorded("real-2.1.325-turn.jsonl"))];
+    let (root, record, mut env) = native_setup("restart-past", &fixtures, &[("FAKE_LINGER", "8")]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let starts = || std::fs::read_to_string(record.join("starts")).unwrap_or_default().lines().count();
+    let mut otto = launch_env("restart-past-1", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    otto.wait_for("the reply", |o| (chat(o)["replies"].as_array()?.len() == 1).then_some(()));
+    // Quit while its agent runs, its conversation not on show: it is gone on with at the next
+    // start, before anything there reads its file.
+    otto.user_key("cmd-shift-r");
+    otto.call(json!({"cmd": "quit"}));
+    exits(&mut otto);
+
+    let otto = launch_env("restart-past-2", &env);
+    otto.wait_for("the resume", |o| (starts() == 2 && chat(o)["transcript"]["live"] == true).then_some(()));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let resumed = chat(&otto)["transcript"].clone();
+    // Its file's message first, then the quiet divider: one conversation.
+    let entries = resumed["entries"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&str> = entries.iter().filter_map(|e| e["kind"].as_str()).collect();
+    assert!(kinds.len() >= 2 && kinds[0] != "notice", "{resumed}");
+    assert_eq!(kinds.last(), Some(&"notice"), "{resumed}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_stopped_agent_resumes_as_one_conversation() {

@@ -2477,7 +2477,7 @@ impl Workspace {
                 Effect::MeetingAlert { .. } | Effect::OpenLink { .. } | Effect::CalendarRetry => {
                     self.meeting_effect(effect)
                 }
-                Effect::ReadSession { runner, id } => agents.extend(self.read_session(runner, id)),
+                Effect::ReadSession { runner, id, past } => agents.extend(self.read_session(runner, id, *past)),
                 Effect::HostSlot { pane, pid, window: id } => self.host_slot(*pane, *pid, *id, window, cx),
                 Effect::WatchSlots { apps } => {
                     self.slot_watch = apps.clone();

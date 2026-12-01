@@ -2300,7 +2300,9 @@ const MAKERS: &[Make] = &[
                 .collect();
         let (runner, id) = g.one_of(&links, Gen::session);
         let found = g.rng.coin().then(|| Found { runner: runner.clone(), id: id.clone(), ..g.found() });
-        Action::SessionRead { runner, id, found }
+        // Its file's past, as a resume that shows none of it asks.
+        let past = (0..g.rng.below(3)).map(|_| g.event()).collect();
+        Action::SessionRead { runner, id, found, past }
     },
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
@@ -5750,7 +5752,8 @@ impl Run {
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
         // Only the shell's runner reports what an agent said.
-        let reports = matches!(action, Action::AgentEvents { .. }) && origin != Origin::System;
+        let past = matches!(&action, Action::SessionRead { past, .. } if !past.is_empty());
+        let reports = (past || matches!(action, Action::AgentEvents { .. })) && origin != Origin::System;
         ensure!(!reports || m.chats == chats_before, "{origin:?} reported an agent's events");
         // A btw never reaches the main conversation: no message, answer or interrupt, and its
         // transcript as it was. Use as my answer fills a field (a card's "Other…"), never a card's answer.
@@ -6390,7 +6393,7 @@ impl Run {
                         ensure!(title == Some(launch.title.as_str()), "task {task} starts with {:?}", launch.title);
                     }
                 }
-                Effect::ReadSession { runner, id } => {
+                Effect::ReadSession { runner, id, .. } => {
                     // Read for a resume the user asks for now: a task's session, not listed.
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
@@ -7488,6 +7491,16 @@ fn code(sent: &Envelope) -> String {
             "Action::AgentEvents {{ task: {task}, events: vec![{events}], at: {at} }}.sent_by(Origin::{:?})",
             sent.origin
         );
+    }
+    // A session read's past, the same: the rest as any action's.
+    if let Action::SessionRead { runner, id, found, past } = &sent.action
+        && !past.is_empty()
+    {
+        let rest =
+            Action::SessionRead { runner: runner.clone(), id: id.clone(), found: found.clone(), past: Vec::new() };
+        let events: Vec<String> = past.iter().map(event_code).collect();
+        let rest = code(&rest.sent_by(sent.origin));
+        return rest.replacen("past: vec![]", &format!("past: vec![{}]", events.join(", ")), 1);
     }
     if let Action::SessionEvents { runner, id, events, at } = &sent.action {
         let events: Vec<String> = events.iter().map(event_code).collect();
