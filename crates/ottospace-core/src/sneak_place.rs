@@ -26,9 +26,24 @@ pub fn pill_size(label: &str) -> (f64, f64) {
     (PILL_PAD + PILL_LETTER * label.chars().count() as f64, PILL_H)
 }
 
+/// A key's pill (`⌘⌃F`): smaller glyphs, so three fit under the top row's 32-point buttons.
+pub const KEY_PAD: f64 = 4.;
+pub const KEY_GLYPH: f64 = 9.;
+
+/// What `l`'s pill takes: its letters', or its key's.
+pub fn pill_of(l: &Labelled) -> (f64, f64) {
+    match l.target.key {
+        Some(_) => (KEY_PAD + KEY_GLYPH * l.text().chars().count() as f64, PILL_H),
+        None => pill_size(&l.label),
+    }
+}
+
 /// Whether a label inside `target` would hide much of it: under `ROOM` pills wide or high.
 pub fn is_small(target: &Frame, label: &str) -> bool {
-    let (w, h) = pill_size(label);
+    hides(target, pill_size(label))
+}
+
+fn hides(target: &Frame, (w, h): (f64, f64)) -> bool {
     !(target.w >= ROOM * w && target.h >= ROOM * h)
 }
 
@@ -103,8 +118,8 @@ fn holds(a: &Frame, b: &Frame) -> bool {
 /// ×); if none is free, the corner inside it that covers the least, pills above all. The same
 /// labels always get the same rects.
 pub fn place(labels: &mut [Labelled]) {
-    let size: Vec<(f64, f64)> = labels.iter().map(|l| pill_size(l.text())).collect();
-    let small: Vec<bool> = labels.iter().map(|l| is_small(&l.target.frame, l.text())).collect();
+    let size: Vec<(f64, f64)> = labels.iter().map(pill_of).collect();
+    let small: Vec<bool> = labels.iter().zip(&size).map(|(l, size)| hides(&l.target.frame, *size)).collect();
     let app: Vec<bool> = labels.iter().map(|l| matches!(l.target.source, Source::App { .. })).collect();
     let mut order: Vec<usize> = (0..labels.len()).collect();
     order.sort_by_key(|&i| (app[i], small[i]));

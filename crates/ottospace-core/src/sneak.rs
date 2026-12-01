@@ -266,7 +266,10 @@ mod tests {
         assert_eq!((label_of(&sneak, "rail:apps"), label_of(&sneak, "top:bug")), ("a", ""));
         assert_eq!(sneak.targets.len(), 2, "no pill on a control that draws its key");
         let pill = sneak.targets.iter().find(|t| t.target == bug).unwrap();
-        assert_eq!((pill.text(), pill.pill.map(|p| p.w)), ("⌃⌘B", Some(sneak_place::pill_size("⌃⌘B").0)));
+        assert_eq!(
+            (pill.text(), pill.pill.map(|p| p.w)),
+            ("⌃⌘B", Some(sneak_place::KEY_PAD + 3. * sneak_place::KEY_GLYPH))
+        );
         assert_eq!(sneak.visible().count(), 2);
         assert_eq!(sneak.type_letter('x'), Typed::NoLabel, "a key is not typed as letters");
         assert_eq!(sneak.type_letter('a'), Typed::Chosen("rail:apps".into()));

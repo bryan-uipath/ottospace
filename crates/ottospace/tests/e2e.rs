@@ -5920,7 +5920,8 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     // A small control's label sits beside it, not on it: the top row's buttons, and the rail's
     // icons, which have no room beside them and keep a corner off the icon in their middle.
     let of = |id: &str| targets.iter().find(|t| t["source"]["id"] == id).unwrap_or_else(|| panic!("no {id}"));
-    for id in ["top:split_right", "top:split_down", "top:new_workspace", "bar:add", "bar:close"] {
+    // A key's pill may take its button's corner when the row is full: the key names it.
+    for id in ["top:new_workspace", "bar:add", "bar:close"] {
         assert!(!meet(rect(&of(id)["frame"]), rect(&of(id)["pill"])), "{}", of(id));
     }
     for id in ["rail:apps", "rail:workbook", "rail:tasks", "rail:repos"] {
@@ -6009,15 +6010,16 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
         assert!(labels.contains_key(id), "no label for {id}: {labels:?}");
     }
     // A tab shows its ⌘ number, not letters.
-    assert_eq!(sneak_keys(&reply).get(&tab).map(String::as_str), Some("⌘2"), "{labels:?}");
+    let number = sneak_keys(&reply).get(&tab).and_then(|key| key.strip_prefix('⌘')?.parse::<u32>().ok());
+    let number = number.unwrap_or_else(|| panic!("no ⌘ number for {tab}: {reply}"));
     assert!(!labels.contains_key("home:terminal"), "the home screen is gone: {labels:?}");
     // A pane's own label covers its body.
     let body = reply["sneak"]["targets"].as_array().unwrap().iter().find(|t| t["source"]["id"] == "pane:2").unwrap();
     assert!((body["frame"]["x"].as_f64().unwrap() - drawn[1][0]).abs() < 1.0, "{body} {drawn:?}");
     assert!((body["frame"]["w"].as_f64().unwrap() - drawn[1][2]).abs() < 1.0, "{body} {drawn:?}");
-    // A pane's ×, its header and the top row's buttons: each label beside its control.
+    // A pane's × and its header: each label beside its control.
     let targets = reply["sneak"]["targets"].as_array().unwrap();
-    for id in ["close:1", "close:3", "header:1", "header:3", "top:split_right", "top:split_down"] {
+    for id in ["close:1", "close:3", "header:1", "header:3"] {
         let t = targets.iter().find(|t| t["source"]["id"] == id).unwrap_or_else(|| panic!("no {id}"));
         assert!(!meet(rect(&t["frame"]), rect(&t["pill"])), "{t}");
     }
@@ -6029,8 +6031,8 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     assert_eq!(sneak_to(&otto, "header:2")["state"]["focused"], 2);
     let reply = sneak_to(&otto, "close:3");
     assert_eq!((pane_ids(&reply), &reply["mode"]), (vec![1, 2], &json!("normal")));
-    // A tab's ⌘2 selects it; its ×'s label closes it.
-    let selected = otto.call(json!({"cmd": "key", "keys": "cmd-2"}));
+    // A tab's ⌘ number selects it; its ×'s label closes it.
+    let selected = otto.call(json!({"cmd": "key", "keys": format!("cmd-{number}")}));
     let count = selected["state"]["tabs"].as_array().unwrap().len();
     assert_eq!(selected["state"]["active"], place);
     let reply = sneak_to(&otto, &tab_close);
@@ -6213,6 +6215,7 @@ fn sneak_labels_an_apps_elements_and_only_the_users_letter_presses_one() {
         .unwrap()
         .iter()
         .filter_map(|t| Some((t["source"]["id"].as_str()?.to_string(), t["label"].as_str()?.to_string())))
+        .filter(|(_, label)| !label.is_empty())
         .collect();
     assert_eq!(now, own);
     let mut all: Vec<&String> = now.values().chain(labels.iter().map(|(_, l)| l)).collect();

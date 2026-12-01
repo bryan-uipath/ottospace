@@ -180,7 +180,13 @@ pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
             .child(rest.to_uppercase());
         // A key, not letters: outlined, as a key cap, so it does not read as a label to type.
         let chip = match t.target.key.is_some() {
-            true => chip.bg(rgb(theme::BACKGROUND)).text_color(tint(t)).border_1().border_color(tint(t)),
+            true => chip
+                .bg(rgb(theme::BACKGROUND))
+                .text_color(tint(t))
+                .border_1()
+                .border_color(tint(t))
+                .px(px(1.))
+                .text_size(px(10.)),
             false => chip,
         };
         // At the core's rect and size, so what the state says is what shows.
