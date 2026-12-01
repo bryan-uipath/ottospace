@@ -86,6 +86,10 @@ impl Pages {
 
     pub(crate) fn edit(&self, _pane: PaneId, _edit: WebEdit) {}
 
+    pub(crate) fn cursor(&self, _pane: PaneId) -> gpui::CursorStyle {
+        gpui::CursorStyle::Arrow
+    }
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -117,6 +121,8 @@ mod cef_pages {
         origin: Point<Pixels>,
         /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
         wheel: (f32, f32),
+        /// The pointer's shape the page asks for over itself (a link's hand, a field's I-beam).
+        cursor: gpui::CursorStyle,
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
@@ -313,8 +319,58 @@ mod cef_pages {
         }
     }
 
+    wrap_display_handler! {
+        struct Shapes { painter: Painter }
+
+        impl DisplayHandler {
+            // The page's pointer shape, drawn by the pane (GPUI sets the pointer over it).
+            fn on_cursor_change(
+                &self,
+                _browser: Option<&mut Browser>,
+                _cursor: *mut u8,
+                type_: CursorType,
+                _custom_cursor_info: Option<&CursorInfo>,
+            ) -> ::std::os::raw::c_int {
+                let style = cursor_style(*type_.as_ref());
+                let changed = std::mem::replace(&mut self.painter.frame.borrow_mut().cursor, style) != style;
+                if changed {
+                    super::PAINTED.ring();
+                }
+                1
+            }
+        }
+    }
+
+    /// GPUI's pointer for Chromium's; a shape it has none of (a custom image) is the arrow.
+    fn cursor_style(kind: sys::cef_cursor_type_t) -> gpui::CursorStyle {
+        use gpui::CursorStyle as C;
+        use sys::cef_cursor_type_t as T;
+        match kind {
+            T::CT_CROSS => C::Crosshair,
+            T::CT_HAND => C::PointingHand,
+            T::CT_IBEAM => C::IBeam,
+            T::CT_VERTICALTEXT => C::IBeamCursorForVerticalLayout,
+            T::CT_EASTWESTRESIZE => C::ResizeLeftRight,
+            T::CT_NORTHSOUTHRESIZE => C::ResizeUpDown,
+            T::CT_COLUMNRESIZE => C::ResizeColumn,
+            T::CT_ROWRESIZE => C::ResizeRow,
+            T::CT_NOTALLOWED => C::OperationNotAllowed,
+            T::CT_GRAB => C::OpenHand,
+            T::CT_GRABBING => C::ClosedHand,
+            T::CT_ALIAS => C::DragLink,
+            T::CT_COPY => C::DragCopy,
+            T::CT_CONTEXTMENU => C::ContextualMenu,
+            T::CT_NONE => C::None,
+            _ => C::Arrow,
+        }
+    }
+
     wrap_client! {
-        struct PageClient { render_handler: RenderHandler, life_span_handler: LifeSpanHandler }
+        struct PageClient {
+            render_handler: RenderHandler,
+            life_span_handler: LifeSpanHandler,
+            display_handler: DisplayHandler,
+        }
 
         impl Client {
             fn render_handler(&self) -> Option<RenderHandler> {
@@ -323,6 +379,10 @@ mod cef_pages {
 
             fn life_span_handler(&self) -> Option<LifeSpanHandler> {
                 Some(self.life_span_handler.clone())
+            }
+
+            fn display_handler(&self) -> Option<DisplayHandler> {
+                Some(self.display_handler.clone())
             }
         }
     }
@@ -477,6 +537,16 @@ mod cef_pages {
                 host.send_key_event(Some(&text));
             }
             true
+        }
+
+        /// The pointer's shape over pane `pane`'s page, as the page asks.
+        pub(crate) fn cursor(&self, pane: PaneId) -> gpui::CursorStyle {
+            match self {
+                Pages::Running(pages) => {
+                    pages.get(&pane).map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor)
+                }
+                _ => gpui::CursorStyle::Arrow,
+            }
         }
 
         /// An Edit menu command to pane `pane`'s page, in its focused frame. A test run's page
@@ -695,13 +765,15 @@ mod cef_pages {
             size: (800, 600),
             origin: Point::default(),
             wheel: (0., 0.),
+            cursor: gpui::CursorStyle::Arrow,
             scale: 2.,
             surface: None,
         }));
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
-        let mut client = PageClient::new(PainterHandler::new(Painter { frame: frame.clone() }), Lives::new(Host));
+        let painter = Painter { frame: frame.clone() };
+        let mut client = PageClient::new(PainterHandler::new(painter.clone()), Lives::new(Host), Shapes::new(painter));
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
