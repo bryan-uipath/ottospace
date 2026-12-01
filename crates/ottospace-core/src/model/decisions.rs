@@ -192,14 +192,16 @@ impl Model {
     }
 
     /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first (`decision_sources`),
-    /// then as before: P1 first, then the oldest.
+    /// those the user snoozed or put away last, then as before: P1 first, then the oldest.
     pub fn task_inbox(&self) -> Vec<(crate::tasks::Group, &crate::tasks::Task)> {
         let mut rows = self.tasks.inbox();
-        if self.features.on(Feature::DecisionSources) && !self.focus.areas().is_empty() {
-            let out = |task: &crate::tasks::Task| self.task_area(task).is_none();
-            // Stable: within each tier the inbox's own order.
-            rows.sort_by_key(|(group, task)| (*group, *group == crate::tasks::Group::NeedsYou && out(task)));
-        }
+        let focus = self.features.on(Feature::DecisionSources) && !self.focus.areas().is_empty();
+        let out = |task: &crate::tasks::Task| focus && self.task_area(task).is_none();
+        // Stable: within each tier the inbox's own order.
+        rows.sort_by_key(|(group, task)| {
+            let needs = *group == crate::tasks::Group::NeedsYou;
+            (*group, needs && self.put_away(task.id), needs && out(task))
+        });
         rows
     }
 

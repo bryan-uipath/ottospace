@@ -805,6 +805,21 @@ mod tests {
         assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
     }
 
+    /// Snoozed, still Needs you: last under its heading, and ⌘J opens another first.
+    #[test]
+    fn a_snoozed_task_goes_to_the_bottom_of_needs_you() {
+        let mut m = idle();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        let needs = |m: &Model| {
+            let rows = m.task_inbox().into_iter().filter(|(g, _)| *g == crate::tasks::Group::NeedsYou);
+            rows.map(|(_, t)| t.id).collect::<Vec<_>>()
+        };
+        assert_eq!((needs(&m), m.next_task()), (vec![1, 2], Some(1)));
+        m.update(Action::TaskAwait { id: 1 });
+        assert_eq!((needs(&m), m.next_task()), (vec![2, 1], Some(2)));
+    }
+
     #[test]
     fn a_snoozed_task_that_asks_comes_back() {
         let ask = Event::Permission {
