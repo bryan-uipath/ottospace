@@ -14965,7 +14965,8 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A terminal of the workspace in the task's worktree: Done keeps it, and says so.
+/// A terminal of the workspace in the task's worktree: Done keeps it, and says so; the workspace
+/// stays, and New task here starts the next task in it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn done_keeps_a_worktree_a_terminal_is_in() {
@@ -14978,6 +14979,22 @@ fn done_keeps_a_worktree_a_terminal_is_in() {
     assert_eq!(bar["text"], "Done · fix login · Kept the worktree: a terminal is in it", "{bar}");
     std::thread::sleep(Duration::from_millis(300));
     assert!(Path::new(&made).join(".git").is_file(), "kept");
+    // A pane in it: the workspace stays, and its card's New task here opens the box in it.
+    // A client's click or label on it opens no box: the notice is the user's.
+    for theirs in [otto.click(at(rect(&bar["new_task"]), 0.5, 0.5), 1), sneak_to(&otto, "toast:0:new-task")] {
+        assert_eq!(theirs["state"]["compose"], Value::Null, "{theirs}");
+        assert_eq!(theirs["notice"], "only the user takes New task here", "{theirs}");
+    }
+    otto.user_click(at(rect(&bar["new_task"]), 0.5, 0.5));
+    otto.user_key("w r i t e space d o c s");
+    // This checkout: the task joins the workspace's.
+    assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
+    otto.user_key("enter");
+    let state = otto.call(json!({"cmd": "state"}));
+    let tasks = state["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+    let docs = tasks.iter().find(|t| t["title"] == "write docs").cloned().unwrap_or_default();
+    let space = selected_space(&otto);
+    assert_eq!((&space["of"], &space["front"]), (&json!({"kind": "task", "id": 1}), &docs["id"]), "{space}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

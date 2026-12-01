@@ -209,7 +209,8 @@ impl Model {
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
                 self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
-                if shown {
+                // Its workspace gone from view: no seal folding into another's rail.
+                if shown && hid != Some(true) {
                     effects.push(Effect::Seal { task: id });
                 }
             }
@@ -301,7 +302,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) -> Option<(bool, Option<crate::workbook::Workbook>)> {
         let of = Owner::Task { id };
-        let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_some_and(|t| t.state == State::Done);
+        let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_none_or(|t| !t.undone());
         let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
         let made = self.tasks.get(id).is_some_and(|t| t.made.is_some());
         if !alone || self.space_holds(&of) || !made {
@@ -481,8 +482,14 @@ impl Model {
     pub(super) fn late_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         if self.put_away(id) && self.tasks.get(id).is_some_and(|t| t.state == State::Done) {
             let kept = self.remove_worktree(id, effects);
+            // Its Done just now: its workspace goes too, as it would have then.
+            let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == id && offer.hid.is_none());
+            let hid = if offered { self.hide_done_space(id, effects) } else { None };
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {
                 offer.kept = kept;
+                if let Some((shown, book)) = hid {
+                    (offer.hid, offer.book) = (Some(shown), book);
+                }
             }
         }
     }
@@ -1196,6 +1203,8 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert_eq!(state(&m, 1), Some(State::Done));
         assert!(removes(&effects), "removed as its Done would have: {effects:?}");
+        assert_eq!(m.workbooks.bound_to(1), None, "its workspace with it");
+        assert!(!m.shown_spaces().iter().any(|space| space.of == Owner::Task { id: 1 }));
     }
 
     fn adds_back(effects: &[Effect]) -> bool {
