@@ -184,6 +184,10 @@ pub enum Look {
 pub struct Discard {
     pub task: TaskId,
     pub changes: usize,
+    /// When it was asked (ms): its yes acts from `at + copy_ask::GUARD_MS`, so the ⌘↵ of a Done
+    /// pressed twice answers nothing it has not shown.
+    #[serde(skip)]
+    pub at: u64,
 }
 
 /// The quit question: these terminals would lose a running program.
@@ -4174,13 +4178,13 @@ pub enum Effect {
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
-    /// without `--force`, so a dirty one stays (`force`: the user's yes to discarding a done
-    /// task's changes); then `WorktreeRemoved`.
+    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. `force`: the user's yes to
+    /// discarding a done task's changes, `--force` only while the worktree is on this branch still.
     RemoveWorktree {
         task: Option<TaskId>,
         repo: String,
         path: String,
-        force: bool,
+        force: Option<String>,
     },
     /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
     Seal {
@@ -8213,8 +8217,10 @@ impl Model {
             }
             // Yes to "Remove this worktree?": its changes go with it.
             Action::QuitConfirm if let Some(discard) = self.confirm.as_ref().and_then(|c| c.discard.clone()) => {
-                self.confirm = None;
-                self.discard_worktree(discard.task, effects);
+                if self.now >= discard.at.saturating_add(copy_ask::GUARD_MS) {
+                    self.confirm = None;
+                    self.discard_worktree(discard.task, effects);
+                }
             }
             // Yes to "Delete this worktree?".
             Action::QuitConfirm
@@ -21691,7 +21697,7 @@ mod tests {
             (Confirm { close: Some(1), ..Confirm::default() }, "Cancel", "Close workspace"),
             (Confirm { delete: Some("/code/app-wt".into()), ..Confirm::default() }, "Keep it", "Delete worktree"),
             (
-                Confirm { discard: Some(Discard { task: 1, changes: 3 }), ..Confirm::default() },
+                Confirm { discard: Some(Discard { task: 1, changes: 3, at: 0 }), ..Confirm::default() },
                 "Keep it",
                 "Remove worktree",
             ),

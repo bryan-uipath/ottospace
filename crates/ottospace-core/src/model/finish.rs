@@ -429,7 +429,7 @@ impl Model {
             return None;
         }
         self.finish.removing.push((id, made.path.clone()));
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force: false });
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force: None });
         None
     }
 
@@ -446,7 +446,7 @@ impl Model {
         }
         let Some((made, kept)) = self.done_worktree(id) else { return };
         if let Some(why) = kept {
-            return effects.push(Effect::Notice { text: format!("Kept the worktree: {}", why.reason()) });
+            return effects.push(Effect::Notice { text: why.said().into() });
         }
         if self.deleting.iter().any(|d| d.path == made.path) || self.removing(&made.path).is_some() {
             return;
@@ -455,7 +455,8 @@ impl Model {
             offer.kept = None;
         }
         self.finish.removing.push((id, made.path.clone()));
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force: true });
+        let force = Some(made.branch);
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force });
     }
 
     /// The task's own worktree Done would remove, still listed on its branch, and why Done would
@@ -532,8 +533,8 @@ impl Model {
             if changes > 0 && done && self.confirm.is_none() {
                 // The question is ottospace's own UI: a live window would cover it.
                 self.leave(effects);
-                self.confirm =
-                    Some(super::Confirm { discard: Some(super::Discard { task: id, changes }), ..Default::default() });
+                let discard = super::Discard { task: id, changes, at: self.now };
+                self.confirm = Some(super::Confirm { discard: Some(discard), ..Default::default() });
             }
             return;
         }
@@ -950,7 +951,7 @@ mod tests {
             task: Some(1),
             repo: "/code/app".into(),
             path: WORKTREE.into(),
-            force: false,
+            force: None,
         })
     }
 
@@ -1097,14 +1098,21 @@ mod tests {
         m.update(Action::TaskDone { id: 1 });
         dirty(&mut m);
         let asked = m.confirm.clone().unwrap_or_default();
-        assert_eq!(asked.discard, Some(crate::model::Discard { task: 1, changes: 3 }));
+        assert_eq!(asked.discard.as_ref().map(|d| (d.task, d.changes)), Some((1, 3)));
         assert_eq!((asked.title(), asked.destroys(), asked.quits()), ("Remove this worktree?".into(), true, false));
         for origin in [Origin::Socket, Origin::System] {
             assert!(m.refusal(&Action::QuitConfirm, origin).is_some(), "{origin:?}");
         }
+        // The ⌘↵ of a Done pressed twice: too soon to have been seen, it answers nothing.
+        assert!(m.update(Action::QuitConfirm).is_empty() && m.confirm.is_some());
+        m.update(Action::Tick { now: m.now + crate::copy_ask::GUARD_MS }.sent_by(Origin::System));
         let effects = m.update(Action::QuitConfirm);
-        let force =
-            Effect::RemoveWorktree { task: Some(1), repo: "/code/app".into(), path: WORKTREE.into(), force: true };
+        let force = Effect::RemoveWorktree {
+            task: Some(1),
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            force: Some("fix-login".into()),
+        };
         assert!(effects.contains(&force), "{effects:?}");
         assert_eq!((m.confirm.is_none(), m.done_notice().map(|n| n.text)), (true, Some("Done · fix login".into())));
         assert_eq!(removed(&mut m, None), [Effect::ReadRepos]);
@@ -1648,7 +1656,7 @@ mod tests {
         // Yes: git removes the linked worktree, with no `--force` (`RemoveWorktree`); no branch is deleted.
         let effects = m.update(Action::QuitConfirm);
         let remove =
-            Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: WORKTREE.into(), force: false };
+            Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: WORKTREE.into(), force: None };
         assert_eq!((effects, m.confirm.is_none()), (vec![remove], true));
         // Removed: said, and the list read again. Asked again meanwhile: no second removal.
         assert!(m.update(Action::WorktreeDelete { path: WORKTREE.into() }).is_empty() && m.confirm.is_none());
@@ -1756,8 +1764,7 @@ mod tests {
         m.update(Action::SetRepos { repos: app(&[WORKTREE, BY_HAND]) }.sent_by(Origin::System));
         m.update(Action::WorktreeDelete { path: BY_HAND.into() });
         assert_eq!(m.confirm.as_ref().and_then(|c| c.delete.as_deref()), Some(BY_HAND));
-        let remove =
-            Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: BY_HAND.into(), force: false };
+        let remove = Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: BY_HAND.into(), force: None };
         assert_eq!(m.update(Action::QuitConfirm), [remove]);
     }
 

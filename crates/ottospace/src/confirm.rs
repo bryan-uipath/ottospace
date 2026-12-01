@@ -231,6 +231,8 @@ impl Workspace {
     /// the core keeps a worktree a terminal went into since.
     fn confirm_answered(&mut self, answer: Action, window: &Window, cx: &mut Context<Self>) {
         if self.model.confirm.as_ref().is_some_and(Confirm::destroys) {
+            // Its time from now: the question's yes waits until it has been seen.
+            self.dispatch(Action::Tick { now: crate::now_ms() }, Origin::System, window, cx);
             self.tell_terminals();
         }
         self.dispatch(answer, self.input, window, cx);

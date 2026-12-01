@@ -2671,7 +2671,14 @@ impl Workspace {
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
-                    worktree::start_remove(*task, repo.clone(), path.clone(), root, *force, self.removals.0.clone());
+                    worktree::start_remove(
+                        *task,
+                        repo.clone(),
+                        path.clone(),
+                        root,
+                        force.clone(),
+                        self.removals.0.clone(),
+                    );
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
