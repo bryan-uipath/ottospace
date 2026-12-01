@@ -220,8 +220,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
   `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
   unnamed grouping nodes give way to their children; text runs, line breaks and a text repeating
-  its parent's name go; each field of the tree (`textbox`, `searchbox`, `combobox`,
-  `spinbutton`) is asked of the DOM after the tree (`DOM.describeNode` by its `backendDOMNodeId`,
+  its parent's name go; each node of the tree with a value, whatever its role, is asked of the DOM after the tree (`DOM.describeNode` by its `backendDOMNodeId`,
   so a shadow root's too); a credential one (`ax_web::secret`: `type=password`, also one the user
   shows as text, `autocomplete` `current-password`, `new-password`, `one-time-code`), one the DOM
   cannot describe, and any past the first 200 are an `AXSecureTextField`, so `seen` drops its value
