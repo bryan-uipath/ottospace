@@ -53,7 +53,7 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
-            _ if confirm.delete.is_some() => Confirm::answer_delete(&key.key, mods, origin),
+            _ if confirm.destroys() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
         }
     }
@@ -129,6 +129,15 @@ impl Workspace {
                 "Its folder goes for good. The branch stays, and git refuses if it has changes.",
                 Some(div().child(path)),
             )
+        } else if let Some(discard) = &confirm.discard {
+            // "Remove the <branch> worktree?": its changes go with it, for good.
+            let made = self.model.tasks.get(discard.task).and_then(|task| task.made.as_ref());
+            let title = made.map_or_else(|| confirm.title(), |made| format!("Remove the {} worktree?", made.branch));
+            let changes = match discard.changes {
+                1 => "1 uncommitted change".to_string(),
+                n => format!("{n} uncommitted changes"),
+            };
+            (title, "Its task is done. Its changes go for good; the branch stays.", Some(muted().child(changes)))
         } else if let Some(id) = confirm.close {
             // "Close <workspace>?": the terminals that end once its Undo runs out.
             let name = self.model.space_title(&Owner::Workbook { id });
@@ -212,7 +221,7 @@ impl Workspace {
     /// The question answered, by a key or a button. Where each shell is now, first, for a delete:
     /// the core keeps a worktree a terminal went into since.
     fn confirm_answered(&mut self, answer: Action, window: &Window, cx: &mut Context<Self>) {
-        if self.model.confirm.as_ref().is_some_and(|c| c.delete.is_some()) {
+        if self.model.confirm.as_ref().is_some_and(Confirm::destroys) {
             self.tell_terminals();
         }
         self.dispatch(answer, self.input, window, cx);

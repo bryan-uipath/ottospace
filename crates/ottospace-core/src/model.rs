@@ -179,6 +179,13 @@ pub enum Look {
     Destroys,
 }
 
+/// A done task's own worktree git kept for its changes, and how many.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Discard {
+    pub task: TaskId,
+    pub changes: usize,
+}
+
 /// The quit question: these terminals would lose a running program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Confirm {
@@ -195,6 +202,9 @@ pub struct Confirm {
     pub edited: Option<PaneId>,
     /// Not the quit question: "Delete the worktree of <branch>?" for the linked one at this path.
     pub delete: Option<String>,
+    /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
+    /// this done task's own, which git kept for them: yes removes it with `--force`.
+    pub discard: Option<Discard>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -240,11 +250,12 @@ impl Confirm {
             _ if self.unlist.is_some() => ("Cancel", "Unlist"),
             _ if self.close.is_some() => ("Cancel", "Close workspace"),
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
+            _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ => ("Cancel", "Quit"),
         };
-        let (look, keys): (Look, &'static [&'static str]) = match self.delete {
-            Some(_) => (Look::Destroys, &["⌘", "↵"]),
-            None => (Look::Primary, &["↵"]),
+        let (look, keys): (Look, &'static [&'static str]) = match self.destroys() {
+            true => (Look::Destroys, &["⌘", "↵"]),
+            false => (Look::Primary, &["↵"]),
         };
         [
             Answer { label: no, action: Action::QuitCancel, look: Look::Cancel, keys: &[] },
@@ -266,7 +277,15 @@ impl Confirm {
         if self.delete.is_some() {
             return "Delete this worktree?".into();
         }
+        if self.discard.is_some() {
+            return "Remove this worktree?".into();
+        }
         "Quit ottospace?".into()
+    }
+
+    /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
+    pub fn destroys(&self) -> bool {
+        self.delete.is_some() || self.discard.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -2305,11 +2324,13 @@ pub enum Action {
     },
     /// What `git worktree remove` did with the worktree at `path`, a done task's own (`task`) or
     /// the user's Delete worktree… (none): removed (`kept` none), or kept and why ("Kept the
-    /// worktree: 3 uncommitted changes"). The shell's.
+    /// worktree: 3 uncommitted changes"). `changes`: kept for this many uncommitted changes
+    /// (0: for another reason, or removed). The shell's.
     WorktreeRemoved {
         task: Option<TaskId>,
         path: String,
         kept: Option<String>,
+        changes: usize,
     },
     /// Delete worktree… on a linked worktree's row: "Delete the worktree of <branch>?" first. The user's alone.
     WorktreeDelete {
@@ -4137,11 +4158,13 @@ pub enum Effect {
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
-    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`.
+    /// without `--force`, so a dirty one stays (`force`: the user's yes to discarding a done
+    /// task's changes); then `WorktreeRemoved`.
     RemoveWorktree {
         task: Option<TaskId>,
         repo: String,
         path: String,
+        force: bool,
     },
     /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
     Seal {
@@ -5801,9 +5824,7 @@ impl Model {
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } => Some(repos::DELETE_USERS),
-            Action::QuitConfirm | Action::QuitCancel
-                if self.confirm.as_ref().is_some_and(|confirm| confirm.delete.is_some()) =>
-            {
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(Confirm::destroys) => {
                 Some(repos::DELETE_USERS)
             }
             // "Stop its agent and dismiss?" is the user's to answer yes to.
@@ -6672,6 +6693,8 @@ impl Model {
         // The quit question's agents and drafts, as they are now.
         let rows = self.confirm.as_ref().is_some_and(Confirm::quits).then(|| (self.quit_agents(), self.unsent()));
         let deletable = self.confirm.as_ref().and_then(|c| c.delete.as_deref()).is_some_and(|p| self.deletable(p));
+        let discard = self.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
+        let discardable = discard.is_some_and(|id| self.discardable(id));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -6684,6 +6707,8 @@ impl Model {
                 None if let Some(path) = &confirm.unlist => self.repos.iter().any(|r| r.path == *path),
                 // "Delete this worktree?" goes once it is not listed, or something works in it.
                 None if confirm.delete.is_some() => deletable,
+                // "Remove this worktree?" goes once its task is not done, or the worktree went.
+                None if confirm.discard.is_some() => discardable,
                 // "Close this workspace?" goes once nothing in it runs, or it is not on the row to close.
                 None if let Some(id) = confirm.close => !confirm.running.is_empty() && self.closable(id),
                 // Nor is there one once every draft and agent it names is gone too.
@@ -8149,6 +8174,11 @@ impl Model {
             Action::QuitConfirm if let Some(pane) = self.confirm.as_ref().and_then(|confirm| confirm.edited) => {
                 self.confirm = None;
                 self.close_pane(pane, effects);
+            }
+            // Yes to "Remove this worktree?": its changes go with it.
+            Action::QuitConfirm if let Some(discard) = self.confirm.as_ref().and_then(|c| c.discard.clone()) => {
+                self.confirm = None;
+                self.discard_worktree(discard.task, effects);
             }
             // Yes to "Delete this worktree?".
             Action::QuitConfirm
@@ -13237,7 +13267,7 @@ mod tests {
             Action::TaskAwait { id: 1 },
             Action::DoneUndo,
             Action::DoneNewTask,
-            Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None },
+            Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
             Action::LocalDay { day: 0 },
             Action::TalkToggle,
@@ -21618,11 +21648,16 @@ mod tests {
             (Confirm { unlist: Some("/code/app".into()), ..Confirm::default() }, "Cancel", "Unlist"),
             (Confirm { close: Some(1), ..Confirm::default() }, "Cancel", "Close workspace"),
             (Confirm { delete: Some("/code/app-wt".into()), ..Confirm::default() }, "Keep it", "Delete worktree"),
+            (
+                Confirm { discard: Some(Discard { task: 1, changes: 3 }), ..Confirm::default() },
+                "Keep it",
+                "Remove worktree",
+            ),
         ];
         for (confirm, no_label, yes_label) in asked {
             let [no, yes] = confirm.answers();
             assert_eq!((no.label, no.action, no.look, no.keys), (no_label, Action::QuitCancel, Look::Cancel, &[][..]));
-            let destroys = confirm.delete.is_some();
+            let destroys = confirm.delete.is_some() || confirm.discard.is_some();
             let (look, keys) =
                 if destroys { (Look::Destroys, &["⌘", "↵"][..]) } else { (Look::Primary, &["↵"][..]) };
             assert_eq!((yes.label, yes.action, yes.look, yes.keys), (yes_label, Action::QuitConfirm, look, keys));

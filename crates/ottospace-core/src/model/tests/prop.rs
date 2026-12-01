@@ -2315,11 +2315,12 @@ const MAKERS: &[Make] = &[
         let own = g.m.tasks.get(task).and_then(|t| t.made.as_ref()).map(|made| made.path.clone());
         let path = own.filter(|_| g.rng.coin()).unwrap_or_else(|| g.name(CWDS));
         let kept = g.rng.coin().then(|| "Kept the worktree: 2 uncommitted changes".to_string());
+        let changes = if kept.is_some() && g.rng.coin() { 2 } else { 0 };
         // Or the user's delete, git at it half the time.
         let deleting = g.m.deleting.first().map(|d| d.path.clone()).filter(|_| g.rng.coin());
         match g.rng.coin() {
-            true => Action::WorktreeRemoved { task: Some(task), path, kept },
-            false => Action::WorktreeRemoved { task: None, path: deleting.unwrap_or(path), kept },
+            true => Action::WorktreeRemoved { task: Some(task), path, kept, changes },
+            false => Action::WorktreeRemoved { task: None, path: deleting.unwrap_or(path), kept, changes },
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
@@ -4596,6 +4597,7 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
+        let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
@@ -5535,11 +5537,11 @@ impl Run {
                     // Or a Done's removal of its task's own worktree: from it to its repository.
                     let was =
                         defaults_before.iter().find(|(uid, _)| *uid == book.uid).and_then(|(_, was)| was.as_ref());
-                    let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None }
+                    let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None, .. }
                         if was == Some(path)
                             && book.worktree.as_ref() == m.tasks.get(*task).and_then(|t| t.made.as_ref()).map(|made| &made.repo));
                     // Or the user's delete of it: from it to its repository.
-                    let gone = matches!(&action, Action::WorktreeRemoved { task: None, path, kept: None }
+                    let gone = matches!(&action, Action::WorktreeRemoved { task: None, path, kept: None, .. }
                         if was == Some(path)
                             && deleting_before.iter().any(|d| d.path == *path && book.worktree.as_ref() == Some(&d.repo)));
                     let fell = fell || gone;
@@ -6648,7 +6650,8 @@ impl Run {
                 Effect::NoticeDismissed { .. } => ensure!(user, "{origin:?} dismissed a notice"),
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
-                Effect::RemoveWorktree { task: None, repo, path } => {
+                Effect::RemoveWorktree { task: None, repo, path, force } => {
+                    ensure!(!force, "{origin:?}'s {action:?} forced the delete of {path}");
                     let yes = user && matches!(action, Action::QuitConfirm) && delete_asked.as_ref() == Some(path);
                     let linked = m.linked_worktree(path).is_some_and(|(of, _)| of.path == *repo);
                     let free = m.worktree_busy(path).is_none()
@@ -6656,7 +6659,7 @@ impl Run {
                         && m.removing(path).is_none();
                     ensure!(yes && linked && free && repo != path, "{origin:?}'s {action:?} deleted {path}");
                 }
-                Effect::RemoveWorktree { task: Some(task), repo, path } => {
+                Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());
                     // In the worktrees folder the setting names, whatever the record says.
                     let inside = |made: &tasks::Made| {
@@ -6668,6 +6671,10 @@ impl Run {
                     let own = made.is_some_and(|made| made.path == *path && inside(made));
                     let listed = m.repos.iter().any(|r| r.path == *repo && r.worktrees.iter().any(|w| w.path == *path));
                     let done = user && matches!(action, Action::TaskDone { id } if id == *task);
+                    // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
+                    let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
+                    ensure!(*force == discards, "{origin:?}'s {action:?} removed {path}, force {force}");
+                    let done = done || discards;
                     // Or Done while git made it: removed once made.
                     let late = origin == Origin::System
                         && matches!(&action, Action::WorktreeAdded { asked, fresh: true, .. }
@@ -10892,7 +10899,8 @@ mod done_worktree_races {
     }
 
     fn removed(kept: Option<&str>) -> Envelope {
-        Action::WorktreeRemoved { task: Some(1), path: WT.into(), kept: kept.map(String::from) }.sent_by(Origin::System)
+        Action::WorktreeRemoved { task: Some(1), path: WT.into(), kept: kept.map(String::from), changes: 0 }
+            .sent_by(Origin::System)
     }
 
     #[test]

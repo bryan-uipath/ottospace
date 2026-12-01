@@ -502,7 +502,7 @@ impl Model {
         let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
         let (repo, branch) = (repo.path.clone(), worktree.branch.clone().unwrap_or_else(|| "(no branch)".into()));
         self.deleting.push(Deleting { path: path.clone(), repo: repo.clone(), branch });
-        effects.push(Effect::RemoveWorktree { task: None, repo, path });
+        effects.push(Effect::RemoveWorktree { task: None, repo, path, force: false });
     }
 
     /// What git did with the user's delete: gone (the list is read again; a workspace whose

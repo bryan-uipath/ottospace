@@ -44,6 +44,11 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   the core asked for, else nothing): kept → the Done line says why; removed → `made.removed`,
   `ReadRepos`, and a workspace whose default it was falls back to its repository
   (`Workbooks::default_gone`).
+- Kept for its changes (`WorktreeRemoved::changes`), while that Done's Undo shows: "Remove the
+  <branch> worktree?" (`Confirm::discard`, the owner 2026-11-30). ⌘↵, the user's alone, removes it
+  with `--force` (`RemoveWorktree::force`; never a locked one, never outside the worktrees folder):
+  the changes go for good, the branch stays. Esc keeps it, as before. A terminal gone into it since
+  keeps it still.
 - Only its own: listed at its path *on its branch* (one made there since, or switched, stays).
   A terminal counts by its shell's folder, its front program's and the folder it started in.
 - Undo: `AddWorktree { fresh: false }` on its branch at the folder first asked for, in the
