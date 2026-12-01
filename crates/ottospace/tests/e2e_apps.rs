@@ -141,12 +141,21 @@ fn bring_forward(pid: u32, who: &str) {
 }
 
 /// A real click at a global screen point, or with `double` a real double-click.
-/// A click at `x, y`. False: the system dropped a release and it was released again (`released`).
-fn click_at(x: f64, y: f64, double: bool) -> bool {
+fn click_at(x: f64, y: f64, double: bool) {
     let kind = if double { "dc" } else { "c" };
     let status = Command::new("cliclick").arg(format!("{kind}:{x:.0},{y:.0}")).status().expect("run cliclick");
     assert!(status.success(), "cliclick failed");
-    released(x, y)
+    released(x, y);
+}
+
+/// A real double-click at `x, y`: clicks of click count 1 then 2, the button read up after each.
+/// False: the system dropped a release of either (`released` let go of it): no double-click.
+fn double_click_at(x: f64, y: f64) -> bool {
+    let at = objc2_core_foundation::CGPoint::new(x, y);
+    ottospace_mac::input::click(at, 1);
+    let first = released(x, y);
+    ottospace_mac::input::click(at, 2);
+    released(x, y) && first
 }
 
 /// Moves the pointer to `x, y` in many small steps, as a hand does: a panel of a background app
@@ -160,7 +169,7 @@ fn glide(x: f64, y: f64) {
 /// Waits for the system to read the left button as up, releasing again at `x, y` until it does.
 /// About one `cliclick` release in six is not taken on a hosted runner; the button then reads as
 /// down for the tests after, and a wheel over a parked pane (a drag, to ottospace) enters nothing.
-/// True: the first release was taken.
+/// True: the button read up at the first look.
 fn released(x: f64, y: f64) -> bool {
     let mut clean = true;
     let up = (0..20).any(|_| {
@@ -2656,12 +2665,12 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
         let tree = ottospace_mac::ax_tree::read(&window, limits, ottospace_mac::ax_tree::Fetch::Batched);
         named_frame(&serde_json::to_value(&tree.root).ok()?, name)
     };
-    // Double-clicks `icon` until the window shows folder `name`. A double-click whose release the
-    // runner dropped (one in three) is no double-click: it is tried again, up to 3 times. A clean
-    // one must open it: ottospace losing a release (#225) still fails.
+    // Double-clicks `icon` until the window shows folder `name`. One whose release the runner
+    // dropped (about one in three) is no double-click: it is tried again, up to 3 times. A clean
+    // one must open it.
     let open_by_double_click = |what: &str, name: &str, icon: [f64; 4], seen: &dyn Fn() -> String| {
         for _ in 0..3 {
-            if click_at(icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0, true) {
+            if double_click_at(icon[0] + icon[2] / 2.0, icon[1] + icon[3] / 2.0) {
                 return wait_or(what, seen, || (title()? == name).then_some(()));
             }
             // Past the double-click interval: the next two clicks are a new double-click.
@@ -2680,6 +2689,8 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     let state = || otto.call(json!({"cmd": "state"}));
     let reply = otto.call(json!({"cmd": "open_app", "name": "Finder"}));
     assert_eq!(reply["state"]["panes"][0]["kind"]["type"], "app", "{reply}");
+    let pane = reply["state"]["panes"][0]["id"].as_u64().expect("the pane's id");
+    let samples = || state()["counts"][format!("stream_samples_{pane}")].as_u64().unwrap_or(0);
     let spot = point(&state()["parking"]).expect("parking spot");
     wait_for("the Finder window to park", || frame().filter(|f| close(f[0], spot[0])));
     let seen = || format!("front {:?}; window at {:?}; mode {}", front_app(), frame(), state()["mode"]);
@@ -2691,6 +2702,11 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
     wait_or("the pane to go live", seen, || (state()["mode"] == "app").then_some(()));
     let live = wait_or("the window over its pane", seen, || frame().filter(|f| !close(f[0], spot[0])));
     std::thread::sleep(Duration::from_millis(800));
+    // Live: its stream sends nothing (one sample may be on its way as it stops). Capture costs
+    // releases (#225), so a release lost from here on is the runner's, and may be tried again.
+    let sent = samples();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(samples() <= sent + 1, "the live window's stream sent {} while live", samples() - sent);
     // A real double-click on the folder inside opens it: Finder took both clicks. With the
     // window captured while live, macOS lost a release of most double-clicks.
     let icon = wait_for("the inner folder's icon", || icon_of(&inner));
