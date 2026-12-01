@@ -158,6 +158,104 @@ pub fn move_to_tab_key(key: &str, shift: bool, us_layout: bool) -> Option<usize>
     }
 }
 
+/// A key's macOS virtual key code, where it is on an ANSI (US) keyboard: `"a"` → 0, `"enter"` → 36,
+/// `"f18"` → 79. `None`: no such key.
+pub fn mac_key_code(key: &str) -> Option<u16> {
+    const ANSI: &str = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
+    Some(match key {
+        "enter" => 36,
+        "tab" => 48,
+        "space" => 49,
+        "backspace" => 51,
+        "escape" => 53,
+        "delete" => 117,
+        "left" => 123,
+        "right" => 124,
+        "down" => 125,
+        "up" => 126,
+        "home" => 115,
+        "end" => 119,
+        "pageup" => 116,
+        "pagedown" => 121,
+        "f1" => 122,
+        "f2" => 120,
+        "f3" => 99,
+        "f4" => 118,
+        "f5" => 96,
+        "f6" => 97,
+        "f7" => 98,
+        "f8" => 100,
+        "f9" => 101,
+        "f10" => 109,
+        "f11" => 103,
+        "f12" => 111,
+        "f13" => 105,
+        "f14" => 107,
+        "f15" => 113,
+        "f16" => 106,
+        "f17" => 64,
+        "f18" => 79,
+        "f19" => 80,
+        "f20" => 90,
+        key => {
+            let mut chars = key.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else { return None };
+            ANSI.chars().position(|k| k == c && k != '\0')? as u16
+        }
+    })
+}
+
+/// A key as a web page gets it on macOS (`web.rs` hands it to Chromium, which reads it as
+/// AppKit's event).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WebKey {
+    /// `mac_key_code`; 0 for a character no ANSI key types (`é`).
+    pub code: u16,
+    /// What the key typed, e.g. `A` with ⇧; an arrow's is AppKit's function-key character.
+    pub character: u16,
+    /// The same with no modifier: `a`.
+    pub unmodified: u16,
+    /// It types text: a character event follows the key's press (not for ⌫, Esc, Tab, arrows).
+    pub text: bool,
+}
+
+/// `key` (its name, `"a"`, `"left"`) and `typed` (the text it inserts) as a web page's key.
+/// `None`: a key with no character, e.g. a modifier alone.
+pub fn web_key(key: &str, typed: Option<&str>) -> Option<WebKey> {
+    // AppKit's characters for keys that type nothing: NSUpArrowFunctionKey and the like.
+    let function = |n: u16| WebKey { code: mac_key_code(key).unwrap_or(0), character: n, unmodified: n, text: false };
+    Some(match key {
+        "enter" => WebKey { code: 36, character: 13, unmodified: 13, text: true },
+        "space" => WebKey { code: 49, character: 32, unmodified: 32, text: true },
+        "tab" => function(9),
+        "backspace" => function(127),
+        "escape" => function(27),
+        "up" => function(0xF700),
+        "down" => function(0xF701),
+        "left" => function(0xF702),
+        "right" => function(0xF703),
+        "delete" => function(0xF728),
+        "home" => function(0xF729),
+        "end" => function(0xF72B),
+        "pageup" => function(0xF72C),
+        "pagedown" => function(0xF72D),
+        f if f.len() > 1 && f.starts_with('f') => {
+            function(0xF703 + f[1..].parse::<u16>().ok().filter(|n| (1..=20).contains(n))?)
+        }
+        key => {
+            let mut chars = key.encode_utf16();
+            let (Some(unmodified), None) = (chars.next(), chars.next()) else { return None };
+            let typed = typed.and_then(|text| text.encode_utf16().next());
+            WebKey {
+                code: mac_key_code(key).unwrap_or(0),
+                character: typed.unwrap_or(unmodified),
+                unmodified,
+                text: typed.is_some(),
+            }
+        }
+    })
+}
+
 /// What a key does in a filtered list (the picker, the palette).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FilterKey {
@@ -185,6 +283,30 @@ pub fn filter_key(key: &str, mods: Mods) -> Option<FilterKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_keys_are_appkits() {
+        assert_eq!(mac_key_code("a"), Some(0));
+        assert_eq!(mac_key_code("/"), Some(44));
+        assert_eq!(mac_key_code("enter"), Some(36));
+        assert_eq!(mac_key_code("f18"), Some(79));
+        assert_eq!(mac_key_code("é"), None);
+        assert_eq!(mac_key_code("shift"), None);
+        // ⇧A types A; its key is a's.
+        assert_eq!(web_key("a", Some("A")), Some(WebKey { code: 0, character: 65, unmodified: 97, text: true }));
+        // ⌘A types nothing: a press only, the page's shortcut.
+        assert_eq!(web_key("a", None), Some(WebKey { code: 0, character: 97, unmodified: 97, text: false }));
+        assert_eq!(web_key("enter", Some("\n")).map(|k| (k.code, k.character, k.text)), Some((36, 13, true)));
+        assert_eq!(
+            web_key("left", None),
+            Some(WebKey { code: 123, character: 0xF702, unmodified: 0xF702, text: false })
+        );
+        assert_eq!(web_key("backspace", None).map(|k| (k.code, k.character, k.text)), Some((51, 127, false)));
+        assert_eq!(web_key("f5", None).map(|k| (k.code, k.character)), Some((96, 0xF708)));
+        assert_eq!(web_key("é", Some("é")).map(|k| (k.code, k.character)), Some((0, 0xE9)));
+        assert_eq!(web_key("f99", None), None);
+        assert_eq!(web_key("shift", None), None);
+    }
 
     #[test]
     fn shift_tab_moves_up_a_list() {

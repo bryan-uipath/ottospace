@@ -1,12 +1,38 @@
 //! Web panes (`web_panes`): Chromium (CEF) renders each page offscreen and the pane draws its
-//! frames, GPU surfaces as they come. Read-only for now: no input reaches the page.
+//! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
 
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+#[cfg(not(feature = "web"))]
+use gpui::{Keystroke, Modifiers, Pixels, Point};
 #[cfg(not(feature = "web"))]
 use ottospace_core::model::PaneId;
 
 use crate::theme;
+
+/// The pointer over a web pane, as its page gets it.
+#[derive(Clone, Copy, Debug)]
+// Read by Chromium's side, a build with `--features web`, alone.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) enum Pointer {
+    Press {
+        button: MouseButton,
+        clicks: usize,
+    },
+    Release {
+        button: MouseButton,
+        clicks: usize,
+    },
+    /// A move, with the button held, if any.
+    Move(Option<MouseButton>),
+    /// Out of the pane.
+    Leave,
+    /// The wheel or trackpad, in points: positive `y` scrolls up.
+    Wheel {
+        x: f32,
+        y: f32,
+    },
+}
 
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
 pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
@@ -37,7 +63,13 @@ impl Pages {
 
     pub(crate) fn start(&mut self) {}
 
-    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, bool)>) {}
+    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, bool, bool)>) {}
+
+    pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
+
+    pub(crate) fn key(&self, _pane: PaneId, _key: &Keystroke) -> bool {
+        false
+    }
 
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
@@ -54,15 +86,20 @@ mod cef_pages {
     use cef::{args::Args, *};
     use core_foundation::base::TCFType;
     use core_video::pixel_buffer::{CVPixelBuffer, CVPixelBufferRef};
-    use gpui::{AnyElement, IntoElement, ObjectFit, ParentElement, Styled, canvas, div, prelude::*, surface};
+    use gpui::{
+        AnyElement, IntoElement, Keystroke, Modifiers, MouseButton, ObjectFit, ParentElement, Pixels, Point, Styled,
+        canvas, div, prelude::*, surface,
+    };
     use ottospace_core::model::PaneId;
 
-    use super::unavailable;
+    use super::{Pointer, unavailable};
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
         /// The pane's size in points, as `view_rect` tells Chromium.
         size: (i32, i32),
+        /// Its top-left in the window: a pointer's place is from there.
+        origin: Point<Pixels>,
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
@@ -73,6 +110,8 @@ mod cef_pages {
         frame: Rc<RefCell<Frame>>,
         /// Told Chromium it is not on show: it paints nothing meanwhile.
         hidden: bool,
+        /// Told Chromium it has the keyboard.
+        focused: bool,
     }
 
     #[derive(Default)]
@@ -239,9 +278,10 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// A page for each web pane in `panes` (pane, url, on show); the page of a pane gone is
-        /// closed, and one not on show is hidden: Chromium paints nothing for it meanwhile.
-        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, bool)>) {
+        /// A page for each web pane in `panes` (pane, url, on show, focused); the page of a pane
+        /// gone is closed, and one not on show is hidden: Chromium paints nothing for it meanwhile.
+        /// The focused one's page has the keyboard: its caret blinks, its fields take keys.
+        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, bool, bool)>) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
                 let kept = panes.iter().any(|(id, ..)| id == pane);
@@ -250,7 +290,7 @@ mod cef_pages {
                 }
                 kept
             });
-            for (pane, url, shown) in panes {
+            for (pane, url, shown, focused) in panes {
                 if !pages.contains_key(&pane)
                     && let Some(page) = open(url)
                 {
@@ -263,7 +303,73 @@ mod cef_pages {
                     page.hidden = !shown;
                     host.was_hidden(page.hidden.into());
                 }
+                if let Some(page) = pages.get_mut(&pane)
+                    && page.focused != focused
+                    && let Some(host) = page.browser.host()
+                {
+                    page.focused = focused;
+                    host.set_focus(focused.into());
+                }
             }
+        }
+
+        /// The pointer over pane `pane`, at `at` in the window, to its page.
+        pub(crate) fn pointer(&self, pane: PaneId, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
+            let Pages::Running(pages) = self else { return };
+            let Some((page, host)) = pages.get(&pane).and_then(|page| Some((page, page.browser.host()?))) else {
+                return;
+            };
+            let at = at - page.frame.borrow().origin;
+            let held = match pointer {
+                Pointer::Move(button) => button,
+                _ => None,
+            };
+            let event = MouseEvent {
+                x: f32::from(at.x) as i32,
+                y: f32::from(at.y) as i32,
+                modifiers: flags(modifiers) | held.map_or(0, button_flag),
+            };
+            let button = |button| {
+                MouseButtonType::from(match button {
+                    MouseButton::Right => sys::cef_mouse_button_type_t::MBT_RIGHT,
+                    MouseButton::Middle => sys::cef_mouse_button_type_t::MBT_MIDDLE,
+                    _ => sys::cef_mouse_button_type_t::MBT_LEFT,
+                })
+            };
+            match pointer {
+                Pointer::Press { button: b, clicks } => {
+                    host.send_mouse_click_event(Some(&event), button(b), 0, clicks as i32)
+                }
+                Pointer::Release { button: b, clicks } => {
+                    host.send_mouse_click_event(Some(&event), button(b), 1, clicks as i32)
+                }
+                Pointer::Move(_) => host.send_mouse_move_event(Some(&event), 0),
+                Pointer::Leave => host.send_mouse_move_event(Some(&event), 1),
+                Pointer::Wheel { x, y } => host.send_mouse_wheel_event(Some(&event), x as i32, y as i32),
+            }
+        }
+
+        /// A key pressed while pane `pane` has the keyboard, to its page: its press, the text it
+        /// types, then its release (GPUI's own release is not followed). False: no such key.
+        pub(crate) fn key(&self, pane: PaneId, key: &Keystroke) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let Some(host) = pages.get(&pane).and_then(|page| page.browser.host()) else { return false };
+            let Some(web) = ottospace_core::keys::web_key(&key.key, key.key_char.as_deref()) else { return false };
+            let event = |kind| KeyEvent {
+                size: std::mem::size_of::<sys::cef_key_event_t>(),
+                type_: KeyEventType::from(kind),
+                modifiers: flags(key.modifiers),
+                native_key_code: web.code.into(),
+                character: web.character,
+                unmodified_character: web.unmodified,
+                ..Default::default()
+            };
+            host.send_key_event(Some(&event(sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN)));
+            if web.text {
+                host.send_key_event(Some(&event(sys::cef_key_event_type_t::KEYEVENT_CHAR)));
+            }
+            host.send_key_event(Some(&event(sys::cef_key_event_type_t::KEYEVENT_KEYUP)));
+            true
         }
 
         /// Pane `pane`'s page of `url`; it follows the pane's size.
@@ -285,6 +391,7 @@ mod cef_pages {
                     canvas(
                         move |bounds, window, _| {
                             let size = (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32);
+                            frame.borrow_mut().origin = bounds.origin;
                             let scale = window.scale_factor();
                             let changed = {
                                 let mut frame = frame.borrow_mut();
@@ -356,9 +463,34 @@ mod cef_pages {
         }
     }
 
+    /// Chromium's flags for the keys held, e.g. ⇧ → `EVENTFLAG_SHIFT_DOWN`.
+    fn flags(modifiers: Modifiers) -> u32 {
+        use sys::cef_event_flags_t as F;
+        [
+            (modifiers.shift, F::EVENTFLAG_SHIFT_DOWN),
+            (modifiers.control, F::EVENTFLAG_CONTROL_DOWN),
+            (modifiers.alt, F::EVENTFLAG_ALT_DOWN),
+            (modifiers.platform, F::EVENTFLAG_COMMAND_DOWN),
+        ]
+        .into_iter()
+        .filter(|(held, _)| *held)
+        .fold(0, |all, (_, flag)| all | flag.0)
+    }
+
+    /// Chromium's flag for a button held through a move.
+    fn button_flag(button: MouseButton) -> u32 {
+        use sys::cef_event_flags_t as F;
+        match button {
+            MouseButton::Right => F::EVENTFLAG_RIGHT_MOUSE_BUTTON.0,
+            MouseButton::Middle => F::EVENTFLAG_MIDDLE_MOUSE_BUTTON.0,
+            _ => F::EVENTFLAG_LEFT_MOUSE_BUTTON.0,
+        }
+    }
+
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
     fn open(url: &str) -> Option<Page> {
-        let frame = Rc::new(RefCell::new(Frame { size: (800, 600), scale: 2., surface: None }));
+        let frame =
+            Rc::new(RefCell::new(Frame { size: (800, 600), origin: Point::default(), scale: 2., surface: None }));
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
@@ -371,6 +503,6 @@ mod cef_pages {
             None,
             None,
         )?;
-        Some(Page { browser, frame, hidden: false })
+        Some(Page { browser, frame, hidden: false, focused: false })
     }
 }

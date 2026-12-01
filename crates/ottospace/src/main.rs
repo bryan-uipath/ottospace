@@ -5965,6 +5965,15 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
+        // A focused web pane: the key to its page. ⌘ shortcuts stay ottospace's.
+        let web =
+            self.model.focused.filter(|id| matches!(self.model.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
+        if let Some(id) = web
+            && !key.modifiers.platform
+            && self.web.key(id, key)
+        {
+            return cx.stop_propagation();
+        }
         let Some(terminal) = self.model.focused.and_then(|id| self.terminals.get(&id)) else {
             // Esc that nothing else takes (no mode, no terminal to type it in) dismisses the notice.
             if key.key == "escape" && !key.modifiers.modified() && self.dismiss_notice(window, cx) {
@@ -6032,6 +6041,46 @@ impl Workspace {
         if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
             self.dispatch(Action::MarkCancel, self.input, window, cx);
         }
+    }
+
+    /// A web pane's page, its pointer and wheel handed to it (`web::Pointer`). A press still
+    /// reaches the pane: it focuses it.
+    fn web_body(&self, id: PaneId, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        use web::Pointer;
+        let mut body = div().id(("web", id)).size_full();
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            body = body
+                .on_mouse_down(
+                    button,
+                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                        let press = Pointer::Press { button: e.button, clicks: e.click_count };
+                        this.web.pointer(id, e.position, press, e.modifiers)
+                    }),
+                )
+                .on_mouse_up(
+                    button,
+                    cx.listener(move |this, e: &gpui::MouseUpEvent, _, _| {
+                        let release = Pointer::Release { button: e.button, clicks: e.click_count };
+                        this.web.pointer(id, e.position, release, e.modifiers)
+                    }),
+                );
+        }
+        body.on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
+            this.web.pointer(id, e.position, Pointer::Move(e.pressed_button), e.modifiers)
+        }))
+        .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, _| {
+            // Lines (a mouse's wheel) as a line of text each.
+            let delta = e.delta.pixel_delta(px(16.));
+            let wheel = Pointer::Wheel { x: f32::from(delta.x), y: f32::from(delta.y) };
+            this.web.pointer(id, e.position, wheel, e.modifiers)
+        }))
+        .on_hover(cx.listener(move |this, hovered: &bool, window, _| {
+            if !hovered {
+                this.web.pointer(id, window.mouse_position(), Pointer::Leave, Modifiers::default())
+            }
+        }))
+        .child(self.web.body(id, url))
+        .into_any_element()
     }
 
     fn terminal_mouse_down(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
@@ -8297,7 +8346,7 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url } = &pane.kind {
-            self.web.body(id, url)
+            self.web_body(id, url, cx)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -10227,10 +10276,14 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         terminal::frame_begun();
-        // A web pane closed: its page closes too; one not on show is hidden.
+        // A web pane closed: its page closes too; one not on show is hidden; the one with the
+        // keyboard (as a terminal has it) is focused.
         let shown = self.model.shown_panes();
+        let keys = matches!(self.model.mode(), Mode::Normal | Mode::Visual) && !self.model.keys;
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
-            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id))),
+            Kind::Web { url } => {
+                Some((p.id, url.as_str(), shown.contains(&p.id), keys && self.model.focused == Some(p.id)))
+            }
             _ => None,
         });
         self.web.sync(webs.collect());
