@@ -655,6 +655,28 @@ reply is drawn), its input. The state has `drawer.native.chats.<key>.btw`: `offe
 **Codex: none yet.** Its app server's `thread/fork`, read-only and ephemeral, is the possible
 later route: a fork answers, the main thread never sees it.
 
+## Model mid-flight
+
+The model at the drawer's foot opens a menu (`MenuOf::Model`) of its runner's listed models
+(`Model::talk_models`), the one it runs on checked, while its agent runs in the native view.
+Opt-in per runner: `RunnerSpec::structured.set_model`. A pick is `Action::TalkModel` (the user's
+alone, as the menu is) → `Effect::AgentSetModel` → `Input::SetModel`.
+
+**Claude Code** (probed on 2.1.333, 2026-12-01):
+
+```
+→ {"type":"control_request","request_id":"ottospace-1","request":{"subtype":"set_model","model":"claude-haiku-5-5"}}
+← {"type":"control_response","response":{"subtype":"success","request_id":"ottospace-1","response":{"model":"claude-haiku-5-5"}}}
+```
+
+- Before a turn, between turns and mid-turn: mid-turn, the next model call uses it (that turn's
+  `result` lists both models in `modelUsage`). Each later turn's `system/init` names it.
+- The wire reads the answer to its own request as `Started { model }`: the foot says the new
+  model at once.
+- Not kept for a resume: `--resume` starts on the default model again.
+
+**Codex**: `turn/start` takes a `model` for its turn; not sent yet.
+
 ## Real-CLI check
 
 0.1.0 shipped the native view as the default, tested only against the fake `claude`, and it

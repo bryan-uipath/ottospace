@@ -2712,6 +2712,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::OpenDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
+            // A link a web pane already shows focuses that pane, in its tab (#656).
+            | Action::LinkOpen { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -8096,6 +8098,36 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A link a web pane of another tab showed: the user's click brought that tab forward, as #656
+/// means it to, and the check took it for a tab changed by itself.
+#[test]
+fn seed_1129_a_link_open_in_another_tabs_pane_shows_that_tab() {
+    let found = |id: &str, last_activity, active| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(last_activity),
+        len: None,
+        active,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found("s1", 999000, true), found("s2", 5, false)], day: 0 }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: None }.into(),
+        Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: Some(3) }.into(),
+    ])
+    .unwrap();
+}
 
 /// `place_box` turned on over an empty tab: a client's refused step after it opened nothing.
 #[test]
