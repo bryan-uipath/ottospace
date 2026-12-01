@@ -66,7 +66,7 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces; Apps, Marks and Projects behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces; Apps, Marks, Projects and Routines behind flags)
 
 | I want to | Do |
 |---|---|
@@ -84,6 +84,7 @@ ottospace            # opens on the Repos list
 | Reorder repositories | Drag a name in Repos, folded or not: a bar shows where it lands, Esc puts it back. Kept in `repos` in the settings |
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
 | See your projects | Set `projects_dir` to your projects folder (the `projects` flag): Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
+| See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked. Hover for its trigger and model. Listed only: nothing runs yet |
 | Close the bar | × in its header |
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field |
 

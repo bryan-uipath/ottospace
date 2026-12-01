@@ -50,17 +50,17 @@ jobs:
           save-if: ${{ github.event_name != 'merge_group' }}
       # rustfmt needs no build: the shell is checked here too. ottospace-mac is not rustfmt-clean yet.
       - name: Format
-        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents --check
+        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines --check
       # Fails on errors and unused code (`-D unused`); other clippy warnings do not fail. A library's
       # `pub` in a private module fails: as `pub(crate)` the dead-code check sees it.
       - name: Clippy
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines --all-targets --locked
           -- -D unused -D unreachable_pub
       # The same crates as macOS compiles them (its `cfg`s, its libc), without linking: no Apple SDK.
       - name: Clippy for macOS
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines --all-targets --locked
           --target aarch64-apple-darwin -- -D unused -D unreachable_pub
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
@@ -71,7 +71,7 @@ jobs:
         run: cargo machete --with-metadata
       # The pure crates. The shell's and ottospace-mac's tests run in macos.yml.
       - name: Unit tests
-        run: cargo test -p ottospace-core -p ottospace-sessions -p ottospace-agents --locked
+        run: cargo test -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines --locked
       # The SDK without the app: its types, and that it has a method for every request.
       # Node, not bun: Node 22.18+ runs TypeScript as it is, and setup-node is GitHub's own action.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

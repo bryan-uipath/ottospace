@@ -631,6 +631,8 @@ pub enum Section {
     Calendar,
     /// The projects folder's projects. Only while `projects_dir` is set.
     Projects,
+    /// The routine files of `<home>/routines`. Only while there is a home.
+    Routines,
 }
 
 impl Section {
@@ -640,6 +642,7 @@ impl Section {
             Section::Marks => Some(Feature::Marks),
             Section::Apps => Some(Feature::AppsSection),
             Section::Projects => Some(Feature::Projects),
+            Section::Routines => Some(Feature::Routines),
             Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
@@ -2440,6 +2443,13 @@ pub enum Action {
         on: bool,
         listed: Vec<crate::projects::Project>,
     },
+    /// There is a routines folder (`on`), and its files as last read (none until a read): those
+    /// that read, and those that did not. The shell's alone.
+    SetRoutines {
+        on: bool,
+        listed: Vec<crate::routines::Routine>,
+        broken: Vec<crate::routines::Broken>,
+    },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
         placed: Vec<String>,
@@ -3275,6 +3285,7 @@ impl Action {
             | Action::TabIn { .. }
             | Action::KeyWindow { .. }
             | Action::SetProjects { .. }
+            | Action::SetRoutines { .. }
             | Action::RestoreProjects { .. }
             | Action::SetCalendar { .. }
             | Action::CalendarRead { .. }
@@ -3452,6 +3463,7 @@ impl Action {
             | Action::MarkPrefix
             | Action::MarkEdit { .. } => Some(Feature::Marks),
             Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
+            Action::ToggleSection { section: Section::Routines } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Apps }
             | Action::AppPin { .. }
             | Action::AppHide { .. }
@@ -3855,6 +3867,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::TalkStart
             | Action::SetProjects { .. }
+            | Action::SetRoutines { .. }
             | Action::RestoreProjects { .. }
             | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
@@ -5030,6 +5043,9 @@ pub struct Model {
     /// The Projects section's list. Not in the state: titles and paths are the user's (`projects_bar`).
     #[serde(skip)]
     pub projects: crate::projects::Projects,
+    /// The Routines section's list. Not in the state: names and files are the user's (`routines_bar`).
+    #[serde(skip)]
+    pub routines: crate::routines::Routines,
     /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
@@ -5306,6 +5322,7 @@ impl Default for Model {
             layout_kept: true,
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
+            routines: crate::routines::Routines::default(),
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
@@ -7257,6 +7274,8 @@ impl Model {
             Action::ToggleSection { section: Section::Calendar } if !self.calendar.on => {}
             // Nor Projects without a projects folder.
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
+            // Nor Routines without a routines folder.
+            Action::ToggleSection { section: Section::Routines } if !self.routines.on => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -7748,7 +7767,8 @@ impl Model {
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
-                None => {}
+                // Listed only: running one comes in a later slice.
+                Some(ListRow::Routine(_) | ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -8281,8 +8301,8 @@ impl Model {
             Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
             Action::ListUndo if self.sidebar == Some(Section::Apps) => self.apps_undo(effects),
             Action::ListUndo if self.sidebar == Some(Section::Workbook) => self.workbook_undo(effects),
-            // Nothing in Projects to take back: not the tasks' last move either.
-            Action::ListUndo if self.sidebar == Some(Section::Projects) => {}
+            // Nothing in Projects or Routines to take back: not the tasks' last move either.
+            Action::ListUndo if matches!(self.sidebar, Some(Section::Projects | Section::Routines)) => {}
             Action::ListUndo => self.tasks.undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
@@ -8799,6 +8819,13 @@ impl Model {
                 self.projects.set(listed);
                 if !on {
                     self.section_gone(Section::Projects);
+                }
+            }
+            Action::SetRoutines { on, listed, broken } => {
+                self.routines.on = on;
+                self.routines.set(listed, broken);
+                if !on {
+                    self.section_gone(Section::Routines);
                 }
             }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
@@ -10226,6 +10253,7 @@ impl Model {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
+            Section::Routines => self.routines.on,
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
@@ -11413,6 +11441,13 @@ impl Model {
             Some(Section::Calendar) => self.calendar.agenda(),
             Some(Section::Projects) => {
                 self.projects.ordered().into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())).collect()
+            }
+            Some(Section::Routines) => {
+                let row = |entry| match entry {
+                    crate::routines::Entry::Broken(b) => ListRow::RoutineFile(b.file.clone()),
+                    crate::routines::Entry::Routine(r) => ListRow::Routine(r.name.clone()),
+                };
+                self.routines.ordered().into_iter().map(row).collect()
             }
             // Each workbook, and the tabs of an unfolded one under it.
             Some(Section::Workbook) => {
@@ -12883,6 +12918,7 @@ mod tests {
         Action::KeyWindow { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
+        Action::SetRoutines { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::SetCalendar { .. },
@@ -13369,6 +13405,7 @@ mod tests {
             Action::KeyWindow { tab: 1 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
+            Action::SetRoutines { on: true, listed: Vec::new(), broken: Vec::new() },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },

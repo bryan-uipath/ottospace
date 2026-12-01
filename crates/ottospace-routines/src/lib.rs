@@ -1,0 +1,273 @@
+//! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
+//! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the next cron fire
+//! after a time the caller passes. Read-only; never follows a link.
+
+use std::path::Path;
+use std::time::Duration;
+
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use ottospace_core::projects::md_stem;
+use ottospace_core::routines::{Broken, MAX_ROUTINES, Routine, Trigger};
+use serde::Deserialize;
+
+/// The largest routine file read; a larger one is broken.
+pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
+/// How deep folders are looked into, and the most entries looked at: a folder is input.
+const MAX_DEPTH: usize = 4;
+const MAX_ENTRIES: usize = 8 * MAX_ROUTINES;
+/// ottobot's checks of an event trigger when the file names none: a script every 5m, a watch
+/// (an agent) every 3h.
+const EVENT_EVERY: Duration = Duration::from_secs(5 * 60);
+const WATCH_EVERY: Duration = Duration::from_secs(3 * 3600);
+
+/// The frontmatter keys read. Others (`runner`, `timeout`, `ledger_ttl`, …) are ottobot's, kept in
+/// the file and ignored here until a run needs them.
+#[derive(Deserialize)]
+struct Front {
+    name: Option<String>,
+    model: Option<Model>,
+    permission_mode: Option<String>,
+    trigger: Spec,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Model {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
+struct Spec {
+    cron: Option<String>,
+    event: Option<String>,
+    watch: Option<String>,
+    check_every: Option<String>,
+}
+
+/// Every routine file in `dir` and its folders (past hidden names, `node_modules`, `target` and
+/// links), with each cron's next fire after `now` (ms since 1970). A `.md` file with no
+/// `trigger:` in its frontmatter is no routine: a README is skipped, not broken.
+pub fn read(dir: &Path, now: u64) -> (Vec<Routine>, Vec<Broken>) {
+    let (mut listed, mut broken) = (Vec::new(), Vec::new());
+    let mut files = Vec::new();
+    walk(dir, 0, &mut files, &mut 0);
+    files.sort();
+    for path in files {
+        let file = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().into_owned();
+        let text = match plain(&path) {
+            Ok(text) => text,
+            Err(why) => {
+                broken.push(Broken { file, why });
+                continue;
+            }
+        };
+        match parse(&file, &text, now) {
+            Some(Ok(routine)) => listed.push(routine),
+            Some(Err(why)) => broken.push(Broken { file, why }),
+            None => {}
+        }
+    }
+    (listed, broken)
+}
+
+/// One file's text as a routine. None: no frontmatter with a `trigger:`, so no routine.
+pub(crate) fn parse(file: &str, text: &str, now: u64) -> Option<Result<Routine, String>> {
+    let front = frontmatter(text)?;
+    // A top-level `trigger` key, block or flow style (`{trigger: {cron: ..}}`). YAML that does not
+    // read is a routine only if it seems to mean one, so a note's odd frontmatter is no error.
+    let keyed = match serde_norway::from_str::<serde_norway::Value>(front) {
+        Ok(value) => value.get("trigger").is_some(),
+        Err(_) => front.contains("trigger"),
+    };
+    keyed.then(|| routine(file, front, now))
+}
+
+fn routine(file: &str, front: &str, now: u64) -> Result<Routine, String> {
+    let front: Front = serde_norway::from_str(front).map_err(|e| format!("frontmatter: {e}"))?;
+    let Spec { cron, event, watch, check_every } = front.trigger;
+    let every = |default: Duration| match &check_every {
+        Some(text) => duration(text).ok_or_else(|| format!("check_every {text:?}: not a duration, e.g. 30m")),
+        None => Ok(default),
+    };
+    let ms = |every: Duration| every.as_millis() as u64;
+    let (trigger, next_fire) = match (cron, event, watch) {
+        (Some(pattern), None, None) => {
+            let next = next_fire(&pattern, now)?;
+            (Trigger::Cron { pattern }, next)
+        }
+        (None, Some(_), None) => (Trigger::Event { watch: false, every_ms: ms(every(EVENT_EVERY)?) }, None),
+        (None, None, Some(_)) => (Trigger::Event { watch: true, every_ms: ms(every(WATCH_EVERY)?) }, None),
+        _ => return Err("trigger needs exactly one of cron, event, watch".into()),
+    };
+    let stem = file.rsplit('/').next().unwrap_or(file);
+    let name = front.name.filter(|name| !name.trim().is_empty());
+    let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
+    let model = front.model.map(|model| match model {
+        Model::One(one) => one,
+        Model::Many(many) => many.join(" | "),
+    });
+    Ok(Routine { name, file: file.into(), trigger, next_fire, model, permission: front.permission_mode })
+}
+
+/// The first time after `now` (ms) that `pattern` matches, in local time. Read as ottobot's
+/// croner 2 reads it: 5 or 6 fields (seconds first), no year, `0/10` as `0-59/10`.
+pub(crate) fn next_fire(pattern: &str, now: u64) -> Result<Option<u64>, String> {
+    use croner::parser::{CronParser, Seconds, Year};
+    let parser = CronParser::builder().seconds(Seconds::Optional).year(Year::Disallowed).sloppy_ranges(true);
+    let cron = parser.build().parse(pattern).map_err(|e| format!("cron {pattern:?}: {e}"))?;
+    let Ok(after) = Timestamp::from_millisecond(now as i64) else { return Ok(None) };
+    let next = cron.find_next_occurrence(&after.to_zoned_datetime(TimeZone::system()), false).ok();
+    Ok(next.map(|at| at.timestamp().as_millisecond().max(0) as u64))
+}
+
+/// ottobot's durations (humantime's): `30m`, `2h`, `1h 30m`, `90s`, `7d`. None: not one, or not
+/// above zero.
+fn duration(text: &str) -> Option<Duration> {
+    let span: SignedDuration = text.trim().parse().ok()?;
+    Duration::try_from(span).ok().filter(|span| !span.is_zero())
+}
+
+/// The frontmatter between a first line `---` and the next line `---`.
+fn frontmatter(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
+    let end = rest.find("\n---")?;
+    Some(&rest[..end])
+}
+
+/// The `.md` files under `dir`, at most `MAX_ENTRIES` entries looked at in all. Notes that are no
+/// routine count only to that, not to `MAX_ROUTINES` (the core's cap).
+fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mut usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        *seen += 1;
+        if *seen > MAX_ENTRIES {
+            return;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = entry.file_type() else { continue };
+        if name.starts_with('.') || kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() && depth < MAX_DEPTH && name != "node_modules" && name != "target" {
+            walk(&entry.path(), depth + 1, files, seen);
+        } else if kind.is_file() && md_stem(&name).is_some() {
+            files.push(entry.path());
+        }
+    }
+}
+
+/// A file's text, if it is small and UTF-8. Opened once, never through a link nor blocking on a
+/// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
+fn plain(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut open = std::fs::OpenOptions::new();
+    let opened = open.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path);
+    let opened = opened.map_err(|e| e.to_string())?;
+    let meta = opened.metadata().map_err(|e| e.to_string())?;
+    let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return Err(if meta.is_file() { big() } else { "not a plain file".into() });
+    }
+    let mut text = String::new();
+    opened.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_FILE_BYTES { Err(big()) } else { Ok(text) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own under the temp dir, removed on drop.
+    struct Temp(std::path::PathBuf);
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(name: &str) -> Temp {
+        let dir = std::env::temp_dir().join(format!("ottospace-routines-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Temp(dir)
+    }
+
+    const CI: &str = "---\nname: ci-superfan\ndescription: CI.\nmodel: investigate\ntrigger:\n  cron: \"30 7 * * *\"\ntimeout: 60m\n---\n\nBody.\n";
+
+    #[test]
+    fn ottobots_files_read_unchanged() {
+        let ci = parse("ci-superfan.md", CI, 0).unwrap().unwrap();
+        assert_eq!(ci.name, "ci-superfan");
+        assert_eq!(ci.trigger, Trigger::Cron { pattern: "30 7 * * *".into() });
+        assert_eq!((ci.model.as_deref(), ci.permission.as_deref()), (Some("investigate"), None));
+        assert!(ci.next_fire.is_some());
+        let event = "---\nmodel: [claude/opus@high, codex/gpt-6-astra]\npermission_mode: bypassPermissions\ntrigger:\n  event: \"New \\\"errors\\\" in logs\"\n  check_every: 30m\n  cooldown: 30m\n---\nBody";
+        let event = parse("logs/watcher.md", event, 0).unwrap().unwrap();
+        let flow = parse("f.md", "---\n{trigger: {watch: CI failed}}\n---\n", 0).unwrap().unwrap();
+        assert_eq!(flow.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
+        assert_eq!(event.name, "watcher");
+        assert_eq!(event.trigger, Trigger::Event { watch: false, every_ms: 30 * 60_000 });
+        assert_eq!(duration("1h 30m"), Some(Duration::from_secs(5400)));
+        assert_eq!((duration("0s"), duration("-5m")), (None, None));
+        assert_eq!(event.model.as_deref(), Some("claude/opus@high | codex/gpt-6-astra"));
+        assert!(event.bypasses());
+        let watch = parse("w.md", "---\ntrigger:\n  watch: anything odd?\n---\n", 0).unwrap().unwrap();
+        assert_eq!(watch.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
+        assert_eq!(parse("Daily.MD", "---\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap().name, "Daily");
+    }
+
+    #[test]
+    fn a_file_with_no_trigger_is_no_routine_and_a_bad_one_says_why() {
+        assert!(parse("README.md", "# Routines\n", 0).is_none());
+        assert!(parse("n.md", "---\nname: x\n---\ntrigger: in the body\n", 0).is_none());
+        let why = |text: &str| parse("x.md", text, 0).unwrap().unwrap_err();
+        assert!(why("---\ntrigger:\n  cron: \"every day\"\n---\n").starts_with("cron \"every day\""));
+        assert_eq!(
+            why("---\ntrigger:\n  cron: \"* * * * *\"\n  event: x\n---\n"),
+            "trigger needs exactly one of cron, event, watch"
+        );
+        assert!(why("---\ntrigger: [\n---\n").starts_with("frontmatter"));
+        assert!(why("---\ntrigger:\n  event: x\n  check_every: soon\n---\n").starts_with("check_every \"soon\""));
+    }
+
+    #[test]
+    fn the_next_fire_is_strictly_after_now_in_local_time() {
+        let local = |day: i8| {
+            let at = jiff::civil::date(2026, 12, day).at(7, 30, 0, 0).to_zoned_datetime(TimeZone::system());
+            at.unwrap().timestamp().as_millisecond() as u64
+        };
+        let (now, tomorrow) = (local(1), local(2));
+        let next = next_fire("30 7 * * *", now).unwrap().unwrap();
+        assert_eq!(next, tomorrow);
+        // ottobot's croner: `0/10` reads, a year does not.
+        assert!(next_fire("0/10 * * * *", now).unwrap().is_some());
+        assert!(next_fire("0 0 0 1 1 * 2030", now).is_err());
+        assert_eq!(next_fire("0/10 * * * *", now).unwrap(), Some(now + 10 * 60_000));
+        // Six fields: seconds first.
+        assert_eq!(next_fire("*/10 * * * * *", now).unwrap(), Some(now + 10_000));
+    }
+
+    #[test]
+    fn a_folder_is_read_past_hidden_names_links_and_big_files() {
+        let dir = temp("read");
+        let root = &dir.0;
+        std::fs::create_dir_all(root.join("superfans")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules")).unwrap();
+        std::fs::write(root.join("superfans/ci.md"), CI).unwrap();
+        std::fs::write(root.join("README.md"), "# How these work\n").unwrap();
+        std::fs::write(root.join("bad.md"), "---\ntrigger:\n  cron: nope\n---\n").unwrap();
+        std::fs::write(root.join(".git/hidden.md"), CI).unwrap();
+        std::fs::write(root.join("node_modules/dep.md"), CI).unwrap();
+        std::fs::write(root.join("big.md"), "x".repeat(MAX_FILE_BYTES as usize + 1)).unwrap();
+        std::os::unix::fs::symlink(root.join("superfans/ci.md"), root.join("linked.md")).unwrap();
+        let (listed, broken) = read(root, 0);
+        assert_eq!(listed.iter().map(|r| r.file.as_str()).collect::<Vec<_>>(), ["superfans/ci.md"]);
+        let broken: Vec<&str> = broken.iter().map(|b| b.file.as_str()).collect();
+        assert_eq!(broken, ["bad.md", "big.md"]);
+        assert_eq!(read(&root.join("none"), 0), (Vec::new(), Vec::new()));
+    }
+}

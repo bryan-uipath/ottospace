@@ -174,7 +174,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects";
+export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "marks"
@@ -197,7 +197,8 @@ export type Feature =
   | "zoom_out"
   | "decision_sources"
   | "web_panes"
-  | "dictation";
+  | "dictation"
+  | "routines";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1012,6 +1013,25 @@ export interface ProjectsBar {
   on: boolean;
   /** In the section's order: those the user placed first. */
   rows: ProjectRow[];
+}
+
+/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+export interface RoutinesBar {
+  /** There is a routines folder and the flag is on. */
+  on: boolean;
+  /** In the section's order: files that did not read first, then the soonest to fire. */
+  rows: RoutineRow[];
+}
+
+export interface RoutineRow {
+  /** `broken`: a file that did not read. */
+  kind: "broken" | "cron" | "event" | "watch";
+  /** Its next fire, ms since 1970, or null (an event trigger, or none to come). */
+  next_fire: number | null;
+  /** It runs with `bypassPermissions`. */
+  bypass: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
 }
 
 export interface ProjectRow {
@@ -2545,6 +2565,7 @@ export interface Snapshot {
   /** The Repos section: `state.repos` as its rows, and where each was laid out. */
   repos_bar: ReposGroup[];
   projects_bar: ProjectsBar;
+  routines_bar: RoutinesBar;
   /** Decisions filed from any source (`decision_sources`), null with the flag off. */
   filed: Filed | null;
   /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
