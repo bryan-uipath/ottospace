@@ -259,6 +259,8 @@ pub fn typable(node_name: &str, attributes: &[String]) -> bool {
     let field = match node_name.to_ascii_uppercase().as_str() {
         "INPUT" => attribute("type").is_none_or(|kind| text.contains(&kind.as_str())),
         "TEXTAREA" => true,
+        // An element that holds another document (whose keys go there) is never one, whatever it says.
+        "IFRAME" | "FRAME" | "FRAMESET" | "OBJECT" | "EMBED" | "FENCEDFRAME" | "PORTAL" => false,
         _ => attribute("contenteditable").is_some_and(|value| value != "false"),
     };
     field && !secret(attributes)
@@ -387,6 +389,8 @@ mod tests {
         assert!(!typable("INPUT", &attrs(&["type", "text", "autocomplete", "current-password"])));
         assert!(!typable("LABEL", &attrs(&["for", "pw"])));
         assert!(!typable("IFRAME", &[]));
+        assert!(!typable("iframe", &attrs(&["contenteditable", "true"])));
+        assert!(!typable("FENCEDFRAME", &attrs(&["contenteditable", ""])));
         assert!(!typable("INPUT", &attrs(&["type", "checkbox"])));
         assert!(key("space").is_some_and(|k| edits(&k)) && key("backspace").is_some_and(|k| edits(&k)));
         assert!(key("enter").is_some_and(|k| !edits(&k)));
