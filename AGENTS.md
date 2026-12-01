@@ -10,6 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the next fire after a time it is given | std, serde, serde_norway, croner, chrono, humantime, read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 
 Rules:
@@ -400,8 +401,8 @@ Design note: `docs/ai/attention/plan.md`.
 - A pull request takes no macOS runner by default (an installer change still runs `scripts.yml` on
   one): they are scarce. `.github/workflows/ci.yml`'s
   `check`, on pull requests, `merge_group` and pushes to `main`, on `ubuntu-latest`: `cargo fmt -p
-  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents --check`, `cargo clippy --
-  -D unused -D unreachable_pub` on the three pure crates, for Linux and again with `--target
+  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines --check`, `cargo clippy --
+  -D unused -D unreachable_pub` on the four pure crates, for Linux and again with `--target
   aarch64-apple-darwin` (no link, no Apple SDK) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
   `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and

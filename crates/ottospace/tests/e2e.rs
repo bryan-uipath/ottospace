@@ -20,6 +20,7 @@ const MARKS: (&str, &str) = ("OTTOSPACE_FEATURES", "marks");
 const APPS_SECTION: (&str, &str) = ("OTTOSPACE_FEATURES", "apps_section");
 const BOTH: (&str, &str) = ("OTTOSPACE_FEATURES", "marks,apps_section");
 const PROJECTS: (&str, &str) = ("OTTOSPACE_FEATURES", "projects");
+const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const DECISION_SOURCES: (&str, &str) = ("OTTOSPACE_FEATURES", "decision_sources");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
@@ -22794,4 +22795,49 @@ fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_e
     assert!(state(&otto)["state"]["dictate_card"].is_null());
     drop(otto);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
+    // Made-up routine files in ottobot's format: two crons, a bypassing event, a broken file, a README.
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("routines", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(dir.join("superfans")).unwrap();
+    let cron =
+        |name: &str, pattern: &str| format!("---\nname: {name}\ntrigger:\n  cron: \"{pattern}\"\n---\nMade up.\n");
+    std::fs::write(dir.join("superfans/made-up-ci.md"), cron("made-up-ci", "0 0 1 1 *")).unwrap();
+    std::fs::write(dir.join("every-minute.md"), cron("every-minute", "* * * * *")).unwrap();
+    let event = "---\npermission_mode: bypassPermissions\ntrigger:\n  event: made-up\n  check_every: 30m\n---\n";
+    std::fs::write(dir.join("watcher.md"), event).unwrap();
+    std::fs::write(dir.join("broken.md"), "---\ntrigger:\n  cron: never\n---\n").unwrap();
+    std::fs::write(dir.join("README.md"), "# Not a routine\n").unwrap();
+    let otto = Otto::launch_with("routines-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
+
+    // On, but nothing read before the section opens.
+    assert_eq!(otto.call(json!({"cmd": "state"}))["routines_bar"], json!({"on": true, "rows": []}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let rows = otto.wait_for("four routines drawn", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"].as_array()?.clone();
+        (rows.len() == 4 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
+    });
+    let kinds: Vec<(&str, bool)> = rows.iter().map(|r| (r["kind"].as_str().unwrap(), r["bypass"] == true)).collect();
+    assert_eq!(kinds, [("broken", false), ("cron", false), ("cron", false), ("event", true)]);
+    // Soonest first: every minute, then New Year's.
+    let fires: Vec<u64> = rows[1..3].iter().map(|r| r["next_fire"].as_u64().unwrap()).collect();
+    assert!(fires[0] < fires[1], "{fires:?}");
+    assert!(rows[3]["next_fire"].is_null());
+    let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("made-up-ci") && !state.contains("watcher"), "no name in the state");
+    drop(otto);
+
+    // The flag off: no cell, and the section answers so.
+    let otto = Otto::launch_with("routines-2", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "routines"}).to_string());
+    assert!(reply.to_string().contains("feature off: routines"), "{reply}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }

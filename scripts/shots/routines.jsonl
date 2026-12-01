@@ -1,0 +1,12 @@
+# Routines (`routines` flag): a made-up ~/.ottospace/routines of two crons, an event (bypass), a
+# watch, a broken file and a README (no routine). The rail's Routines cell opens the list.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":5}
+{"settle":300}
+{"shot":"list"}
+# A routine's hover: its trigger, model, permissions and file.
+{"hover":"routines-row:1"}
+{"settle":800}
+{"shot":"hover"}

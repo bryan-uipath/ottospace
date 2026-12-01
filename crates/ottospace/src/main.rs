@@ -136,6 +136,7 @@ mod record;
 mod reorder;
 mod repos;
 mod review_pane;
+mod routines;
 mod row_menu;
 mod running;
 #[cfg(test)]
@@ -586,6 +587,7 @@ impl AssetSource for Assets {
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
+            "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -723,10 +725,11 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 7] = [
+const SECTIONS: [(Section, &str, &str); 8] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
+    (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Workbook, "icons/workbook.svg", "Workspaces"),
@@ -777,6 +780,8 @@ enum Mark {
     Checkout(usize),
     /// A project's row in the Projects section, by its place in the list.
     Project(usize),
+    /// A row of the Routines section, by its place in the list.
+    Routine(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -1327,6 +1332,8 @@ struct Workspace {
     prs: prs::Reader,
     /// Reads `projects_dir` while the Projects section is open.
     projects: projects::Reader,
+    /// Reads `<home>/routines` while the Routines section is open.
+    routines: routines::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1877,6 +1884,7 @@ impl Workspace {
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_projects(window, cx);
+                        this.tick_routines(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -1943,6 +1951,9 @@ impl Workspace {
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects { on: config::projects_dir().is_some(), listed: Vec::new() };
         model.update(projects.sent_by(Origin::System));
+        let routines =
+            Action::SetRoutines { on: config::routines_dir().is_some(), listed: Vec::new(), broken: Vec::new() };
+        model.update(routines.sent_by(Origin::System));
         let kept = config::read_projects();
         let restore = Action::RestoreProjects { placed: kept.placed, used: kept.used.into_iter().collect() };
         model.update(restore.sent_by(Origin::System));
@@ -2103,6 +2114,7 @@ impl Workspace {
             told: None,
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
+            routines: routines::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -4914,6 +4926,9 @@ impl Workspace {
             // its order: `placed`, `file`, `note`, `modified`, `used` and where it was drawn. Never a
             // project's title or path: those are the user's. Off and empty with the flag off.
             "projects_bar": self.projects_bar(),
+            // The Routines section (`routines`): `on` while there is a routines folder, and each row
+            // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
+            "routines_bar": self.routines_bar(),
             // Decisions filed from any source (`decision_sources`), null with the flag off: `open`,
             // `to_sort`, and each one's id, source, `via`, triage, status, revision, times and counts
             // of options and evidence. Never its words: `decision` gives those, labelled untrusted.
@@ -7187,6 +7202,7 @@ impl Workspace {
             Section::Marks => self.render_marks(cx).into_any_element(),
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
+            Section::Routines => self.render_routines_section().into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         div()
