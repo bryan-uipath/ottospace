@@ -650,7 +650,10 @@ mod cef_pages {
                 kept
             });
             for (pane, url, shown, focused) in panes {
+                // None for a pane with no address yet (⌘B's): its first address opens it. A page
+                // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 if !pages.contains_key(&pane)
+                    && !url.is_empty()
                     && let Some(page) = open(url)
                 {
                     pages.insert(pane, page);
@@ -867,7 +870,13 @@ mod cef_pages {
                 Pages::Off(why) => return unavailable(why, url),
                 Pages::Running(pages) => pages,
             };
-            let Some(page) = pages.get(&pane) else { return unavailable("Chromium did not open the page", url) };
+            let Some(page) = pages.get(&pane) else {
+                // No address yet: an empty page while one is typed.
+                if url.is_empty() {
+                    return div().size_full().into_any_element();
+                }
+                return unavailable("Chromium did not open the page", url);
+            };
             let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
             let surface_now = page.frame.borrow().surface.clone();
             let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
@@ -941,13 +950,24 @@ mod cef_pages {
             // A quit held: once every browser closed (or its time is up), Chromium shuts down,
             // here, outside GPUI's updates, and the quit goes on.
             let Some(until) = QUIT.get() else { return };
-            if BROWSERS.with_borrow(Vec::is_empty) || std::time::Instant::now() >= until {
+            let closed = BROWSERS.with_borrow(Vec::is_empty);
+            if closed || std::time::Instant::now() >= until {
                 TIMER.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
                 // SAFETY: this timer, live (never released: `pump`).
                 unsafe { CFRunLoopTimerInvalidate(timer) };
-                // A browser not closed in time is kept, as the pages' are after (`Live`).
+                // A page not closed in time (one still loading): no shutdown, which would wait on it
+                // up to Chromium's own watchdog (10 s), then kill the app. Its helpers end with the app.
+                if closed {
+                    // Its work run out first (as CEF's sample's external pump does: ten turns, 50 ms
+                    // apart): shut down with work still posted, Chromium waited for its watchdog.
+                    for _ in 0..10 {
+                        do_message_loop_work();
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    shutdown();
+                }
+                // Kept from here on, as the pages' are (`Live`): a release could reach freed state.
                 std::mem::forget(BROWSERS.take());
-                shutdown();
                 SHUT.set(true);
                 ottospace_mac::quit::let_go();
             }
