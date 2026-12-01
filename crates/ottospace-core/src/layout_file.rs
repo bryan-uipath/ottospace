@@ -241,7 +241,7 @@ fn empty_unknown_kinds(value: &mut serde_json::Value) {
     for pane in panes {
         let Some(kind) = pane.get_mut("kind") else { continue };
         let known = kind.get("type").and_then(serde_json::Value::as_str);
-        if !matches!(known, Some("empty" | "terminal" | "app" | "file" | "explorer")) {
+        if !matches!(known, Some("empty" | "terminal" | "app" | "file" | "explorer" | "web")) {
             *kind = serde_json::json!({ "type": "empty" });
         }
     }
@@ -916,6 +916,54 @@ mod tests {
         let id = back.tabs[at].id;
         back.tab_rename(id, "");
         assert_eq!(back.tabs[at].title, auto);
+    }
+
+    /// A web pane comes back with the page it was on: its address on disk alone, never in the
+    /// state; none known, or web panes off, an empty pane.
+    #[test]
+    fn a_web_pane_comes_back_with_its_page() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        let web = m.focused.unwrap_or_default();
+        m.update(Action::WebAt { pane: web, url: "https://example.com/b?token=x".into() }.sent_by(Origin::System));
+        let written = write(&m.layout_file(&[], &[], 0));
+        assert!(written.contains("https://example.com/b?token=x"), "{written}");
+        // Each tab on show in turn: a tab's panes fill as it shows.
+        let shown = |mut m: Model| {
+            for index in 0..m.tabs.len() {
+                m.update(Action::SelectTab { index });
+            }
+            m
+        };
+        let back = shown(restored(&m, parse(&written).unwrap(), &[], false).0);
+        let webs = |m: &Model| -> Vec<String> {
+            m.panes
+                .iter()
+                .filter_map(|p| match &p.kind {
+                    Kind::Web { url } => Some(url.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(webs(&back), ["https://example.com/b?token=x"]);
+        let state = serde_json::to_string(&back.panes).unwrap_or_default();
+        assert!(!state.contains("example.com"), "{state}");
+        // Web panes off: the pane is empty.
+        let mut off = Model::default();
+        let features = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
+        off.update(Action::SetFeatures { features });
+        off.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
+        off.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
+        let layout = Box::new(parse(&written).unwrap());
+        off.update(
+            Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+        );
+        assert!(webs(&shown(off)).is_empty());
+        // Not a web address on disk (edited by hand): not read as one.
+        let odd = written.replace("https://example.com/b?token=x", "javascript:alert(1)");
+        let back = parse(&odd).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
+        assert!(back.is_empty(), "{back:?}");
     }
 
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.

@@ -739,6 +739,7 @@ fn row_pane(pane: &PaneRecord) -> RowPane {
         RecordKind::Empty => RowPane { kind: "empty", app: None, lines: 0, has_command: false },
         RecordKind::File { .. } => RowPane { kind: "file", app: None, lines: 0, has_command: false },
         RecordKind::Explorer { .. } => RowPane { kind: "explorer", app: None, lines: 0, has_command: false },
+        RecordKind::Web { .. } => RowPane { kind: "web", app: None, lines: 0, has_command: false },
     }
 }
 
