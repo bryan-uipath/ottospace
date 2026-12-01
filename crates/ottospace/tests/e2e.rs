@@ -10845,16 +10845,12 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     assert_eq!((&open["state"]["talk"]["open"], &open["agent_chip"]), (&json!(true), &Value::Null), "open: no chip");
 
     // Closed by the user: the chip, with what the agent does. One tab, so no second row: it
-    // is on the top row, right of the spaces (Home, the workspace, the task's). Whole or its badge
-    // alone by the room the spaces leave: they share the row, so CI's 1024-wide window has the badge.
+    // is on the top row, right of the spaces (Home, the workspace, the task's). Whole, also in
+    // CI's 1024-wide window: the spaces' share leaves it room (`chip_reserve`).
     let closed = otto.user_key("cmd-shift-r");
     let chip = closed["agent_chip"].clone();
-    let said = json!([chip["task"], chip["space"], chip["state"], chip["line"]]);
-    assert_eq!(said, json!([1, 2, "running", "Working"]), "{chip}");
-    // The default 1400-wide window has room for it whole.
-    if std::env::var_os("OTTOSPACE_E2E_WINDOW").is_none() {
-        assert_eq!(chip["short"], false, "{chip}");
-    }
+    let said = json!([chip["task"], chip["space"], chip["state"], chip["line"], chip["short"]]);
+    assert_eq!(said, json!([1, 2, "running", "Working", false]), "{chip}");
     let (drawn, space) = (rect(&chip["rect"]), rect(&closed["space_rects"][2]));
     assert!(drawn[1] >= space[1] && drawn[1] + drawn[3] <= space[1] + space[3], "{drawn:?} on the top row {space:?}");
     assert!(drawn[0] >= space[0] + space[2], "{drawn:?} right of the spaces {space:?}");
