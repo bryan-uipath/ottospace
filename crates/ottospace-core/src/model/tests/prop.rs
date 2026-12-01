@@ -2310,6 +2310,12 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskAwait { id: g.task() },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
+    |g| {
+        // What the shell says runs in the task's workspace, half the time a pane's program.
+        let pane = g.pane();
+        let running = g.rng.coin().then(|| Running { pane, program: Some("cargo".into()), background: false });
+        Action::TaskDoneAsked { id: g.task(), running: running.into_iter().collect() }
+    },
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
     |g| {
         // A task's own worktree half the time.
@@ -4596,6 +4602,7 @@ impl Run {
         let making_before = m.making.clone();
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
+        let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
@@ -6670,7 +6677,10 @@ impl Run {
                     };
                     let own = made.is_some_and(|made| made.path == *path && inside(made));
                     let listed = m.repos.iter().any(|r| r.path == *repo && r.worktrees.iter().any(|w| w.path == *path));
-                    let done = user && matches!(action, Action::TaskDone { id } if id == *task);
+                    // Done as asked, or its yes to "Done, and close its workspace?".
+                    let done = user
+                        && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == *task)
+                            || (matches!(action, Action::QuitConfirm) && done_asked == Some(*task)));
                     // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
                     let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
                     // Forced only on its task's own branch.
@@ -6695,7 +6705,10 @@ impl Run {
                 Effect::Seal { task } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
-                        user && matches!(action, Action::TaskDone { .. }) && sealed,
+                        user && matches!(
+                            action,
+                            Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::QuitConfirm
+                        ) && sealed,
                         "{origin:?}'s {action:?} sealed {task}"
                     )
                 }

@@ -23,7 +23,7 @@ impl Workspace {
     }
 
     /// The terminals with a program in front of their shell, or a job of it, now.
-    fn running(&self) -> Vec<Running> {
+    pub(crate) fn running(&self) -> Vec<Running> {
         let running = |pane: &ottospace_core::Pane| {
             let work = self.terminals.get(&pane.id)?.running()?;
             Some(Running { pane: pane.id, program: work.program, background: work.background })
@@ -138,6 +138,15 @@ impl Workspace {
                 n => format!("{n} uncommitted changes"),
             };
             (title, "Its task is done. Its changes go for good; the branch stays.", Some(muted().child(changes)))
+        } else if let Some(id) = confirm.done {
+            // "Done, and close <task>'s workspace?": the terminals that end with it.
+            let task = self.model.tasks.get(id).map(|task| task.title.clone()).unwrap_or_default();
+            let lines = confirm.lines().into_iter().map(|line| div().child(line));
+            (
+                format!("Done, and close {task}'s workspace?"),
+                "Its workspace closes with it, and ends these:",
+                Some(muted().children(lines)),
+            )
         } else if let Some(id) = confirm.close {
             // "Close <workspace>?": the terminals that end once its Undo runs out.
             let name = self.model.space_title(&Owner::Workbook { id });
@@ -221,7 +230,7 @@ impl Workspace {
     /// The question answered, by a key or a button. Where each shell is now, first, for a delete:
     /// the core keeps a worktree a terminal went into since.
     fn confirm_answered(&mut self, answer: Action, window: &Window, cx: &mut Context<Self>) {
-        if self.model.confirm.as_ref().is_some_and(Confirm::destroys) {
+        if self.model.confirm.as_ref().is_some_and(|c| c.destroys() || c.done.is_some()) {
             // Its time from now: the question's yes waits until it has been seen.
             self.dispatch(Action::Tick { now: crate::now_ms() }, Origin::System, window, cx);
             self.tell_terminals();

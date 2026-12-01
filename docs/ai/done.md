@@ -28,13 +28,15 @@ The owner (2026-11-18): Done "deletes the task's own worktree if the task made o
 asking"; the workspace stays, "we might want to start a new task in that workspace".
 The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, task and workspace.
 
-- The workspace made for the task (it has `Task::made`), with no pane and no other task not done,
-  leaves the top row on Done (`hide_done_space`, as its × would: hidden, nothing ends), the
-  neighbour on show, and its workbook leaves Workspaces (taken off the list: the shell deletes its
-  file). Undo puts both back, on show if it was; opening the task again (Tasks) gives it a space again.
-  Otherwise (a pane in it, another task) it stays, as before. New task here is offered only while
-  the workspace is on show, so not after it left.
-
+- The workspace made for the task (it has `Task::made`, or git still makes it), with no other
+  task there not done, closes on Done (`close_done_space`): off the top row, its tabs and panes
+  closed, its workbook off Workspaces (the shell deletes its file). A terminal of it running
+  something asks first (`TaskDoneAsked`, `Confirm::done`: "Done, and close <task>'s workspace?";
+  Cancel leaves the task as it was). Closed while on show, what needs the user next is on show,
+  as ⌘J would (`next_needs_you`), else its neighbour; Done's seal does not play then. Undo puts
+  the workspace and its workbook back, on show if it was, with an empty tab (its panes are gone).
+  New task here is offered only while the done task's workspace is on show: a task in another
+  workspace (the repository's, ⌥⌘N).
 - `Task::made`: the worktree the new-task box made for it (`WorktreeAdded` of its `making`).
   Done asks `Effect::RemoveWorktree` while it is listed, unless another live task works there
   (`KEPT_TASK`) or a terminal is in it (`KEPT_TERMINAL`: decided in the core from the terminals'
