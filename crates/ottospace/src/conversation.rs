@@ -1896,16 +1896,24 @@ impl Workspace {
         let (targets, tips) = (Rc::new(links), ranges.clone());
         let (workspace, of) = (cx.entity().downgrade(), of.clone());
         let clicked = targets.clone();
-        // A right click on a link: its menu at the pointer (Open link, Copy link).
-        let (layout, menu_targets, menu_ranges, menu_space) =
-            (styled.layout().clone(), targets.clone(), ranges.clone(), workspace.clone());
-        let host = host.on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
-            let Ok(index) = layout.index_for_position(e.position) else { return };
-            let Some(n) = menu_ranges.iter().position(|range| range.contains(&index)) else { return };
-            let Some((_, Goes::Link(link))) = menu_targets.get(n) else { return };
+        // A right press on a link: its menu at the pointer (Open link, Copy link). Taken before the
+        // text sees it, whose click is any button's: no right click opens a link or an anchor.
+        let (layout, menu_targets, menu_space) = (styled.layout().clone(), targets.clone(), workspace.clone());
+        let pane = match &of {
+            Links::File { pane, .. } => Some(*pane),
+            Links::Chat(_) => None,
+        };
+        let host = host.capture_any_mouse_down(move |e: &MouseDownEvent, window, cx| {
+            let Some(index) = layout.index_for_position(e.position).ok().filter(|_| e.button == MouseButton::Right)
+            else {
+                return;
+            };
+            let Some((_, goes)) = menu_targets.iter().find(|(range, _)| range.contains(&index)) else { return };
             cx.stop_propagation();
-            let row = MenuOf::Link(link.target.clone());
-            let _ = menu_space.update(cx, |this, cx| this.open_row_menu_at(row, e.position, window, cx));
+            if let Goes::Link(link) = goes {
+                let row = MenuOf::Link(link.target.clone(), pane);
+                let _ = menu_space.update(cx, |this, cx| this.open_row_menu_at(row, e.position, window, cx));
+            }
         });
         let id = ElementId::Name(format!("chat-text:{at}").into());
         let wrap = move |styled: gpui::StyledText| {
@@ -1916,8 +1924,6 @@ impl Workspace {
                     let _ = workspace.update(cx, |this, cx| match (goes, &of) {
                         // A drag that selected the link's words opens nothing.
                         _ if of.subject().is_some_and(|subject| this.transcript_has_selection(subject)) => {}
-                        // The right click that opened its menu is no click on it.
-                        _ if this.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Link(_))) => {}
                         (Goes::Link(link), _) => this.open_link(&of, &link.target, cmd, window, cx),
                         (Goes::Anchor(anchor), Links::File { pane, .. }) => this.viewer_anchor(*pane, anchor, cx),
                         (Goes::Anchor(_), Links::Chat(_)) => {}

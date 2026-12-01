@@ -163,8 +163,8 @@ pub enum MenuOf {
     Tab(u32),
     /// A row of explorer `pane`, by its path from the root: a right click on it.
     Explorer(crate::model::PaneId, String),
-    /// A link in a reply or a viewer: a right click on it.
-    Link(Target),
+    /// A link in a reply or a viewer (its pane): a right click on it.
+    Link(Target, Option<crate::model::PaneId>),
 }
 
 impl From<ListRow> for MenuOf {
@@ -243,8 +243,8 @@ impl Model {
                 }
             }
             // A web page: open or copy; a file: its path copied (its click reveals it).
-            MenuOf::Link(Target::Web(_)) => &[Item::OpenLink, Item::CopyLink],
-            MenuOf::Link(Target::File(_)) => &[Item::CopyPath],
+            MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
+            MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
             MenuOf::Row(row) => row_items(row),
             // On the top row: Rename, and Keep while it is temporary.
             MenuOf::Space(id) if !self.workbooks.is_kept(*id) => &[Item::Rename, Item::Keep],
@@ -316,7 +316,7 @@ impl Model {
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             MenuOf::Transcript => true,
             // A link is not the model's: it may be open over whatever drew it.
-            MenuOf::Link(_) => true,
+            MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             // On the tab on show.
@@ -389,10 +389,10 @@ impl Model {
             }
             // The explorer's acts: done as the menu closes (`explorer_act`), none to wait for.
             (MenuOf::Explorer(..), _) => return Some(Action::RowMenuClose),
-            (MenuOf::Link(Target::Web(url)), Item::OpenLink) => {
-                return Some(Action::LinkOpen { url: url.clone(), pane: None });
+            (MenuOf::Link(Target::Web(url), pane), Item::OpenLink) => {
+                return Some(Action::LinkOpen { url: url.clone(), pane: *pane });
             }
-            (MenuOf::Link(_), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -440,7 +440,7 @@ impl Model {
             }
             return;
         }
-        if let Some(RowMenu { row: MenuOf::Link(target), selected, items, .. }) = &menu
+        if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
         {
             let text = match target {
@@ -450,7 +450,7 @@ impl Model {
             effects.push(crate::model::Effect::CopyText { text });
         }
         match action {
-            Action::LinkOpen { .. } => self.act(action, effects),
+            Action::LinkOpen { url, pane } => self.link_open(url, pane, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook, tab } => {
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn a_links_menu_opens_it_or_copies_its_address_and_only_the_users() {
         let url = "https://example.com/a";
-        let web = || MenuOf::Link(crate::links::Target::Web(url.into()));
+        let web = || MenuOf::Link(crate::links::Target::Web(url.into()), None);
         let mut m = Model::default();
         let open = |m: &mut Model, row: MenuOf| m.update(Action::RowMenu { row, dots: DOTS, keys: false });
         // A client opens none.
@@ -872,8 +872,12 @@ mod tests {
         open(&mut m, web());
         m.update(Action::RowMenuChoose { index: Some(0) });
         assert!(m.panes.iter().any(|p| p.kind == Kind::Web { url: url.into() }));
+        // A viewer's: opened beside it, as its click is.
+        open(&mut m, MenuOf::Link(crate::links::Target::Web(url.into()), Some(1)));
+        assert_eq!(m.row_menu_action(Some(0)), Some(Action::LinkOpen { url: url.into(), pane: Some(1) }));
+        m.update(Action::RowMenuClose);
         // A file's: its path copied.
-        open(&mut m, MenuOf::Link(crate::links::Target::File("/code/app/a.rs".into())));
+        open(&mut m, MenuOf::Link(crate::links::Target::File("/code/app/a.rs".into()), None));
         assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath]));
         let effects = m.update(Action::RowMenuChoose { index: Some(0) });
         assert!(effects.contains(&crate::model::Effect::CopyText { text: "/code/app/a.rs".into() }));

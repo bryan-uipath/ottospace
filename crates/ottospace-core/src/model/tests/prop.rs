@@ -310,7 +310,10 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 => ListRow::Task(self.task()).into(),
-            8 => MenuOf::Link(crate::links::Target::Web("https://example.com/a".into())),
+            8 => MenuOf::Link(
+                crate::links::Target::Web("https://example.com/a".into()),
+                self.rng.one_in(2).then(|| self.pane()),
+            ),
             7 => MenuOf::Tab(self.tab_id()),
             1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
@@ -3984,7 +3987,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Tab(id) => m.space_tabs(m.shown_space()).iter().any(|at| m.tabs[*at].id == *id),
             MenuOf::Explorer(pane, _) => m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(pane)),
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
-            MenuOf::Link(_) => !items.is_empty(),
+            MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             // A pane's ⋯: on show, an app pane or a slot, `slots` on.
             MenuOf::Pane(id) => {
@@ -5764,8 +5767,9 @@ impl Run {
             ensure!(self.held.said == *wanted, "{by:?}'s line {now:?} over {stood:?} left {:?}", self.held);
         }
         let user = origin == Origin::User;
-        // A web pane opens by the user's ⌘-click on a link alone.
-        let link = user && matches!(action, Action::LinkOpen { .. });
+        // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
+        let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
+        let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()));
         ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
@@ -6806,7 +6810,7 @@ impl Run {
                 }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
-                    ensure!(user && matches!(action, Action::LinkOpen { .. }), "{origin:?}'s {action:?} opened {url}");
+                    ensure!(link, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }

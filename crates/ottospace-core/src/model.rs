@@ -6781,7 +6781,20 @@ impl Model {
         effects.push(Effect::PressApp { pane, path, role, at, focus });
     }
 
-    pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    /// With `web_panes` a web page opens in a pane beside `pane` (the clicked one), else in the browser.
+    pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
+        match crate::links::target(&url, None) {
+            Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
+                // A pane on show only: one of another tab would switch tabs.
+                let beside = pane.filter(|pane| self.shown_panes().contains(pane));
+                self.open(Kind::Web { url }, Axis::Right, beside, effects);
+            }
+            Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
+            _ => {}
+        }
+    }
+
+    fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
@@ -6837,16 +6850,7 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
-            Action::LinkOpen { url, pane } => match crate::links::target(&url, None) {
-                Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
-                    // A pane on show only: one of another tab would switch tabs.
-                    let beside = pane.filter(|pane| self.shown_panes().contains(pane));
-                    self.open(Kind::Web { url }, Axis::Right, beside, effects);
-                }
-                Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
-                _ => {}
-            },
+            Action::LinkOpen { url, pane } => self.link_open(url, pane, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
