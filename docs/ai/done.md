@@ -48,7 +48,10 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   <branch> worktree?" (`Confirm::discard`, the owner 2026-11-30). ⌘↵, the user's alone, removes it
   with `--force` (`RemoveWorktree::force`; never a locked one, never outside the worktrees folder):
   the changes go for good, the branch stays. Esc keeps it, as before. A terminal gone into it since
-  keeps it still.
+  keeps it still. Its yes acts only once it has shown `copy_ask::GUARD_MS` (a Done's ⌘↵ pressed
+  twice answers nothing), and the shell forces only while the worktree is on the task's branch
+  still (`RemoveWorktree::force` names it). Asked only when git refused for its changes
+  ("contains modified or untracked files"), never for a lock or submodules.
 - Only its own: listed at its path *on its branch* (one made there since, or switched, stays).
   A terminal counts by its shell's folder, its front program's and the folder it started in.
 - Undo: `AddWorktree { fresh: false }` on its branch at the folder first asked for, in the

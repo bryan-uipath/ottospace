@@ -15019,6 +15019,10 @@ fn done_on_a_dirty_worktree_removes_it_with_its_changes_once_the_user_says_so() 
     otto.wait_for("the question", |o| {
         (!o.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].is_null()).then_some(())
     });
+    // At once it answers nothing: the ⌘↵ of a Done pressed twice.
+    otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
+    assert!(!otto.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].is_null(), "still asked");
+    std::thread::sleep(Duration::from_millis(600));
     otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
     otto.wait_for("the worktree removed", |o| {
         let listed = o.call(json!({"cmd": "state"}))["state"]["repos"][0]["worktrees"].as_array().map(Vec::len);

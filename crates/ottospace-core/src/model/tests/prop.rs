@@ -6651,7 +6651,7 @@ impl Run {
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
                 Effect::RemoveWorktree { task: None, repo, path, force } => {
-                    ensure!(!force, "{origin:?}'s {action:?} forced the delete of {path}");
+                    ensure!(force.is_none(), "{origin:?}'s {action:?} forced the delete of {path}");
                     let yes = user && matches!(action, Action::QuitConfirm) && delete_asked.as_ref() == Some(path);
                     let linked = m.linked_worktree(path).is_some_and(|(of, _)| of.path == *repo);
                     let free = m.worktree_busy(path).is_none()
@@ -6673,7 +6673,12 @@ impl Run {
                     let done = user && matches!(action, Action::TaskDone { id } if id == *task);
                     // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
                     let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
-                    ensure!(*force == discards, "{origin:?}'s {action:?} removed {path}, force {force}");
+                    // Forced only on its task's own branch.
+                    let branch = made.map(|made| made.branch.clone());
+                    ensure!(
+                        force.is_some() == discards && (force.is_none() || *force == branch),
+                        "{origin:?}'s {action:?} removed {path}, force {force:?}"
+                    );
                     let done = done || discards;
                     // Or Done while git made it: removed once made.
                     let late = origin == Origin::System
