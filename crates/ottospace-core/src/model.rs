@@ -15074,8 +15074,6 @@ mod tests {
         assert_eq!(m.agent.offers.get(&other), None);
     }
 
-    /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
-    /// grant; with no pass, the space of a pane named. A made-up or dead pass gets nothing.
     /// Agent mode on a web page: the user's own page in a task's workspace starts at the default
     /// for that task, readable by it, as an app pane (a restored one at Off: the property test's rule).
     #[test]
@@ -15111,6 +15109,8 @@ mod tests {
         assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));
     }
 
+    /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
+    /// grant; with no pass, the space of a pane named. A made-up or dead pass gets nothing.
     #[test]
     fn a_workspace_view_is_the_callers_space_with_each_panes_grant() {
         use crate::agent_mode::{Grant, Level, NO_WORKSPACE};

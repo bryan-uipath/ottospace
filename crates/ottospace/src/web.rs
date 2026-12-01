@@ -112,6 +112,10 @@ impl Pages {
         None
     }
 
+    pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
+        false
+    }
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -185,6 +189,8 @@ mod cef_pages {
         profile: Option<String>,
         /// Its DevTools answers' listener (`Pages::devtools`), from the first ask.
         tools: Option<Live<Registration>>,
+        /// Its DevTools asks not answered yet, by id: dropped with the page, which wakes their askers.
+        asked: Vec<i32>,
     }
 
     #[derive(Default)]
@@ -725,6 +731,9 @@ mod cef_pages {
                 if !kept && let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
+                if !kept {
+                    ASKED.with_borrow_mut(|asked| page.asked.iter().for_each(|id| drop(asked.remove(id))));
+                }
                 kept
             });
             for (pane, url, profile, shown, focused) in panes {
@@ -859,13 +868,23 @@ mod cef_pages {
             }
             let id = ASK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (asker, answer) = std::sync::mpsc::channel();
-            ASKED.with_borrow_mut(|asked| asked.insert(id, asker));
+            ASKED.with_borrow_mut(|asked| {
+                page.asked.retain(|id| asked.contains_key(id));
+                asked.insert(id, asker)
+            });
+            page.asked.push(id);
             let message = serde_json::json!({ "id": id, "method": method, "params": params }).to_string();
             if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
                 ASKED.with_borrow_mut(|asked| asked.remove(&id));
                 return None;
             }
             Some(answer)
+        }
+
+        /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
+        pub(crate) fn hidden(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.hidden)
         }
 
         /// Where each page went since the last look.
@@ -1320,6 +1339,14 @@ mod cef_pages {
             context.as_mut(),
         )?;
         let profile = profile.map(str::to_string);
-        Some(Page { browser: Live::new(browser), frame, hidden: false, focused: false, profile, tools: None })
+        Some(Page {
+            browser: Live::new(browser),
+            frame,
+            hidden: false,
+            focused: false,
+            profile,
+            tools: None,
+            asked: Vec::new(),
+        })
     }
 }

@@ -77,7 +77,7 @@ const GROUPING: [&str; 4] = ["generic", "none", "presentation", "LineBreak"];
 /// The page's tree from DevTools' `nodes`, breadth first within `limits`. An ignored node, and one
 /// that only groups, gives way to its children. A password field (Chromium masks its value with
 /// `•`) is an `AXSecureTextField`: `agent_mode::seen` keeps no value of it, nor of its children.
-pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
+pub fn tree(nodes: Vec<CdpNode>, limits: Limits, secret: &[u64]) -> Tree {
     let by_id: HashMap<&str, &CdpNode> = nodes.iter().map(|node| (node.node_id.as_str(), node)).collect();
     let root = nodes.iter().find(|node| node.parent_id.is_none()).or(nodes.first());
     let mut truncated = Truncated::default();
@@ -85,7 +85,7 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
         return Tree { root: Node { role: "RootWebArea".into(), ..Node::default() }, count: 1, truncated };
     };
     // Each kept node's place in `kept`, with its depth; `parent` links them after.
-    let mut kept: Vec<(Node, Option<usize>)> = vec![(node_of(root), None)];
+    let mut kept: Vec<(Node, Option<usize>)> = vec![(node_of(root, secret), None)];
     let mut queue: VecDeque<(&CdpNode, usize, usize)> = VecDeque::from([(root, 0, 0)]);
     while let Some((node, at, depth)) = queue.pop_front() {
         // The children it shows: an ignored or grouping one stands aside for its own.
@@ -95,6 +95,7 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
         while let Some(id) = look.pop_front() {
             seen += 1;
             if seen > limits.nodes * 4 {
+                truncated.nodes = true;
                 break;
             }
             let Some(child) = by_id.get(id) else { continue };
@@ -121,7 +122,7 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
                 truncated.nodes = true;
                 break;
             }
-            kept.push((node_of(child), Some(at)));
+            kept.push((node_of(child, secret), Some(at)));
             queue.push_back((child, kept.len() - 1, depth + 1));
         }
         if truncated.nodes {
@@ -161,13 +162,15 @@ fn stands_aside(node: &CdpNode) -> bool {
     node.ignored || (GROUPING.contains(&role.as_str()) && node.name.as_ref().and_then(CdpValue::text).is_none())
 }
 
-fn node_of(node: &CdpNode) -> Node {
+fn node_of(node: &CdpNode, secret: &[u64]) -> Node {
     let role = node.role.as_ref().and_then(CdpValue::text).unwrap_or_default();
     let value = node.value.as_ref().and_then(CdpValue::text);
     let property = |name: &str| node.properties.iter().find(|p| p.name == name).map(|p| &p.value.value);
     let disabled = matches!(property("disabled"), Some(Some(Value::Bool(true))));
-    // Chromium's password field: its value all bullets.
-    let masked = value.as_deref().is_some_and(|value| value.chars().all(|c| c == '•'));
+    // A credential field the DOM names (`SECRET_FIELDS`), shown or not; or a value all bullets,
+    // as Chromium masks a password.
+    let masked = node.backend_dom_node_id.is_some_and(|id| secret.contains(&id))
+        || value.as_deref().is_some_and(|value| value.chars().all(|c| c == '•'));
     Node {
         role,
         subrole: masked.then(|| "AXSecureTextField".into()),
@@ -179,6 +182,11 @@ fn node_of(node: &CdpNode) -> Node {
         ..Node::default()
     }
 }
+
+/// The fields whose values a task never reads: passwords, also one shown as text, and one-time
+/// codes. A CSS selector for DevTools' `DOM.querySelectorAll`.
+pub const SECRET_FIELDS: &str = "input[type=password i], input[autocomplete~=current-password i], \
+    input[autocomplete~=new-password i], input[autocomplete~=one-time-code i]";
 
 /// The longest text a task types at once (`web_type`).
 pub const MAX_TYPED: usize = 4000;
@@ -216,10 +224,51 @@ pub fn key(name: &str) -> Option<Key> {
     })
 }
 
-/// Whether a node, by its DOM attributes (`DOM.describeNode`'s `[name, value, …]`), is a password
-/// field: a task never types into one.
+/// Whether a node, by its DOM attributes (`DOM.describeNode`'s `[name, value, …]`), is a credential
+/// field (`SECRET_FIELDS`): a task never types into one.
 pub fn secret(attributes: &[String]) -> bool {
-    attributes.chunks(2).any(|pair| matches!(pair, [name, value] if name.eq_ignore_ascii_case("type") && value.eq_ignore_ascii_case("password")))
+    let credential = ["current-password", "new-password", "one-time-code"];
+    attributes.chunks(2).any(|pair| match pair {
+        [name, value] if name.eq_ignore_ascii_case("type") => value.eq_ignore_ascii_case("password"),
+        [name, value] if name.eq_ignore_ascii_case("autocomplete") => {
+            value.split_whitespace().any(|token| credential.iter().any(|c| token.eq_ignore_ascii_case(c)))
+        }
+        _ => false,
+    })
+}
+
+/// Where a task may send its page (`web_go`): a web address (`model::web::address`) on the
+/// internet, never this Mac or the local network (`localhost`, a `.local` or one-word host,
+/// `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `0.x`, IPv6 loopback, link-local or
+/// unique-local): with the user's logins there, the page reaches what the agent's shell cannot.
+/// Hosts are judged by name only (a public name may still resolve to a local address).
+pub fn agent_address(typed: &str) -> Result<String, &'static str> {
+    let url = crate::model::web::address(typed).ok_or("not a web address: http or https only")?;
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
+        None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
+    };
+    let host = host.trim_end_matches('.');
+    let v4: Option<Vec<u8>> = host.split('.').map(|part| part.parse().ok()).collect();
+    let local = match v4.as_deref() {
+        Some([a, b, _, _]) => {
+            matches!((a, b), (0 | 10 | 127, _) | (169, 254) | (192, 168)) || (*a == 172 && (16..32).contains(b))
+        }
+        Some(_) => true,
+        None if host.contains(':') => {
+            host == "::1"
+                || host == "::"
+                || ["fc", "fd", "fe8", "fe9", "fea", "feb"].iter().any(|p| host.starts_with(p))
+        }
+        None => host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.'),
+    };
+    if local {
+        Err("not on the internet: a task sends a page to this Mac or the local network only by the user's hand")
+    } else {
+        Ok(url)
+    }
 }
 
 #[cfg(test)]
@@ -254,7 +303,7 @@ mod tests {
             node("5", "link", "Help", &[], Some("4")),
             password,
         ];
-        let tree = tree(nodes, Limits::default());
+        let tree = tree(nodes, Limits::default(), &[]);
         let roles: Vec<(&str, Option<&str>)> =
             tree.root.children.iter().map(|n| (n.role.as_str(), n.title.as_deref())).collect();
         assert_eq!(roles, [("button", Some("Next")), ("link", Some("Help")), ("textbox", Some("Password"))]);
@@ -263,6 +312,13 @@ mod tests {
         // The password's value goes once the agent sees it.
         let seen = crate::agent_mode::seen(tree.root);
         assert_eq!(seen.children[2].value, None);
+        // One the user shows as text: the DOM names it (`SECRET_FIELDS`), and its value goes too.
+        let mut shown = node("2", "textbox", "Password", &[], Some("1"));
+        shown.value = Some(CdpValue { value: Some(Value::Text("hunter22".into())) });
+        shown.backend_dom_node_id = Some(9);
+        let page = vec![node("1", "RootWebArea", "", &["2"], None), shown];
+        let seen = crate::agent_mode::seen(super::tree(page, Limits::default(), &[9]).root);
+        assert_eq!(seen.children[0].value, None);
     }
 
     #[test]
@@ -274,6 +330,30 @@ mod tests {
         let attrs = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(secret(&attrs(&["id", "p", "type", "Password"])));
         assert!(!secret(&attrs(&["type", "email", "name", "password"])));
+        assert!(secret(&attrs(&["type", "text", "autocomplete", "username current-password"])));
+        assert!(secret(&attrs(&["autocomplete", "one-time-code"])));
+    }
+
+    #[test]
+    fn a_task_sends_its_page_only_to_the_internet() {
+        assert_eq!(agent_address("example.com/a"), Ok("https://example.com/a".into()));
+        assert_eq!(agent_address("https://172.32.0.1/"), Ok("https://172.32.0.1/".into()));
+        for local in [
+            "localhost:3000",
+            "http://127.0.0.1:8799/",
+            "http://10.0.0.1/admin",
+            "http://192.168.1.1",
+            "http://172.20.0.5",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[::1]:8080/",
+            "http://[fd00::1]/",
+            "http://printer.local/",
+            "http://intranet/",
+            "http://api.localhost/",
+            "file:///etc/passwd",
+        ] {
+            assert!(agent_address(local).is_err(), "{local}");
+        }
     }
 
     #[test]
@@ -282,14 +362,14 @@ mod tests {
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         let mut nodes = vec![node("1", "RootWebArea", "", &refs, None)];
         nodes.extend(ids.iter().map(|id| node(id, "link", id, &[], Some("1"))));
-        let tree = tree(nodes, Limits { depth: 40, nodes: 10, millis: None });
+        let tree = tree(nodes, Limits { depth: 40, nodes: 10, millis: None }, &[]);
         assert_eq!((tree.count, tree.truncated.nodes), (10, true));
         let flat = vec![
             node("1", "RootWebArea", "", &["2"], None),
             node("2", "list", "", &["3"], Some("1")),
             node("3", "listitem", "", &[], Some("2")),
         ];
-        let shallow = super::tree(flat, Limits { depth: 1, nodes: 10, millis: None });
+        let shallow = super::tree(flat, Limits { depth: 1, nodes: 10, millis: None }, &[]);
         assert_eq!((shallow.count, shallow.truncated.depth), (2, true));
     }
 }

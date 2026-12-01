@@ -1166,7 +1166,8 @@ impl Model {
             let id = self.next_id;
             ids.push((pane.id, id));
             self.panes.push(Pane { id, kind: Kind::Empty, cwd: None, fit: None, owned: false });
-            if matches!(pane.kind, RecordKind::App { .. }) {
+            // A record's app or page is rebuilt, not the user's new pick: Off until they pick a level.
+            if matches!(pane.kind, RecordKind::App { .. }) || pane.web().is_some() {
                 self.agent.from_record.insert(id);
             }
             // A slot waits for its own look, never for an old window id.
@@ -1438,6 +1439,43 @@ mod tests {
     fn open(m: &mut Model, kind: Kind) -> PaneId {
         m.update(Action::Open { kind, axis: Right, beside: None });
         m.focused.expect("a focused pane")
+    }
+
+    /// A tab mark brings its web page back at Off for the task there: a record's page is rebuilt,
+    /// never the user's new pick, so it is not given the default.
+    #[test]
+    fn a_marked_tab_brings_its_web_page_back_at_off() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let add = Action::TaskAdd {
+            title: "book the flight".into(),
+            priority: 1,
+            state: State::Running,
+            tab: None,
+            assign: Default::default(),
+        };
+        m.update(add.sent_by(Origin::Socket));
+        let task = m.tasks.list.last().map(|task| task.id).unwrap_or_default();
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id: task } });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        let level = |m: &Model| {
+            let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
+            page.and_then(|page| m.agent.panes.get(&page)).map(|grant| grant.level)
+        };
+        assert_eq!(level(&m), Some(Level::Act));
+        let tab = m.tabs[m.active].id;
+        m.update(Action::MarkAdd {
+            of: MarkOf::Tab(Some(tab)),
+            name: Some("trip".into()),
+            key: None,
+            uid: uid(),
+            cwds: Vec::new(),
+        });
+        m.update(Action::CloseTab { index: Some(m.active) });
+        assert_eq!(level(&m), None);
+        go(&mut m, "trip");
+        assert_eq!(level(&m), Some(Level::Off));
     }
 
     fn mark(m: &mut Model, of: MarkOf, cwds: &[(PaneId, &str)]) {
