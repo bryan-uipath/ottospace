@@ -29,6 +29,8 @@ pub struct CdpNode {
     pub child_ids: Vec<String>,
     #[serde(default)]
     pub parent_id: Option<String>,
+    #[serde(default, rename = "backendDOMNodeId")]
+    pub backend_dom_node_id: Option<u64>,
 }
 
 /// An `AXValue`: its `value` is a string, a number or a boolean.
@@ -75,7 +77,7 @@ const GROUPING: [&str; 4] = ["generic", "none", "presentation", "LineBreak"];
 /// The page's tree from DevTools' `nodes`, breadth first within `limits`. An ignored node, and one
 /// that only groups, gives way to its children. A password field (Chromium masks its value with
 /// `•`) is an `AXSecureTextField`: `agent_mode::seen` keeps no value of it, nor of its children.
-pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
+pub fn tree(nodes: Vec<CdpNode>, limits: Limits, secret: &[u64]) -> Tree {
     let by_id: HashMap<&str, &CdpNode> = nodes.iter().map(|node| (node.node_id.as_str(), node)).collect();
     let root = nodes.iter().find(|node| node.parent_id.is_none()).or(nodes.first());
     let mut truncated = Truncated::default();
@@ -83,7 +85,7 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
         return Tree { root: Node { role: "RootWebArea".into(), ..Node::default() }, count: 1, truncated };
     };
     // Each kept node's place in `kept`, with its depth; `parent` links them after.
-    let mut kept: Vec<(Node, Option<usize>)> = vec![(node_of(root), None)];
+    let mut kept: Vec<(Node, Option<usize>)> = vec![(node_of(root, secret), None)];
     let mut queue: VecDeque<(&CdpNode, usize, usize)> = VecDeque::from([(root, 0, 0)]);
     while let Some((node, at, depth)) = queue.pop_front() {
         // The children it shows: an ignored or grouping one stands aside for its own.
@@ -93,6 +95,7 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
         while let Some(id) = look.pop_front() {
             seen += 1;
             if seen > limits.nodes * 4 {
+                truncated.nodes = true;
                 break;
             }
             let Some(child) = by_id.get(id) else { continue };
@@ -119,7 +122,7 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits) -> Tree {
                 truncated.nodes = true;
                 break;
             }
-            kept.push((node_of(child), Some(at)));
+            kept.push((node_of(child, secret), Some(at)));
             queue.push_back((child, kept.len() - 1, depth + 1));
         }
         if truncated.nodes {
@@ -159,13 +162,15 @@ fn stands_aside(node: &CdpNode) -> bool {
     node.ignored || (GROUPING.contains(&role.as_str()) && node.name.as_ref().and_then(CdpValue::text).is_none())
 }
 
-fn node_of(node: &CdpNode) -> Node {
+fn node_of(node: &CdpNode, secret: &[u64]) -> Node {
     let role = node.role.as_ref().and_then(CdpValue::text).unwrap_or_default();
     let value = node.value.as_ref().and_then(CdpValue::text);
     let property = |name: &str| node.properties.iter().find(|p| p.name == name).map(|p| &p.value.value);
     let disabled = matches!(property("disabled"), Some(Some(Value::Bool(true))));
-    // Chromium's password field: its value all bullets.
-    let masked = value.as_deref().is_some_and(|value| value.chars().all(|c| c == '•'));
+    // A credential field the DOM names (`SECRET_FIELDS`), shown or not; or a value all bullets,
+    // as Chromium masks a password.
+    let masked = node.backend_dom_node_id.is_some_and(|id| secret.contains(&id))
+        || value.as_deref().is_some_and(|value| value.chars().all(|c| c == '•'));
     Node {
         role,
         subrole: masked.then(|| "AXSecureTextField".into()),
@@ -176,6 +181,11 @@ fn node_of(node: &CdpNode) -> Node {
         ..Node::default()
     }
 }
+
+/// The fields whose values a task never reads: passwords, also one shown as text, and one-time
+/// codes. A CSS selector for DevTools' `DOM.querySelectorAll`.
+pub const SECRET_FIELDS: &str = "input[type=password i], input[autocomplete~=current-password i], \
+    input[autocomplete~=new-password i], input[autocomplete~=one-time-code i]";
 
 #[cfg(test)]
 mod tests {
@@ -209,7 +219,7 @@ mod tests {
             node("5", "link", "Help", &[], Some("4")),
             password,
         ];
-        let tree = tree(nodes, Limits::default());
+        let tree = tree(nodes, Limits::default(), &[]);
         let roles: Vec<(&str, Option<&str>)> =
             tree.root.children.iter().map(|n| (n.role.as_str(), n.title.as_deref())).collect();
         assert_eq!(roles, [("button", Some("Next")), ("link", Some("Help")), ("textbox", Some("Password"))]);
@@ -218,6 +228,13 @@ mod tests {
         // The password's value goes once the agent sees it.
         let seen = crate::agent_mode::seen(tree.root);
         assert_eq!(seen.children[2].value, None);
+        // One the user shows as text: the DOM names it (`SECRET_FIELDS`), and its value goes too.
+        let mut shown = node("2", "textbox", "Password", &[], Some("1"));
+        shown.value = Some(CdpValue { value: Some(Value::Text("hunter22".into())) });
+        shown.backend_dom_node_id = Some(9);
+        let page = vec![node("1", "RootWebArea", "", &["2"], None), shown];
+        let seen = crate::agent_mode::seen(super::tree(page, Limits::default(), &[9]).root);
+        assert_eq!(seen.children[0].value, None);
     }
 
     #[test]
@@ -226,14 +243,14 @@ mod tests {
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         let mut nodes = vec![node("1", "RootWebArea", "", &refs, None)];
         nodes.extend(ids.iter().map(|id| node(id, "link", id, &[], Some("1"))));
-        let tree = tree(nodes, Limits { depth: 40, nodes: 10, millis: None });
+        let tree = tree(nodes, Limits { depth: 40, nodes: 10, millis: None }, &[]);
         assert_eq!((tree.count, tree.truncated.nodes), (10, true));
         let flat = vec![
             node("1", "RootWebArea", "", &["2"], None),
             node("2", "list", "", &["3"], Some("1")),
             node("3", "listitem", "", &[], Some("2")),
         ];
-        let shallow = super::tree(flat, Limits { depth: 1, nodes: 10, millis: None });
+        let shallow = super::tree(flat, Limits { depth: 1, nodes: 10, millis: None }, &[]);
         assert_eq!((shallow.count, shallow.truncated.depth), (2, true));
     }
 }

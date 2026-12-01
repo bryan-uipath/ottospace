@@ -24,6 +24,8 @@ const WIDTH: f32 = 250.;
 const ITEM: f32 = 30.;
 /// The longest side of a look's picture, in pixels.
 const LOOK_MOST: usize = 1600;
+/// How a DevTools step the page did not do starts its error.
+const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
@@ -423,9 +425,6 @@ impl Workspace {
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(answer) = self.web.devtools(pane, "Accessibility.getFullAXTree", serde_json::json!({})) else {
-            return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
-        };
         let defaults = ottospace_core::ax::Limits::default();
         let limits = ottospace_core::ax::Limits {
             depth: depth.map_or(defaults.depth, |d| d.min(defaults.depth)),
@@ -435,32 +434,15 @@ impl Workspace {
         // The page's place in ottospace's window, as an app read gives its window's.
         let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
         let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
-        let read = cx.background_executor().spawn(async move {
-            #[derive(serde::Deserialize)]
-            struct Full {
-                nodes: Vec<ottospace_core::ax_web::CdpNode>,
-            }
-            let started = std::time::Instant::now();
-            let json = answer.recv_timeout(WEB_WAIT).ok().flatten().ok_or("the page did not answer")?;
-            let full: Full = serde_json::from_slice(&json).map_err(|_| "the page's tree could not be read")?;
-            let millis = started.elapsed().as_secs_f64() * 1000.;
-            Ok::<_, &str>((window, millis, ottospace_core::ax_web::tree(full.nodes, limits)))
-        });
         cx.spawn(async move |this, cx| {
-            let read = read.await;
-            // The page's address as it is now, read with the grant: no query or fragment (a sign-in
-            // link's token, a session's id), only where the page is.
-            let seen = this.update(cx, |this, _| {
-                let url = match this.model.pane(pane).map(|pane| &pane.kind) {
-                    Some(ottospace_core::Kind::Web { url, .. }) => url.split(['?', '#']).next().map(str::to_string),
-                    _ => None,
-                };
-                this.still_answers(pane, (task, pass.as_ref())).then_some(url)
-            });
-            let answer = match (read, seen.ok().flatten()) {
-                (_, None) => control::error("agent mode went off on this pane while it was read"),
-                (Err(why), _) => control::error(why),
-                (Ok(read), Some(url)) => read_answer(pane, Some(task), read, url),
+            let started = std::time::Instant::now();
+            let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits).await;
+            let millis = started.elapsed().as_secs_f64() * 1000.;
+            let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
+            let answer = match read {
+                _ if !seeing => control::error("agent mode went off on this pane while it was read"),
+                Err(why) => control::error(&why),
+                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url),
             };
             let _ = reply.send(answer);
         })
@@ -475,6 +457,10 @@ impl Workspace {
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
+        // A page not on show paints nothing: its picture would never come.
+        if self.web.hidden(pane) {
+            return drop(reply.send(control::error("the page is not on show: no picture until its tab is")));
+        }
         let params = serde_json::json!({ "format": "png" });
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
@@ -595,4 +581,73 @@ impl Workspace {
             }
         }
     }
+}
+
+/// One DevTools method on pane `pane`'s page for `task`: sent only while the pane is still granted
+/// to it at `level` or more; its result.
+async fn ask(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    (task, pass, level): (TaskId, Option<&Pass>, Level),
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let answer = this
+        .update(cx, |this, _| {
+            let granted = this.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= level);
+            if !granted || !this.still_answers(pane, (task, pass)) {
+                return Err(format!("agent mode is no longer {} on this pane", level.label()));
+            }
+            this.web
+                .devtools(pane, method, params)
+                .ok_or_else(|| "no page open in this pane: it opens once on show".to_string())
+        })
+        .map_err(|_| "ottospace is closing".to_string())??;
+    let json = cx
+        .background_executor()
+        .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().flatten() })
+        .await
+        .ok_or_else(|| format!("{PAGE_FAILED} {method}"))?;
+    serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
+}
+
+/// A web page's tree for its task, its credential fields' values left out, and where the page is:
+/// the address it committed (not one still loading), no query or fragment (a sign-in link's token).
+async fn web_read(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    (task, pass): (TaskId, Option<&Pass>),
+    limits: ottospace_core::ax::Limits,
+) -> Result<(Tree, Option<String>), String> {
+    use serde_json::json;
+    let who = (task, pass, Level::See);
+    let history = ask(this, cx, pane, who, "Page.getNavigationHistory", json!({})).await?;
+    let at = history["currentIndex"].as_u64().unwrap_or_default() as usize;
+    let url = history["entries"][at]["url"].as_str().and_then(|url| url.split(['?', '#']).next()).map(str::to_string);
+    // Password and one-time-code fields, by the DOM: their values never go, shown or not.
+    let document = ask(this, cx, pane, who, "DOM.getDocument", json!({ "depth": 0 })).await?;
+    let root = document["root"]["nodeId"].as_u64().unwrap_or_default();
+    let found = ask(
+        this,
+        cx,
+        pane,
+        who,
+        "DOM.querySelectorAll",
+        json!({ "nodeId": root, "selector": ottospace_core::ax_web::SECRET_FIELDS }),
+    )
+    .await?;
+    let mut secret = Vec::new();
+    for id in found["nodeIds"].as_array().into_iter().flatten().filter_map(|id| id.as_u64()).take(64) {
+        let node = ask(this, cx, pane, who, "DOM.describeNode", json!({ "nodeId": id })).await?;
+        secret.extend(node["node"]["backendNodeId"].as_u64());
+    }
+    #[derive(serde::Deserialize)]
+    struct Full {
+        nodes: Vec<ottospace_core::ax_web::CdpNode>,
+    }
+    let full = ask(this, cx, pane, who, "Accessibility.getFullAXTree", json!({})).await?;
+    let full: Full = serde_json::from_value(full).map_err(|_| "the page's tree could not be read")?;
+    Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), url))
 }
