@@ -77,7 +77,7 @@ pub enum Kind {
     /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
     /// Never made from an action's kind: only `DecisionsOpen`.
     Decision,
-    /// A web page, read-only (`web_panes`), drawn by Chromium in a build with the shell's `web`
+    /// A web page (`web_panes`), drawn by Chromium in a build with the shell's `web`
     /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
     /// never in the state (it may carry a token): `{"type":"web"}`.
     Web {
@@ -5400,6 +5400,15 @@ impl Model {
         // The week's focus editor over it has the keys: ⌘V types into no terminal under it.
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys && self.focus_edit.is_none())?;
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
+    }
+
+    /// The focused web pane, while ottospace has the keyboard and nothing over it does (a box,
+    /// a menu, the week's focus editor): its page takes the keys and shows its caret.
+    pub fn keyboard_web(&self) -> Option<PaneId> {
+        let free = self.mode() == Mode::Normal && !self.holds_keyboard() && self.focus_edit.is_none();
+        let menu = self.row_menu().is_some() || self.agent.menu.is_some();
+        let id = self.focused.filter(|_| free && !menu)?;
+        matches!(self.pane(id)?.kind, Kind::Web { .. }).then_some(id)
     }
 
     /// The new-task box, the picker, the key reference, the Apps section's filter, visual
@@ -20911,6 +20920,22 @@ mod tests {
         // Its URL is never in the state: a link may carry a token.
         let json = serde_json::to_string(&m.panes).unwrap_or_default();
         assert!(json.contains(r#"{"type":"web"}"#) && !json.contains("example.com"), "{json}");
+    }
+
+    #[test]
+    fn a_focused_web_pane_has_the_keyboard_while_nothing_else_does() {
+        let mut m = Model::default();
+        let terminal = m.focused;
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        let web = m.focused.filter(|pane| Some(*pane) != terminal);
+        assert!(web.is_some() && m.keyboard_web() == web);
+        // The key reference over it has the keys.
+        m.keys = true;
+        assert_eq!(m.keyboard_web(), None);
+        m.keys = false;
+        // Another pane focused: not the page's.
+        m.focused = terminal;
+        assert_eq!(m.keyboard_web(), None);
     }
 
     #[test]
