@@ -74,6 +74,22 @@ pub(crate) fn address(typed: &str) -> Option<String> {
 }
 
 impl Model {
+    /// The user's ⌘B (or the picker's Web page, `axis` its way): a web pane beside the focused
+    /// one, its address to type. On a web pane: that pane's address.
+    pub(crate) fn web_new(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
+        if let Some(id) = web(self) {
+            return self.web_address_edit(id, effects);
+        }
+        if !self.mark_input_may_start() {
+            return;
+        }
+        self.open(Kind::Web { url: String::new() }, axis, None, effects);
+        if let Some(id) = web(self) {
+            self.web_address_edit(id, effects);
+        }
+    }
+
     /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
     /// after ↵), its URL in a field there, all selected.
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
@@ -213,6 +229,30 @@ mod tests {
         // Esc leaves it as it was.
         m.update(Action::MarkCancel);
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
+    }
+
+    #[test]
+    fn the_users_key_opens_a_web_pane_with_its_address_to_type() {
+        let mut m = Model::default();
+        let before = m.panes.len();
+        assert_eq!(m.refusal(&Action::WebNew, Origin::Socket), Some(USERS_ALONE));
+        m.update(Action::WebNew);
+        assert_eq!(m.panes.len(), before + 1);
+        let pane = m.focused.unwrap_or_default();
+        assert_eq!(url(&m, pane).as_deref(), Some(""));
+        assert_eq!(m.field().map(|(of, _)| of), Some("address"));
+        m.update(Action::FieldEdit { edit: Edit::Insert("example.com".into()) });
+        assert!(m.update(Action::MarkSubmit).contains(&Effect::WebLoad { pane, url: "https://example.com".into() }));
+        // Again on the web pane: its address, no other pane.
+        m.update(Action::WebNew);
+        assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 1, Some("address")));
+        // Off: none.
+        m.update(Action::MarkCancel);
+        let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
+        m.update(Action::SetFeatures { features: off });
+        m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
+        m.update(Action::WebNew);
+        assert_eq!(m.panes.len(), before + 1);
     }
 
     #[test]

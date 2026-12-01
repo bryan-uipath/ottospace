@@ -1210,6 +1210,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let item = |g: &mut Gen| match g.rng.coin() {
             true if g.rng.one_in(4) => PickItem::File,
+            true if g.rng.one_in(4) => PickItem::Web,
             true => PickItem::Terminal,
             false if g.rng.one_in(4) => PickItem::Closed { name: g.name(APPS), path: g.name(DIRS) },
             false => PickItem::App { name: g.name(APPS) },
@@ -1384,6 +1385,7 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path() },
+    |_| Action::WebNew,
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
@@ -5777,7 +5779,8 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone.
-        let link = user && matches!(action, Action::LinkOpen { .. });
+        // Or by their ⌘B, or the picker's Web page.
+        let link = user && matches!(action, Action::LinkOpen { .. } | Action::WebNew | Action::PickerChoose { .. });
         ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
@@ -5915,8 +5918,9 @@ impl Run {
                 | Action::TabEdit { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
-                // And of a web pane's address.
+                // And of a web pane's address (⌘B's too).
                 | Action::WebAddressEdit { .. }
+                | Action::WebNew
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
@@ -6004,9 +6008,11 @@ impl Run {
             };
             ensure!(reads, "{mark}{name} was taken, and {:?} reads as {draft:?}", m.compose_line());
         }
-        // What only the box's own line takes does nothing while the line has no keyboard.
+        // What only the box's own line takes does nothing while the line has no keyboard. The user's
+        // own move may give it back first (it ends sneak mode): then the line has it.
         if matches!(action, Action::ComposeAttach { .. } | Action::ComposeRef { .. } | Action::ComposePick { .. })
             && !composing
+            && !m.composing()
         {
             ensure!(m.compose_line() == line_before.as_ref(), "the line changed with no keyboard: {line_before:?}");
         }

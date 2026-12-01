@@ -1030,7 +1030,8 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
         KeyBinding::new("cmd-ctrl-v", agent_mode::AgentMenuKey, None),
         // Marks: ⌘' waits for a mark's letter. ⌘⌥1..9 go to the first nine (`key_down`).
-        KeyBinding::new("cmd-b", MarkPane, None),
+        // A web page beside (`web_panes`); Mark Pane, whose key it was, is in the menu and palette.
+        KeyBinding::new("cmd-b", crate::commands::NewWebPage, None),
         KeyBinding::new("cmd-shift-b", MarkTab, None),
         KeyBinding::new("cmd-'", MarkJump, None),
         KeyBinding::new("cmd-h", Hide, None),
@@ -6603,7 +6604,8 @@ impl Workspace {
         // A test run's made-up running apps (it runs none of its own).
         let apps = apps.chain(pick::fixture_apps().into_iter().map(|app| PickItem::App { name: app.name }));
         let closed = self.pinned_closed().map(|app| PickItem::Closed { name: app.name, path: app.path });
-        let items = [PickItem::Terminal, PickItem::File].into_iter().chain(apps).chain(closed).collect();
+        let web = self.on(Feature::WebPanes).then_some(PickItem::Web);
+        let items = [PickItem::Terminal, PickItem::File].into_iter().chain(web).chain(apps).chain(closed).collect();
         self.offer_installed(cx);
         self.dispatch(Action::OpenPicker { axis, new_tab, items }, self.input, window, cx);
     }
@@ -6737,6 +6739,7 @@ impl Workspace {
             let (tag, color) = match item {
                 PickItem::Terminal => ("TERM", theme::PRIMARY),
                 PickItem::File => ("FILE", theme::PRIMARY),
+                PickItem::Web => ("WEB", theme::PRIMARY),
                 PickItem::App { .. } => ("APP", theme::APP),
                 PickItem::Closed { .. } => ("APP", theme::MUTED),
                 PickItem::Sound { .. } | PickItem::Window { .. } | PickItem::NewWindow { .. } => ("APP", theme::APP),
@@ -10312,6 +10315,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.ask_close_tab(None, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::NewWebPage, window, cx| {
+                this.dispatch(Action::WebNew, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);

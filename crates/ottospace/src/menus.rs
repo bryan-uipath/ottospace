@@ -11,6 +11,7 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
 /// The menu bar. A feature that is off has no item: Marks' go with `marks`.
 pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let marks = features.on(ottospace_core::features::Feature::Marks);
+    let web = features.on(ottospace_core::features::Feature::WebPanes);
     let transcripts = features.on(ottospace_core::features::Feature::Transcripts);
     let transcribe = [
         MenuItem::separator(),
@@ -127,6 +128,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("New Pane Below…", PickPaneDown),
             ]
             .into_iter()
+            .chain(web.then(|| item("New Web Page", crate::commands::NewWebPage)))
             .chain(marks.then(|| item("Mark Pane", MarkPane)))
             .chain([
                 MenuItem::separator(),

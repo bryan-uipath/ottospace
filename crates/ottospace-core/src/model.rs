@@ -426,6 +426,8 @@ pub const MAX_FILTER: usize = 200;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PickItem {
     Terminal,
+    /// "Web page" (`web_panes`): a web pane, its address to type.
+    Web,
     /// "File…": the open panel, then the file in a viewer.
     File,
     /// A running app, by name. Choosing it lists its windows: the picker's second step.
@@ -484,6 +486,7 @@ impl PickItem {
     pub fn label(&self) -> &str {
         match self {
             PickItem::Terminal => "Terminal",
+            PickItem::Web => "Web page",
             PickItem::File => "File…",
             PickItem::NewWindow { .. } => "New window",
             PickItem::App { name } | PickItem::Closed { name, .. } | PickItem::Sound { name, .. } => name,
@@ -1040,6 +1043,9 @@ pub enum Action {
     PrOpen {
         path: String,
     },
+    /// The user's ⌘B: a web pane beside the focused one, its address to type; on a web pane, that
+    /// pane's address (`WebAddressEdit`).
+    WebNew,
     /// The user's click on web pane `pane`'s address: its URL in a field there, all selected;
     /// ↵ (`MarkSubmit`) goes to a web address typed (`Effect::WebLoad`).
     WebAddressEdit {
@@ -2973,6 +2979,7 @@ impl Action {
             | Action::TabEdit { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
+            | Action::WebNew
             | Action::WebAddressEdit { .. }
             // And the clone dialog's line.
             | Action::CloneOpen
@@ -3419,7 +3426,9 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => Some(Feature::WebPanes),
+            Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+                Some(Feature::WebPanes)
+            }
             Action::ToggleSection { section: Section::Marks }
             | Action::MarkAdd { .. }
             | Action::MarkToggle { .. }
@@ -5747,7 +5756,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-            Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+            Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -6827,6 +6836,7 @@ impl Model {
                 }
             }
             // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
+            Action::WebNew => self.web_new(Axis::Right, effects),
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
@@ -7843,6 +7853,16 @@ impl Model {
                             self.push_tab_of(of);
                         }
                         self.open(Kind::Terminal, picker.axis, None, effects);
+                    }
+                    // The user's alone (`web_panes`): a link's page is theirs, so is a typed one.
+                    Some(PickItem::Web) => {
+                        if self.by_user && self.features.on(Feature::WebPanes) {
+                            if picker.new_tab {
+                                self.park_active();
+                                self.push_tab_of(self.space().clone());
+                            }
+                            self.web_new(picker.axis, effects);
+                        }
                     }
                     // Its windows first: the shell lists them (`PickerWindows`).
                     Some(PickItem::App { name }) => {
@@ -12633,6 +12653,7 @@ mod tests {
         Action::SetPrs { .. },
         Action::SetHeads { .. },
         Action::PrOpen { .. },
+        Action::WebNew,
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::WebAt { .. },
@@ -13106,6 +13127,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
+            Action::WebNew,
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::WebAt { pane: 1, url: text() },
@@ -14121,7 +14143,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
@@ -22155,7 +22177,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
