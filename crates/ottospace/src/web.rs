@@ -571,12 +571,26 @@ mod cef_pages {
         }
     }
 
+    wrap_keyboard_handler! {
+        struct Keys { host: Host }
+
+        impl KeyboardHandler {
+            // A key the page left alone ends here. Chromium would hand it to the app's menu
+            // (`performKeyEquivalent:`), where a plain E matched Edit's Emoji & Symbols (fn E) and
+            // opened the palette. The window's own keys were matched before the page had it.
+            fn on_key_event(&self, _browser: Option<&mut Browser>, _event: Option<&KeyEvent>, _os_event: *mut u8) -> ::std::os::raw::c_int {
+                1
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
             life_span_handler: LifeSpanHandler,
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
+            keyboard_handler: KeyboardHandler,
         }
 
         impl Client {
@@ -594,6 +608,10 @@ mod cef_pages {
 
             fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
                 Some(self.context_menu_handler.clone())
+            }
+
+            fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+                Some(self.keyboard_handler.clone())
             }
         }
     }
@@ -1230,6 +1248,7 @@ mod cef_pages {
             Lives::new(Host),
             Shapes::new(painter.clone()),
             Menus::new(painter),
+            Keys::new(Host),
         );
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
