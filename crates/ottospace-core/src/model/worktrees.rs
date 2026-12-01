@@ -253,16 +253,13 @@ impl Model {
     }
 
     /// Git refused a new task's worktree at `asked` for a branch it has (one Done kept, a
-    /// remote's): the next free pair is asked for, its workspace renamed with it. False: not
+    /// remote's): the next free pair is asked for. False: not
     /// the box's, or refused `RETRIES` times; the task waits in its checkout.
     pub(crate) fn retry_worktree(&mut self, asked: &str, effects: &mut Vec<Effect>) -> bool {
         let Some(at) = self.making.iter().position(|m| Self::retries(m, asked)) else { return false };
         let mut making = self.making.remove(at);
         making.refused.push(making.branch.clone());
         let branch = self.free_pair(&making.repo, &making.root, making.seed, &making.refused);
-        if let Some(book) = self.workbooks.bound_to(making.task) {
-            self.workbooks.follow_branch(book, &making.branch, &branch);
-        }
         let path = crate::repos::worktree_dir(&making.root, &making.repo, &self.repos, &branch);
         let (repo, root) = (making.repo.clone(), making.root.clone());
         effects.push(Effect::AddWorktree { repo, branch: branch.clone(), path: path.clone(), root, fresh: true });
@@ -291,7 +288,9 @@ impl Model {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
         let NewWorktree { repo, branch, root, seed } = new;
-        if let Owner::Workbook { id: book } = self.stray_workspace(Some(branch.clone())) {
+        // Named for the task, not its branch (`brisk-otter`).
+        let title = self.tasks.get(id).map(|task| task.title.clone());
+        if let Owner::Workbook { id: book } = self.stray_workspace(title) {
             let checkout = self.tasks.get(id).and_then(|task| task.dir()).and_then(|dir| self.checkout_at(dir));
             self.workbooks.set_worktree(book, checkout.map(String::from));
             self.workbooks.bind(book, Some(id));

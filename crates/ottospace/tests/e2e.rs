@@ -9387,6 +9387,9 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
+    // Named for the task, not its branch.
+    let books = state["workbooks"].as_array().cloned().unwrap_or_default();
+    assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
     let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
     let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
     assert!(stays, "the repository's workspace stays as it was: {spaces:?}");

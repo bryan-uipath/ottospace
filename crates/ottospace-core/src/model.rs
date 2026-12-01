@@ -16428,13 +16428,11 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         let app = m.space().clone();
         let row = |m: &Model| m.spaces.iter().filter(|s| !s.hidden).map(|s| s.of.clone()).collect::<Vec<_>>();
-        // Its branch, "amber-acorn" (the box opened at 6), is listed before "app".
-        m.update(Action::Tick { now: 6 });
+        // "aaa task" is listed before "app".
         m.update(Action::OpenCompose { text: "aaa task".into() });
         m.update(Action::ComposeEnter);
         assert_eq!((m.space(), row(&m)), (&task_space(1), vec![Owner::Home, task_space(1), app.clone()]));
-        // From Home, naming the repository: "steady-badger" (at 1) after both.
-        m.update(Action::Tick { now: 1 });
+        // From Home, naming the repository: "bbb" after both.
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenCompose { text: "bbb >app".into() });
         assert!(m.compose_worktree().is_some_and(|choice| choice.new));
@@ -16543,7 +16541,7 @@ mod tests {
     }
 
     /// A branch git has though no checkout lists it (one Done kept, a remote's): the next pair is
-    /// asked for, the workspace renamed with it; refused `RETRIES` times, the task waits.
+    /// asked for, the workspace still the task's title; refused `RETRIES` times, the task waits.
     #[test]
     fn a_branch_git_has_already_asks_for_the_next_pair() {
         let mut m = Model::default();
@@ -16562,13 +16560,13 @@ mod tests {
         let refused =
             |asked: &str| Action::WorktreeFailed { asked: asked.into(), fresh: true, taken: true, repos: branched() };
         let name = |m: &Model| m.workbooks.bound_to(1).and_then(|id| m.workbooks.get(id)).map(|book| book.name.clone());
-        assert_eq!(name(&m).as_deref(), Some(&*branch));
+        assert_eq!(name(&m).as_deref(), Some("i need help"), "named for the task");
         for _ in 0..worktrees::RETRIES {
             let (next, at) = added(&m.update(refused(&path).sent_by(Origin::System))).expect("the next pair");
             assert!(next != branch && next.split('-').count() == 2, "{next} after {branch}");
             assert_eq!(at, format!("{root}/app/{next}"));
             assert_eq!(m.talk_note(), Some(format!("making its worktree {next}…")));
-            assert_eq!(name(&m).as_deref(), Some(&*next), "the workspace follows");
+            assert_eq!(name(&m).as_deref(), Some("i need help"));
             (branch, path) = (next, at);
         }
         assert_eq!(added(&m.update(refused(&path).sent_by(Origin::System))), None, "waits in its checkout");

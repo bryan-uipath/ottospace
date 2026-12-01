@@ -582,16 +582,6 @@ impl Workbooks {
     }
 
     /// Sets a workbook's default worktree, or (`None`) clears it. With one, it is kept.
-    /// Workbook `id`, still named `from` (no one renamed it), takes `to`: its task's worktree
-    /// got another branch (`retry_worktree`).
-    pub(crate) fn follow_branch(&mut self, id: WorkbookId, from: &str, to: &str) {
-        let name = self.unique_name(to, Some(id));
-        if let Some(book) = self.get_mut(id).filter(|book| book.name == from) {
-            book.name = name;
-            self.sort();
-        }
-    }
-
     pub(crate) fn set_worktree(&mut self, id: WorkbookId, worktree: Option<String>) {
         if let Some(book) = self.get_mut(id) {
             book.worktree = worktree.filter(|path| crate::tasks::folder_fits(path));
