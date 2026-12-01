@@ -787,9 +787,11 @@ async fn web_act(
         WebAct::Key(name) => {
             let key = ottospace_core::ax_web::key(&name).ok_or_else(|| format!("no key {name:?}"))?;
             if ottospace_core::ax_web::edits(&key) {
-                let (_, _, attributes) = focused(this, cx, pane, who).await?;
-                if ottospace_core::ax_web::secret(&attributes) {
-                    return Err("a password field has the keys: a task never edits one".into());
+                // Unknown, or a frame that hides what has its keys: taken for a credential field.
+                let (id, name, attributes) = focused(this, cx, pane, who).await?;
+                let hidden = ["IFRAME", "FRAME", "OBJECT", "EMBED"].contains(&name.to_ascii_uppercase().as_str());
+                if id.is_none() || hidden || ottospace_core::ax_web::secret(&attributes) {
+                    return Err("what has the keys may be a password field: a task never edits one".into());
                 }
             }
             let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
