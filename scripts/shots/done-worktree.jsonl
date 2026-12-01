@@ -1,0 +1,20 @@
+# ✓ Done on the one task of the workspace made for it (a new worktree, no pane): the workspace
+# leaves the top row and Workspaces with the task.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"commit":"repos/canvas"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/canvas"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"click":"talk"}
+{"settle":800}
+{"shot":"before"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":1500}
+{"shot":"after"}
+{"cmd":"section","section":"workbook"}
+{"settle":800}
+{"shot":"workspaces"}

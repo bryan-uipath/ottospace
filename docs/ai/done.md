@@ -13,7 +13,8 @@ gone: it did not say how long, or whether it comes back.
   on the rail. Its row in Tasks brings it back sooner.
 - **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn), the offer under the last reply): the task is
   `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
-  folds into its rail, the task leaves the rail. Its workspace stays on the top row. The notice
+  folds into its rail, the task leaves the rail. Its workspace stays on the top row, unless it is the
+  workspace made for it (below). The notice
   bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
   its state back and puts it in front.
 - **The offer**: "Got what you needed? Snooze · ✓ Done" under the last reply, while the agent is
@@ -25,6 +26,14 @@ gone: it did not say how long, or whether it comes back.
 
 The owner (2026-11-18): Done "deletes the task's own worktree if the task made one, without
 asking"; the workspace stays, "we might want to start a new task in that workspace".
+The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, task and workspace.
+
+- The workspace made for the task (it has `Task::made`), with no pane and no other task not done,
+  leaves the top row on Done (`hide_done_space`, as its × would: hidden, nothing ends), the
+  neighbour on show, and its workbook leaves Workspaces (taken off the list: the shell deletes its
+  file). Undo puts both back, on show if it was; opening the task again (Tasks) gives it a space again.
+  Otherwise (a pane in it, another task) it stays, as before. New task here is offered only while
+  the workspace is on show, so not after it left.
 
 - `Task::made`: the worktree the new-task box made for it (`WorktreeAdded` of its `making`).
   Done asks `Effect::RemoveWorktree` while it is listed, unless another live task works there

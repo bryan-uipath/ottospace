@@ -2647,6 +2647,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SpaceHide { .. }
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
+            // Done on its own workspace's last task hides it; Undo shows it again.
+            | Action::TaskDone { .. }
+            | Action::DoneUndo
             | Action::WorkbookNew { .. }
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -5381,7 +5384,11 @@ impl Run {
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
@@ -5466,7 +5473,11 @@ impl Run {
             );
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
