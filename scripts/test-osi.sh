@@ -560,6 +560,11 @@ check "current names the web build" says "ottospace Web main"
 publish_web main W2
 run "$osi" install main --web
 check "again: replaced, as osi's" web_is W2
+check "the same commit as the web build before: says so" says "no new commits"
+make_compare "$(commit 1)" "$(commit 2)" ahead 1 "A web change"
+publish_web main W3 "$(commit 2)"
+run "$osi" install main --web
+check "a newer one: lists main's new commits since the web build before" says "A web change"
 make_pr 77 "$(commit 7)" bryan-uipath/ottospace false bryan-uipath
 : >"$FAKE_GH_DIR/edits"
 run "$osi" install pr 77 --web --no-wait
