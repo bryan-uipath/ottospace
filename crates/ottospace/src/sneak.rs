@@ -437,6 +437,11 @@ impl Workspace {
                 }
                 None
             }
+            // A routine's ▶, by its row's place: Run now, the user's own act.
+            ("routine-run", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineRun { name })
+            }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name

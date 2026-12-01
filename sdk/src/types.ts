@@ -559,6 +559,8 @@ export interface Task {
   work?: Work[];
   /** Its identity colour: an index into the app's palette of 8, kept on the task. Absent: none yet. */
   colour?: number;
+  /** The routine it is a run of, by name. Absent: no routine's. */
+  routine?: string;
 }
 
 /** A bug report's mark: a box (0..1 of the picture, from its top left) or the whole app (`rect` null), and the user's comment. */
@@ -1031,6 +1033,8 @@ export interface RoutineRow {
   next_fire: number | null;
   /** It runs with `bypassPermissions`. */
   bypass: boolean;
+  /** Its latest run's task, or null: none yet. */
+  run: { task: number; state: TaskState } | null;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }

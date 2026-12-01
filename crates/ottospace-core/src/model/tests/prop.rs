@@ -863,6 +863,7 @@ impl Gen<'_> {
             finished_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
+            routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -2380,11 +2381,15 @@ const MAKERS: &[Make] = &[
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
+            body: g.text(),
         };
         let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
         let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
-        Action::SetRoutines { on: g.rng.coin(), listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
+        let dir = g.rng.coin().then(|| "/routines".to_string());
+        Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
     },
+    |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -2687,6 +2692,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DoneUndo
             | Action::WorkbookNew { .. }
             | Action::TaskTalk { .. }
+            // A routine's run is shown in its task's space, as a task's talk is.
+            | Action::RoutineRun { .. }
+            | Action::RoutineOpen { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::SessionAdopt { .. }
@@ -3300,11 +3308,13 @@ fn check(m: &Model) -> Result<(), String> {
     // a row for each routine and each file that did not read.
     let routines_shown =
         m.sidebar == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
-    ensure!(!routines_shown || m.routines.on, "the Routines section with no folder");
+    ensure!(!routines_shown || m.routines.on(), "the Routines section with no folder");
     let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
     ensure!(unique(&names), "routines named twice: {names:?}");
     let rows = m.routines.listed.len() + m.routines.broken.len();
-    ensure!(m.routines.rows().len() == rows, "routine rows {} of {rows}", m.routines.rows().len());
+    let drawn = m.routines.rows(|name| m.routine_run_of(name)).len();
+    ensure!(drawn == rows, "routine rows {drawn} of {rows}");
+
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
         m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));

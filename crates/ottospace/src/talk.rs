@@ -190,7 +190,7 @@ impl Workspace {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
-                    self.in_checkout(dir)?;
+                    self.resumes_in(task, dir)?;
                 }
                 (
                     agents::resume(
@@ -234,6 +234,18 @@ impl Workspace {
         let native = self.drawer.native.iter().filter(|(_, native)| !native.reaped());
         let native = native.filter_map(|(subject, native)| Some((native.pass.as_ref()?.pass(), subject.task()?)));
         crate::pass::caller(given, terminals.chain(native))
+    }
+
+    /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
+    /// run, the routines folder it started in (both resolved).
+    pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
+        let routine = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.routine.is_some());
+        let routines = crate::config::routines_dir().and_then(|routines| std::fs::canonicalize(routines).ok());
+        let real = std::fs::canonicalize(dir).ok();
+        match (routine, routines, real) {
+            (true, Some(routines), Some(real)) if real == routines => Ok(()),
+            _ => self.in_checkout(dir),
+        }
     }
 
     /// `dir`, its links resolved, is in a listed repository or worktree, also resolved.

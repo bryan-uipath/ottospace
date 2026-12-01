@@ -83,8 +83,8 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(sneak|sneak_place|sneak_apps)(\.rs|/)                            sneak
 /src/(.*/)?marks(\.rs|/)                                                     mark
 /src/(.*/)?projects(\.rs|/)                                                  projects_section|a_project_dragged
-/src/(.*/)?routines(\.rs|/)                                                  routines_section
-^crates/ottospace-routines/                                                   routines_section
+/src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
+^crates/ottospace-routines/                                                   routines_section|routines_run
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd
 # Never in a test run (OTTOSPACE_E2E): unit tests only.
 /src/(.*/)?caps_return(\.rs|/)                                               -
@@ -107,7 +107,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
 /src/(.*/)?place_box\.rs                                                     place_box|new_task|empty|overlay_panels
-/src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section
+/src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run
 /src/(.*/)?event_log(\.rs|/)                                                 log_says
 /src/(.*/)?(links|diff)(\.rs|/)                                              tool_rows|watched|cmd_click
 /src/(.*/)?runner(\.rs|/)                                                    native_conversation|codex|btw|agent_tag|real_cli
