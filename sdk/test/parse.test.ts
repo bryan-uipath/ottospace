@@ -355,6 +355,19 @@ test("a reply the types do not describe is an error that names the place", () =>
   assert.throws(() => snapshot({ ...replyWith(null), mode: "zen" }), /mode should be a mode, got "zen"/);
 });
 
+test("sneak's targets parse: a letter, a key's pill, and a row that draws its key with none", () => {
+  const frame = { x: 0, y: 0, w: 28, h: 22 };
+  const own = (id: string) => ({ type: "own", id });
+  const targets = [
+    { label: "a", frame, source: own("rail:tasks"), pill: frame },
+    { label: "", frame, source: own("top:split_right"), key: "⌘E", pill: frame },
+    { label: "", frame, source: own("home:terminal") },
+  ];
+  const raw = { ...replyWith(null), mode: "sneak", sneak: { targets, typed: "", app: null } };
+  const parsed = snapshot(raw);
+  assert.deepEqual(parsed.sneak?.targets, targets);
+});
+
 test("the field of each owner parses: the Apps section's filter too", () => {
   const field = (of: string) => ({
     of, text: "sk", cursor: 2, selection: [2, 2], selected: "", marked: null, bounds: [0, 0, 100, 20], cursor_x: 12,

@@ -8096,7 +8096,7 @@ impl Model {
                 }
                 // No labelled control is drawn any more: there is nothing to type, as when
                 // the mode would start with nothing to label.
-                self.sneak = self.sneak.take().filter(|sneak| !sneak.targets.is_empty());
+                self.sneak = self.sneak.take().filter(Sneak::has_letters);
             }
             Action::SneakType { text } => {
                 let Some(sneak) = &mut self.sneak else { return };
@@ -8135,7 +8135,7 @@ impl Model {
                     _ if sneak.app.is_some_and(|app| app.pane == pane) => sneak.drop_app(),
                     _ => {}
                 }
-                self.sneak = self.sneak.take().filter(|sneak| !sneak.targets.is_empty());
+                self.sneak = self.sneak.take().filter(Sneak::has_letters);
             }
             Action::SneakBackspace => {
                 if let Some(sneak) = &mut self.sneak {
@@ -12320,7 +12320,7 @@ mod tests {
 
     fn control(id: &str, x: f64) -> Target {
         let frame = crate::ax::Frame { x, y: 0., w: 20., h: 20. };
-        Target { frame, source: crate::ax::Source::Own { id: id.into() }, clip: None }
+        Target { frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
     }
 
     /// `n` controls in a row: `c0`, `c1`, ...

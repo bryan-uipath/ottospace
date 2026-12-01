@@ -2569,7 +2569,12 @@ function axTarget(value: unknown, at: string): AxTarget {
 }
 
 function sneakTarget(value: unknown, at: string): SneakTarget {
-  return { ...axTarget(value, at), pill: frame(fields(value, at).pill, `${at}.pill`) };
+  const o = fields(value, at);
+  return {
+    ...axTarget(value, at),
+    ...(o.pill === undefined ? {} : { pill: frame(o.pill, `${at}.pill`) }),
+    ...(o.key === undefined ? {} : { key: str(o.key, `${at}.key`) }),
+  };
 }
 
 function sneak(value: unknown, at: string): Sneak {

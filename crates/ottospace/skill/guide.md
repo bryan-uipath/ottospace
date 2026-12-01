@@ -156,7 +156,7 @@ below. Its rules hold for both.
 | `filed` | Decisions filed from any source (flag `decision_sources`; null with it off): `open`, `to_sort` (open, waiting for the user to sort them), `trusted` (how many source prefixes the user let skip triage), and `rows`, each `id`, `source`, `via` (`socket`), `triage` (`pending`, `skipped` or `sorted`), `status` (`open`, `withdrawn`, `expired`, `dismissed`, `not_mine`), `revision`, `filed`, `updated`, `expires` (ms since 1970), `task` (or null) and counts of `options` and `evidence`. Never a decision's words: `decision` gives those, labelled untrusted |
 | `week_focus` | The week's focus (flag `decision_sources`; null with it off): `week` (`2026-W48`, by the user's clock), `areas` (how many set this week, 0 to 4), `set_by` (`user`, `proposal`, or null) `last` (the last week set before this one), `proposal` (an agent's proposal waiting for the user: `revision`, how many `areas`, `filed`; or null) and `carry` (a new week asks whether to keep last week's). Never an area's name: `week_focus` (the request) gives those |
 | `ax_overlay` | Null, or the accessibility overlay's last read: `pane`, `targets` (`label`, `frame` in window coordinates, `source`), `count`, `truncated`, `millis`, `error` |
-| `sneak` | Null, or sneak mode's labels: `typed` (the letters so far) and `targets`, each `label`, `frame` (the control's, `x`, `y`, `w`, `h` in window points), `pill` (where its label is drawn: beside a small control, inside a large one) and `source` (`{"type":"own","id":"rail:tasks"}`, or `{"type":"app","pane":1,"path":[0,2],"role":"AXButton"}` for an element of the focused app pane). `app`: null, or `pane`, `controls` (its labels) and `found` once its window was read |
+| `sneak` | Null, or sneak mode's labels: `typed` (the letters so far) and `targets`, each `label`, `frame` (the control's, `x`, `y`, `w`, `h` in window points), `pill` (where its label is drawn: beside a small control, inside a large one), `key` (a control with a key of its own: its pill shows the key, e.g. `⌘E`, and `label` is empty) and `source` (`{"type":"own","id":"rail:tasks"}`, or `{"type":"app","pane":1,"path":[0,2],"role":"AXButton"}` for an element of the focused app pane). `app`: null, or `pane`, `controls` (its labels) and `found` once its window was read |
 | `marks` | The marks, in the user's order: `id` (this run's), `name`, `key` (its letter, or null), `kind` (`terminal`, `app` or `tab`), `open` (its pane or tab is open now: `pane`, or `tab` as a tab `id`), `available` (false: it is not open and nothing of it can be opened) and `reason` (why: its directory is gone, its app is not installed; for a tab also what part of it is missing or empty, while `available` stays true), `unfilled` (the panes of its open tab that are still empty, each `pane` and `why`), and `row` and `buttons` (`key`, `rename`, `remove`): where the Marks section drew it, or null |
 | `mark_removed` | Null, or the name of the mark just taken off, for the few seconds the Marks section offers to put it back |
 | `unfilled` | Panes of a restored layout, workspace or mark's tab that are still empty: `pane`, `why` ("Slack is not running", "Slack is running with no window on this Space") and `open` (where its "Open <App>" is drawn, or null). Only the user's "Open" starts the app |
@@ -943,7 +943,12 @@ those after a spelled label. Ids: `rail:apps`
 `space-hide:<n>` (its ×: hides it), `header:<pane>` (focus), `close:<pane>`, `fit:<pane>` (only
 while the header shows `fit`), `pane:<pane>` (focus;
 an app pane gets the keyboard, as `enter`), `home:new_task`, `home-row:<task>`, `home-node:<task>`.
-A `close:`, `tab-close:` or `mark-remove:` label always has two letters.
+A `close:`, `tab-close:` or `mark-remove:` label always has two letters. A control whose click a
+key does too has no letters: its pill shows the key (`key`: `top:split_right` `⌘E`, `top:fill`,
+`top:bug`, `tab:<id>` of the first nine `⌘1`–`⌘9`, `space:<n>` of the first nine not selected
+`⌘⌃1`–`⌘⌃9`, `drawer-rail:new`, `drawer:new_task` and Tasks' `bar:add` `⌘N`), and Home's rows, which
+draw their keys, get no pill. The key is shown for the user: while the mode is on a client's key
+is refused, so send `escape`, then the key.
 
 The labels are those of a frame painted after the request came. `sneak` fails with "the window
 has not been drawn" if no frame is painted (a hidden or minimised window), and unless `mode` is
