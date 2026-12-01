@@ -162,13 +162,25 @@ impl Shared {
     }
 }
 
+/// The PTY reader (only it sends `Wakeup`) writes keys and parses their echo, holding the grid's
+/// lock: at the main thread's class, a busy CPU (a build) no longer delays either. Once a thread.
+fn raise_reader() {
+    thread_local!(static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !RAISED.replace(true) {
+        ottospace_mac::thread::interactive();
+    }
+}
+
 #[derive(Clone)]
 struct Listener(Arc<Shared>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
-            Event::Wakeup => self.0.output(),
+            Event::Wakeup => {
+                raise_reader();
+                self.0.output()
+            }
             // Answers the terminal owes the program, e.g. a cursor position report.
             Event::PtyWrite(text) => {
                 if let Some(input) = self.0.input.get() {
