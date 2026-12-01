@@ -2864,19 +2864,14 @@ fn a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it() {
             ("FAKE_DIR", &record_s),
             ("FAKE_FIXTURES", &record_s),
             ("FAKE_SAY_PASS", "1"),
+            // No slide: sneak reads Start agent's frame where it is clicked, not mid-slide.
+            ("OTTOSPACE_REDUCE_MOTION", "1"),
         ],
     );
     let state = || otto.call(json!({"cmd": "state"}));
     let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
     // A point of a labelled control (`fx`, `fy` of its frame), from one pass of sneak mode.
     let control = |id: &str, fx: f64, fy: f64| -> [f64; 2] {
-        // The overlays at rest: one sliding in or back moves what is on it.
-        wait_for("the overlays at rest", || {
-            let s = state();
-            let open = [s["state"]["sidebar"].is_null(), s["drawer"]["collapsed"] == true];
-            let drawn = [s["overlays"]["sidebar"].is_null(), s["overlays"]["drawer"].is_null()];
-            (open == drawn).then_some(())
-        });
         let reply = otto.call(json!({"cmd": "sneak"}));
         otto.call(json!({"cmd": "key", "keys": "escape"}));
         let targets = reply["sneak"]["targets"].as_array().cloned().unwrap_or_default();
