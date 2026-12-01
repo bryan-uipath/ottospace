@@ -8,13 +8,22 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::NSApplication;
 
-/// Asked as a quit starts: true holds it until `let_go`.
-static ASK: OnceLock<fn() -> bool> = OnceLock::new();
+/// What a quit does, asked as it starts (`hold`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
+    Now,
+    /// Held (AppKit then runs its loop in its modal panel mode) until `let_go`.
+    Later,
+    /// Not from here: the quit starts again once this turn of the run loop is over.
+    Again,
+}
 
-/// From now on a quit asks `ask` first; true holds it (AppKit then runs its loop in its modal
-/// panel mode) until `let_go`. False: the delegate's class has its own `applicationShouldTerminate:`,
-/// left alone, or there is no delegate. Main thread only; once.
-pub fn hold(ask: fn() -> bool) -> bool {
+/// Asked as a quit starts.
+static ASK: OnceLock<fn() -> Answer> = OnceLock::new();
+
+/// From now on a quit asks `ask` first. False: the delegate's class has its own
+/// `applicationShouldTerminate:`, left alone, or there is no delegate. Main thread only; once.
+pub fn hold(ask: fn() -> Answer) -> bool {
     let Some(mtm) = MainThreadMarker::new() else { return false };
     let app = NSApplication::sharedApplication(mtm);
     // SAFETY: NSApp's delegate, an object, or nil.
@@ -31,8 +40,22 @@ pub fn hold(ask: fn() -> bool) -> bool {
 }
 
 extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
-    // NSTerminateLater (2) or NSTerminateNow (1).
-    if ASK.get().is_some_and(|ask| ask()) { 2 } else { 1 }
+    // NSTerminateNow (1), NSTerminateLater (2) or NSTerminateCancel (0).
+    match ASK.get().map_or(Answer::Now, |ask| ask()) {
+        Answer::Now => 1,
+        Answer::Later => 2,
+        Answer::Again => {
+            if let Some(mtm) = MainThreadMarker::new() {
+                let app = NSApplication::sharedApplication(mtm);
+                let none: *mut AnyObject = std::ptr::null_mut();
+                // SAFETY: NSApp's `terminate:`, from the run loop's next turn.
+                let _: () = unsafe {
+                    msg_send![&app, performSelector: sel!(terminate:), withObject: none, afterDelay: 0.0f64]
+                };
+            }
+            0
+        }
+    }
 }
 
 /// The held quit goes on. Main thread only.
