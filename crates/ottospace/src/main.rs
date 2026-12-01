@@ -6413,12 +6413,21 @@ impl Workspace {
     /// ⌘C: copies the open text field's selection, else the focused terminal's, in visual mode too. With nothing selected it
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.transcript_copy(cx) || self.field_copy(false, window, cx) {
+        if self.web_edit(web::WebEdit::Copy) || self.transcript_copy(cx) || self.field_copy(false, window, cx) {
             return;
         }
         let Some(id) = self.copy_pane() else { return };
         let Some(text) = self.terminals.get(&id).and_then(Terminal::selected) else { return };
         self.copy_text(text, Some(id), Verb::Copied, cx);
+    }
+
+    /// An Edit menu command to the web pane with the keyboard, if one has it: true then.
+    fn web_edit(&self, edit: web::WebEdit) -> bool {
+        let id = self.model.keyboard_web();
+        if let Some(id) = id {
+            self.web.edit(id, edit);
+        }
+        id.is_some()
     }
 
     /// The terminal ⌘C copies from, while it has a selection: Copy in the Edit menu is on with it.
@@ -6469,7 +6478,7 @@ impl Workspace {
     /// ⌘V: pastes the clipboard's text into the open text field, else the focused terminal.
     /// There the core decides: the user's alone.
     fn paste(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.field_paste(window, cx) {
+        if self.web_edit(web::WebEdit::Paste) || self.field_paste(window, cx) {
             return;
         }
         let text = self.clipboard.text(cx);
@@ -9978,25 +9987,34 @@ impl Workspace {
             // Any click leaves visual mode first, before the clicked element acts: visual mode has no
             // backdrop, and e.g. a click on an app pane must go live, not be replayed while blocked.
             .capture_any_mouse_down(cx.listener(Self::press_first))
-            // Copy, in the menu too, only with something selected: in a field, else in the terminal.
-            .when(self.transcript_selected() || self.field_selected() || self.copy_pane().is_some(), |d| {
-                d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx)))
-            })
+            // Copy, in the menu too, only with something selected: in a field, else in the terminal;
+            // a page's, always (its selection is Chromium's).
+            .when(
+                self.transcript_selected()
+                    || self.field_selected()
+                    || self.copy_pane().is_some()
+                    || self.model.keyboard_web().is_some(),
+                |d| d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx))),
+            )
             .on_action(cx.listener(|this, _: &PasteText, window, cx| this.paste(window, cx)))
-            .on_action(cx.listener(|this, _: &Cut, window, cx| this.field_menu(edit::Key::Cut, window, cx)))
+            .on_action(cx.listener(|this, _: &Cut, window, cx| {
+                if !this.web_edit(web::WebEdit::Cut) {
+                    this.field_menu(edit::Key::Cut, window, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.transcript_select_all(cx) {
+                if !this.web_edit(web::WebEdit::SelectAll) && !this.transcript_select_all(cx) {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))
             // ⌘Z and ⇧⌘Z: the field's, else in annotate mode what was drawn.
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
-                if !this.annotate_step(Action::AnnotateUndo, window, cx) {
+                if !this.web_edit(web::WebEdit::Undo) && !this.annotate_step(Action::AnnotateUndo, window, cx) {
                     this.field_menu(edit::Key::Edit(Edit::Undo), window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
-                if !this.annotate_step(Action::AnnotateRedo, window, cx) {
+                if !this.web_edit(web::WebEdit::Redo) && !this.annotate_step(Action::AnnotateRedo, window, cx) {
                     this.field_menu(edit::Key::Edit(Edit::Redo), window, cx);
                 }
             }))
