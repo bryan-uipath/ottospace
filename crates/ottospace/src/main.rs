@@ -6095,7 +6095,9 @@ impl Workspace {
         // Files from Finder: the page's drop (an upload's drop zone).
         .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
         .on_drop(cx.listener(move |this, dropped: &gpui::ExternalPaths, window, _| {
-            this.web.drop_files(id, Some(window.mouse_position()), dropped.paths())
+            if this.model.annotated().is_none() {
+                this.web.drop_files(id, Some(window.mouse_position()), dropped.paths())
+            }
         }))
         .child(self.web.body(id, url))
         .into_any_element()

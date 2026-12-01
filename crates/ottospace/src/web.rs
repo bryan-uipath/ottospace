@@ -257,12 +257,16 @@ mod cef_pages {
                 x: ::std::os::raw::c_int,
                 y: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                let (Some(host), Some(data)) = (browser.and_then(|browser| browser.host()), drag_data) else { return 0 };
+                let (Some(host), Some(source)) = (browser.and_then(|browser| browser.host()), drag_data) else { return 0 };
+                // A copy for the page as the drag's target: without the file contents (an image's),
+                // which a target is never given.
+                let Some(mut data) = ImplDragData::clone(source) else { return 0 };
+                data.reset_file_contents();
                 let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
-                let dragging = Dragging { data: Live::new(Clone::clone(&*data)), allowed: allowed_ops, now: none, inside: true };
+                let dragging = Dragging { data: Live::new(Clone::clone(&data)), allowed: allowed_ops, now: none, inside: true };
                 self.painter.frame.borrow_mut().drag = Some(dragging);
                 let event = MouseEvent { x, y, modifiers: sys::cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0 };
-                host.drag_target_drag_enter(Some(data), Some(&event), allowed_ops);
+                host.drag_target_drag_enter(Some(&mut data), Some(&event), allowed_ops);
                 1
             }
 
@@ -715,6 +719,15 @@ mod cef_pages {
         /// A key pressed while pane `pane` has the keyboard, to its page: its press (`held`: a
         /// repeat), then the text it types. False: no such key.
         pub(crate) fn key(&self, pane: PaneId, key: &Keystroke, held: bool) -> bool {
+            // Esc during the page's drag: the drag ends, as a system drag's does.
+            if key.key == "escape"
+                && let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane).filter(|page| page.frame.borrow().drag.is_some())
+                && let Some(host) = page.browser.host()
+            {
+                cancel_drag(&page.frame, &host);
+                return true;
+            }
             let Some((host, event)) = self.key_event(pane, key) else { return false };
             let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
             let press = KeyEvent {
@@ -965,7 +978,10 @@ mod cef_pages {
             }
         };
         match pointer {
-            Pointer::Move(_) => {
+            // No button held: its release was missed (the pane hidden, a picture annotated, the
+            // window left meanwhile): the drag ends, dropping nothing.
+            Pointer::Move(None) => cancel_drag(frame, host),
+            Pointer::Move(Some(_)) => {
                 if !inside {
                     set_inside(true);
                     let mut data = data;
@@ -977,7 +993,8 @@ mod cef_pages {
                 set_inside(false);
                 host.drag_target_drag_leave();
             }
-            Pointer::Release { .. } => {
+            // Its own button's release: another's (a right click meanwhile) does not drop it.
+            Pointer::Release { button: MouseButton::Left, .. } => {
                 frame.borrow_mut().drag = None;
                 let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
                 let done = if inside {
@@ -991,6 +1008,17 @@ mod cef_pages {
             }
             _ => {}
         }
+    }
+
+    /// A page's drag ends without a drop: Esc, or its release missed.
+    fn cancel_drag(frame: &RefCell<Frame>, host: &BrowserHost) {
+        let Some(drag) = frame.borrow_mut().drag.take() else { return };
+        if drag.inside {
+            host.drag_target_drag_leave();
+        }
+        let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+        host.drag_source_ended_at(0, 0, none);
+        host.drag_source_system_drag_ended();
     }
 
     /// Chromium's flags for the keys held, e.g. ⇧ → `EVENTFLAG_SHIFT_DOWN`.
