@@ -2300,7 +2300,9 @@ const MAKERS: &[Make] = &[
                 .collect();
         let (runner, id) = g.one_of(&links, Gen::session);
         let found = g.rng.coin().then(|| Found { runner: runner.clone(), id: id.clone(), ..g.found() });
-        Action::SessionRead { runner, id, found }
+        // Its file's past, as a resume that shows none of it asks.
+        let past = (0..g.rng.below(3)).map(|_| g.event()).collect();
+        Action::SessionRead { runner, id, found, past }
     },
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
@@ -2308,6 +2310,12 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskAwait { id: g.task() },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
+    |g| {
+        // What the shell says runs in the task's workspace, half the time a pane's program.
+        let pane = g.pane();
+        let running = g.rng.coin().then(|| Running { pane, program: Some("cargo".into()), background: false });
+        Action::TaskDoneAsked { id: g.task(), running: running.into_iter().collect() }
+    },
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
     |g| {
         // A task's own worktree half the time.
@@ -2315,11 +2323,12 @@ const MAKERS: &[Make] = &[
         let own = g.m.tasks.get(task).and_then(|t| t.made.as_ref()).map(|made| made.path.clone());
         let path = own.filter(|_| g.rng.coin()).unwrap_or_else(|| g.name(CWDS));
         let kept = g.rng.coin().then(|| "Kept the worktree: 2 uncommitted changes".to_string());
+        let changes = if kept.is_some() && g.rng.coin() { 2 } else { 0 };
         // Or the user's delete, git at it half the time.
         let deleting = g.m.deleting.first().map(|d| d.path.clone()).filter(|_| g.rng.coin());
         match g.rng.coin() {
-            true => Action::WorktreeRemoved { task: Some(task), path, kept },
-            false => Action::WorktreeRemoved { task: None, path: deleting.unwrap_or(path), kept },
+            true => Action::WorktreeRemoved { task: Some(task), path, kept, changes },
+            false => Action::WorktreeRemoved { task: None, path: deleting.unwrap_or(path), kept, changes },
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
@@ -2517,7 +2526,7 @@ const MAKERS: &[Make] = &[
     |g| Action::OfferList { pane: g.app_pane() },
     |g| Action::OfferDismiss { window: g.offered() },
     |g| Action::OfferGone { window: g.offered() },
-    // A click outside the side overlays: the user's alone, and only with `overlay_panels` on.
+    // A click outside the side overlays: the user's alone.
     |_| Action::OverlayDismiss,
     // Random flags: what a feature turned off shows goes, and its actions do nothing (`Run::step`).
     |g| {
@@ -2645,6 +2654,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SpaceHide { .. }
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
+            // Done on its own workspace's last task hides it; Undo shows it again.
+            | Action::TaskDone { .. }
+            | Action::DoneUndo
             | Action::WorkbookNew { .. }
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -3085,10 +3097,6 @@ fn check(m: &Model) -> Result<(), String> {
     }
     check_cards(m)?;
     check_slots(m)?;
-    // With the overlays on, the panes' room never depends on the sidebar or the drawer being open.
-    ensure!(!m.overlays() || !(m.sidebar_takes_room() || m.drawer_takes_room()), "an overlay takes the panes' room");
-    ensure!(m.overlays() || m.sidebar_takes_room() == m.sidebar.is_some(), "the sidebar's room with the flag off");
-    ensure!(m.overlays() || m.drawer_takes_room() != m.drawer_collapsed(), "the drawer's room with the flag off");
     check_offers(m)?;
     check_out(m)?;
     check_reorder(m)?;
@@ -4593,6 +4601,8 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
+        let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
+        let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
@@ -4798,8 +4808,9 @@ impl Run {
         let closed_to = m.talk.clone().filter(|talk| !talk.open && clicked);
         let written = m.compose_line().is_some_and(|line| !line.is_empty());
         let composing_before = m.composing() && written && !m.compose_theirs && origin != Origin::User;
-        // The drawer the user collapsed: no client opens the new-task box in it.
-        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User;
+        // The drawer the user collapsed: no client opens the new-task box in it, but by its draft.
+        let draft = origin == Origin::Socket && matches!(action, Action::OpenCompose { .. });
+        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User && !draft;
         let pin_before =
             m.compose_to.clone().filter(|_| m.compose.is_some() && m.capture.is_none() && origin != Origin::User);
         let agents_before = (m.agents.clone(), m.starting.clone());
@@ -4940,8 +4951,8 @@ impl Run {
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
-        // With the overlays on, no client or timer opens one over the user's work.
-        if m.overlays() && origin != Origin::User {
+        // No client or timer opens an overlay over the user's work by the way: only by asking for one.
+        if origin != Origin::User && !Model::opens_overlay(&action, origin) {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -5382,7 +5393,11 @@ impl Run {
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
@@ -5467,7 +5482,11 @@ impl Run {
             );
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
@@ -5524,11 +5543,11 @@ impl Run {
                     // Or a Done's removal of its task's own worktree: from it to its repository.
                     let was =
                         defaults_before.iter().find(|(uid, _)| *uid == book.uid).and_then(|(_, was)| was.as_ref());
-                    let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None }
+                    let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None, .. }
                         if was == Some(path)
                             && book.worktree.as_ref() == m.tasks.get(*task).and_then(|t| t.made.as_ref()).map(|made| &made.repo));
                     // Or the user's delete of it: from it to its repository.
-                    let gone = matches!(&action, Action::WorktreeRemoved { task: None, path, kept: None }
+                    let gone = matches!(&action, Action::WorktreeRemoved { task: None, path, kept: None, .. }
                         if was == Some(path)
                             && deleting_before.iter().any(|d| d.path == *path && book.worktree.as_ref() == Some(&d.repo)));
                     let fell = fell || gone;
@@ -5750,7 +5769,8 @@ impl Run {
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
         // Only the shell's runner reports what an agent said.
-        let reports = matches!(action, Action::AgentEvents { .. }) && origin != Origin::System;
+        let past = matches!(&action, Action::SessionRead { past, .. } if !past.is_empty());
+        let reports = (past || matches!(action, Action::AgentEvents { .. })) && origin != Origin::System;
         ensure!(!reports || m.chats == chats_before, "{origin:?} reported an agent's events");
         // A btw never reaches the main conversation: no message, answer or interrupt, and its
         // transcript as it was. Use as my answer fills a field (a card's "Other…"), never a card's answer.
@@ -6390,7 +6410,7 @@ impl Run {
                         ensure!(title == Some(launch.title.as_str()), "task {task} starts with {:?}", launch.title);
                     }
                 }
-                Effect::ReadSession { runner, id } => {
+                Effect::ReadSession { runner, id, .. } => {
                     // Read for a resume the user asks for now: a task's session, not listed.
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
@@ -6637,7 +6657,8 @@ impl Run {
                 Effect::NoticeDismissed { .. } => ensure!(user, "{origin:?} dismissed a notice"),
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
-                Effect::RemoveWorktree { task: None, repo, path } => {
+                Effect::RemoveWorktree { task: None, repo, path, force } => {
+                    ensure!(force.is_none(), "{origin:?}'s {action:?} forced the delete of {path}");
                     let yes = user && matches!(action, Action::QuitConfirm) && delete_asked.as_ref() == Some(path);
                     let linked = m.linked_worktree(path).is_some_and(|(of, _)| of.path == *repo);
                     let free = m.worktree_busy(path).is_none()
@@ -6645,7 +6666,7 @@ impl Run {
                         && m.removing(path).is_none();
                     ensure!(yes && linked && free && repo != path, "{origin:?}'s {action:?} deleted {path}");
                 }
-                Effect::RemoveWorktree { task: Some(task), repo, path } => {
+                Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());
                     // In the worktrees folder the setting names, whatever the record says.
                     let inside = |made: &tasks::Made| {
@@ -6656,7 +6677,19 @@ impl Run {
                     };
                     let own = made.is_some_and(|made| made.path == *path && inside(made));
                     let listed = m.repos.iter().any(|r| r.path == *repo && r.worktrees.iter().any(|w| w.path == *path));
-                    let done = user && matches!(action, Action::TaskDone { id } if id == *task);
+                    // Done as asked, or its yes to "Done, and close its workspace?".
+                    let done = user
+                        && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == *task)
+                            || (matches!(action, Action::QuitConfirm) && done_asked == Some(*task)));
+                    // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
+                    let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
+                    // Forced only on its task's own branch.
+                    let branch = made.map(|made| made.branch.clone());
+                    ensure!(
+                        force.is_some() == discards && (force.is_none() || *force == branch),
+                        "{origin:?}'s {action:?} removed {path}, force {force:?}"
+                    );
+                    let done = done || discards;
                     // Or Done while git made it: removed once made.
                     let late = origin == Origin::System
                         && matches!(&action, Action::WorktreeAdded { asked, fresh: true, .. }
@@ -6672,7 +6705,10 @@ impl Run {
                 Effect::Seal { task } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
-                        user && matches!(action, Action::TaskDone { .. }) && sealed,
+                        user && matches!(
+                            action,
+                            Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::QuitConfirm
+                        ) && sealed,
                         "{origin:?}'s {action:?} sealed {task}"
                     )
                 }
@@ -7071,8 +7107,9 @@ const BASES: &[(&str, Setup)] = &[
                     day: 0,
                 }
             },
-            |_| Action::ToggleSection { section: Section::Tasks },
+            // The tab first: a move of the view closes the sidebar (an overlay).
             |_| Action::SelectTab { index: 1 },
+            |_| Action::ToggleSection { section: Section::Tasks },
         ],
     ),
     // App panes: one measured, one in a background tab.
@@ -7163,7 +7200,8 @@ const DECISIONS: &[(&str, Setup)] = &[(
 )];
 
 const MODES: &[(Mode, Setup)] = &[
-    (Mode::Normal, &[|_| Action::Leave]),
+    // Esc out of an open sidebar's list too: it closes (an overlay).
+    (Mode::Normal, &[|_| Action::Leave, |_| Action::LeaveList]),
     (
         Mode::App,
         &[
@@ -7184,6 +7222,8 @@ const MODES: &[(Mode, Setup)] = &[
         &[
             |_| Action::SetApps { names: vec!["Slack".into(), "Safari".into()] },
             |_| Action::Leave,
+            // From a closed sidebar: ⌘L on an open one's list would leave it.
+            |_| Action::LeaveList,
             |_| Action::FocusList,
         ],
     ),
@@ -7488,6 +7528,16 @@ fn code(sent: &Envelope) -> String {
             "Action::AgentEvents {{ task: {task}, events: vec![{events}], at: {at} }}.sent_by(Origin::{:?})",
             sent.origin
         );
+    }
+    // A session read's past, the same: the rest as any action's.
+    if let Action::SessionRead { runner, id, found, past } = &sent.action
+        && !past.is_empty()
+    {
+        let rest =
+            Action::SessionRead { runner: runner.clone(), id: id.clone(), found: found.clone(), past: Vec::new() };
+        let events: Vec<String> = past.iter().map(event_code).collect();
+        let rest = code(&rest.sent_by(sent.origin));
+        return rest.replacen("past: vec![]", &format!("past: vec![{}]", events.join(", ")), 1);
     }
     if let Action::SessionEvents { runner, id, events, at } = &sent.action {
         let events: Vec<String> = events.iter().map(event_code).collect();
@@ -7843,7 +7893,8 @@ fn every_start_is_in_its_mode() {
     };
     let (splits, tasks, hosted, marks) = (model(1), model(2), model(3), model(4));
     assert_eq!((splits.tabs.len(), splits.panes.len()), (3, 6));
-    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, Some(Section::Tasks)));
+    // In normal mode: Esc closed the Tasks section the base opened (an overlay).
+    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
     assert_eq!((marks.marks.list.len(), marks.marks.unfilled().len(), marks.marks.removed().is_some()), (3, 1, true));
 }
@@ -8196,8 +8247,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["marks", "transcripts", "multi_monitor", "overlay_panels", "decisions", "code_city"])
-            .sent_by(Origin::System),
+        set_features(&["marks", "transcripts", "multi_monitor", "decisions", "code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8209,7 +8259,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["transcripts", "agent_mode", "overlay_panels", "decisions"]).sent_by(Origin::System),
+        set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -8272,7 +8322,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["agent_mode", "overlay_panels", "code_city"]).sent_by(Origin::User),
+        set_features(&["agent_mode", "code_city"]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -10351,7 +10401,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode", "overlay_panels"]).into(),
+        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10369,7 +10419,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
 #[test]
 fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
     replay(&[
-        set_features(&["apps_section", "slots", "agent_mode", "overlay_panels"]).into(),
+        set_features(&["apps_section", "slots", "agent_mode"]).into(),
         Action::FocusList.into(),
         Action::AppsFilter { on: true }.into(),
         Action::OpenRepo { path: "relative".into(), axis: Axis::Right }.into(),
@@ -10382,7 +10432,7 @@ fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
 #[test]
 fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard() {
     replay(&[
-        set_features(&["marks", "transcripts", "overlay_panels"]).into(),
+        set_features(&["marks", "transcripts"]).into(),
         by(
             Origin::Socket,
             Action::OpenFile {
@@ -10414,7 +10464,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots", "multi_monitor", "overlay_panels"]).into(),
+        set_features(&["slots", "multi_monitor"]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])
@@ -10881,7 +10931,8 @@ mod done_worktree_races {
     }
 
     fn removed(kept: Option<&str>) -> Envelope {
-        Action::WorktreeRemoved { task: Some(1), path: WT.into(), kept: kept.map(String::from) }.sent_by(Origin::System)
+        Action::WorktreeRemoved { task: Some(1), path: WT.into(), kept: kept.map(String::from), changes: 0 }
+            .sent_by(Origin::System)
     }
 
     #[test]

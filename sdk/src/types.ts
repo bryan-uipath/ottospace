@@ -183,7 +183,6 @@ export type Feature =
   | "slots"
   | "agent_mode"
   | "multi_monitor"
-  | "overlay_panels"
   | "decisions"
   | "code_city"
   | "city_live_layer"
@@ -1419,6 +1418,12 @@ export interface Clip {
   at: number;
 }
 
+/** A done task's own worktree git kept for its uncommitted changes. */
+export interface Discard {
+  task: TaskId;
+  changes: number;
+}
+
 /** The quit question: the terminals that run something. */
 export interface Confirm {
   running: Running[];
@@ -1432,6 +1437,10 @@ export interface Confirm {
   edited: PaneId | null;
   /** Not the quit question: "Delete this worktree?" for the linked one at this path. ⌘↵ deletes, ↵ alone does nothing; Esc or any other key keeps it. Only the user answers it. */
   delete: string | null;
+  /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
+  discard: Discard | null;
+  /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */
+  done: TaskId | null;
   /** The quit question's running agents, by their conversation's name. */
   agents: string[];
   /** The quit question's drafts quitting loses: kind and place, never the words. Only the user's click on one goes to it. */
@@ -2413,7 +2422,7 @@ export interface Snapshot {
   /** The left column's title strip, and the open section's header (null: none open). */
   strip: Rect | null;
   bar_header: Rect | null;
-  /** The side overlays as drawn (`overlay_panels`): the sidebar's and the drawer's place over the panes, also while a closed one slides back, and the new-task box centred over them; null once in, or with the flag off. */
+  /** The side overlays as drawn: the sidebar's and the drawer's place over the panes, also while a closed one slides back, and the new-task box centred over them; null once in. */
   overlays: { sidebar: Rect | null; drawer: Rect | null; box: Rect | null };
   /** The Tasks rail cell's needs-you dot, whichever section is open (null: no task needs you). */
   tasks_dot: Rect | null;
@@ -2491,7 +2500,7 @@ export interface Snapshot {
   compose_read: boolean;
   /** Where the new-task box is: the drawer's new-task state, the draft's title, or closed. */
   compose_host: "drawer" | "bar" | null;
-  /** The user's box is drawn centred over the dimmed panes (`overlay_panels`), not in the drawer. */
+  /** The user's box is drawn centred over the dimmed panes, not in the drawer. */
   compose_centred: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;

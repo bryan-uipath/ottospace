@@ -197,7 +197,7 @@ mod tests {
         m.update(Action::BugWhole);
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
         let open = Action::OpenCompose { text: "x".into() };
-        assert_eq!(m.refusal(&open, Origin::Socket), Some(bug::OPEN));
+        assert_eq!(m.refusal(&open, Origin::Socket), Some("a bug report is open"));
         m.update(Action::FieldEdit { edit: Edit::Insert("the tabs flicker".into()) });
         assert_eq!(m.field().map(|(of, f)| (of, f.text())), Some(("bug", "the tabs flicker")));
         // The user's own pane keys wait behind it: the picture is of the window as it was.

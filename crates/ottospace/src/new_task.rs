@@ -155,7 +155,8 @@ impl Workspace {
         // Nor under its dropdown, which may hang past it.
         let listed = self.model.dropdown().is_some() || self.model.picker_menu().is_some();
         let menu = listed && self.field.borrow().menu.contains(&position);
-        if menu || self.field.borrow().over_panel(position) {
+        // Nor a pane hidden under the drawer or the sidebar.
+        if menu || self.field.borrow().over_panel(position) || self.over_overlay(position) {
             return None;
         }
         let tab = self.model.tabs.iter().find_map(|tab| {

@@ -35,7 +35,6 @@ pub enum Feature {
     Slots,
     AgentMode,
     MultiMonitor,
-    OverlayPanels,
     Decisions,
     CodeCity,
     SessionWaits,
@@ -55,14 +54,13 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 23] = [
+pub const ALL: [Feature; 22] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
     Feature::Slots,
     Feature::AgentMode,
     Feature::MultiMonitor,
-    Feature::OverlayPanels,
     Feature::Decisions,
     Feature::CodeCity,
     Feature::SessionWaits,
@@ -82,7 +80,7 @@ pub const ALL: [Feature; 23] = [
 ];
 
 /// Flags whose feature is stable now: a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &[];
+pub const RETIRED: &[&str] = &["overlay_panels"];
 
 impl Feature {
     /// Its key under `features` in `settings.json`.
@@ -94,7 +92,6 @@ impl Feature {
             Feature::Slots => "slots",
             Feature::AgentMode => "agent_mode",
             Feature::MultiMonitor => "multi_monitor",
-            Feature::OverlayPanels => "overlay_panels",
             Feature::Decisions => "decisions",
             Feature::CodeCity => "code_city",
             Feature::SessionWaits => "session_waits",
@@ -122,7 +119,6 @@ impl Feature {
             | Feature::Slots
             | Feature::AgentMode
             | Feature::MultiMonitor
-            | Feature::OverlayPanels
             | Feature::Decisions
             | Feature::CodeCity
             | Feature::SessionWaits
@@ -156,7 +152,6 @@ impl Feature {
             Feature::Slots => "Slots",
             Feature::AgentMode => "Agent mode",
             Feature::MultiMonitor => "Multi-monitor",
-            Feature::OverlayPanels => "Overlay panels",
             Feature::Decisions => "Decisions",
             Feature::CodeCity => "Code city",
             Feature::SessionWaits => "Waiting sessions",
@@ -200,9 +195,6 @@ impl Feature {
             Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
             Feature::AgentMode => "Let a workspace's task see an app pane, from the robot in its header",
             Feature::MultiMonitor => "Fold a tab out to its own window on another display",
-            Feature::OverlayPanels => {
-                "The sidebar and the drawer float over the panes, moving nothing, and close after use"
-            }
             Feature::Decisions => "A workspace that shows what waits on you, one question at a time",
             Feature::CodeCity => {
                 "An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time"
@@ -261,7 +253,6 @@ impl Feature {
             Feature::Slots => "feature off: slots",
             Feature::AgentMode => "feature off: agent_mode",
             Feature::MultiMonitor => "feature off: multi_monitor",
-            Feature::OverlayPanels => "feature off: overlay_panels",
             Feature::Decisions => "feature off: decisions",
             Feature::CodeCity => "feature off: code_city",
             Feature::SessionWaits => "feature off: session_waits",
@@ -402,7 +393,6 @@ mod tests {
                 Feature::Slots,
                 Feature::AgentMode,
                 Feature::MultiMonitor,
-                Feature::OverlayPanels,
                 Feature::Decisions,
                 Feature::CodeCity,
                 Feature::SessionWaits,
@@ -428,7 +418,6 @@ mod tests {
                 .with(Feature::Slots, true)
                 .with(Feature::AgentMode, true)
                 .with(Feature::MultiMonitor, true)
-                .with(Feature::OverlayPanels, true)
                 .with(Feature::Decisions, true)
                 .with(Feature::CodeCity, true)
                 .with(Feature::SessionWaits, true)
@@ -447,7 +436,7 @@ mod tests {
                 .with(Feature::SystemUsage, true),
             Features::all()
         );
-        let list = " system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -554,7 +543,6 @@ mod tests {
                     ("slots", false),
                     ("agent_mode", false),
                     ("multi_monitor", false),
-                    ("overlay_panels", false),
                     ("decisions", false),
                     ("code_city", false),
                     ("session_waits", false),
@@ -595,7 +583,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());

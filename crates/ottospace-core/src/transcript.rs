@@ -874,6 +874,10 @@ impl Transcript {
     /// A process for this conversation started (again). A resume with its earlier turns on show
     /// is one quiet divider, in place of the end just before it: one conversation, not two.
     pub fn started(&mut self, resumed: bool) {
+        // Calls its file never ended (cut at a quit) ended with the process that ran them.
+        if self.past {
+            self.end_calls();
+        }
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
         // Subtasks a past process started end with it.
         self.open.clear();

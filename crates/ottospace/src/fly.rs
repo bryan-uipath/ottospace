@@ -1,4 +1,4 @@
-//! The centred new-task box (`overlay_panels`) in the shell: the dim over the panes, the box, and
+//! The centred new-task box in the shell: the dim over the panes, the box, and
 //! the ghost that plays when it leaves (`ottospace_core::fly`). ↵ grows it into the drawer, which is
 //! already the task's and takes keys under it; any other close fades it. The ghost takes no click.
 

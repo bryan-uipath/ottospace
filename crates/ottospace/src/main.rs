@@ -825,9 +825,9 @@ enum Mark {
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
     ConfirmButton(u8),
-    /// A side overlay (`overlay_panels`): the sidebar's (true) or the drawer's.
+    /// A side overlay: the sidebar's (true) or the drawer's.
     Overlay(bool),
-    /// The new-task box centred over the panes (`overlay_panels`).
+    /// The new-task box centred over the panes.
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
@@ -911,7 +911,7 @@ actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // What waits on the person, one question at a time (`decisions`).
 actions!(ottospace, [OpenDecisions]);
-// The quick note box (`overlay_panels`).
+// The quick note box.
 actions!(ottospace, [QuickNote]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
@@ -1223,9 +1223,9 @@ struct Workspace {
     sweep: ui::Sweep,
     /// The seal, fold and land of the user's Done, while it plays.
     seals: seal::Seals,
-    /// The centred new-task box leaving (`overlay_panels`): its ghost while it plays.
+    /// The centred new-task box leaving: its ghost while it plays.
     fly: fly::Fly,
-    /// The side overlays' slides in (`overlay_panels`).
+    /// The side overlays' slides in.
     slides: overlays::Slides,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
@@ -1580,6 +1580,8 @@ impl Workspace {
             // itself delivers late (the race that used to bounce windows straight back).
             cx.observe_window_activation(window, |this, window, cx| {
                 this.tell_focus(cx);
+                // A web page's focus follows the window's: drawn again, `Pages::sync` tells it.
+                cx.notify();
                 if !window.is_window_active() {
                     this.left_on_activation = None;
                     return;
@@ -2204,22 +2206,18 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
-        // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); its
-        // pages' paints are drawn ~120 times a second.
+        // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); a
+        // page's paint draws the workspace again.
         if this.model.features.on(Feature::WebPanes) {
             this.web.start();
         }
         if this.web.running() {
             cx.spawn(async move |this, cx| {
-                while this
-                    .update(cx, |this, cx| {
-                        if this.web.painted() {
-                            cx.notify()
-                        }
-                    })
-                    .is_ok()
-                {
-                    cx.background_executor().timer(Duration::from_millis(8)).await;
+                loop {
+                    web::PAINTED.rung().await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
                 }
             })
             .detach();
@@ -2370,7 +2368,14 @@ impl Workspace {
         let answering = matches!(action, Action::DecisionsAsk { .. }).then(|| self.model.decision_card()).flatten();
         // The centred box: where it was, for its ghost once it leaves.
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
+        let shut = (self.model.sidebar.is_none(), self.model.drawer_collapsed());
         let effects = self.model.update(action.sent_by(origin));
+        // A client's or the system's step that opened an overlay over the user's panes: logged, not refused.
+        let opened =
+            [("sidebar", shut.0 && self.model.sidebar.is_some()), ("drawer", shut.1 && !self.model.drawer_collapsed())];
+        for (side, _) in opened.into_iter().filter(|(_, opened)| *opened && origin != Origin::User) {
+            event_log::event("overlay_opened", serde_json::json!({ "side": side, "by": format!("{origin:?}") }));
+        }
         self.fly_after(boxed, entered);
         if answering.is_some() && self.model.decision_card().is_some_and(|card| Some(card) != answering) {
             if let Some(pane) = self.model.decisions.as_ref().map(|run| run.pane) {
@@ -2477,7 +2482,7 @@ impl Workspace {
                 Effect::MeetingAlert { .. } | Effect::OpenLink { .. } | Effect::CalendarRetry => {
                     self.meeting_effect(effect)
                 }
-                Effect::ReadSession { runner, id } => agents.extend(self.read_session(runner, id)),
+                Effect::ReadSession { runner, id, past } => agents.extend(self.read_session(runner, id, *past)),
                 Effect::HostSlot { pane, pid, window: id } => self.host_slot(*pane, *pid, *id, window, cx),
                 Effect::WatchSlots { apps } => {
                     self.slot_watch = apps.clone();
@@ -2669,9 +2674,16 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::RemoveWorktree { task, repo, path } => {
+                Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
-                    worktree::start_remove(*task, repo.clone(), path.clone(), root, self.removals.0.clone());
+                    worktree::start_remove(
+                        *task,
+                        repo.clone(),
+                        path.clone(),
+                        root,
+                        force.clone(),
+                        self.removals.0.clone(),
+                    );
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
@@ -3345,7 +3357,12 @@ impl Workspace {
                 }
                 Request::Enter { pane } => Some(Action::Enter { pane }),
                 Request::Leave => Some(Action::Leave),
-                Request::Section { section } => Some(Action::ToggleSection { section }),
+                // A test's toggle as the user's: it may open the sidebar overlay.
+                Request::Section { section, by: Some(control::By::User) } => {
+                    self.dispatch(Action::ToggleSection { section }, Origin::User, window, cx);
+                    None
+                }
+                Request::Section { section, by: None } => Some(Action::ToggleSection { section }),
                 // They would open over the labels: the core drops them, so say why.
                 Request::Picker { .. } | Request::AxOverlay { .. } if self.model.sneak.is_some() => {
                     failure = Some(sneak::ON.into());
@@ -3447,14 +3464,6 @@ impl Workspace {
                 // A draft in the bar has the line: this text has no box to go to.
                 Request::Compose { .. } if self.model.capture.is_some() => {
                     failure = Some(ottospace_core::capture_model::DRAFT_OPEN.into());
-                    None
-                }
-                // The drawer the user collapsed: only they open it.
-                Request::Compose { .. }
-                    if self.model.refusal(&Action::OpenCompose { text: String::new() }, Origin::Socket)
-                        == Some(ottospace_core::model::rail::DRAWER_USERS) =>
-                {
-                    failure = Some(ottospace_core::model::rail::DRAWER_USERS.into());
                     None
                 }
                 Request::Compose { text } => {
@@ -4415,7 +4424,7 @@ impl Workspace {
             }
         }
         if let Some(confirm) = &self.model.confirm {
-            let why = if confirm.delete.is_some() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
+            let why = if confirm.destroys() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
         }
         // ⌘V into a terminal: the user's clipboard, theirs alone to paste (`Action::Paste`).
@@ -4741,8 +4750,8 @@ impl Workspace {
             // The left column's title strip, and the open section's header (null: none open).
             "strip": marks.get(&Mark::Strip).copied().map(rect),
             "bar_header": marks.get(&Mark::BarHeader).copied().map(rect),
-            // The side overlays as drawn (`overlay_panels`), at rest: the sidebar's and the drawer's
-            // place over the panes, also while a closed one slides back; null once in, or with the flag off.
+            // The side overlays as drawn, at rest: the sidebar's and the drawer's
+            // place over the panes, also while a closed one slides back; null once in.
             "overlays": {
                 "sidebar": marks.get(&Mark::Overlay(true)).copied().map(rect),
                 "drawer": marks.get(&Mark::Overlay(false)).copied().map(rect),
@@ -4838,7 +4847,7 @@ impl Workspace {
             // Where the new-task box is: `drawer` (its new-task state), `bar` (the title of the
             // draft being collected), or null while it is closed.
             "compose_host": self.model.compose_host(),
-            // The user's box is drawn centred over the dimmed panes (`overlay_panels`), not in the drawer.
+            // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
@@ -4996,7 +5005,7 @@ impl Workspace {
                 "seal_frames": self.seals.frames,
                 // Frames the centred new-task box's grow or fade asked for: none at rest or under Reduce Motion.
                 "fly_frames": self.fly.frames,
-                // Frames a side overlay's slide in or back asked for (`overlay_panels`): none under Reduce Motion.
+                // Frames a side overlay's slide in or back asked for: none under Reduce Motion.
                 "overlay_frames": self.slides.frames,
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
                 "zoom_frames": self.zooming.frames,
@@ -5965,6 +5974,13 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
+        // A web pane with the keyboard: the key to its page. ⌘ shortcuts stay ottospace's.
+        if let Some(id) = self.model.keyboard_web()
+            && !key.modifiers.platform
+            && self.web.key(id, key, event.is_held)
+        {
+            return cx.stop_propagation();
+        }
         let Some(terminal) = self.model.focused.and_then(|id| self.terminals.get(&id)) else {
             // Esc that nothing else takes (no mode, no terminal to type it in) dismisses the notice.
             if key.key == "escape" && !key.modifiers.modified() && self.dismiss_notice(window, cx) {
@@ -6008,6 +6024,75 @@ impl Workspace {
     /// A press on a terminal starts a selection there: a drag, or a word or line by click count;
     /// with ⇧ it moves the far end of the one there (`press`).
     /// It also focuses the pane (`click_pane`), so the first click on an unfocused pane selects too.
+    /// A press, before the element under it acts: on the root, and on an open overlay (which
+    /// occludes the root, so its capture never sees a press there).
+    pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A press outside a row's open menu closes it, and is no press on what is there.
+        if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
+            return cx.stop_propagation();
+        }
+        // ⌥-click while the new-task box is open references what is under it, and
+        // does nothing else: the tab is not selected, the pane not focused.
+        if self.compose_point(event, window, cx) {
+            return cx.stop_propagation();
+        }
+        if self.model.visual.is_some() {
+            self.dispatch(Action::LeaveVisual, self.input, window, cx);
+        }
+        // The same for sneak mode: the click is the choice.
+        if self.model.sneak.is_some() {
+            self.dispatch(Action::LeaveSneak, self.input, window, cx);
+        }
+        // And for a mark that waits: a click on another row's pencil starts that one.
+        // Not a click in the name being typed: that places its cursor.
+        if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
+            self.dispatch(Action::MarkCancel, self.input, window, cx);
+        }
+    }
+
+    /// A web pane's page, its pointer and wheel handed to it (`web::Pointer`). A press still
+    /// reaches the pane: it focuses it.
+    fn web_body(&self, id: PaneId, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        use web::Pointer;
+        // While a picture is annotated a click on another pane captures it: the page gets none.
+        let send = move |this: &mut Self, at, pointer, modifiers| {
+            if this.model.annotated().is_none() {
+                this.web.pointer(id, at, pointer, modifiers)
+            }
+        };
+        let mut body = div().id(("web", id)).size_full();
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
+                send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
+            };
+            body = body
+                .on_mouse_down(
+                    button,
+                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                        send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
+                    }),
+                )
+                .on_mouse_up(button, cx.listener(move |this, e, _, _| release(this, e)))
+                // Let go over another pane: a drag the page started still ends.
+                .on_mouse_up_out(button, cx.listener(move |this, e, _, _| release(this, e)));
+        }
+        body.on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
+            send(this, e.position, Pointer::Move(e.pressed_button), e.modifiers)
+        }))
+        .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, _| {
+            // Lines (a mouse's wheel) as a line of text each.
+            let delta = e.delta.pixel_delta(px(16.));
+            send(this, e.position, Pointer::Wheel { x: f32::from(delta.x), y: f32::from(delta.y) }, e.modifiers)
+        }))
+        .on_hover(cx.listener(move |this, hovered: &bool, window, _| {
+            if !hovered {
+                send(this, window.mouse_position(), Pointer::Leave, Modifiers::default())
+            }
+        }))
+        .child(self.web.body(id, url))
+        .into_any_element()
+    }
+
     fn terminal_mouse_down(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated a click on another pane captures it: it selects nothing.
         if self.model.annotated().is_some() {
@@ -6971,8 +7056,8 @@ impl Workspace {
     /// Worktrees git made, or did not: the list is read again; a made one opens, a failure is said.
     fn take_worktrees(&mut self, window: &Window, cx: &mut Context<Self>) {
         let removed: Vec<worktree::Removed> = self.removals.1.try_iter().collect();
-        for worktree::Removed { task, path, kept } in removed {
-            self.dispatch(Action::WorktreeRemoved { task, path, kept }, Origin::System, window, cx);
+        for worktree::Removed { task, path, kept, changes } in removed {
+            self.dispatch(Action::WorktreeRemoved { task, path, kept, changes }, Origin::System, window, cx);
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
@@ -8271,7 +8356,7 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url } = &pane.kind {
-            self.web.body(id, url)
+            self.web_body(id, url, cx)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -9818,6 +9903,12 @@ impl Workspace {
     /// out's. Each runs in the workspace, for the window it fires in.
     fn input_handlers(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_key_down(cx.listener(Self::key_down))
+            // A key let go: the page with the keyboard hears it (`web::Pages::key`).
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if let Some(id) = this.model.keyboard_web() {
+                    this.web.key_up(id, &event.keystroke);
+                }
+            }))
             // Esc during a divider drag puts it back, before a terminal or a box sees the key.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape"
@@ -9892,29 +9983,7 @@ impl Workspace {
             )
             // Any click leaves visual mode first, before the clicked element acts: visual mode has no
             // backdrop, and e.g. a click on an app pane must go live, not be replayed while blocked.
-            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                // A press outside a row's open menu closes it, and is no press on what is there.
-                if this.row_menu_press(event, window, cx) || this.agent_menu_press(event, window, cx) {
-                    return cx.stop_propagation();
-                }
-                // ⌥-click while the new-task box is open references what is under it, and
-                // does nothing else: the tab is not selected, the pane not focused.
-                if this.compose_point(event, window, cx) {
-                    return cx.stop_propagation();
-                }
-                if this.model.visual.is_some() {
-                    this.dispatch(Action::LeaveVisual, this.input, window, cx);
-                }
-                // The same for sneak mode: the click is the choice.
-                if this.model.sneak.is_some() {
-                    this.dispatch(Action::LeaveSneak, this.input, window, cx);
-                }
-                // And for a mark that waits: a click on another row's pencil starts that one.
-                // Not a click in the name being typed: that places its cursor.
-                if this.model.mark_input.is_some() && !this.in_mark_name(event.position) {
-                    this.dispatch(Action::MarkCancel, this.input, window, cx);
-                }
-            }))
+            .capture_any_mouse_down(cx.listener(Self::press_first))
             // Copy, in the menu too, only with something selected: in a field, else in the terminal.
             .when(self.transcript_selected() || self.field_selected() || self.copy_pane().is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx)))
@@ -10054,15 +10123,12 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &NextTask, window, cx| this.next_task(window, cx)))
             // ⌘⇧N: the quick note box, its pills what is there now; its folder's word made here.
-            .on_action(cx.listener(|this, _: &QuickNote, window, cx| match this.on(Feature::OverlayPanels) {
-                true => {
-                    let Some(word) = collect::new_word() else { return };
-                    this.dispatch(Action::Tick { now: now_ms() }, this.input, window, cx);
-                    let transcript = this.listen_path().map(|path| path.to_string_lossy().into_owned());
-                    let open = Action::QuickOpen { now: now_ms(), word, transcript };
-                    drop(this.dispatch(open, this.input, window, cx))
-                }
-                false => cx.propagate(),
+            .on_action(cx.listener(|this, _: &QuickNote, window, cx| {
+                let Some(word) = collect::new_word() else { return };
+                this.dispatch(Action::Tick { now: now_ms() }, this.input, window, cx);
+                let transcript = this.listen_path().map(|path| path.to_string_lossy().into_owned());
+                let open = Action::QuickOpen { now: now_ms(), word, transcript };
+                drop(this.dispatch(open, this.input, window, cx))
             }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
@@ -10225,10 +10291,12 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         terminal::frame_begun();
-        // A web pane closed: its page closes too; one not on show is hidden.
+        // A web pane closed: its page closes too; one not on show is hidden; the one with the
+        // keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
+        let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
-            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id))),
+            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id), keyboard == Some(p.id))),
             _ => None,
         });
         self.web.sync(webs.collect());
@@ -10321,8 +10389,8 @@ impl Render for Workspace {
         // Home's screen, or an empty tab of a task, a session or a workbook: the floor and what goes in it.
         let home = (tree.is_none() && !covered).then(|| self.render_home(self.model.home(&keep_out), held, cx));
         // The left column's width, and the drawer's: as dragged, or half the window when widened.
-        // An overlay takes none: the panes lie as with both collapsed (`overlay_panels`).
-        let left = RAIL + if self.model.sidebar_takes_room() { SECTION } else { 0. };
+        // The sidebar and the drawer are overlays: the panes lie as with both collapsed.
+        let left = RAIL;
         let half = f32::from(window.viewport_size().width) / 2.;
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
@@ -10337,14 +10405,13 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() && self.model.overlays() { SECTION } else { 0. };
+        let shown_left = left + if self.model.sidebar.is_some() { SECTION } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
             drawer
         };
-        let calm = crate::dial::calm() || !self.model.overlays();
-        let (drawer, grows) = self.slides.drawer_width(to, pulled, calm);
+        let (drawer, grows) = self.slides.drawer_width(to, pulled, crate::dial::calm());
         if grows {
             window.request_animation_frame();
         }
@@ -10395,14 +10462,7 @@ impl Render for Workspace {
                             .flex_col()
                             .when(self.model.live.is_some(), |d| d.opacity(0.5))
                             .child(self.render_lights(cx))
-                            .child(
-                                div().flex_1().min_h_0().flex().child(self.render_rail(cx)).children(
-                                    self.model
-                                        .sidebar
-                                        .filter(|_| self.model.sidebar_takes_room())
-                                        .map(|section| self.render_bar(section, cx)),
-                                ),
-                            ),
+                            .child(div().flex_1().min_h_0().flex().child(self.render_rail(cx))),
                     )
                     // The top row of spaces from the section list over the drawer; under it the
                     // selected space's tabs over the workspace, and the drawer beside them.
@@ -10453,7 +10513,7 @@ impl Render for Workspace {
                     // Drawn last, so it lies over the panes. A live app's window is above it all.
                     .child(zone_shadow(left, true))
                     .child(zone_shadow(right_width, false))
-                    // The overlays, over the panes and their shadows (`overlay_panels`).
+                    // The overlays, over the panes and their shadows.
                     .children(bar_over)
                     .children(drawer_over)
                     // The centred new-task box over the dimmed panes, or its ghost leaving.

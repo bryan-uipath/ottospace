@@ -34,7 +34,7 @@ cannot tell right ⌥ alone.
 | Tap (under 300 ms) | Hands-free: a second tap, or ↵, stops and inserts |
 | ⇧ held as it starts | As said: no translation (§4) |
 | Esc | Stop, insert nothing |
-| Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. If the hold had passed 300 ms, the mic was open for that while: the ring showed it |
+| Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. The mic opens as the key goes down, so its dot may flash; nothing heard is kept |
 
 A setting, `dictate_key` (`"right_option"`, `"off"`), for keyboards without one in reach. Each box
 also has a mic button that does the same by mouse. Rejected: 🌐 fn (macOS claims it for emoji,

@@ -439,6 +439,49 @@ impl Model {
         self.chat_state(subject);
     }
 
+    /// A chat for `subject`, made if it has none: the oldest with no agent gives way past `KEPT`.
+    fn keep_chat(&mut self, subject: &Subject) {
+        if self.chat(subject).is_some() {
+            return;
+        }
+        if self.chats.len() >= KEPT
+            && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live)
+        {
+            self.chats.remove(at);
+        }
+        let chat = self.new_chat(subject);
+        self.chats.push(chat);
+    }
+
+    /// True if a resume reads the conversation's turns from its file first (`ReadSession::past`):
+    /// a task's, drawn natively, that shows none of them (none here since a restart).
+    pub(super) fn past_wanted(&self, subject: &Subject) -> bool {
+        subject.task().is_some() && self.talk_view(subject) == View::Native && self.chat_unread(subject)
+    }
+
+    /// True if the conversation shows none of its turns.
+    pub(crate) fn chat_unread(&self, subject: &Subject) -> bool {
+        self.chat(subject).is_none_or(|chat| {
+            let t = &chat.transcript;
+            !t.live && t.items().all(|item| matches!(item.entry, crate::transcript::Entry::Notice(_)))
+        })
+    }
+
+    /// A session's file read before its resume (`SessionRead::past`): its earlier turns, folded as
+    /// a watched file's, the user's to go on with. Only into a conversation that shows none.
+    pub(super) fn chat_past(&mut self, subject: &Subject, past: &[Event]) {
+        if past.is_empty() || subject.task().is_none() || !self.chat_unread(subject) {
+            return;
+        }
+        self.keep_chat(subject);
+        let at = self.now;
+        let Some(chat) = self.chat_mut(subject) else { return };
+        (chat.transcript.watched, chat.transcript.past) = (false, true);
+        for event in past.iter().filter(|event| event.shows_when_watched()) {
+            chat.transcript.fold(event.clone(), at);
+        }
+    }
+
     /// A conversation as it is first made: a task's queue read back (a restart) waits for the
     /// user's ↵, never sent unasked.
     fn new_chat(&self, subject: &Subject) -> Chat {
@@ -652,12 +695,11 @@ impl Model {
         self.facts(runner, id).flatten().map(|found| found.cwd.clone())
     }
 
-    /// The space on show is a session's (no task's) that no agent of ours runs: the sessions are
-    /// read while it shows, whatever section is open (an overlay sidebar closes as its row opens),
-    /// so its watch, its city and the counts hold.
+    /// The conversation shown is a session's (no task's), ours resumed or not: the sessions are
+    /// read while it shows, whatever section is open (the sidebar closes as its row opens), so its
+    /// watch, its city, the counts and its Track and Hide hold.
     pub fn shows_session(&self) -> bool {
-        let subject = self.talk.as_ref().map(|talk| &talk.task);
-        subject.is_some_and(|subject| matches!(subject, Subject::Session { .. }) && !self.agent_runs(subject))
+        self.talk.as_ref().is_some_and(|talk| matches!(talk.task, Subject::Session { .. }))
     }
 
     /// The conversation's transcript is followed from its session's file now (`watch_target`):
@@ -825,16 +867,7 @@ impl Model {
                 if !self.watching(&subject) {
                     return;
                 }
-                if self.chat(&subject).is_none() {
-                    self.chats.retain(|chat| chat.transcript.live || chat.subject != subject);
-                    if self.chats.len() >= KEPT
-                        && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live)
-                    {
-                        self.chats.remove(at);
-                    }
-                    let chat = self.new_chat(&subject);
-                    self.chats.push(chat);
-                }
+                self.keep_chat(&subject);
                 let elsewhere = self.watched_elsewhere(&subject);
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 (chat.transcript.watched, chat.transcript.past) = (elsewhere, !elsewhere);
@@ -1269,6 +1302,27 @@ fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
 
 #[cfg(test)]
 pub(in crate::model) mod tests {
+    /// A past read from a file is a task's alone: a session's conversation reads its file as
+    /// a watched one, never as a task's past.
+    #[test]
+    fn only_a_task_takes_a_past_from_its_file() {
+        use crate::transcript::{Event, Text};
+        let mut m = Model::default();
+        let session = crate::talk::Subject::Session { runner: "claude".into(), id: "s".into() };
+        let past = [Event::WatchFromStart, Event::UserText { text: Text::new("made-up") }];
+        assert!(!m.past_wanted(&session));
+        m.chat_past(&session, &past);
+        assert!(m.chat(&session).is_none());
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "made-up".into(), priority: 2, state, tab: None, assign });
+        let task = crate::talk::Subject::Task(1);
+        assert!(m.past_wanted(&task));
+        m.chat_past(&task, &past);
+        assert!(m.chat(&task).is_some_and(|chat| chat.transcript.past && chat.transcript.items().len() == 1));
+        assert!(!m.past_wanted(&task), "shown once, not read again");
+    }
+
     use crate::model::chat::Key;
     use crate::model::tests::started;
     use crate::model::{Action, Effect, Model, Origin};
@@ -1730,7 +1784,7 @@ pub(in crate::model) mod tests {
         assert_eq!(starts(&exited), 1, "gone on with once: {exited:?}");
         assert_eq!(m.talk_note(), None);
         // Not listed: where it started is read first; then it starts, and gets the message once.
-        let read = Action::SessionRead { runner: "claude".into(), id: id.into(), found: None };
+        let read = Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: Vec::new() };
         let read = m.update(read.sent_by(Origin::System));
         let resumed = matches!(&exited[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }])
             || matches!(&read[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }]);
@@ -2368,7 +2422,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.talk_resumes(), Some(true));
         // Not listed: where it started is read first, then it is gone on with.
         assert!(matches!(&m.update(Action::TalkStart)[..], [Effect::ReadSession { .. }]));
-        let read = Action::SessionRead { runner: "claude".into(), id: link_id.clone(), found: None };
+        let read = Action::SessionRead { runner: "claude".into(), id: link_id.clone(), found: None, past: Vec::new() };
         let effects = m.update(read.sent_by(Origin::System));
         assert!(matches!(&effects[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }]));
         let shown = entries(&m);
@@ -2410,6 +2464,7 @@ pub(in crate::model) mod tests {
             runner: "claude".into(),
             id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
             found: None,
+            past: Vec::new(),
         };
         assert!(matches!(&m.update(read.sent_by(Origin::System))[..], [Effect::StartAgent { .. }]));
         // A start that failed: the words come back.
@@ -2425,6 +2480,7 @@ pub(in crate::model) mod tests {
             runner: "claude".into(),
             id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
             found: None,
+            past: Vec::new(),
         };
         m.update(read.sent_by(Origin::System));
         let sent = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));

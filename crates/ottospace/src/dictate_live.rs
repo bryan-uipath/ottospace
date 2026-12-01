@@ -13,6 +13,8 @@ use crate::{listen_live, listen_meter};
 
 /// The level wakes the loop at most this often (ms); words and the end wake it at once.
 const LEVEL_EVERY_MS: u64 = 50;
+/// How long a start waits for the system's answer about the model.
+const INSTALL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// Why an open let go of before it finished says nothing: the user's own stop.
 pub(crate) const STOPPED: &str = "stopped while opening";
 
@@ -55,6 +57,31 @@ fn take(taken: &Shared) -> Taken {
     taken.lock().map(|mut taken| std::mem::take(&mut *taken)).unwrap_or_default()
 }
 
+/// Apple's model, in or not. Not in by its status (also one on disk, at times): the system is
+/// asked for it, and a quick answer settles it. A download under way fails at once; `stop` set
+/// meanwhile (a chord) fails as the user's own stop.
+fn model_in(stop: &AtomicBool) -> Result<(), String> {
+    const DOWNLOADING: &str = "Apple's speech model is downloading: dictate again once it is in";
+    if listen_live::ready()? {
+        return Ok(());
+    }
+    if speech::status(None) == speech::Status::Downloading {
+        return Err(DOWNLOADING.into());
+    }
+    let (send, answer) = std::sync::mpsc::channel();
+    speech::install(None, move |done| drop(send.send(done)));
+    let until = std::time::Instant::now() + INSTALL_WAIT;
+    loop {
+        match answer.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(why)) => return Err(format!("Apple's speech model did not install: {why}")),
+            Err(_) if stop.load(Ordering::Relaxed) => return Err(STOPPED.into()),
+            Err(_) if std::time::Instant::now() < until => {}
+            Err(_) => return Err(DOWNLOADING.into()),
+        }
+    }
+}
+
 /// Until the recogniser is made (it needs the mic's rate), the samples wait.
 enum Fed {
     Waiting(Vec<f32>),
@@ -67,10 +94,6 @@ impl LiveMic {
     /// (the key let go): nothing heard after it is kept. Off the main thread: the permission's
     /// question and the recogniser wait on the system.
     pub(crate) fn open(id: String, stop: Arc<AtomicBool>) -> Result<LiveMic, String> {
-        if !listen_live::ready()? {
-            std::thread::spawn(|| drop(listen_live::install()));
-            return Err("Apple's speech model is downloading: dictate again once it is in".into());
-        }
         let taken = Shared::default();
         let fed = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
         let (into, feed) = (taken.clone(), fed.clone());
@@ -107,6 +130,8 @@ impl LiveMic {
             },
         )
         .map_err(|why| why.to_string())?;
+        // After the mic: it hears while the model is checked.
+        model_in(&stop)?;
         let into = taken.clone();
         let heard = move |said: speech::Heard| {
             if let Ok(mut taken) = into.lock() {

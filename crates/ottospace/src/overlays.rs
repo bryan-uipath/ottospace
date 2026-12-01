@@ -1,4 +1,4 @@
-//! The side overlays in the shell (`overlay_panels`, `ottospace_core::model::overlay`): the open
+//! The side overlays in the shell (`ottospace_core::model::overlay`): the open
 //! sidebar and the open drawer drawn over the panes at their rails, sliding in, with a shadow.
 //! The panes are laid out as with both collapsed, so nothing under them moves. A live app's
 //! window is above ottospace and may cover one: the part that shows still takes clicks.
@@ -119,9 +119,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>, f32, f32) {
-        // The flag turned off: the panels are in the layout again, nothing slides back over them.
-        let calm = crate::dial::calm() || !self.model.overlays();
-        let section = self.model.sidebar.filter(|_| self.model.overlays());
+        let calm = crate::dial::calm();
+        let section = self.model.sidebar;
         let (left, right) = (section.is_some(), drawer.is_some());
         let ((l, left_moves), (r, right_moves)) = (
             self.slides.left.step(left, calm || (!left && self.slides.section.is_none()), SLIDE_MS),
@@ -141,7 +140,7 @@ impl Workspace {
         }
         let bar = section.or(self.slides.section.filter(|_| left_moves)).map(|section| {
             let bar = self.render_bar(section, cx).into_any_element();
-            self.overlay(bar, true, crate::SECTION, (crate::TOP_BAR, crate::RAIL, l))
+            self.overlay(bar, true, crate::SECTION, (crate::TOP_BAR, crate::RAIL, l), cx)
         });
         // The folded drawer: its conversation or transcript again, as the model still holds it.
         let drawer = drawer.or_else(|| {
@@ -153,7 +152,7 @@ impl Workspace {
         });
         let inner = self.slides.inner;
         let drawer =
-            drawer.map(|body| self.overlay(body, false, inner, (crate::TOP_BAR, crate::drawer_rail::WIDTH, r)));
+            drawer.map(|body| self.overlay(body, false, inner, (crate::TOP_BAR, crate::drawer_rail::WIDTH, r), cx));
         (bar, drawer, l, r)
     }
 
@@ -161,13 +160,21 @@ impl Workspace {
     /// `top` points down and `inset` points in from the window's edge. Slid `t` of the way in.
     /// Open, its body takes the pointer where it is drawn, sliding too: nothing under it is hovered or
     /// clicked. Closed and sliding back, the reverse: drawn only, the pointer goes to what is under it.
-    fn overlay(&self, body: AnyElement, left: bool, width: f32, (top, inset, t): (f32, f32, f32)) -> AnyElement {
+    fn overlay(
+        &self,
+        body: AnyElement,
+        left: bool,
+        width: f32,
+        (top, inset, t): (f32, f32, f32),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shift = (1. - t) * width;
         let inner = div().id(if left { "overlay-left" } else { "overlay-right" }).absolute().top_0().bottom_0();
         let inner = inner.w(px(width)).flex().child(body).child(mark(&self.marks, Mark::Overlay(left)));
         let inner = if left { inner.left(px(-shift)) } else { inner.right(px(-shift)) };
         let open = self.slides.open(left);
-        let inner = if open { inner.occlude() } else { inner };
+        // Occluded, the root's press handling never sees a press here: it runs here too.
+        let inner = if open { inner.occlude().capture_any_mouse_down(cx.listener(Self::press_first)) } else { inner };
         let place = div().absolute().top(px(top)).bottom_0();
         let place = if left { place.left(px(inset)) } else { place.right(px(inset)) };
         // As the side zones' shadow onto the workspace, from the overlay's inner edge.
@@ -175,21 +182,25 @@ impl Workspace {
         if open { place.into_any_element() } else { Inert(place.into_any_element()).into_any_element() }
     }
 
+    /// Whether an open overlay is drawn at `position`: what is under it there is hidden.
+    pub(crate) fn over_overlay(&self, position: Point<Pixels>) -> bool {
+        let marks = self.marks.borrow();
+        [true, false].into_iter().any(|left| {
+            self.slides.open(left) && marks.get(&Mark::Overlay(left)).is_some_and(|b| b.contains(&position))
+        })
+    }
+
     /// A press anywhere in the window, before what is under it takes it: outside both overlays
     /// and both rails, the user's click dismisses them (the core says what closes). The click goes
     /// on to what is under it. Over an overlay nothing here is hovered: it never arrives.
     pub(crate) fn overlay_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.model.overlays() && (self.model.sidebar.is_some() || !self.model.drawer_collapsed());
+        let open = self.model.sidebar.is_some() || !self.model.drawer_collapsed();
         // ⌥-click is the new-task box's reference to what is under it (`compose_point`), not outside it.
         let alt = event.modifiers.alt;
         if !open || alt || event.button != MouseButton::Left || self.on_rails(event.position, window) {
             return;
         }
-        let marks = self.marks.borrow();
-        let over = [true, false].into_iter().any(|left| {
-            self.slides.open(left) && marks.get(&Mark::Overlay(left)).is_some_and(|b| b.contains(&event.position))
-        });
-        drop(marks);
+        let over = self.over_overlay(event.position);
         // The centred new-task box is the drawer's: a click in it is no click outside.
         // So is one in its dropdown, which may hang past it.
         let listed = self.model.dropdown().is_some() || self.model.picker_menu().is_some();

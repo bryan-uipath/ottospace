@@ -423,7 +423,12 @@ impl Model {
     /// True if a terminal is in `path` or below: its shell, the program in front of it, or the
     /// folder it started in.
     pub(crate) fn terminal_in(&self, path: &str) -> bool {
-        let terminal = |pane: &&super::Pane| pane.kind == super::Kind::Terminal;
+        self.terminal_in_but(path, &[])
+    }
+
+    /// `terminal_in`, but for the panes `but` (those about to close).
+    pub(crate) fn terminal_in_but(&self, path: &str, but: &[super::PaneId]) -> bool {
+        let terminal = |pane: &&super::Pane| pane.kind == super::Kind::Terminal && !but.contains(&pane.id);
         let mut cwds = self.panes.iter().filter(terminal).flat_map(|pane| {
             let live = self.terminals.iter().filter(|t| t.pane == pane.id);
             let live: Vec<&str> = live.flat_map(|t| [t.cwd.as_deref(), t.shell.as_deref()]).flatten().collect();
@@ -502,7 +507,7 @@ impl Model {
         let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
         let (repo, branch) = (repo.path.clone(), worktree.branch.clone().unwrap_or_else(|| "(no branch)".into()));
         self.deleting.push(Deleting { path: path.clone(), repo: repo.clone(), branch });
-        effects.push(Effect::RemoveWorktree { task: None, repo, path });
+        effects.push(Effect::RemoveWorktree { task: None, repo, path, force: None });
     }
 
     /// What git did with the user's delete: gone (the list is read again; a workspace whose

@@ -89,6 +89,7 @@ import type {
   Amount,
   Clip,
   Confirm,
+  Discard,
   Unsent,
   ComposeMenu,
   Field,
@@ -1900,7 +1901,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "overlay_panels" || value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
+  if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
   throw wrong(at, "a feature", value);
 }
@@ -2036,9 +2037,17 @@ function confirm(value: unknown, at: string): Confirm {
     close: orNull(num)(o.close, `${at}.close`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
+    // An older app has neither field.
+    discard: o.discard === undefined ? null : orNull(discard)(o.discard, `${at}.discard`),
+    done: o.done === undefined ? null : orNull(num)(o.done, `${at}.done`),
     agents: list(str)(o.agents, `${at}.agents`),
     unsent: list(unsent)(o.unsent, `${at}.unsent`),
   };
+}
+
+function discard(value: unknown, at: string): Discard {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), changes: num(o.changes, `${at}.changes`) };
 }
 
 function unsent(value: unknown, at: string): Unsent {

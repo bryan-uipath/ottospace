@@ -58,6 +58,7 @@
 {"until":"drawer.native.chats.1.dial.collapsed","is":false}
 {"settle":300}
 {"shot":"narrow"}
+{"section":"tasks"}
 {"cmd":"task_group","heading":"sessions"}
 {"cmd":"sessions_range","range":"all"}
 {"until":"sessions_bar.count","is":1}
