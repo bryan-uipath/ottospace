@@ -6840,9 +6840,22 @@ impl Model {
             // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
             Action::LinkOpen { url, pane } => match crate::links::target(&url, None) {
                 Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) => {
-                    // A pane on show only: one of another tab would switch tabs.
-                    let beside = pane.filter(|pane| self.shown_panes().contains(pane));
-                    self.open(Kind::Web { url }, Axis::Right, beside, effects);
+                    // A pane takes the keyboard: the list and the rail give it up.
+                    (self.list, self.rail_focus) = (None, None);
+                    // A pane already open on it is focused, not opened again: one on show first.
+                    // Not a closing workspace's: focusing it would cancel the user's close.
+                    let shown = self.shown_panes();
+                    let on =
+                        |p: &&Pane| matches!(&p.kind, Kind::Web { url: of } if *of == url) && !self.in_closing(p.id);
+                    let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
+                    match open.iter().find(|id| shown.contains(id)).or(open.first()) {
+                        Some(&id) => self.focus(id, effects),
+                        // A pane on show only: one of another tab would switch tabs.
+                        None => {
+                            let beside = pane.filter(|pane| shown.contains(pane));
+                            self.open(Kind::Web { url }, Axis::Right, beside, effects);
+                        }
+                    }
                 }
                 Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
                 _ => {}
@@ -20998,6 +21011,42 @@ mod tests {
         // Its URL is never in the state: a link may carry a token.
         let json = serde_json::to_string(&m.panes).unwrap_or_default();
         assert!(json.contains(r#"{"type":"web"}"#) && !json.contains("example.com"), "{json}");
+    }
+
+    #[test]
+    fn a_link_already_open_in_a_pane_focuses_it() {
+        let mut m = Model::default();
+        let from = m.focused;
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: from };
+        let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        m.update(open("https://example.com/a"));
+        let a = m.focused;
+        m.update(open("https://example.com/b"));
+        assert_eq!(webs(&m), 2);
+        // Its pane again, focused: no third.
+        m.update(open("https://example.com/a"));
+        assert_eq!((webs(&m), m.focused), (2, a));
+        // In another tab: that tab shows, its pane focused; the rail gives up the keyboard.
+        m.update(Action::NewTab);
+        m.rail_focus = Some(zones::RailFocus::Left(Section::Tasks));
+        m.update(open("https://example.com/a"));
+        assert_eq!((webs(&m), m.focused, m.rail_focus), (2, a, None));
+    }
+
+    #[test]
+    fn a_link_open_in_a_closing_workspace_opens_anew_and_leaves_it_closing() {
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: "00000000000000b1".into() });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None };
+        m.update(open("https://example.com/a"));
+        m.update(Action::SpaceHide { index: None });
+        assert!(m.workbooks.closing(1));
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(open("https://example.com/a"));
+        let webs = m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        assert!(m.workbooks.closing(1));
+        assert_eq!(webs, 2);
     }
 
     #[test]
