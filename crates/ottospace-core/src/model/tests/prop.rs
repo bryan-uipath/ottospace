@@ -1385,6 +1385,7 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path() },
+    |g| Action::WebPopOut { pane: g.pane() },
     |_| Action::WebNew,
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
@@ -6825,7 +6826,8 @@ impl Run {
                 }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
-                    ensure!(user && matches!(action, Action::LinkOpen { .. }), "{origin:?}'s {action:?} opened {url}");
+                    let link = matches!(action, Action::LinkOpen { .. } | Action::WebPopOut { .. });
+                    ensure!(user && link, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }

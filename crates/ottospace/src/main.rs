@@ -6094,6 +6094,22 @@ impl Workspace {
             button("web-forward", "›", WebStep::Forward, forward),
             button("web-reload", "↻", WebStep::Reload, true),
         ];
+        // ↗: the page in the default browser (the user's logins there), the pane kept.
+        let out = !url.is_empty();
+        let pop_out = div()
+            .id(("web-pop-out", id))
+            .flex_none()
+            .px_1()
+            .text_color(rgb(if out { theme::TEXT } else { theme::MUTED }))
+            .child("↗")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(out, |d| {
+                d.cursor_pointer().hover(|s| s.text_color(rgb(theme::PRIMARY))).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        drop(this.dispatch(Action::WebPopOut { pane: id }, this.input, window, cx))
+                    },
+                ))
+            });
         let typing = matches!(&self.model.mark_input, Some(MarkInput::Address { pane, .. }) if *pane == id);
         let address = match typing {
             true => div()
@@ -6116,7 +6132,16 @@ impl Workspace {
                 }))
                 .into_any_element(),
         };
-        div().flex().flex_1().min_w_0().gap_1().items_center().children(buttons).child(address).into_any_element()
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .items_center()
+            .children(buttons)
+            .child(address)
+            .child(pop_out)
+            .into_any_element()
     }
 
     /// A web pane's page, its pointer and wheel handed to it (`web::Pointer`). A press still

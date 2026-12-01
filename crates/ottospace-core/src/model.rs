@@ -1043,6 +1043,11 @@ pub enum Action {
     PrOpen {
         path: String,
     },
+    /// The user's ↗ in web pane `pane`'s header: its page in the default browser
+    /// (`Effect::OpenWeb`), the pane kept.
+    WebPopOut {
+        pane: PaneId,
+    },
     /// The user's ⌘B: a web pane beside the focused one, its address to type; on a web pane, that
     /// pane's address (`WebAddressEdit`).
     WebNew,
@@ -3076,6 +3081,7 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::WebPopOut { .. }
             | Action::WebStep { .. }
             | Action::WebAt { .. }
             | Action::RestoreTasks { .. }
@@ -3426,7 +3432,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+            Action::WebNew | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Marks }
@@ -5756,7 +5762,9 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-            Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+            Action::WebNew | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } => {
+                Some(web::USERS_ALONE)
+            }
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -6837,6 +6845,13 @@ impl Model {
             }
             // With `web_panes` a web page opens in a pane beside the clicked one, else in the browser.
             Action::WebNew => self.web_new(Axis::Right, effects),
+            Action::WebPopOut { pane } => {
+                if let Some(Kind::Web { url }) = self.pane(pane).map(|p| &p.kind)
+                    && let Some(url) = web::web_url(url)
+                {
+                    effects.push(Effect::OpenWeb { url });
+                }
+            }
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
@@ -12653,6 +12668,7 @@ mod tests {
         Action::SetPrs { .. },
         Action::SetHeads { .. },
         Action::PrOpen { .. },
+        Action::WebPopOut { .. },
         Action::WebNew,
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
@@ -13127,6 +13143,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
+            Action::WebPopOut { pane: 1 },
             Action::WebNew,
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
@@ -14143,7 +14160,10 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    Action::WebNew
+                    | Action::WebPopOut { .. }
+                    | Action::WebAddressEdit { .. }
+                    | Action::WebStep { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
@@ -22177,7 +22197,10 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebNew | Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    Action::WebNew
+                    | Action::WebPopOut { .. }
+                    | Action::WebAddressEdit { .. }
+                    | Action::WebStep { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
