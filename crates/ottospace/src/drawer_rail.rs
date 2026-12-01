@@ -106,7 +106,7 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
             .child(svg().path("icons/plus.svg").size(px(14.)).text_color(rgb(theme::MUTED)))
-            .child(self.controls.mark("drawer-rail:new"))
+            .child(self.controls.mark_key("drawer-rail:new", crate::new_task_key(cx)))
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("New task in this workspace (⌘N)".into()))))
             .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
         // Cells flush, as the left rail's; the line toward the drawer on all but the selected one.

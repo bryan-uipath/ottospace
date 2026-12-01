@@ -151,6 +151,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     sessions_bar: { count: 0, total: 0, range: "today", collapsed: true, rows: [], enabled: false, reads: 0, slow_reads: 0 },
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
+    routines_bar: { on: false, rows: [] },
     filed: null,
     week_focus: null,
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
@@ -353,6 +354,19 @@ test("a reply the types do not describe is an error that names the place", () =>
   const overlay = { pane: 4, targets: [flattened], count: 1, truncated: { depth: false, nodes: false, timeout: false }, millis: 1, error: null };
   assert.throws(() => snapshot(replyWith(overlay)), /ax_overlay\.targets\[0\]\.source should be an object/);
   assert.throws(() => snapshot({ ...replyWith(null), mode: "zen" }), /mode should be a mode, got "zen"/);
+});
+
+test("sneak's targets parse: a letter, a key's pill, and a row that draws its key with none", () => {
+  const frame = { x: 0, y: 0, w: 28, h: 22 };
+  const own = (id: string) => ({ type: "own", id });
+  const targets = [
+    { label: "a", frame, source: own("rail:tasks"), pill: frame },
+    { label: "", frame, source: own("top:split_right"), key: "⌘E", pill: frame },
+    { label: "", frame, source: own("home:terminal") },
+  ];
+  const raw = { ...replyWith(null), mode: "sneak", sneak: { targets, typed: "", app: null } };
+  const parsed = snapshot(raw);
+  assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
 test("the field of each owner parses: the Apps section's filter too", () => {

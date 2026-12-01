@@ -175,6 +175,8 @@ import type {
   ReposGroup,
   ProjectsBar,
   ProjectRow,
+  RoutinesBar,
+  RoutineRow,
   RepoDirs,
   CheckoutRow,
   PullRequest,
@@ -331,7 +333,7 @@ function mode(value: unknown, at: string): Mode {
 
 function section(value: unknown, at: string): Section {
   if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
-  if (value === "marks" || value === "calendar" || value === "projects") return value;
+  if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -1787,6 +1789,21 @@ function projectsBar(value: unknown, at: string): ProjectsBar {
   return { on: bool(o.on, `${at}.on`), rows: list(projectRow)(o.rows, `${at}.rows`) };
 }
 
+function routinesBar(value: unknown, at: string): RoutinesBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(routineRow)(o.rows, `${at}.rows`) };
+}
+
+function routineRow(value: unknown, at: string): RoutineRow {
+  const o = fields(value, at);
+  return {
+    kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
+    next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
+    bypass: bool(o.bypass, `${at}.bypass`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
 function projectRow(value: unknown, at: string): ProjectRow {
   const o = fields(value, at);
   return {
@@ -1902,7 +1919,7 @@ function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2569,7 +2586,12 @@ function axTarget(value: unknown, at: string): AxTarget {
 }
 
 function sneakTarget(value: unknown, at: string): SneakTarget {
-  return { ...axTarget(value, at), pill: frame(fields(value, at).pill, `${at}.pill`) };
+  const o = fields(value, at);
+  return {
+    ...axTarget(value, at),
+    ...(o.pill === undefined ? {} : { pill: frame(o.pill, `${at}.pill`) }),
+    ...(o.key === undefined ? {} : { key: str(o.key, `${at}.key`) }),
+  };
 }
 
 function sneak(value: unknown, at: string): Sneak {
@@ -3016,6 +3038,7 @@ export function snapshot(value: unknown): Snapshot {
     sessions_bar: sessionsBar(o.sessions_bar, "sessions_bar"),
     repos_bar: list(reposGroup)(o.repos_bar, "repos_bar"),
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
+    routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     filed: orNull(filed)(o.filed, "filed"),
     // Absent from an older build's reply: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),
