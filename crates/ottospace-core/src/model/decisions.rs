@@ -216,7 +216,7 @@ impl Model {
         self.focus.area_of(task.project.as_deref(), repo)
     }
 
-    /// The task ⌘J opens: the first under Needs you, in focus first.
+    /// The task ⌘J opens: the first under Needs you, in focus first, snoozed last.
     pub fn next_task(&self) -> Option<TaskId> {
         let rows = self.task_inbox().into_iter();
         rows.into_iter().find(|(group, _)| *group == crate::tasks::Group::NeedsYou).map(|(_, task)| task.id)
