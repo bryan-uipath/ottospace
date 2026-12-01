@@ -7170,7 +7170,7 @@ impl Workspace {
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, result } in made {
             let repos = repos::scan();
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
@@ -7181,15 +7181,18 @@ impl Workspace {
                         && !repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path)) =>
                 {
                     self.error = Some(format!("Made {path}: its repository is not listed"));
-                    self.dispatch(Action::WorktreeFailed { asked, fresh, repos }, Origin::System, window, cx);
+                    self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
                 }
                 Ok(path) => {
                     let made = Action::WorktreeAdded { repo, path, asked, fresh, repos };
                     drop(self.dispatch(made, Origin::System, window, cx))
                 }
+                // Taken: the core asks for the next pair, unsaid; past its tries it says why.
                 Err(why) => {
-                    self.error = Some(why);
-                    self.dispatch(Action::WorktreeFailed { asked, fresh, repos }, Origin::System, window, cx);
+                    if !(taken && self.model.retries_worktree(&asked)) {
+                        self.error = Some(why);
+                    }
+                    self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
                 }
             }
             cx.notify();

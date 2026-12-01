@@ -6,7 +6,7 @@
 {"click":"repo:{ROOT}/repos/app"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
-{"until":"compose_worktree.branch","is":"fix-the-zoom"}
+{"until":"compose_worktree.branch"}
 {"settle":300}
 {"shot":"box"}
 {"cmd":"key","keys":"cmd-;","as":"user"}

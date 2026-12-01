@@ -24,6 +24,8 @@ pub struct Made {
     pub asked: String,
     /// As asked: a new task's.
     pub fresh: bool,
+    /// A new task's, refused for a branch a ref has: the core may ask for another.
+    pub taken: bool,
     pub result: Result<String, String>,
 }
 
@@ -37,8 +39,9 @@ pub fn start(repo: String, branch: String, path: String, root: Option<String>, f
             Some(root) => add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), fresh),
             None => Err(format!("{path} is not inside worktrees_dir")),
         };
+        let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
         let result = made.map(|target| target.to_string_lossy().into_owned());
-        let _ = done.send(Made { repo, asked: path, fresh, result });
+        let _ = done.send(Made { repo, asked: path, fresh, taken, result });
         ottospace_mac::wake::post();
     });
 }
@@ -120,6 +123,11 @@ fn git_remove(repo: &Path, path: &Path, force: Option<&str>) -> Result<(), (Stri
     })
 }
 
+/// What a fresh worktree's refusal says: a ref has `branch`.
+fn taken_said(branch: &str) -> String {
+    format!("A branch {branch} is there already: no worktree made")
+}
+
 /// Makes the worktree: a local branch is checked out; one only a remote has (`origin/feat`, of one
 /// remote) is made to track it; any other name is a new branch from the repository's HEAD.
 /// `fresh`: only the last; a name any ref has is refused, so no one's code is checked out.
@@ -127,7 +135,7 @@ fn add(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool) -> Resu
     let local = format!("refs/heads/{branch}");
     let exists = git(repo, &["rev-parse", "--verify", "--quiet", &local])?.0;
     if fresh && (exists || !remote_refs(repo, branch)?.is_empty()) {
-        return Err(format!("A branch {branch} is there already: no worktree made"));
+        return Err(taken_said(branch));
     }
     let (target, made) = target(path, root)?;
     // Fresh: never a remote's, even one fetched since the check; `-b` refuses a local one made since.

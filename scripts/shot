@@ -26,6 +26,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"hold":"workbook:3","by":[0,-40]}   the same, the button still down (mid-drag); {"cmd":"key","keys":"escape","as":"user"} or a click ends it
   {"until":"drawer.native.chats.1.transcript.cards","len":1}   wait on the state ("is", "exists")
   {"sleep_ms":700}            wait (motion while recording)
+  {"keep":"compose_worktree.branch","as":"BRANCH"}   that text of the state as `{BRANCH}` in later steps
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
                               "repeat":30000: its text that many times (a big file)
   {"tree":"repos/big","files":2000}   a made-up git repository there: nested folders, most files small
@@ -525,8 +526,17 @@ def run_scenario(binary, scenario, out, record=False):
     try:
         if record and not marked:
             recording = start_recording()
+        kept = {}
         for step in inst.steps:
-            if "cmd" in step:
+            # {NAME}: a value a `keep` step read from the state before (a branch the app picked).
+            for name, value in kept.items():
+                step = json.loads(json.dumps(step).replace("{" + name + "}", json.dumps(value)[1:-1]))
+            if "keep" in step:
+                value = path_get(inst.state(), step["keep"])
+                if not isinstance(value, str):
+                    raise SystemExit(f"{scenario}: no text at {step['keep']}: {value!r}")
+                kept[step["as"]] = value
+            elif "cmd" in step:
                 inst.ok(step)
             elif "shot" in step:
                 path = os.path.join(folder, step["shot"] + ".png")

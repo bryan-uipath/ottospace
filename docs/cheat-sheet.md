@@ -168,7 +168,7 @@ Key Counts forgets it.
 | Start a task in a repository's empty tab | With `place_box`: just type, the box is open at the tab's foot; Esc blurs it, a click brings it back |
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or ✎), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
-| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`): the task opens in a new workspace, git makes a branch named for it and its agent starts there. A name taken: the notice says so and the task waits in the checkout |
+| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵ |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |

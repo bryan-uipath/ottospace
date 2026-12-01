@@ -9331,7 +9331,7 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
-/// there already: nothing made, the task kept, the notice says why.
+/// there already: the next pair's worktree, the agent there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
@@ -9342,7 +9342,6 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     std::fs::create_dir_all(&app).unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
-    git(&app, &["branch", "deploy"]);
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let settings = json!({"repos": repos_in(&root.join("repos")), "session_dirs": {"claude": [sessions.join("claude")]}, "conversation_view": "terminal"});
     let home = user_folder("box-worktree", &settings.to_string());
@@ -9353,7 +9352,6 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];
     let otto = Otto::launch_with("box-worktree", &env);
-    let made = home.canonicalize().unwrap().join("worktrees/app/fix-the-zoom").to_string_lossy().into_owned();
     let space = |reply: &Value| -> Value {
         let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
         spaces.iter().find(|s| s["selected"] == true).cloned().unwrap_or_default()
@@ -9364,7 +9362,11 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
     let typed = otto.user_key("F i x space t h e space z o o m");
-    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": "fix-the-zoom"}));
+    // A word pair, not the prompt's words (`brisk-otter`).
+    let branch = typed["compose_worktree"]["branch"].as_str().unwrap_or_default().to_owned();
+    assert!(branch.split('-').count() == 2 && !branch.contains("zoom"), "{}", typed["compose_worktree"]);
+    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": branch}));
+    let made = home.canonicalize().unwrap().join("worktrees/app").join(&branch).to_string_lossy().into_owned();
     // A client's key changes nothing; the user's does.
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-alt-n"}));
     assert_eq!(reply["compose_worktree"]["new"], true, "a client chose: {}", reply["compose_worktree"]);
@@ -9385,29 +9387,31 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
+    // Named for the task, not its branch.
+    let books = state["workbooks"].as_array().cloned().unwrap_or_default();
+    assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
     let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
     let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
     assert!(stays, "the repository's workspace stays as it was: {spaces:?}");
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
-    assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == "fix-the-zoom"), "{listed:?}");
+    assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 
-    // A branch there already: refused, said, the task kept unstarted, the default as it was.
+    // A branch git has (one Done kept) though no checkout lists it: the next pair, unsaid.
     std::fs::remove_file(bin.join("claude.argv")).unwrap();
     otto.user_key("cmd-n");
-    otto.user_key("d e p l o y");
+    let typed = otto.user_key("d e p l o y");
+    let taken = typed["compose_worktree"]["branch"].as_str().unwrap_or_default().to_owned();
+    assert_ne!(taken, branch, "a second box's own pair");
+    git(Path::new(&app), &["branch", &taken]);
     otto.user_key("enter");
-    let refused = |o: &Otto| {
-        let s = o.call(json!({"cmd": "state"}));
-        (s["notice"] == "A branch deploy is there already: no worktree made").then_some(s)
+    let started_next = |o: &Otto| {
+        let argv = agent_argv(&bin, "claude")?;
+        let dir = argv.first().filter(|dir| dir.contains("/worktrees/app/") && **dir != made)?.clone();
+        (o.call(json!({"cmd": "state"}))["notice"].is_null()).then_some(dir)
     };
-    let state = otto.wait_for("the refusal", refused);
-    let tasks = state["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
-    let task = |title: &str| tasks.iter().find(|t| t["title"] == title).cloned().unwrap_or_default();
-    assert_eq!((&task("Fix the zoom")["repo"], &task("deploy")["repo"]), (&json!(made), &json!(made)), "{tasks:?}");
-    assert_eq!(task("deploy")["state"], "captured");
-    assert_eq!(space(&state)["worktree"], json!(made));
-    assert!(agent_argv(&bin, "claude").is_none(), "an agent started for the refused task");
-    assert!(!home.join("worktrees/app/deploy").exists());
+    let next = otto.wait_for("the agent, in the next pair's worktree", started_next);
+    assert!(!next.ends_with(&format!("/{taken}")) && Path::new(&next).join(".git").is_file(), "{next}");
+    assert!(!home.join("worktrees/app").join(&taken).exists());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
@@ -15336,11 +15340,12 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];
     let otto = Otto::launch_with(name, &env);
-    let made = home.canonicalize().unwrap().join("worktrees/app/fix-login").to_string_lossy().into_owned();
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
-    otto.user_key("f i x space l o g i n");
+    let typed = otto.user_key("f i x space l o g i n");
+    let branch = typed["compose_worktree"]["branch"].as_str().expect("a worktree offered").to_owned();
+    let made = home.canonicalize().unwrap().join("worktrees/app").join(branch).to_string_lossy().into_owned();
     otto.user_key("enter");
     otto.wait_for("the first reply, in its worktree", |o| (finish(o)["offered"] == true).then_some(()));
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
@@ -15369,7 +15374,10 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     let space = selected_space(&otto);
     assert_eq!(space["worktree"], json!(made), "{space}");
     // Done's tip says what it will do with the worktree.
-    let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace · Removes worktree fix-login, unless it has changes";
+    let branch = Path::new(&made).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let tip = format!(
+        "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace · Removes worktree {branch}, unless it has changes"
+    );
     assert_eq!(finish(&otto)["tip"], tip);
     // Dirty: kept, said, and "Remove this worktree?" asked. A client's answer is refused; Esc keeps it.
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
@@ -15418,7 +15426,7 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
         let listed = o.call(json!({"cmd": "state"}))["state"]["repos"][0]["worktrees"].as_array().map(Vec::len);
         (gone && listed == Some(0)).then_some(())
     });
-    assert!(branch_there(&app, "fix-login"), "the branch stays");
+    assert!(branch_there(&app, &branch), "the branch stays");
     // Its workspace, its one task done, is closed, off the row and Workspaces: no New task here.
     let state = otto.call(json!({"cmd": "state"}));
     let rows = state["spaces"].as_array().cloned().unwrap_or_default();
@@ -15502,7 +15510,8 @@ fn done_on_a_dirty_worktree_removes_it_with_its_changes_once_the_user_says_so() 
         let listed = o.call(json!({"cmd": "state"}))["state"]["repos"][0]["worktrees"].as_array().map(Vec::len);
         (!Path::new(&made).exists() && listed == Some(0)).then_some(())
     });
-    assert!(branch_there(&app, "fix-login"), "the branch stays");
+    let branch = Path::new(&made).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    assert!(branch_there(&app, &branch), "the branch stays");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
