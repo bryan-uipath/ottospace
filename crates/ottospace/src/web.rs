@@ -107,7 +107,7 @@ mod cef_pages {
     use core_video::pixel_buffer::{CVPixelBuffer, CVPixelBufferRef};
     use gpui::{
         AnyElement, IntoElement, Keystroke, Modifiers, MouseButton, ObjectFit, ParentElement, Pixels, Point, Styled,
-        canvas, div, prelude::*, surface,
+        canvas, div, prelude::*, px, surface,
     };
     use ottospace_core::model::PaneId;
 
@@ -123,6 +123,9 @@ mod cef_pages {
         wheel: (f32, f32),
         /// The pointer's shape the page asks for over itself (a link's hand, a field's I-beam).
         cursor: gpui::CursorStyle,
+        /// A popup's place over the page (a `<select>`'s list), in points, while it shows, and
+        /// its newest frame: Chromium paints it apart from the page.
+        popup: Option<(Rect, Option<CVPixelBuffer>)>,
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
@@ -199,8 +202,26 @@ mod cef_pages {
 
             fn screen_info(&self, _browser: Option<&mut Browser>, info: Option<&mut ScreenInfo>) -> ::std::os::raw::c_int {
                 let Some(info) = info else { return 0 };
-                info.device_scale_factor = self.painter.frame.borrow().scale;
+                let frame = self.painter.frame.borrow();
+                info.device_scale_factor = frame.scale;
+                // The pane is the page's whole screen: a popup is placed inside it.
+                let (width, height) = (frame.size.0.max(1), frame.size.1.max(1));
+                info.rect = Rect { x: 0, y: 0, width, height };
+                info.available_rect = info.rect.clone();
                 1
+            }
+
+            fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+                let mut frame = self.painter.frame.borrow_mut();
+                frame.popup = (show != 0).then(|| frame.popup.take().unwrap_or_default());
+                drop(frame);
+                super::PAINTED.ring();
+            }
+
+            fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+                if let (Some(rect), Some(popup)) = (rect, self.painter.frame.borrow_mut().popup.as_mut()) {
+                    popup.0 = rect.clone();
+                }
             }
 
             // A GPU frame: Chromium's IOSurface (BGRA), drawn by GPUI's surface as is.
@@ -211,11 +232,9 @@ mod cef_pages {
                 _dirty_rects: Option<&[Rect]>,
                 info: Option<&AcceleratedPaintInfo>,
             ) {
-                // A popup (a <select>'s list) is a second frame: not drawn yet.
+                // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
-                if type_ != PaintElementType::default() {
-                    return;
-                }
+                let popup = type_ != PaintElementType::default();
                 let mut buffer: CVPixelBufferRef = std::ptr::null_mut();
                 // SAFETY: CEF's IOSurface, valid for this call; the pixel buffer retains it.
                 let status = unsafe {
@@ -230,7 +249,14 @@ mod cef_pages {
                     return;
                 }
                 // SAFETY: made above, owned here.
-                self.painter.frame.borrow_mut().surface = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
+                let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
+                let mut frame = self.painter.frame.borrow_mut();
+                match (popup, frame.popup.as_mut()) {
+                    (false, _) => frame.surface = buffer,
+                    (true, Some(shown)) => shown.1 = buffer,
+                    (true, None) => return,
+                }
+                drop(frame);
                 super::PAINTED.ring();
             }
         }
@@ -609,6 +635,7 @@ mod cef_pages {
             let Some(page) = pages.get(&pane) else { return unavailable("Chromium did not open the page", url) };
             let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
             let surface_now = page.frame.borrow().surface.clone();
+            let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
             div()
                 .relative()
                 .size_full()
@@ -638,6 +665,14 @@ mod cef_pages {
                 )
                 .when_some(surface_now, |d, buffer| {
                     d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
+                })
+                // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
+                // through the page's: Chromium knows where it is.
+                .when_some(popup, |d, (rect, buffer)| {
+                    let (x, y, w, h) = (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+                    d.child(
+                        div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).child(surface(buffer).size_full()),
+                    )
                 })
                 .into_any_element()
         }
@@ -775,6 +810,7 @@ mod cef_pages {
             origin: Point::default(),
             wheel: (0., 0.),
             cursor: gpui::CursorStyle::Arrow,
+            popup: None,
             scale: 2.,
             surface: None,
         }));
