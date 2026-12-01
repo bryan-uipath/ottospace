@@ -6454,8 +6454,9 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     };
     whole(&reply);
     for row in &rows {
-        // No group column, a flask for Experimental; the name has no id or stage in it.
-        assert_eq!((&row["group_rect"], &row["stage"]), (&Value::Null, &json!("Experimental")), "{row}");
+        // No group column, its stage's mark; the name has no id or stage in it.
+        let flag = ottospace_core::features::ALL.into_iter().find(|f| row["name"] == f.title()).expect("a flag");
+        assert_eq!((&row["group_rect"], &row["stage"]), (&Value::Null, &json!(flag.stage().label())), "{row}");
         assert!(!row["name"].as_str().unwrap_or("").contains('_'), "{row}");
     }
     assert_eq!((&rows[7]["name"], &rows[7]["on"]), (&json!("Code city"), &json!(false)));
@@ -9992,6 +9993,37 @@ fn overlay_panes(otto: &Otto) -> Value {
     assert_eq!(pane_ids(&drawn).len(), 2, "{}", drawn["bounds"]);
     assert!(drawn["state"]["sidebar"].is_null() && drawn["drawer"]["collapsed"] == true, "{}", drawn["drawer"]);
     drawn
+}
+
+/// The owner: "just have new task down here, already showing (and maybe move the code city up)".
+/// With `place_box`, ⌘T's empty tab has the box at its foot, typing; Esc blurs it, keeping its line;
+/// a click brings it back; ⌘D fills the place past it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn place_box_an_empty_tab_has_the_new_task_box_at_its_foot() {
+    let otto = Otto::launch_with("place-box", &[("OTTOSPACE_FEATURES", "place_box")]);
+    otto.user_key("cmd-t");
+    let open = otto.wait_for("the box at the foot", |o| {
+        let s = o.drawn();
+        (s["compose_placed"] == json!(true) && !s["overlays"]["box"].is_null()).then_some(s)
+    });
+    assert_eq!(open["mode"], json!("compose"));
+    let (boxed, window) = (rect(&open["overlays"]["box"]), rect(&open["window"]));
+    assert!(boxed[1] > window[3] * 0.6, "at the foot, not centred: {boxed:?} in {window:?}");
+    let typed = otto.user_key("f i x");
+    assert_eq!(typed["state"]["compose"], "fix");
+    // Esc blurs it: closed, its line kept on the place's blurred box.
+    let esc = otto.user_key("escape");
+    assert_eq!((&esc["mode"], &esc["state"]["compose"]), (&json!("normal"), &Value::Null));
+    let blurred = otto.control("place-box");
+    let hints: Vec<String> = otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.contains(":")).collect();
+    assert!(hints.iter().any(|id| id.ends_with(":terminal")), "the hints drawn: {hints:?}");
+    assert!(!hints.iter().any(|id| id.ends_with(":new_task")), "the box says what the hint did: {hints:?}");
+    let back = otto.user_click(at(blurred, 0.5, 0.5));
+    assert_eq!((&back["compose_placed"], &back["state"]["compose"]), (&json!(true), &json!("fix")));
+    // ⌘D: a terminal fills the place; the box gives way.
+    let filled = otto.user_key("cmd-d");
+    assert_eq!((&filled["compose_placed"], &filled["state"]["compose"]), (&json!(false), &Value::Null));
 }
 
 /// The owner: "the left pane should be an overlay too and not interfere with the window layout".

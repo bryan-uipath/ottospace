@@ -106,6 +106,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
+/src/(.*/)?place_box\.rs                                                     place_box|new_task|empty|overlay_panels
 /src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run
 /src/(.*/)?event_log(\.rs|/)                                                 log_says
 /src/(.*/)?(links|diff)(\.rs|/)                                              tool_rows|watched|cmd_click

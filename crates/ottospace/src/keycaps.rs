@@ -30,7 +30,7 @@ pub fn key_caps(stroke: &Keystroke, held: Modifiers, fired: bool) -> Div {
 }
 
 /// A command's first key in the keymap.
-fn stroke(keymap: &Keymap, command: Command) -> Option<Keystroke> {
+pub(crate) fn stroke(keymap: &Keymap, command: Command) -> Option<Keystroke> {
     key_use::first_stroke(keymap, commands::action(command).as_ref())
 }
 

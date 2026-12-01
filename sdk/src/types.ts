@@ -198,7 +198,8 @@ export type Feature =
   | "decision_sources"
   | "web_panes"
   | "dictation"
-  | "routines";
+  | "routines"
+  | "place_box";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -2528,6 +2529,8 @@ export interface Snapshot {
   compose_host: "drawer" | "bar" | null;
   /** The user's box is drawn centred over the dimmed panes, not in the drawer. */
   compose_centred: boolean;
+  /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
+  compose_placed: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
