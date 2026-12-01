@@ -167,7 +167,7 @@ fn node_of(node: &CdpNode, secret: &[u64]) -> Node {
     let value = node.value.as_ref().and_then(CdpValue::text);
     let property = |name: &str| node.properties.iter().find(|p| p.name == name).map(|p| &p.value.value);
     let disabled = matches!(property("disabled"), Some(Some(Value::Bool(true))));
-    // A credential field the DOM names (`SECRET_FIELDS`), shown or not; or a value all bullets,
+    // A credential field the DOM names (`secret`), shown or not; or a value all bullets,
     // as Chromium masks a password.
     let masked = node.backend_dom_node_id.is_some_and(|id| secret.contains(&id))
         || value.as_deref().is_some_and(|value| value.chars().all(|c| c == '•'));
@@ -182,10 +182,33 @@ fn node_of(node: &CdpNode, secret: &[u64]) -> Node {
     }
 }
 
-/// The fields whose values a task never reads: passwords, also one shown as text, and one-time
-/// codes. A CSS selector for DevTools' `DOM.querySelectorAll`.
-pub const SECRET_FIELDS: &str = "input[type=password i], input[autocomplete~=current-password i], \
-    input[autocomplete~=new-password i], input[autocomplete~=one-time-code i]";
+/// The most fields of a page asked of the DOM at a read: those past it keep no value.
+pub const FIELDS_ASKED: usize = 200;
+
+/// Roles of a field that holds what is typed.
+const FIELDS: [&str; 4] = ["textbox", "searchbox", "combobox", "spinbutton"];
+
+impl CdpNode {
+    /// A field that holds typed text: its value is read only once the DOM says it is no credential.
+    pub fn field(&self) -> bool {
+        let role = self.role.as_ref().and_then(CdpValue::text).unwrap_or_default();
+        FIELDS.contains(&role.as_str())
+    }
+}
+
+/// Whether a node, by its DOM attributes (`DOM.describeNode`'s `[name, value, …]`), is a credential
+/// field: `type=password`, also one shown as text (`autocomplete` `current-password`,
+/// `new-password`), or a one-time code. Its value is never read.
+pub fn secret(attributes: &[String]) -> bool {
+    let credential = ["current-password", "new-password", "one-time-code"];
+    attributes.chunks(2).any(|pair| match pair {
+        [name, value] if name.eq_ignore_ascii_case("type") => value.eq_ignore_ascii_case("password"),
+        [name, value] if name.eq_ignore_ascii_case("autocomplete") => {
+            value.split_whitespace().any(|token| credential.iter().any(|c| token.eq_ignore_ascii_case(c)))
+        }
+        _ => false,
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -228,13 +251,23 @@ mod tests {
         // The password's value goes once the agent sees it.
         let seen = crate::agent_mode::seen(tree.root);
         assert_eq!(seen.children[2].value, None);
-        // One the user shows as text: the DOM names it (`SECRET_FIELDS`), and its value goes too.
+        // One the user shows as text: the DOM names it (`secret`), and its value goes too.
         let mut shown = node("2", "textbox", "Password", &[], Some("1"));
         shown.value = Some(CdpValue { value: Some(Value::Text("hunter22".into())) });
         shown.backend_dom_node_id = Some(9);
         let page = vec![node("1", "RootWebArea", "", &["2"], None), shown];
         let seen = crate::agent_mode::seen(super::tree(page, Limits::default(), &[9]).root);
         assert_eq!(seen.children[0].value, None);
+    }
+
+    #[test]
+    fn a_credential_field_is_known_by_its_dom_attributes() {
+        let attrs = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(secret(&attrs(&["id", "p", "type", "Password"])));
+        assert!(secret(&attrs(&["type", "text", "autocomplete", "username current-password"])));
+        assert!(secret(&attrs(&["autocomplete", "one-time-code"])));
+        assert!(!secret(&attrs(&["type", "email", "name", "password"])));
+        assert!(node("1", "textbox", "", &[], None).field() && !node("1", "button", "", &[], None).field());
     }
 
     #[test]
