@@ -213,7 +213,11 @@ mod cef_pages {
 
             fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
                 let mut frame = self.painter.frame.borrow_mut();
-                frame.popup = (show != 0).then(|| frame.popup.take().unwrap_or_default());
+                if show == 0 {
+                    frame.popup = None;
+                } else {
+                    frame.popup.get_or_insert_default();
+                }
                 drop(frame);
                 super::PAINTED.ring();
             }
@@ -222,6 +226,7 @@ mod cef_pages {
                 if let (Some(rect), Some(popup)) = (rect, self.painter.frame.borrow_mut().popup.as_mut()) {
                     popup.0 = rect.clone();
                 }
+                super::PAINTED.ring();
             }
 
             // A GPU frame: Chromium's IOSurface (BGRA), drawn by GPUI's surface as is.
@@ -671,7 +676,13 @@ mod cef_pages {
                 .when_some(popup, |d, (rect, buffer)| {
                     let (x, y, w, h) = (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
                     d.child(
-                        div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).child(surface(buffer).size_full()),
+                        div()
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y))
+                            .w(px(w))
+                            .h(px(h))
+                            .child(surface(buffer).size_full().object_fit(ObjectFit::Fill)),
                     )
                 })
                 .into_any_element()
