@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::agent_mode::{AppUse, Level};
-use crate::ax::{Frame, Source};
+use crate::ax::{Frame, Shortcut, Source};
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
@@ -26,6 +26,7 @@ use crate::model::reorder::{Reorder, ReorderItem};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
+use crate::routines::{Broken, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::sneak_apps;
@@ -943,6 +944,11 @@ impl Gen<'_> {
                 _ => Source::Own { id: g.name(CONTROLS) },
             },
             clip: None,
+            key: match g.rng.below(6) {
+                0 => Some(Shortcut::Key("⌘E".into())),
+                1 => Some(Shortcut::Drawn),
+                _ => None,
+            },
         };
         (0..n).map(|i| target(self, i)).collect()
     }
@@ -2358,6 +2364,24 @@ const MAKERS: &[Make] = &[
         Action::SetProjects { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| project(g)).collect() }
     },
     |g| {
+        // A few made-up routines, a name sometimes twice, and files that did not read.
+        let routine = |g: &mut Gen| Routine {
+            // Sometimes with a space that cleaning drops: still one name.
+            name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
+            file: format!("{}.md", g.rng.below(6)),
+            trigger: match g.rng.coin() {
+                true => Trigger::Cron { pattern: "0 7 * * *".into() },
+                false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
+            },
+            next_fire: g.rng.coin().then(|| g.time()),
+            model: g.rng.coin().then(|| g.text()),
+            permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
+        };
+        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
+        let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
+        Action::SetRoutines { on: g.rng.coin(), listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
+    },
+    |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
         Action::RestoreProjects { placed, used }
@@ -3153,14 +3177,11 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
-    // A snoozed task is put away with its agent running; once it has worked, only while it works.
+    // A snoozed task's agent runs (put away, or opened since: a preview); once it has worked, only while it works.
     for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
         let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
         let alive = m.agent_runs(&Subject::Task(id));
-        ensure!(
-            m.put_away(id) && alive && (running || !worked),
-            "snoozed task {id}: worked {worked}, running {running}"
-        );
+        ensure!(alive && (running || !worked), "snoozed task {id}: worked {worked}, running {running}");
     }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
     ensure!(offered.is_none_or(|id| m.put_away(id)), "Done of task {offered:?} offered back, not put away");
@@ -3271,6 +3292,15 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(unique(&order) && order.len() == m.projects.listed.len(), "projects listed as {order:?}");
     let rows = m.projects.rows();
     ensure!(rows.windows(2).all(|w| w[0].placed || !w[1].placed), "a placed project after one not placed");
+    // Routines is open, or has the rail's keyboard, only while there is a folder; each name once,
+    // a row for each routine and each file that did not read.
+    let routines_shown =
+        m.sidebar == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
+    ensure!(!routines_shown || m.routines.on, "the Routines section with no folder");
+    let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
+    ensure!(unique(&names), "routines named twice: {names:?}");
+    let rows = m.routines.listed.len() + m.routines.broken.len();
+    ensure!(m.routines.rows().len() == rows, "routine rows {} of {rows}", m.routines.rows().len());
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
         m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
@@ -3699,7 +3729,14 @@ fn check(m: &Model) -> Result<(), String> {
         );
     }
     if let Some(sneak) = &m.sneak {
-        let labels: Vec<&str> = sneak.targets.iter().map(|t| t.label.as_str()).collect();
+        // A control with a key of its own has no letters; one that draws its key, no pill.
+        let keyed = |t: &&crate::ax::Labelled| t.target.key.is_some();
+        let lettered = sneak.targets.iter().filter(|t| !keyed(t));
+        ensure!(sneak.targets.iter().filter(keyed).all(|t| t.label.is_empty()), "a control with a key has letters");
+        ensure!(lettered.clone().all(|t| !t.label.is_empty()), "a control without a key has no letters");
+        let drawn = |t: &crate::ax::Labelled| t.target.key == Some(crate::ax::Shortcut::Drawn);
+        ensure!(sneak.targets.iter().filter(|t| drawn(t)).all(|t| t.pill.is_none()), "a drawn key has a pill");
+        let labels: Vec<&str> = lettered.map(|t| t.label.as_str()).collect();
         ensure!(!labels.is_empty(), "sneak mode is on with no label");
         let prefix = |a: &&str, b: &&str| a.starts_with(*b);
         let free =
@@ -3723,7 +3760,7 @@ fn check(m: &Model) -> Result<(), String> {
         // Every label is drawn where its targets now place it (`{:?}`: a NaN frame is never `==`).
         let mut again = sneak.targets.clone();
         crate::sneak_place::place(&mut again);
-        let placed = sneak.targets.iter().all(|t| t.pill.is_some());
+        let placed = sneak.targets.iter().filter(|t| !drawn(t)).all(|t| t.pill.is_some());
         ensure!(placed && format!("{again:?}") == format!("{:?}", sneak.targets), "a pill is stale or missing");
         // Over the new-task box: its own controls alone, none of an app's.
         let own =
@@ -7391,6 +7428,8 @@ fn code(sent: &Envelope) -> String {
         "ColorRule",
         "PickWindow",
         "Project",
+        "Routine",
+        "Broken",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("verb", "Verb"),
@@ -7406,6 +7445,7 @@ fn code(sent: &Envelope) -> String {
         ("heading", "Heading"),
         ("section", "Section"),
         ("source", "Source"),
+        ("key", "Shortcut"),
         ("of", "MarkOf"),
         ("mark", "MarkRef"),
         ("field", "marks::Field"),
@@ -7444,6 +7484,7 @@ fn code(sent: &Envelope) -> String {
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
+        ("trigger", "Trigger"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {
@@ -8888,6 +8929,7 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
         frame: Frame { x, y: 0., w: 20., h: 20. },
         source: Source::Own { id: id.into() },
         clip: None,
+        key: None,
     };
     // 17 controls take one letter each; the ×'s two-letter label starts with the 18th, `o`.
     let mut targets: Vec<Target> = (0..17).map(|i| own(&format!("c{i}"), i as f64 * 30.)).collect();
@@ -8915,8 +8957,12 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
 /// An app's control had a one-letter label (`s`): one stray key pressed it. (Found by review.)
 #[test]
 fn one_key_never_presses_in_an_app() {
-    let own =
-        Target { frame: Frame { x: 0., y: 0., w: 20., h: 20. }, source: Source::Own { id: "c0".into() }, clip: None };
+    let own = Target {
+        frame: Frame { x: 0., y: 0., w: 20., h: 20. },
+        source: Source::Own { id: "c0".into() },
+        clip: None,
+        key: None,
+    };
     let button = crate::ax::Node {
         role: "AXButton".into(),
         actions: vec!["AXPress".into()],
@@ -10726,6 +10772,7 @@ fn seed_42928_a_pen_round_ends_with_its_tab_put_away() {
         frame: Frame { x: 0.0, y: 20.0, w: -4.0, h: 0.0 },
         source: Source::Own { id: "rail:apps".into() },
         clip: None,
+        key: None,
     };
     replay(&[
         Action::Open { kind: slack, axis: Axis::Right, beside: None }.sent_by(Origin::User),

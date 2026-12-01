@@ -10,7 +10,8 @@ gone: it did not say how long, or whether it comes back.
   the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked
   since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
   background review), it waits for the next turn. Not kept in `layout.json`: after a restart it is
-  on the rail. Its row in Tasks brings it back sooner.
+  on the rail. Snoozed, it is last under Needs you, and ⌘J picks another first. Its row in Tasks
+  opens it (on the rail, in front) still snoozed: a preview; its agent's news ends the snooze.
 - **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn), the offer under the last reply): the task is
   `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
   folds into its rail, the task leaves the rail. Its workspace stays on the top row, unless it is the
@@ -94,5 +95,5 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
 - Who: the user alone. `TaskDone`, `TaskAwait` and `DoneUndo` from any other origin are refused
   (`finish::USERS_ALONE`).
 - Property rules: a task the user marked done has no running agent, or its stop was asked; one put
-  away is not on the rail nor in front; a snoozed one is away with its agent running, and once it
+  away is not on the rail nor in front; a snoozed one has its agent running, and once it
   has worked, only while it works; the seal plays only for the user's Done.

@@ -16,7 +16,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"settle":true}             wait for the frame that draws the last request (`settle`:500: and 500 ms)
   {"section":"tasks"}         that sidebar section open, as the user's: toggled only if it is not (a row chosen closes it)
   {"click":"task:1"}          the user's click on a named control (ids: {"controls":true}); "at":[x,y]
-                              "button":"right": a right click
+                              "button":"right": a right click; "modifiers":["cmd"]: with those keys held
   {"hover":"task:1"}          the pointer over a named control, or {"hover":{"rect":"calendar.band.blocks.0.rect"}}
                               (a point the state gives, [x, y], is taken as it is: {"rect":"city.lit_tops.0"})
                               "modifiers":["cmd"]: with those keys held
@@ -542,7 +542,7 @@ def run_scenario(binary, scenario, out, record=False):
                 x, y = inst.control(step["click"], step.get("at", [0.5, 0.5]))
                 button = {"button": step["button"]} if "button" in step else {}
                 for action in ["down", "up"]:
-                    inst.ok({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": step.get("clicks", 1), "as": "user", **button})
+                    inst.ok({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": step.get("clicks", 1), "modifiers": step.get("modifiers", []), "as": "user", **button})
             elif "hover" in step:
                 x, y = inst.control(step["hover"], step.get("at", [0.5, 0.5]))
                 inst.ok({"cmd": "mouse", "action": "move", "x": x, "y": y, "modifiers": step.get("modifiers", []), "as": "user"})
