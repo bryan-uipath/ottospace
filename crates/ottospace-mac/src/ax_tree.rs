@@ -132,6 +132,7 @@ fn read_node(
         identifier: text(9),
         focused: flag(values[10].as_deref()),
         settable: INPUT.contains(&role.as_str()) && settable(element),
+        reference: None,
         children: Vec::new(),
     };
     Ok((node, children(values[8].as_deref())))

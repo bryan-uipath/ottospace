@@ -2506,7 +2506,15 @@ const MAKERS: &[Make] = &[
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
-        what: g.rng.pick(&[AppUse::Read, AppUse::Look]),
+        what: g.rng.pick(&[
+            AppUse::Read,
+            AppUse::Look,
+            AppUse::Click,
+            AppUse::Type,
+            AppUse::Key,
+            AppUse::Scroll,
+            AppUse::Go,
+        ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
     },

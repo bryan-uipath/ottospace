@@ -1975,7 +1975,10 @@ empty and not renamed, and the main window shows the tab again.
   is Off; grants are not kept over a restart. See and act presses nothing yet (stage (c)). A web
   pane (`web_panes`) has the same robot and grant: a page you opened in a task's workspace starts at
   the default; `app_read` answers with the page's accessibility tree from the browser (and its
-  address, to that task only), `app_look` with a picture of the page.
+  address, to that task only), `app_look` with a picture of the page. At See and act the task
+  acts on its page: `web_click`, `web_type` (never a password field), `web_key`, `web_scroll`,
+  `web_go` (also MCP tools; the agent's CLI asks you before each, as its permission mode says).
+  Another profile sets the pane Off.
 
 ### Zoom out
 

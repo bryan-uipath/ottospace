@@ -61,7 +61,7 @@ fn without_user(url: &str) -> String {
 /// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
 /// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
 /// `https://` (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
-pub(crate) fn address(typed: &str) -> Option<String> {
+pub fn address(typed: &str) -> Option<String> {
     let typed = typed.trim();
     let lower = typed.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {

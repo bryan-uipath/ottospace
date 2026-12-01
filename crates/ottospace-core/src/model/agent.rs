@@ -219,9 +219,16 @@ impl Model {
                 "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
             ));
         }
+        if what.acts() && grant.level < Level::Act {
+            return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));
+        }
+        if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
+            return Err(agent_mode::APPS_SEEN_ONLY.into());
+        }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
-        if last.is_some_and(|at| now.saturating_sub(*at) < agent_mode::EVERY_MS) {
-            return Err(format!("pane {pane} was {} less than a second ago: try again in a moment", what.verb()));
+        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
+            let when = if what.acts() { "a moment" } else { "less than a second" };
+            return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
     }

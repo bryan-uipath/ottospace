@@ -24,6 +24,66 @@ const WIDTH: f32 = 250.;
 const ITEM: f32 = 30.;
 /// The longest side of a look's picture, in pixels.
 const LOOK_MOST: usize = 1600;
+/// What a task does on its web page, at See and act (`web_click`, `web_type`, …).
+pub(crate) enum WebAct {
+    /// A click in the middle of a node of the page's tree, by its `ref`.
+    Click(u64),
+    /// Text typed into a field, by its `ref`.
+    Type(u64, String),
+    /// A named key (`ax_web::key`).
+    Key(String),
+    /// Scrolled, in points, down positive.
+    Scroll(i32),
+    /// Sent to an address.
+    Go(String),
+}
+
+/// The farthest a task scrolls a page at once, in points.
+const SCROLL_MOST: i32 = 5000;
+
+impl WebAct {
+    fn used(&self) -> AppUse {
+        match self {
+            WebAct::Click(_) => AppUse::Click,
+            WebAct::Type(..) => AppUse::Type,
+            WebAct::Key(_) => AppUse::Key,
+            WebAct::Scroll(_) => AppUse::Scroll,
+            WebAct::Go(_) => AppUse::Go,
+        }
+    }
+
+    /// What its reply says it did.
+    fn done(&self) -> &'static str {
+        match self {
+            WebAct::Click(_) => "click",
+            WebAct::Type(..) => "type",
+            WebAct::Key(_) => "key",
+            WebAct::Scroll(_) => "scroll",
+            WebAct::Go(_) => "go",
+        }
+    }
+
+    /// What is wrong with it before any page is asked: an unknown key, too long a text, an address
+    /// that is not a web page's, too far a scroll.
+    fn check(&self) -> Result<(), String> {
+        match self {
+            WebAct::Type(_, text) if text.chars().count() > ottospace_core::ax_web::MAX_TYPED => {
+                Err(format!("at most {} characters at once", ottospace_core::ax_web::MAX_TYPED))
+            }
+            WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => Err(format!(
+                "no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown"
+            )),
+            WebAct::Scroll(dy) if dy.abs() > SCROLL_MOST => Err(format!("at most {SCROLL_MOST} points at once")),
+            WebAct::Go(url) if ottospace_core::model::web::address(url).is_none() => {
+                Err("not a web address: http or https only".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// How a DevTools step the page did not do starts its error.
+const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
@@ -329,6 +389,8 @@ impl Workspace {
             (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
             (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), limits, reply, cx),
             (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
+            // An act comes by `serve_web_act`.
+            _ => drop(reply.send(control::error("not a read"))),
         }
     }
 
@@ -356,6 +418,40 @@ impl Workspace {
             .detach();
     }
 
+    /// At See and act on a web pane, for the task whose pass asks: a click, typing, a key, a scroll
+    /// or an address (`WebAct`), through the page's DevTools. Each is a row in the task's
+    /// conversation; the grant is checked again before each step reaches the page.
+    pub(crate) fn serve_web_act(
+        &mut self,
+        pane: PaneId,
+        act: WebAct,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, act.used(), at).and_then(|task| act.check().map(|_| task));
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what: act.used(), refused, at }, Origin::System, window, cx);
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let done = act.done();
+        cx.spawn(async move |this, cx| {
+            let answer = match web_act(&this, cx, pane, (task, pass), act).await {
+                Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                Err(why) => control::error(&why),
+            };
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
     /// Still granted to `task` at See or more, the flag on: an answer read before an Off is dropped.
     fn still_sees(&self, pane: PaneId, task: TaskId) -> bool {
         let granted = |grant: &ottospace_core::agent_mode::Grant| grant.task == Some(task) && grant.level >= Level::See;
@@ -365,6 +461,12 @@ impl Workspace {
     /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
         self.still_sees(pane, task) && self.caller(pass) == Caller::Task(task)
+    }
+
+    /// As `still_answers`, at See and act: a step of an act goes to the page only then.
+    fn still_acts(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
+        let act = self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level == Level::Act);
+        act && self.still_answers(pane, (task, pass))
     }
 
     fn serve_read(
@@ -595,4 +697,108 @@ impl Workspace {
             }
         }
     }
+}
+
+/// One DevTools method on pane `pane`'s page, for an act of `task`: sent only while the pane is
+/// still at See and act for it; its result.
+async fn ask(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    (task, pass): (TaskId, Option<&Pass>),
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let answer = this
+        .update(cx, |this, _| {
+            if !this.still_acts(pane, (task, pass)) {
+                return Err("agent mode is no longer See and act on this pane".to_string());
+            }
+            this.web.devtools(pane, method, params).ok_or_else(|| "no page open in this pane".to_string())
+        })
+        .map_err(|_| "ottospace is closing".to_string())??;
+    let json = cx
+        .background_executor()
+        .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().flatten() })
+        .await
+        .ok_or_else(|| format!("{PAGE_FAILED} {method}"))?;
+    serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
+}
+
+/// A task's act on its web page, step by step through DevTools.
+async fn web_act(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    (task, pass): (TaskId, Option<Pass>),
+    act: WebAct,
+) -> Result<(), String> {
+    use serde_json::json;
+    let who = (task, pass.as_ref());
+    // The page could not do it for this node: it is gone. Any other refusal stands as it is.
+    let gone = |node: u64| {
+        move |why: String| match why.starts_with(PAGE_FAILED) {
+            true => format!("no node {node} on the page now: app_read it again"),
+            false => why,
+        }
+    };
+    match act {
+        WebAct::Click(node) => {
+            ask(this, cx, pane, who, "DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let quads = ask(this, cx, pane, who, "DOM.getContentQuads", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let quad: Vec<f64> =
+                quads["quads"][0].as_array().map(|q| q.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
+            if quad.len() != 8 {
+                return Err(format!("node {node} is not drawn: nothing to click"));
+            }
+            let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
+            let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
+            for (kind, button) in [("mouseMoved", "none"), ("mousePressed", "left"), ("mouseReleased", "left")] {
+                let event = json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
+                ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
+            }
+        }
+        WebAct::Type(node, text) => {
+            let described = ask(this, cx, pane, who, "DOM.describeNode", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let attributes: Vec<String> = described["node"]["attributes"]
+                .as_array()
+                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            if ottospace_core::ax_web::secret(&attributes) {
+                return Err(format!("node {node} is a password field: a task never types into one"));
+            }
+            ask(this, cx, pane, who, "DOM.focus", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
+            ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await?;
+        }
+        WebAct::Key(name) => {
+            let key = ottospace_core::ax_web::key(&name).ok_or_else(|| format!("no key {name:?}"))?;
+            let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
+            for kind in [down, "keyUp"] {
+                let mut event =
+                    json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
+                if let (Some(text), true) = (key.text, kind == "keyDown") {
+                    event["text"] = text.into();
+                }
+                ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await?;
+            }
+        }
+        WebAct::Scroll(dy) => {
+            let metrics = ask(this, cx, pane, who, "Page.getLayoutMetrics", json!({})).await?;
+            let view = &metrics["cssVisualViewport"];
+            let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
+            let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
+        }
+        WebAct::Go(url) => {
+            let url = ottospace_core::model::web::address(&url).ok_or("not a web address")?;
+            ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
+        }
+    }
+    Ok(())
 }

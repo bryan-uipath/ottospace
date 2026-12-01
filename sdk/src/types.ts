@@ -2963,6 +2963,8 @@ export interface AxNode {
   frame?: Frame;
   enabled?: boolean;
   actions?: string[];
+  /** A web page's node: what `webClick` and `webType` name it by. */
+  ref?: number;
   children?: AxNode[];
   /** A test fixture's only (`inspectorFixture`): `ax_tree` never returns these. */
   identifier?: string;
@@ -2984,7 +2986,15 @@ export interface AppReadReply {
   task: TaskId | null;
   window: Frame;
   millis: number;
-  captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode };
+  captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
+}
+
+/** `webClick`, `webType`, `webKey`, `webScroll`, `webGo`: what was done. */
+export interface WebActReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  done: "click" | "type" | "key" | "scroll" | "go";
 }
 
 /** `appLook`: where the picture of the pane was written. */

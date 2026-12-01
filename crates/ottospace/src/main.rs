@@ -3719,6 +3719,27 @@ impl Workspace {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), reply, window, cx);
                     continue;
                 }
+                // At See and act, the page's task acts on it (agent mode): its pass says who asks.
+                Request::WebClick { pane, node } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebType { pane, node, text } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Type(node, text), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebKey { pane, key } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Key(key), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebScroll { pane, dy } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Scroll(dy), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebGo { pane, url } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
+                    continue;
+                }
                 Request::AxOverlay { refresh } => {
                     failure = self.toggle_ax_overlay(refresh, window, cx).err();
                     None

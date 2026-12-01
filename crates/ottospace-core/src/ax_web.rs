@@ -29,6 +29,8 @@ pub struct CdpNode {
     pub child_ids: Vec<String>,
     #[serde(default)]
     pub parent_id: Option<String>,
+    #[serde(default, rename = "backendDOMNodeId")]
+    pub backend_dom_node_id: Option<u64>,
 }
 
 /// An `AXValue`: its `value` is a string, a number or a boolean.
@@ -173,8 +175,51 @@ fn node_of(node: &CdpNode) -> Node {
         description: node.description.as_ref().and_then(CdpValue::text),
         value,
         enabled: disabled.then_some(false),
+        reference: node.backend_dom_node_id,
         ..Node::default()
     }
+}
+
+/// The longest text a task types at once (`web_type`).
+pub const MAX_TYPED: usize = 4000;
+
+/// A key a task presses on a page (`web_key`), as DevTools' `Input.dispatchKeyEvent` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub key: &'static str,
+    pub code: &'static str,
+    pub windows: u32,
+    /// What it types (Enter's `\r` submits a form).
+    pub text: Option<&'static str>,
+}
+
+/// A key by its name: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows,
+/// `home`, `end`, `pageup`, `pagedown`. None: any other (a letter is typed with `web_type`).
+pub fn key(name: &str) -> Option<Key> {
+    let key = |key, code, windows, text| Key { key, code, windows, text };
+    Some(match name {
+        "enter" => key("Enter", "Enter", 13, Some("\r")),
+        "tab" => key("Tab", "Tab", 9, None),
+        "escape" => key("Escape", "Escape", 27, None),
+        "backspace" => key("Backspace", "Backspace", 8, None),
+        "delete" => key("Delete", "Delete", 46, None),
+        "space" => key(" ", "Space", 32, Some(" ")),
+        "left" => key("ArrowLeft", "ArrowLeft", 37, None),
+        "up" => key("ArrowUp", "ArrowUp", 38, None),
+        "right" => key("ArrowRight", "ArrowRight", 39, None),
+        "down" => key("ArrowDown", "ArrowDown", 40, None),
+        "home" => key("Home", "Home", 36, None),
+        "end" => key("End", "End", 35, None),
+        "pageup" => key("PageUp", "PageUp", 33, None),
+        "pagedown" => key("PageDown", "PageDown", 34, None),
+        _ => return None,
+    })
+}
+
+/// Whether a node, by its DOM attributes (`DOM.describeNode`'s `[name, value, …]`), is a password
+/// field: a task never types into one.
+pub fn secret(attributes: &[String]) -> bool {
+    attributes.chunks(2).any(|pair| matches!(pair, [name, value] if name.eq_ignore_ascii_case("type") && value.eq_ignore_ascii_case("password")))
 }
 
 #[cfg(test)]
@@ -218,6 +263,17 @@ mod tests {
         // The password's value goes once the agent sees it.
         let seen = crate::agent_mode::seen(tree.root);
         assert_eq!(seen.children[2].value, None);
+    }
+
+    #[test]
+    fn a_task_presses_named_keys_and_never_types_a_password() {
+        assert_eq!(key("enter").map(|k| (k.key, k.text)), Some(("Enter", Some("\r"))));
+        assert_eq!(key("down").map(|k| k.windows), Some(40));
+        assert_eq!(key("a"), None);
+        assert_eq!(key("cmd-q"), None);
+        let attrs = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(secret(&attrs(&["id", "p", "type", "Password"])));
+        assert!(!secret(&attrs(&["type", "email", "name", "password"])));
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { Socket } from "node:net";
 import {
   appLookReply,
   appReadReply,
+  webActReply,
   calendarReply,
   noteReply,
   decisionFileReply,
@@ -42,6 +43,7 @@ import type {
   AxTreeArgs,
   InspectorFixtureArgs,
   AppLookReply,
+  WebActReply,
   AppReadArgs,
   AppReadReply,
   CalendarArgs,
@@ -542,6 +544,26 @@ export class Client {
   /** A picture of an app pane, on `appRead`'s terms: the path of a PNG only the user can read. */
   async appLook(args: { pane: number }): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "app_look", ...args }));
+  }
+  /** At See and act on a web pane, for its task: a click on the node `ref` of `appRead`'s tree. */
+  async webClick(args: { pane: number; ref: number }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_click", ...args }));
+  }
+  /** Text typed into the field `ref` (at most 4000 characters; never a password field). */
+  async webType(args: { pane: number; ref: number; text: string }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_type", ...args }));
+  }
+  /** A named key: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, an arrow, `home`, `end`, `pageup`, `pagedown`. */
+  async webKey(args: { pane: number; key: string }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_key", ...args }));
+  }
+  /** The page scrolled by `dy` points, down positive, at most 5000. */
+  async webScroll(args: { pane: number; dy: number }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_scroll", ...args }));
+  }
+  /** The page sent to `url` (http or https). */
+  async webGo(args: { pane: number; url: string }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_go", ...args }));
   }
   /** `appRead`'s older name (default: the focused pane), on its terms. */
   async axTree(args: AxTreeArgs = {}): Promise<AppReadReply> {

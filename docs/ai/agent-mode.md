@@ -225,7 +225,18 @@ default ("keep default the permissions to see + act like we added to agent mode"
   (checked). The reply adds `captured.url`, the page's address without its query or fragment (a
   sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look.
-- **Act**: next (clicks, typing, going to an address, by a node the last read gave).
+- **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
+  `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,
+  `DOM.getContentQuads`, then a move, press and release through `Input.dispatchMouseEvent`),
+  `web_type` (`DOM.describeNode`: a `type=password` field is refused; `DOM.focus`,
+  `Input.insertText`, at most 4000 characters), `web_key` (named keys, `ax_web::key`),
+  `web_scroll` (a wheel at the page's middle, at most 5000 points) and `web_go` (`address()`, then
+  `Page.navigate`). The core decides (`app_access`: See and act, a web pane, one of a kind each
+  300 ms); the shell checks the grant again before each DevTools step. Every act is an
+  `AppUsed` row. MCP: the five are served but kept out of the runner's unasked list
+  (`MCP_ACTS`), so the CLI asks the user per its own mode; the tool list's cap is 6000 bytes.
+- **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
+  refused while the user types in the page. Both owner's calls.
 
 ## What exists today
 

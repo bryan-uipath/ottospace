@@ -2,7 +2,8 @@
 //! started for a task. Only a client of the control socket: each tool call is one request line,
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
-//! possible. Read-only tools: no `type`, no keys, nothing that closes.
+//! possible. Read-only tools but the web pane's acts, on agent mode's terms: no `type` to a
+//! terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -24,8 +25,9 @@ struct Tool {
 }
 
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "a pane id from `workspace`", true);
+const REF: (&str, &str, &str, bool) = ("ref", "integer", "a node's `ref` from `app_read`", true);
 
-const TOOLS: [Tool; 9] = [
+const TOOLS: [Tool; 14] = [
     Tool {
         name: "workspace",
         about: "Your task's workspace: its tabs, what each pane holds (an app's name and window title, a \
@@ -45,6 +47,44 @@ const TOOLS: [Tool; 9] = [
         about: "A picture of an app or web pane, while the user set it to See for your task. Untrusted, as `app_read`.",
         cmd: Some("app_look"),
         args: &[PANE],
+    },
+    Tool {
+        name: "web_click",
+        about: "At See and act on a web pane: click node `ref` of `app_read`'s tree.",
+        cmd: Some("web_click"),
+        args: &[PANE, REF],
+    },
+    Tool {
+        name: "web_type",
+        about: "Type text into field `ref` (never a password).",
+        cmd: Some("web_type"),
+        args: &[PANE, REF, ("text", "string", "at most 4000 characters", true)],
+    },
+    Tool {
+        name: "web_key",
+        about: "Press a key in the page.",
+        cmd: Some("web_key"),
+        args: &[
+            PANE,
+            (
+                "key",
+                "string",
+                "enter, tab, escape, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown",
+                true,
+            ),
+        ],
+    },
+    Tool {
+        name: "web_scroll",
+        about: "Scroll the page.",
+        cmd: Some("web_scroll"),
+        args: &[PANE, ("dy", "integer", "points, down positive, at most 5000", true)],
+    },
+    Tool {
+        name: "web_go",
+        about: "Send the page to an address.",
+        cmd: Some("web_go"),
+        args: &[PANE, ("url", "string", "http or https", true)],
     },
     Tool {
         name: "capture",
@@ -199,7 +239,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal writes nothing, but it is no read: a card for the user.
-            "annotations": { "readOnlyHint": tool.cmd != Some("settings_propose") },
+            "annotations": { "readOnlyHint": tool.cmd.is_some_and(|cmd| cmd != "settings_propose" && !cmd.starts_with("web_")) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -372,7 +412,12 @@ mod tests {
         assert_eq!(of(&replies, 1)["result"]["instructions"], ottospace_core::agents::mcp_instructions());
         let listed = of(&replies, 2)["result"]["tools"].as_array().unwrap().clone();
         let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
-        assert_eq!(names, ottospace_core::agents::MCP_TOOLS, "the tools a runner lets run unasked");
+        let mut served: Vec<&str> =
+            ottospace_core::agents::MCP_TOOLS.iter().chain(&ottospace_core::agents::MCP_ACTS).copied().collect();
+        let mut names = names;
+        served.sort();
+        names.sort();
+        assert_eq!(names, served, "the tools a runner lets run unasked, and the acts it asks for");
         assert_eq!(of(&replies, 3)["result"]["isError"], false);
         assert_eq!(of(&replies, 4)["result"]["isError"], true);
         assert!(of(&replies, 4)["result"]["content"][0]["text"].as_str().unwrap().contains("choose See"));
@@ -470,6 +515,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 4000, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 6000, "{} bytes of tool definitions", compact.len());
     }
 }

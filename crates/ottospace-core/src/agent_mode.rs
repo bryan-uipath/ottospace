@@ -35,6 +35,13 @@ pub const NO_WORKSPACE: &str =
     "no workspace: ask from the agent ottospace started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
+/// The least time between two acts of one kind on one pane (two clicks): a form's field, its
+/// text and its Enter are three kinds.
+pub const ACT_EVERY_MS: u64 = 300;
+/// Why an act is refused at See.
+pub const SEE_ONLY: &str = "it lets your task see it, not act on it";
+/// Why an act on an app pane is refused: only a web page is acted on yet.
+pub const APPS_SEEN_ONLY: &str = "an app pane is only read and looked at for now; acting is on web panes";
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -82,6 +89,16 @@ pub enum AppUse {
     Read,
     /// A picture of its window (`app_look`).
     Look,
+    /// At See and act, on a web page: a click on a node of its tree (`web_click`).
+    Click,
+    /// Text typed into a field (`web_type`).
+    Type,
+    /// A key pressed: Enter, Tab, Escape, an arrow (`web_key`).
+    Key,
+    /// Scrolled (`web_scroll`).
+    Scroll,
+    /// Sent to an address (`web_go`).
+    Go,
 }
 
 impl AppUse {
@@ -89,7 +106,22 @@ impl AppUse {
         match self {
             AppUse::Read => "read",
             AppUse::Look => "looked at",
+            AppUse::Click => "clicked in",
+            AppUse::Type => "typed in",
+            AppUse::Key => "pressed a key in",
+            AppUse::Scroll => "scrolled",
+            AppUse::Go => "sent to an address",
         }
+    }
+
+    /// Whether it acts on the pane: only at See and act.
+    pub fn acts(self) -> bool {
+        !matches!(self, AppUse::Read | AppUse::Look)
+    }
+
+    /// The least time between two of it on one pane.
+    pub fn every_ms(self) -> u64 {
+        if self.acts() { ACT_EVERY_MS } else { EVERY_MS }
     }
 }
 
