@@ -838,7 +838,7 @@ ottospace ctl '{"cmd":"web_go","pane":4,"url":"https://example.com/"}'
 
 `web_click` clicks the middle of node `ref`, scrolled into view; `web_type` focuses field `ref`
 and types (at most 4000 characters; a password field is refused: ask the user to type it);
-`web_key` presses `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, an arrow, `home`,
+`web_key` presses `enter`, `tab`, `escape`, `backspace`, `delete`, `space` (these three only in a text field), an arrow, `home`,
 `end`, `pageup` or `pagedown`; `web_scroll` scrolls by `dy` points (down positive, at most
 5000); `web_go` sends the page to an `http` or `https` address on the internet (never `localhost` or the
 local network: ask the user to open those). Each replies

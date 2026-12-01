@@ -265,7 +265,7 @@ pub fn typable(node_name: &str, attributes: &[String]) -> bool {
 }
 
 /// Whether a named key changes what a field holds (Space types, Backspace and Delete take away):
-/// never pressed while a credential field has the keys.
+/// pressed only while a text field a task may type into (`typable`) has the keys.
 pub fn edits(key: &Key) -> bool {
     key.text == Some(" ") || matches!(key.key, "Backspace" | "Delete")
 }
