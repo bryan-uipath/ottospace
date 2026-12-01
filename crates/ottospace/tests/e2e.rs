@@ -6442,15 +6442,17 @@ fn marks_are_a_way_back_to_a_pane_and_a_tab_and_are_kept_between_runs() {
         otto.call(json!({"cmd": "type", "pane": 1, "text": cd}));
         otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^in-42$", "timeout_ms": 40000}));
 
-        // ⌘B marks the focused pane, named for its directory. ⌘B again takes the mark off.
-        let marked = key("cmd-b");
+        // Mark Pane (the palette's, as the menu's; ⌘B is New Web Page's) marks the focused pane,
+        // named for its directory. Again takes the mark off.
+        let mark_pane = || otto.user_key("cmd-shift-p m a r k space p a n e enter");
+        let marked = mark_pane();
         let mark = mark_named(&marked, "notes");
         assert_eq!(
             (&mark["kind"], &mark["key"], &mark["open"], &mark["pane"], &mark["available"]),
             (&json!("terminal"), &Value::Null, &json!(true), &json!(1), &json!(true)),
             "{mark}"
         );
-        assert_eq!(key("cmd-b")["marks"], json!([]));
+        assert_eq!(mark_pane()["marks"], json!([]));
         // By request, with a letter. The reply is the mark.
         let added = otto.call(json!({"cmd": "mark_add", "pane": 1, "key": "n"}));
         assert_eq!((&added["mark"]["name"], &added["mark"]["key"]), (&json!("notes"), &json!("n")));
@@ -6623,11 +6625,12 @@ fn a_marks_wait_for_a_letter_is_the_users_and_a_mark_taken_off_by_mistake_comes_
     assert_eq!((&empty["marks"], &empty["state"]["sidebar"]), (&json!([]), &json!("marks")));
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "mark_add", "pane": 1, "name": "build", "key": "b"}));
-    // A second ⌘B by mistake takes the mark off, and offers it back; a third puts the same mark
-    // back, with its name and letter.
-    let off = key("cmd-b");
+    // A second Mark Pane by mistake takes the mark off, and offers it back; a third puts the same
+    // mark back, with its name and letter.
+    let mark_pane = || otto.user_key("cmd-shift-p m a r k space p a n e enter");
+    let off = mark_pane();
     assert_eq!((&off["marks"], &off["mark_removed"]), (&json!([]), &json!("build")));
-    let on = key("cmd-b");
+    let on = mark_pane();
     let back = mark_named(&on, "build");
     assert_eq!((&back["key"], &back["pane"], &on["mark_removed"]), (&json!("b"), &json!(1), &Value::Null));
     key("cmd-shift-b");

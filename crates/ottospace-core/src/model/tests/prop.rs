@@ -6012,7 +6012,7 @@ impl Run {
         // own move may give it back first (it ends sneak mode): then the line has it.
         if matches!(action, Action::ComposeAttach { .. } | Action::ComposeRef { .. } | Action::ComposePick { .. })
             && !composing
-            && !m.composing()
+            && !(origin == Origin::User && m.composing())
         {
             ensure!(m.compose_line() == line_before.as_ref(), "the line changed with no keyboard: {line_before:?}");
         }

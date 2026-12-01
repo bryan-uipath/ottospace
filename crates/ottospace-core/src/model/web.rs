@@ -81,6 +81,12 @@ impl Model {
         if let Some(id) = web(self) {
             return self.web_address_edit(id, effects);
         }
+        self.web_beside(axis, effects);
+    }
+
+    /// A new web pane `axis` of the focused one (the picker's Web page, always), its address to type.
+    pub(crate) fn web_beside(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
         if !self.mark_input_may_start() {
             return;
         }
@@ -246,13 +252,19 @@ mod tests {
         // Again on the web pane: its address, no other pane.
         m.update(Action::WebNew);
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 1, Some("address")));
-        // Off: none.
         m.update(Action::MarkCancel);
+        // The picker's Web page on a web pane: a new pane, always.
+        let items = vec![crate::model::PickItem::Web];
+        m.update(Action::OpenPicker { axis: crate::layout::Axis::Right, new_tab: false, items });
+        m.update(Action::PickerChoose { index: Some(0) });
+        assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
+        m.update(Action::MarkCancel);
+        // Off: none.
         let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
         m.update(Action::SetFeatures { features: off });
         m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
         m.update(Action::WebNew);
-        assert_eq!(m.panes.len(), before + 1);
+        assert_eq!(m.panes.len(), before + 2);
     }
 
     #[test]

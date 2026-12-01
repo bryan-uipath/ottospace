@@ -7861,7 +7861,7 @@ impl Model {
                                 self.park_active();
                                 self.push_tab_of(self.space().clone());
                             }
-                            self.web_new(picker.axis, effects);
+                            self.web_beside(picker.axis, effects);
                         }
                     }
                     // Its windows first: the shell lists them (`PickerWindows`).
