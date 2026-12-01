@@ -14,9 +14,9 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
-    KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, ScrollWheelEvent, StrikethroughStyle, UnderlineStyle,
-    Window, div, img, prelude::*, px, rgb,
+    AnyElement, AnyView, Bounds, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource,
+    InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, ScrollHandle, ScrollWheelEvent,
+    StrikethroughStyle, UnderlineStyle, Window, div, img, prelude::*, px, rgb,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Ticket};
@@ -106,7 +106,12 @@ pub struct Look {
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     context: bool,
+    /// Each row drawn last, its id and its child's place in the scroll; the scroll's width then.
+    rows: std::cell::RefCell<(Vec<(u64, usize)>, f32)>,
 }
+
+/// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
+const LAST_ROWS: usize = 2;
 
 /// A question's context past this many lines folds behind "Show all".
 const FOLD_LINES: usize = 6;
@@ -975,7 +980,34 @@ impl Workspace {
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
         };
-        let items = t.items().filter(mine).map(|item| self.chat_item(subject, &key, item, cx));
+        let items: Vec<&ottospace_core::transcript::Item> = t.items().filter(mine).collect();
+        // Rows far from the view stand in at their last height: a frame lays out what is seen.
+        let (laid, width) = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
+        let (view, wide) = (scroll.bounds(), f32::from(scroll.bounds().size.width));
+        let last: HashMap<u64, Bounds<Pixels>> = (wide == width)
+            .then(|| laid.iter().filter_map(|(id, at)| Some((*id, scroll.bounds_for_item(*at)?))).collect())
+            .unwrap_or_default();
+        let rows: Vec<ottospace_core::shown_rows::Laid> = items
+            .iter()
+            .map(|item| last.get(&item.id).map(|b| (f32::from(b.top() - view.top()), f32::from(b.size.height))))
+            .collect();
+        let top = f32::from(-scroll.offset().y);
+        let shown = ottospace_core::shown_rows::shown(&rows, (top, f32::from(view.size.height)), LAST_ROWS);
+        let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
+        let (mut children, mut placed) = (Vec::new(), Vec::new());
+        for ((item, full), row) in items.iter().zip(shown).zip(&rows) {
+            placed.push((item.id, before + children.len() + usize::from(full)));
+            match (full, row) {
+                (false, Some((_, height))) => children.push(self.drawer.texts.stand_in(item.id, px(*height))),
+                _ => {
+                    children.push(self.drawer.texts.row(item.id));
+                    children.push(self.chat_item(subject, &key, item, cx));
+                }
+            }
+        }
+        if let Some(look) = look {
+            look.rows.replace((placed, wide));
+        }
         let list = div()
             .id(ElementId::Name(format!("chat-scroll:{key}").into()))
             .flex_1()
@@ -990,7 +1022,8 @@ impl Workspace {
             .gap_2()
             .children(dropped)
             .children(context.filter(|_| drilled.is_none()))
-            .children(items)
+            .children(children)
+            .child(self.drawer.texts.rows_end())
             .children(drilled.is_none().then(|| self.done_offer_line(subject, cx)).flatten())
             .children((t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx)))
             .on_scroll_wheel(cx.listener({

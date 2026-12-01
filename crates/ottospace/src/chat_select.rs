@@ -3,12 +3,14 @@
 //! the core's `Selection` over them. Only the user's ⌘C or Copy puts text on the clipboard.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, DispatchPhase, HighlightStyle, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, Window, canvas, div, prelude::*, rgb,
+    AnyElement, Bounds, ClickEvent, Context, DispatchPhase, HighlightStyle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, Window, canvas, div, prelude::*,
+    rgb,
 };
 use ottospace_core::selection::{self, Selection};
 use ottospace_core::talk::Subject;
@@ -19,11 +21,20 @@ use crate::Workspace;
 /// Why a client's ⌘C or Copy in a conversation puts nothing on the clipboard.
 pub(crate) const USERS_COPY: &str = "only the user copies from a conversation";
 
-/// One text as the last frame laid it out.
+/// One text as the last frame laid it out. `stand_in`: its row stood in (`shown_rows`), this is
+/// its text as last drawn, at the stand-in's place.
+#[derive(Clone)]
 struct Laid {
     key: String,
     text: SharedString,
     layout: TextLayout,
+    stand_in: Option<Bounds<Pixels>>,
+}
+
+impl Laid {
+    fn bounds(&self) -> Bounds<Pixels> {
+        self.stand_in.unwrap_or_else(|| self.layout.bounds())
+    }
 }
 
 /// The texts of the conversation drawn last, in order: what a press finds, and ⌘C copies from.
@@ -31,17 +42,66 @@ struct Laid {
 struct Drawn {
     subject: Option<Subject>,
     laid: Vec<Laid>,
+    /// Where each row's texts start in `laid`, as painted: its id, drawn in full; `None` after the rows.
+    marks: Vec<(Option<u64>, usize)>,
+    /// Each row's texts the last time it was drawn in full: what it gives while it stands in.
+    rows: HashMap<u64, Vec<Laid>>,
 }
 
 #[derive(Clone, Default)]
 pub struct Texts(Rc<RefCell<Drawn>>);
 
 impl Texts {
-    /// A new frame of `subject`'s transcript: what is not drawn again is gone.
+    /// A new frame of `subject`'s transcript: what is not drawn again is gone, but for the texts of
+    /// rows drawn in full, kept for when they stand in.
     pub(crate) fn begin(&self, subject: &Subject) {
         let mut drawn = self.0.borrow_mut();
+        if drawn.subject.as_ref() != Some(subject) {
+            drawn.rows.clear();
+        }
+        let (marks, laid) = (std::mem::take(&mut drawn.marks), std::mem::take(&mut drawn.laid));
+        for (n, (row, from)) in marks.iter().enumerate() {
+            let to = marks.get(n + 1).map_or(laid.len(), |(_, to)| *to);
+            if let Some(row) = row {
+                drawn.rows.insert(*row, laid[*from..to].to_vec());
+            }
+        }
         drawn.subject = Some(subject.clone());
-        drawn.laid.clear();
+    }
+
+    /// Before row `id`, drawn in full: its texts start here.
+    pub(crate) fn row(&self, id: u64) -> AnyElement {
+        let texts = self.clone();
+        let mark = move |_, _, _: &mut Window, _: &mut gpui::App| {
+            let mut drawn = texts.0.borrow_mut();
+            let at = drawn.laid.len();
+            drawn.marks.push((Some(id), at));
+        };
+        canvas(|_, _, _| {}, mark).absolute().size_0().into_any_element()
+    }
+
+    /// Row `id` standing in, `height` tall: blank, its texts as last drawn still selectable.
+    pub(crate) fn stand_in(&self, id: u64, height: Pixels) -> AnyElement {
+        let texts = self.clone();
+        let paint = move |bounds: Bounds<Pixels>, _, _: &mut Window, _: &mut gpui::App| {
+            let mut drawn = texts.0.borrow_mut();
+            let at = drawn.laid.len();
+            drawn.marks.push((None, at));
+            let kept = drawn.rows.get(&id).cloned().unwrap_or_default();
+            drawn.laid.extend(kept.into_iter().map(|laid| Laid { stand_in: Some(bounds), ..laid }));
+        };
+        canvas(|_, _, _| {}, paint).w_full().h(height).flex_none().into_any_element()
+    }
+
+    /// After the rows: what follows is no row's.
+    pub(crate) fn rows_end(&self) -> AnyElement {
+        let texts = self.clone();
+        let mark = move |_, _, _: &mut Window, _: &mut gpui::App| {
+            let mut drawn = texts.0.borrow_mut();
+            let at = drawn.laid.len();
+            drawn.marks.push((None, at));
+        };
+        canvas(|_, _, _| {}, mark).absolute().size_0().into_any_element()
     }
 
     /// The texts drawn of `subject`, as the core's `Selection` takes them.
@@ -112,7 +172,7 @@ impl Workspace {
             (self.drawer.texts.clone(), styled.layout().clone(), key.to_string(), text.clone());
         // After the text beside it: its layout is laid out by then.
         let note = move |_, _: &mut Window, _: &mut gpui::App| {
-            texts.0.borrow_mut().laid.push(Laid { key, text: laid, layout });
+            texts.0.borrow_mut().laid.push(Laid { key, text: laid, layout, stand_in: None });
         };
         (styled, text, styles, Some(canvas(note, |_, _, _, _| {}).absolute().size_0().into_any_element()))
     }
@@ -164,9 +224,13 @@ impl Workspace {
     fn transcript_at(&mut self, subject: &Subject, at: Point<Pixels>) -> Option<(usize, usize)> {
         self.transcript_sync(subject)?;
         let drawn = self.drawer.texts.0.borrow();
-        let rects: Vec<[f32; 4]> = drawn.laid.iter().map(|laid| crate::rect(laid.layout.bounds())).collect();
+        let rects: Vec<[f32; 4]> = drawn.laid.iter().map(|laid| crate::rect(laid.bounds())).collect();
         let hit = selection::hit(&rects, (at.x.into(), at.y.into()))?;
         let offset = |n: usize| {
+            // A text standing in is off the view: its start.
+            if drawn.laid[n].stand_in.is_some() {
+                return 0;
+            }
             let layout = &drawn.laid[n].layout;
             // Level with the text, before or past it: its nearest line's start or end.
             let bounds = layout.bounds();
@@ -285,7 +349,7 @@ impl Workspace {
         }
         let drawn = self.drawer.texts.0.borrow();
         let texts: Vec<serde_json::Value> = (drawn.subject.as_ref() == Some(subject))
-            .then(|| drawn.laid.iter().map(|laid| serde_json::json!([laid.key, crate::rect(laid.layout.bounds())])))
+            .then(|| drawn.laid.iter().map(|laid| serde_json::json!([laid.key, crate::rect(laid.bounds())])))
             .into_iter()
             .flatten()
             .collect();
