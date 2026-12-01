@@ -223,6 +223,18 @@ mod cef_pages {
         }
     }
 
+    wrap_request_context_handler! {
+        struct Ready { host: Host }
+
+        impl RequestContextHandler {
+            // A new profile's folder is made after its context: a page opens only then, at the
+            // next draw this asks for (`sync` tries again).
+            fn on_request_context_initialized(&self, _request_context: Option<&mut RequestContext>) {
+                super::PAINTED.ring();
+            }
+        }
+    }
+
     #[derive(Clone)]
     struct Painter {
         frame: Rc<RefCell<Frame>>,
@@ -617,11 +629,14 @@ mod cef_pages {
             let Some(home) = crate::config::loaded().and_then(|config| config.home.clone()) else {
                 return Pages::Off("No ottospace folder to keep the browser's profile in");
             };
+            // Its symlinks resolved, as Chromium resolves them (`/var` → `/private/var`): a profile's
+            // folder is refused unless it is in this one as Chromium spells it.
+            let root = home.join("web");
+            let _ = std::fs::create_dir_all(&root);
+            let root = std::fs::canonicalize(&root).unwrap_or(root);
+            let _ = ROOT.set(root.clone());
             let settings = Settings {
-                root_cache_path: {
-                    let _ = ROOT.set(home.join("web"));
-                    home.join("web").to_string_lossy().as_ref().into()
-                },
+                root_cache_path: root.to_string_lossy().as_ref().into(),
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
@@ -762,12 +777,13 @@ mod cef_pages {
             }
         }
 
-        /// The profiles made so far (their folders under the browser's), by name.
+        /// The profiles made so far (their folders in the browser's, `profile-<name>`), by name.
         pub(crate) fn profiles(&self) -> Vec<String> {
             let Some(root) = ROOT.get() else { return Vec::new() };
-            let Ok(dirs) = std::fs::read_dir(root.join("profiles")) else { return Vec::new() };
+            let Ok(dirs) = std::fs::read_dir(root) else { return Vec::new() };
             let mut names: Vec<String> = dirs
                 .filter_map(|dir| dir.ok()?.file_name().into_string().ok())
+                .filter_map(|folder| folder.strip_prefix("profile-").map(str::to_string))
                 .filter_map(|name| ottospace_core::model::web::profile_name(&name).filter(|n| *n == name))
                 .collect();
             names.sort();
@@ -982,6 +998,8 @@ mod cef_pages {
                 // A page not closed in time (one still loading): no shutdown, which would wait on it
                 // up to Chromium's own watchdog (10 s), then kill the app. Its helpers end with the app.
                 if closed {
+                    // The profiles' contexts let go while Chromium runs.
+                    drop(CONTEXTS.take());
                     // Its work run out first (as CEF's sample's external pump does: ten turns, 50 ms
                     // apart): shut down with work still posted, Chromium waited for its watchdog.
                     for _ in 0..10 {
@@ -1156,7 +1174,7 @@ mod cef_pages {
     }
 
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
-    /// The browser's folder (`<home>/web`): each profile's is `profiles/<name>` in it.
+    /// The browser's folder (`<home>/web`): each profile's is `profile-<name>` in it.
     static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
     thread_local! {
@@ -1164,19 +1182,19 @@ mod cef_pages {
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
     }
 
-    /// Profile `name`'s request context: its own folder (`profiles/<name>`), made at first use.
+    /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
     fn context(name: &str) -> Option<RequestContext> {
         if let Some(found) = CONTEXTS.with_borrow(|all| all.get(name).map(|c| Clone::clone(&**c))) {
             return Some(found);
         }
-        let path = ROOT.get()?.join("profiles").join(name);
+        // A folder right in the browser's: a profile further down is kept in memory alone.
+        let path = ROOT.get()?.join(format!("profile-{name}"));
         let settings = RequestContextSettings {
             size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
             cache_path: path.to_string_lossy().as_ref().into(),
-            persist_session_cookies: 1,
             ..Default::default()
         };
-        let made = request_context_create_context(Some(&settings), None)?;
+        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host)))?;
         CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
         Some(made)
     }
@@ -1186,6 +1204,11 @@ mod cef_pages {
         if QUIT.get().is_some() {
             return None;
         }
+        // A profile's own context, or no page: never the default one's logins under its name.
+        let mut context = match profile {
+            Some(name) => Some(context(name)?),
+            None => None,
+        };
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
             origin: Point::default(),
@@ -1215,7 +1238,7 @@ mod cef_pages {
             Some(&settings),
             None,
             // A profile's own; none: the default one (the browser's folder).
-            profile.and_then(context).as_mut(),
+            context.as_mut(),
         )?;
         let profile = profile.map(str::to_string);
         Some(Page { browser: Live::new(browser), frame, hidden: false, focused: false, profile })

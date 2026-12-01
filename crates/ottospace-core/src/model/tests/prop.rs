@@ -3131,6 +3131,11 @@ fn check(m: &Model) -> Result<(), String> {
             let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
         }
+        // A profile is a name `profile_name` keeps as it is: never a path.
+        if let Kind::Web { profile: Some(name), .. } = &pane.kind {
+            let kept = crate::model::web::profile_name(name);
+            ensure!(kept.as_deref() == Some(name.as_str()), "web pane {} of profile {name:?}", pane.id);
+        }
     }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
     if let Some(("talk", field)) = m.field() {

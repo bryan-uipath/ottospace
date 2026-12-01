@@ -6166,7 +6166,6 @@ impl Workspace {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             return;
         }
-        let Some(view) = ns_view(window) else { return };
         let at = window.mouse_position();
         let current = match self.model.pane(id).map(|p| &p.kind) {
             Some(Kind::Web { profile, .. }) => profile.clone(),
@@ -6183,15 +6182,22 @@ impl Workspace {
         entries.extend([Entry::Separator, item(NEW, "New Profile…", false)]);
         let by = self.input;
         cx.spawn_in(window, async move |this, cx| {
-            // SAFETY: the window's view, live while its window is; outside GPUI's updates.
+            // The window's view as it is now (it may have closed since the click).
+            let Ok(Some(view)) = cx.update(|window, _| ns_view(window)) else { return };
+            // SAFETY: the window's view, just read live; outside GPUI's updates.
             let chosen = unsafe { pop_up(view, f32::from(at.x).into(), f32::from(at.y).into(), &entries) };
             let profile = match chosen {
                 None => return,
                 Some(0) => None,
                 Some(NEW) => {
-                    match ask_name("New Profile", "Its own logins and cookies, by name: letters, digits, - and _.") {
-                        Some(name) => Some(name),
-                        None => return,
+                    // Asked again, saying why, until a name it keeps or Cancel.
+                    let mut info = "Its own logins and cookies, by name: letters, digits, - and _.";
+                    loop {
+                        let Some(typed) = ask_name("New Profile", info) else { return };
+                        if let Some(name) = ottospace_core::model::web::profile_name(&typed) {
+                            break Some(name);
+                        }
+                        info = "Not a name it keeps: letters, digits, - and _, at most 32, not \"default\".";
                     }
                 }
                 Some(at) => match names.get(at as usize - 1) {
