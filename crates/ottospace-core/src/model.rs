@@ -2443,12 +2443,21 @@ pub enum Action {
         on: bool,
         listed: Vec<crate::projects::Project>,
     },
-    /// There is a routines folder (`on`), and its files as last read (none until a read): those
-    /// that read, and those that did not. The shell's alone.
+    /// The routines folder (`dir`, as an absolute path; none: no section), and its files as last
+    /// read (none until a read): those that read, and those that did not. The shell's alone.
     SetRoutines {
-        on: bool,
+        dir: Option<String>,
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
+    },
+    /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
+    /// (`Model::routine_run`). One already running is shown instead. Only the user's.
+    RoutineRun {
+        name: String,
+    },
+    /// Show the conversation of the routine `name`'s latest run, if it has one. Only the user's.
+    RoutineOpen {
+        name: String,
     },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
@@ -2918,6 +2927,8 @@ impl Action {
                 | Action::CityDiff { .. }
                 | Action::OpenDiff { .. }
                 | Action::ProjectOpen { .. }
+                | Action::RoutineRun { .. }
+                | Action::RoutineOpen { .. }
                 | Action::ViewerEdit { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
@@ -3371,6 +3382,8 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
+            | Action::RoutineRun { .. }
+            | Action::RoutineOpen { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRead { .. }
@@ -3463,7 +3476,9 @@ impl Action {
             | Action::MarkPrefix
             | Action::MarkEdit { .. } => Some(Feature::Marks),
             Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
-            Action::ToggleSection { section: Section::Routines } => Some(Feature::Routines),
+            Action::ToggleSection { section: Section::Routines }
+            | Action::RoutineRun { .. }
+            | Action::RoutineOpen { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Apps }
             | Action::AppPin { .. }
             | Action::AppHide { .. }
@@ -5671,6 +5686,11 @@ impl Model {
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+            // A run starts an agent: the user's alone until a routine is armed. ↵ on a row opens its run.
+            Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+            Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
+                Some(crate::routines::USERS_ALONE)
+            }
             Action::ListChoose { .. } if self.sidebar == Some(Section::Projects) && self.rail_focus.is_none() => {
                 Some(crate::projects::USERS_ALONE)
             }
@@ -7278,7 +7298,7 @@ impl Model {
             // Nor Projects without a projects folder.
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
-            Action::ToggleSection { section: Section::Routines } if !self.routines.on => {}
+            Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -7770,8 +7790,9 @@ impl Model {
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
-                // Listed only: running one comes in a later slice.
-                Some(ListRow::Routine(_) | ListRow::RoutineFile(_)) | None => {}
+                // ↵ on a routine shows its latest run, as a click does.
+                Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
+                Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -8824,15 +8845,23 @@ impl Model {
                     self.section_gone(Section::Projects);
                 }
             }
-            Action::SetRoutines { on, listed, broken } => {
-                self.routines.on = on;
+            Action::SetRoutines { dir, listed, broken } => {
+                self.routines.dir = dir;
                 self.routines.set(listed, broken);
-                if !on {
+                if !self.routines.on() {
                     self.section_gone(Section::Routines);
                 }
             }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
+            Action::RoutineRun { name } => self.routine_run(&name, effects),
+            // Shows a run not done: opening a done one would take it up again (`revive`), which
+            // Tasks' Done list is for.
+            Action::RoutineOpen { name } => {
+                if let Some(id) = self.routine_last(&name).filter(|task| task.undone()).map(|task| task.id) {
+                    self.talk_to(Subject::Task(id), false, effects);
+                }
+            }
             Action::SetCalendar { on, notify, links_only, hide_free, colors } => {
                 (self.calendar.on, self.calendar.notify, self.calendar.links_only) = (on, notify, links_only);
                 self.calendar.options(hide_free, colors);
@@ -10256,10 +10285,43 @@ impl Model {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
-            Section::Routines => self.routines.on,
+            Section::Routines => self.routines.on(),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
+    }
+
+    /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
+    /// the routines folder its folder, its `model` the agent) and started in its conversation, as
+    /// ⌘↵ starts a task. A run whose agent works or is starting is shown instead; the latest run,
+    /// if its agent never started (its start failed), is started again rather than filed twice.
+    fn routine_run(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { return };
+        let Some(dir) = self.routines.dir.clone() else { return };
+        let runs = self.tasks.list.iter().filter(|task| routine_of(task, name)).map(|task| Subject::Task(task.id));
+        if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
+            return self.talk_to(at_work, false, effects);
+        }
+        let unstarted = |task: &&Task| task.state == State::Captured && task.session.is_none() && !task.dismissed;
+        if let Some(id) = self.routine_last(name).filter(unstarted).map(|task| task.id) {
+            return self.talk_to(Subject::Task(id), true, effects);
+        }
+        let id = self.file(routine.name.clone(), 3, State::Captured);
+        self.tasks.set_routine(id, name);
+        self.tasks.set_folder(id, Some(dir));
+        self.tasks.set_body(id, Some(routine.instructions()));
+        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.talk_to(Subject::Task(id), true, effects);
+    }
+
+    /// The routine `name`'s latest run: its newest task.
+    pub fn routine_last(&self, name: &str) -> Option<&Task> {
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
+    }
+
+    /// The routine `name`'s latest run, as its row says it.
+    pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
+        self.routine_last(name).map(|task| crate::routines::Run { task: task.id, state: task.state })
     }
 
     /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
@@ -12332,6 +12394,11 @@ fn agent_commands(settings: &crate::settings::Settings) -> std::collections::BTr
     commands.filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
 }
 
+/// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
+fn routine_of(task: &Task, name: &str) -> bool {
+    task.routine.as_deref().is_some_and(|of| of.eq_ignore_ascii_case(name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -12924,6 +12991,8 @@ mod tests {
         Action::SetRoutines { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
+        Action::RoutineRun { .. },
+        Action::RoutineOpen { .. },
         Action::SetCalendar { .. },
         Action::CalendarRead { .. },
         Action::CallSeen { .. },
@@ -13408,7 +13477,9 @@ mod tests {
             Action::KeyWindow { tab: 1 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
-            Action::SetRoutines { on: true, listed: Vec::new(), broken: Vec::new() },
+            Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::RoutineRun { name: "ci".into() },
+            Action::RoutineOpen { name: "ci".into() },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14102,6 +14173,7 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -22173,6 +22245,7 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),

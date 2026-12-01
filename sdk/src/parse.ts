@@ -795,6 +795,7 @@ function task(value: unknown, at: string): Task {
     ...(o.finished_at === undefined ? {} : { finished_at: num(o.finished_at, `${at}.finished_at`) }),
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
+    ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
   };
 }
 
@@ -1800,8 +1801,14 @@ function routineRow(value: unknown, at: string): RoutineRow {
     kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
     next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
     bypass: bool(o.bypass, `${at}.bypass`),
+    run: orNull(routineRun)(o.run, `${at}.run`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
+}
+
+function routineRun(value: unknown, at: string): { task: number; state: TaskState } {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`) };
 }
 
 function projectRow(value: unknown, at: string): ProjectRow {

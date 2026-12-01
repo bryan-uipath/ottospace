@@ -1979,8 +1979,11 @@ impl Workspace {
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects { on: config::projects_dir().is_some(), listed: Vec::new() };
         model.update(projects.sent_by(Origin::System));
-        let routines =
-            Action::SetRoutines { on: config::routines_dir().is_some(), listed: Vec::new(), broken: Vec::new() };
+        let routines = Action::SetRoutines {
+            dir: config::routines_dir().map(|dir| dir.to_string_lossy().into_owned()),
+            listed: Vec::new(),
+            broken: Vec::new(),
+        };
         model.update(routines.sent_by(Origin::System));
         let kept = config::read_projects();
         let restore = Action::RestoreProjects { placed: kept.placed, used: kept.used.into_iter().collect() };
@@ -7283,7 +7286,7 @@ impl Workspace {
             Section::Marks => self.render_marks(cx).into_any_element(),
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
-            Section::Routines => self.render_routines_section().into_any_element(),
+            Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         div()

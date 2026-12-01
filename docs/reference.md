@@ -1706,7 +1706,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 | `dictation` | Experimental | off | Dictation (Right ⌥): Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac |
 | `system_usage` | Experimental | off | System usage: The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high |
-| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire: listed, not run yet |
+| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task |
 
 - `marks` off: no Marks cell or section, ⌘B, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,
@@ -1827,11 +1827,25 @@ in `~/.ottospace/routines` and its folders: ottobot's skill format, unchanged, a
 whose frontmatter has a `trigger:` (`cron:`, `event:` or `watch:`). A `.md` file with no
 `trigger:` is no routine and is skipped. A row shows the routine's name (`name:`, else the file's
 name) and when it fires next: `in 3h` for a cron, in local time; `event every 30m` or
-`watch every 3h` for the others, which ottospace does not run yet. `bypass` marks a routine
-whose `permission_mode` is `bypassPermissions`: it would run with no prompt. Without one, a
-routine asks, as any task's agent does. Hover a row for its trigger, model, permissions and file. A
-file that did not read (a bad cron, frontmatter that is not YAML, two files of one name) comes
-first, in red, its reason on hover. Nothing runs yet: the list is read-only. ottospace reads the
+`watch every 3h` for the others. `bypass` marks a routine whose `permission_mode` is
+`bypassPermissions`. Hover a row for its trigger, model, permissions and file. A file that did not
+read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
+reason on hover.
+
+Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
+ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
+Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
+`@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. Every run asks
+for permissions, `bypassPermissions` or not: a prompt makes its task need you. ottobot's
+`$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
+what it would have written. The row says `running` or `needs you` while its latest run does. While
+a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
+agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
+shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
+with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
+client's click, ↵ or label runs nothing. Nothing fires by itself yet.
+The run is a task like any other, in Tasks. ottospace reads the
 folder only while the section is open (on opening, then every 10 s): no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire and
