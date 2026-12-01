@@ -4582,6 +4582,7 @@ pub mod offers;
 pub mod overlay;
 mod pick;
 pub mod pickers;
+mod place_box;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -4781,6 +4782,9 @@ pub struct Model {
     /// The user's ⌘N opened the box over the panes, centred: see `compose_centred`.
     #[serde(skip)]
     pub(crate) compose_centred: bool,
+    /// The empty tab the box last opened at the foot of, by arrival (`settle_place_box`).
+    #[serde(skip)]
+    pub(crate) place_seen: Option<u32>,
     /// The quick note box (⌘⇧N): the box is it while this is set. Never in the state.
     #[serde(skip)]
     pub(crate) quick: Option<quick::Quick>,
@@ -5210,6 +5214,7 @@ impl Default for Model {
             compose_to: None,
             compose_talked: false,
             compose_centred: false,
+            place_seen: None,
             quick: None,
             terminals: Vec::new(),
             home: None,
@@ -5328,7 +5333,8 @@ impl Default for Model {
             focus_edit: None,
             setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off).
-            features: if cfg!(test) { Features::all() } else { Features::default() },
+            // Every flag but `place_box`, which opens the box on every empty tab: its own tests turn it on.
+            features: if cfg!(test) { Features::all().with(Feature::PlaceBox, false) } else { Features::default() },
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
@@ -6195,6 +6201,10 @@ impl Model {
         if !(self.compose_modal() && self.mode() == Mode::Compose && !self.keys) || self.capture.is_some() {
             return None;
         }
+        // At an empty place's foot it is the place's: what fills it or moves the view puts it aside.
+        if self.compose_placed() && !self.edits_compose() && self.place_box_gives_way(action) {
+            return Some(true);
+        }
         match action {
             Action::ToggleSection { .. } | Action::CloseSidebar | Action::WorkbookAddTab { .. } => Some(false),
             // The user's editor has the line: there is none to put aside until it is back.
@@ -6339,6 +6349,8 @@ impl Model {
         // After the tabs out: a fold-in may move the main window's tab (seed 37143).
         self.settle_selected();
         self.settle_zoom();
+        // Once the tab on show is known, before what the box's opening changes is settled.
+        self.settle_place_box(origin, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
         for effect in &effects {
             if let Effect::Opened(pane) = effect {
@@ -7377,6 +7389,10 @@ impl Model {
                         true => draft.asked = false,
                         false => self.capture_cancel(effects),
                     }
+                } else if self.compose_placed() {
+                    // At an empty place's foot: Esc blurs it, its line kept for the next look.
+                    self.put_compose_aside();
+                    self.keys_back(effects);
                 } else {
                     self.compose = None;
                     self.compose_reset();

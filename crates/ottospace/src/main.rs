@@ -4861,6 +4861,7 @@ impl Workspace {
             "compose_host": self.model.compose_host(),
             // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
+            "compose_placed": self.model.compose_placed(),
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),

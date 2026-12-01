@@ -1,0 +1,144 @@
+//! The new-task box at an empty place's foot (`place_box`): the user who arrives at an empty
+//! tab finds it open and typing; Esc puts its line aside and the place shows it blurred, a click
+//! or ⌘N away. What fills the place, or moves the view, puts it aside too.
+
+use super::{Action, Effect, Mode, Model, Origin, Owner};
+use crate::features::Feature;
+
+impl Model {
+    /// The main window's tab, by id, while it is an empty place that keeps the box at its foot:
+    /// no pane, or one empty pane alone (⌘T's). Not Home's screen, which has its own line, nor a
+    /// first run's, whose box is the drawer's.
+    pub fn box_place(&self) -> Option<u32> {
+        if !self.features.on(Feature::PlaceBox) || self.welcome() {
+            return None;
+        }
+        let at = self.main_at();
+        let tab = self.tabs.get(at)?;
+        let empty = match self.tree_at(at) {
+            None => tab.space != Owner::Home,
+            Some(_) => {
+                self.tab_panes().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
+            }
+        };
+        empty.then_some(tab.id)
+    }
+
+    /// The line put aside at an empty place's foot, as its blurred box shows it.
+    pub fn kept_line(&self) -> Option<&str> {
+        self.compose_kept.as_ref().map(|kept| kept.line.text()).filter(|text| !text.is_empty())
+    }
+
+    /// The user's box is drawn at the foot of the empty place on show, not centred over the panes.
+    pub fn compose_placed(&self) -> bool {
+        self.compose_centred() && self.box_place().is_some()
+    }
+
+    /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
+    pub(super) fn place_box_gives_way(&self, action: &Action) -> bool {
+        let only_bar = matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar);
+        let fills = matches!(action, Action::OpenPicker { .. } | Action::ExplorerOpen { .. });
+        (action.for_panes() && !only_bar) || fills
+    }
+
+    /// The user arrived at an empty place: its box opens at its foot, with the line put aside
+    /// there before. Once per arrival: after Esc it stays blurred until the user asks.
+    pub(super) fn settle_place_box(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
+        let here = self.box_place();
+        if here == self.place_seen {
+            return;
+        }
+        self.place_seen = here;
+        // Only the user's own move takes the keyboard, and only from nothing else holding it.
+        let free = self.compose.is_none()
+            && self.mode() == Mode::Normal
+            && !self.holds_keyboard()
+            && self.mark_input.is_none()
+            && matches!(self.focus_target(), super::zones::Target::Pane(_) | super::zones::Target::Nothing);
+        if here.is_some() && origin == Origin::User && free {
+            self.by_user = true;
+            self.open_box(String::new(), true, effects);
+            self.by_user = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::Edit;
+    use crate::features::Features;
+    use crate::model::{Axis, Kind};
+
+    /// A workspace with one terminal, on show.
+    fn workspace() -> Model {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert!(m.box_place().is_none() && m.compose.is_none());
+        m
+    }
+
+    fn typed(m: &mut Model, text: &str) {
+        m.update(Action::FieldEdit { edit: Edit::Replace { range: None, text: text.into() } });
+    }
+
+    fn line(m: &Model) -> Option<String> {
+        m.compose_line().cloned()
+    }
+
+    /// The user's ⌘T arrives at an empty place: the box is open at its foot, typing.
+    #[test]
+    fn an_empty_tab_opens_the_box_at_its_foot() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        assert!(m.box_place().is_some());
+        assert_eq!((m.compose_placed(), m.mode()), (true, Mode::Compose));
+    }
+
+    /// Esc blurs it: the line is kept, and nothing opens it again by itself; ⌘N brings it back.
+    #[test]
+    fn esc_puts_the_line_aside_until_asked() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        typed(&mut m, "fix the cart");
+        m.update(Action::ComposeEscape);
+        assert_eq!((m.compose.is_none(), m.mode()), (true, Mode::Normal));
+        assert_eq!(m.compose_kept.as_ref().map(|kept| kept.line.text().to_string()), Some("fix the cart".into()));
+        m.update(Action::ListMove { delta: 1 });
+        assert!(m.compose.is_none(), "no second open on the same arrival");
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_placed(), line(&m)), (true, Some("fix the cart".into())));
+    }
+
+    /// ⌘D fills the place: the box gives way, its line kept; the place empty again reopens it.
+    #[test]
+    fn a_split_fills_the_place_past_the_box() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        typed(&mut m, "half");
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!((m.compose.is_none(), m.box_place(), m.mode()), (true, None, Mode::Normal));
+        m.update(Action::Close { pane: None });
+        assert_eq!((m.compose_placed(), line(&m)), (true, Some("half".into())));
+    }
+
+    /// A client's step that leaves a place empty takes no keyboard.
+    #[test]
+    fn only_the_users_arrival_opens_it() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab.sent_by(Origin::Socket));
+        assert!(m.box_place().is_some() && m.compose.is_none());
+    }
+
+    /// The flag off: an empty tab opens nothing, and ⌘N's box is centred.
+    #[test]
+    fn the_flag_off_keeps_the_centred_box() {
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::NewEmptyTab);
+        assert!(m.compose.is_none());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_centred(), m.compose_placed()), (true, false));
+    }
+}

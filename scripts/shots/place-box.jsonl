@@ -1,0 +1,24 @@
+# The new-task box at an empty place's foot (flag `place_box`): a repository's tab with its last
+# pane closed draws its city, the box under it (blurred: a client's step opens none); the user's
+# ⌘N opens it there, typing; Esc puts it aside, its line kept. Before: the hints' New task row,
+# and ⌘N's box centred over the dimmed city. place-box/ is a link to code-city/.
+{"env": {"OTTOSPACE_FEATURES": "code_city"}}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"code_city\": true, \"place_box\": true}}\n"}
+{"tree": "repos/notes", "files": 400}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.1"}
+{"cmd": "section", "section": "repos"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"until": "city.picture", "timeout_ms": 60000}
+{"settle": 800}
+{"shot": "empty"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "f i x space t h e space n o t e s", "as": "user"}
+{"settle": 800}
+{"shot": "typing"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 800}
+{"shot": "esc"}
