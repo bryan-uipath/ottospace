@@ -900,6 +900,13 @@ impl Tasks {
         }
     }
 
+    /// Its `@agent` tag: the model the user picked for it (`claude-haiku-5-5`).
+    pub fn set_agent(&mut self, id: TaskId, agent: String) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
     /// Notes the session a task just filed was adopted from.
     pub fn link(&mut self, id: TaskId, session: crate::sessions::Link) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {

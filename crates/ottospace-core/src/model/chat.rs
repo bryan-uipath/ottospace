@@ -364,6 +364,20 @@ impl Model {
         }
     }
 
+    /// The model `subject`'s resume runs on: the one the user last picked (`TalkModel`), a task's
+    /// in its `@agent` tag (also one it was filed with). None: the CLI's own default.
+    pub(super) fn picked_model(&self, subject: &Subject) -> Option<String> {
+        match subject {
+            Subject::Session { .. } => self.session_models.iter().find(|(of, _)| of == subject).map(|(_, m)| m.clone()),
+            Subject::Task(id) => {
+                let task = self.tasks.get(*id)?;
+                let runner = RunnerId::named(&task.session.as_ref()?.runner)?;
+                let tagged = agents::read(task.agent.as_deref()?, &self.models);
+                tagged.model.filter(|_| tagged.runner == Some(runner))
+            }
+        }
+    }
+
     /// True if `subject`'s agent runs on `model`, its 1M window or not: `claude-opus-5-5[1m]`.
     pub fn talk_on(&self, subject: &Subject, model: &str) -> bool {
         let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
@@ -1158,6 +1172,15 @@ impl Model {
                 let switch =
                     |subject: &Subject| self.talk_models(subject).contains(&model) && !self.talk_on(subject, &model);
                 let Some(subject) = shown.filter(switch) else { return };
+                // Kept for its resume: a task's `@agent` tag (on disk), a session's here.
+                match (&subject, self.runner_of(&subject)) {
+                    (Subject::Task(id), Some(runner)) => self.tasks.set_agent(*id, agents::tag(runner, &model)),
+                    (Subject::Session { .. }, _) => {
+                        self.session_models.retain(|(of, _)| *of != subject);
+                        self.session_models.push((subject.clone(), model.clone()));
+                    }
+                    _ => {}
+                }
                 effects.push(Effect::AgentSetModel { task: subject, model });
             }
             Action::TalkView { shows } => {
@@ -2329,6 +2352,17 @@ pub(in crate::model) mod tests {
         // Its agent ended: nothing to switch, no menu.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!(m.update(pick), []);
+        // Its resume runs on the last pick, kept in its tag.
+        let id = m.tasks.list[0].id;
+        assert_eq!(m.tasks.get(id).and_then(|task| task.agent.as_deref()), Some("claude-haiku-5-5"));
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session.clone(), state: None });
+        let resume = crate::agents::Start::Resume {
+            runner: crate::runner::RunnerId::Claude,
+            session,
+            model: Some("claude-haiku-5-5".into()),
+        };
+        assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         assert_eq!(m.row_menu(), None);
     }

@@ -187,7 +187,7 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session } => {
+            Start::Resume { runner, session, model } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
@@ -197,11 +197,12 @@ impl Workspace {
                     agents::resume(
                         *runner,
                         session,
+                        model.as_deref(),
                         resumed(task.is_some(), *runner, self.see_apps(), server.as_ref()),
                     )
                     .ok_or("no command for this session")?,
                     None,
-                    runner.name().to_string(),
+                    model.clone().unwrap_or_else(|| runner.name().to_string()),
                 )
             }
         };

@@ -474,13 +474,13 @@ impl Workspace {
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
             }
-            Start::Resume { runner, session } => {
+            Start::Resume { runner, session, model } => {
                 let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let added = crate::talk::resumed(subject.task().is_some(), *runner, self.see_apps(), server.as_ref());
-                (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, None, None, added)
+                (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());

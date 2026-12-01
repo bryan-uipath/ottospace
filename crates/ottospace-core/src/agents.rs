@@ -141,8 +141,8 @@ pub struct Launch {
 pub enum Start {
     /// A new session, asked the task.
     New(Launch),
-    /// The session the task already has, gone on with.
-    Resume { runner: RunnerId, session: String },
+    /// The session the task already has, gone on with; on `model` if the user picked one.
+    Resume { runner: RunnerId, session: String, model: Option<String> },
 }
 
 /// Why a client's request to start, stop or talk to an agent is refused.
@@ -191,12 +191,13 @@ impl Launch {
     }
 }
 
-/// What goes on with a runner's session: `claude --resume <id>`, `codex resume <id>`, then
-/// `added`: a task's `run_args` (a system prompt is the run's: given again), nothing for a session
+/// What goes on with a runner's session: `claude --resume <id>`, `codex resume <id>`, with
+/// `--model <id>` for a model the user picked, then `added`: a task's `run_args` (a system prompt is the run's: given again), nothing for a session
 /// that is no task's, the user's own. `None`: the id is not a UUID.
-pub fn resume(runner: RunnerId, session: &str, added: Vec<String>) -> Option<Command> {
+pub fn resume(runner: RunnerId, session: &str, model: Option<&str>, added: Vec<String>) -> Option<Command> {
     let cli = &runner.spec().terminal;
-    let args = [cli.resume.to_string(), session.to_string()].into_iter().chain(added).collect();
+    let model = model.filter(|id| is_name(id)).into_iter().flat_map(|id| [cli.model_flag.to_string(), id.to_string()]);
+    let args = [cli.resume.to_string(), session.to_string()].into_iter().chain(model).chain(added).collect();
     is_uuid(session).then(|| Command { program: cli.program, args })
 }
 
@@ -623,7 +624,7 @@ mod tests {
         };
         for id in ["", "--resume", "8f14e45f-ceea-467f-a8d3-0242ac13000", "8f14e45f-ceea-467f-a8d3-0242ac13000g"] {
             assert_eq!(
-                (ask.command(id, None, true, None), resume(RunnerId::Claude, id, Vec::new())),
+                (ask.command(id, None, true, None), resume(RunnerId::Claude, id, None, Vec::new())),
                 (None, None),
                 "{id}"
             );
@@ -631,7 +632,9 @@ mod tests {
         assert_eq!(Launch { model: Some("--yolo".into()), ..ask }.command(uuid, None, true, None), None);
         // Going on with a session: its id and nothing of the task.
         let args = |runner: Option<RunnerId>| {
-            runner.and_then(|r| resume(r, uuid, Vec::new())).map(|command| (command.program, command.args.join(" ")))
+            runner
+                .and_then(|r| resume(r, uuid, None, Vec::new()))
+                .map(|command| (command.program, command.args.join(" ")))
         };
         assert_eq!(args(RunnerId::named("claude")), Some(("claude", format!("--resume {uuid}"))));
         assert_eq!(
@@ -809,11 +812,15 @@ mod tests {
         let launch = launch(Some("claude"), "claude", &Models::default(), "fix it".into()).unwrap();
         let args = launch.command(uuid, None, false, Some(&server)).unwrap().args;
         assert_eq!((&args[2..6], &args[6]), (&claude[..], &"--".to_string()));
-        let resumed = resume(RunnerId::Codex, uuid, run_args(RunnerId::Codex, true, Some(&server))).unwrap().args;
+        let resumed = resume(RunnerId::Codex, uuid, None, run_args(RunnerId::Codex, true, Some(&server))).unwrap().args;
         assert_eq!(resumed, [vec!["resume".into(), uuid.into()], codex].concat());
         // A task's resumed with no server (a path that is not text): told again, in its system prompt.
-        let alone = resume(RunnerId::Claude, uuid, run_args(RunnerId::Claude, true, None)).unwrap().args;
+        let alone = resume(RunnerId::Claude, uuid, None, run_args(RunnerId::Claude, true, None)).unwrap().args;
         assert_eq!(alone, ["--resume", uuid, "--append-system-prompt", &guidance(true, false)]);
+        // A model the user picked: right after the session, before the run's own flags.
+        let picked = resume(RunnerId::Claude, uuid, Some("claude-haiku-5-5"), Vec::new()).unwrap().args;
+        assert_eq!(picked, ["--resume", uuid, "--model", "claude-haiku-5-5"]);
+        assert_eq!(resume(RunnerId::Codex, uuid, Some("--x"), Vec::new()).unwrap().args, ["resume", uuid]);
     }
 
     #[test]

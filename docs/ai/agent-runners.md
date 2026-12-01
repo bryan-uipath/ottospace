@@ -673,7 +673,10 @@ alone, as the menu is) → `Effect::AgentSetModel` → `Input::SetModel`.
   `result` lists both models in `modelUsage`). Each later turn's `system/init` names it.
 - The wire reads the answer to its own request as `Started { model }`: the foot says the new
   model at once.
-- Not kept for a resume: `--resume` starts on the default model again.
+- Kept for its resume: a task's pick rewrites its `@agent` tag (on disk), a session no task owns
+  keeps it in memory (`session_models`). `Start::Resume { model }` passes `--model <id>` (both
+  CLIs take it on a resume; Codex's app server in `thread/resume`). A task's tag that named a
+  model when it was filed resumes on it too.
 
 **Codex**: `turn/start` takes a `model` for its turn; not sent yet.
 
