@@ -330,7 +330,7 @@ mod cef_pages {
     }
 
     /// The timer fires in `delay_ms` (none: at once), if that is sooner than it would: an ask
-    /// never puts off another's. From any thread: CoreFoundation locks a timer to move it.
+    /// never puts off another's. From any thread.
     fn schedule(delay_ms: i64) {
         use core_foundation::{
             date::CFDate,
@@ -340,10 +340,17 @@ mod cef_pages {
         if timer.is_null() {
             return; // Before it started: its first firing is at once.
         }
-        let at = CFDate::now().abs_time() + delay_ms.max(0) as f64 / 1000.;
+        // Its read and its move as one: two threads' asks must not cross.
+        static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _moving = MOVING.lock();
+        let now = CFDate::now().abs_time();
+        let at = now + delay_ms.max(0) as f64 / 1000.;
         // SAFETY: the run loop holds the timer for the app's life.
         unsafe {
-            if at < CFRunLoopTimerGetNextFireDate(timer.cast()) {
+            let next = CFRunLoopTimerGetNextFireDate(timer.cast());
+            // A date past: the timer is firing now (Chromium asks from inside its work), and
+            // CoreFoundation keeps a date set then.
+            if at < next || next <= now {
                 CFRunLoopTimerSetNextFireDate(timer.cast(), at);
             }
         }
