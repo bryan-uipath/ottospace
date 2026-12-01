@@ -158,6 +158,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
         "quit" => &["hosted"],
         "overlay_opened" => &["side", "by"],
+        // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
+        "key" => &["keys", "mode", "focus", "by", "taken"],
         "displays" => &["count", "sizes"],
         "window_display" => &["display", "size"],
         "stall" => &["stalled_ms", "n"],

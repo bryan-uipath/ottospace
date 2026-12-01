@@ -1185,6 +1185,8 @@ struct Workspace {
     double_cmds: u64,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
+    /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
+    key_pending: Option<serde_json::Value>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
     /// The displays last told to the core, and the main window's (`watch_displays`).
@@ -1596,6 +1598,7 @@ impl Workspace {
             // A key's binding ran: counted, if the key was the user's. A menu or the palette runs
             // the same action with no keystroke, so it counts for nothing.
             cx.observe_keystrokes(|this, event, _, _| {
+                this.key_taken(event.action.as_deref().map_or("none", |action| action.name()));
                 if let Some(binding) = event.action.as_deref().and_then(key_use::binding_of) {
                     this.key_used(binding);
                 }
@@ -1605,8 +1608,12 @@ impl Workspace {
             // whole: no binding and no key handler sees it.
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
-                    this.confirm_intercepts(&event.keystroke, window, cx)
-                        || this.shortcut_leaves_sneak(&event.keystroke, window, cx)
+                    this.key_arrived(&event.keystroke);
+                    let confirm = this.confirm_intercepts(&event.keystroke, window, cx);
+                    if confirm {
+                        this.key_taken("confirm");
+                    }
+                    confirm || this.shortcut_leaves_sneak(&event.keystroke, window, cx)
                 });
                 if taken.unwrap_or(false) {
                     cx.stop_propagation();
@@ -2048,6 +2055,7 @@ impl Workspace {
             cmd_taps: Default::default(),
             double_cmds: 0,
             stall_log: event_log::Streak::default(),
+            key_pending: None,
             on_display: None,
             displays_told: None,
             displays_changed: None,
@@ -5733,6 +5741,25 @@ impl Workspace {
     }
 
     /// Keys go to the focused terminal. ⌘ shortcuts do not encode, so they fall through to bindings.
+    /// A ⌘ shortcut reached GPUI: kept with the mode and focus it met, logged when taken. Plain
+    /// keys are never logged: they are what the user types. One still kept went to a key handler.
+    fn key_arrived(&mut self, key: &Keystroke) {
+        self.key_taken("handler");
+        if key.modifiers.platform {
+            let keys = Keystroke { key_char: None, ..key.clone() }.unparse();
+            let (mode, focus, by) = (self.model.mode(), self.model.focus_target(), format!("{:?}", self.input));
+            self.key_pending = Some(serde_json::json!({ "keys": keys, "mode": mode, "focus": focus, "by": by }));
+        }
+    }
+
+    /// The kept shortcut's line, `taken` by: a binding's action, `confirm`, `handler` or `none`.
+    fn key_taken(&mut self, taken: &str) {
+        if let Some(mut fields) = self.key_pending.take() {
+            fields["taken"] = taken.into();
+            event_log::event("key", fields);
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         // Still held after it ended sneak mode (a wrong letter, say): not typed into the terminal.
