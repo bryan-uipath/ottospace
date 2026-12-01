@@ -213,9 +213,7 @@ impl Model {
                 // Its workspace gone from view: no seal folding into another's rail; what needs
                 // the user next is on show instead, as ⌘J would.
                 if hid == Some(true) {
-                    if self.next_task().is_some() {
-                        self.act(self.next_needs_you(), effects);
-                    }
+                    self.act(self.next_needs_you(), effects);
                 } else if shown {
                     effects.push(Effect::Seal { task: id });
                 }
@@ -317,12 +315,30 @@ impl Model {
 
     /// The user's Done: what the workspace it closes runs, if anything (`running` of its panes).
     pub(super) fn done_asks(&self, id: TaskId, mut running: Vec<super::Running>) -> Option<Vec<super::Running>> {
-        let of = Owner::Task { id };
-        let tabs = self.tabs.iter().zip(self.tab_panes());
-        let panes: Vec<super::PaneId> = tabs.filter(|(tab, _)| tab.space == of).flat_map(|(_, panes)| panes).collect();
+        let panes = self.closing_panes(id);
         running.retain(|r| panes.contains(&r.pane));
+        // An owned window with unsaved changes is asked about too, as its own close would.
+        let edited = |pane: &&super::PaneId| self.edited.contains(pane);
+        let unsaved = panes.iter().filter(edited).map(|pane| {
+            let name = match self.pane(*pane).map(|p| &p.kind) {
+                Some(super::Kind::App { name, .. }) => format!("{name}, unsaved changes"),
+                _ => "unsaved changes".into(),
+            };
+            super::Running { pane: *pane, program: Some(name), background: false }
+        });
+        running.extend(unsaved.collect::<Vec<_>>());
         let live = self.tasks.live(id).is_some_and(|t| t.state != State::Done);
         (live && self.done_closes(id) && !running.is_empty()).then_some(running)
+    }
+
+    /// The panes Done closes with the task's workspace: none if it stays.
+    fn closing_panes(&self, id: TaskId) -> Vec<super::PaneId> {
+        if !self.done_closes(id) {
+            return Vec::new();
+        }
+        let of = Owner::Task { id };
+        let tabs = self.tabs.iter().zip(self.tab_panes());
+        tabs.filter(|(tab, _)| tab.space == of).flat_map(|(_, panes)| panes).collect()
     }
 
     /// Done closes the task's workspace (`done_closes`): off the row, its tabs and panes closed,
@@ -474,7 +490,7 @@ impl Model {
         let others = self.tasks.list.iter().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
         let kept = if others {
             Some(Kept::Task)
-        } else if self.terminal_in(&made.path) {
+        } else if self.terminal_in_but(&made.path, &self.closing_panes(id)) {
             Some(Kept::Terminal)
         } else {
             None
@@ -485,7 +501,8 @@ impl Model {
     /// Done's tip: what Done does, and with the task's worktree, before the user presses it.
     /// e.g. "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes".
     pub fn done_tip(&self, id: TaskId) -> String {
-        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        let closes = if self.done_closes(id) { " · Closes its workspace" } else { "" };
+        let tip = format!("I'm done: stop the agent, finish the task (⌘↵){closes}");
         if let Some((made, kept)) = self.done_worktree(id) {
             return match kept {
                 Some(why) => format!("{tip} · Keeps worktree {}: {}", made.branch, why.reason()),
@@ -499,7 +516,7 @@ impl Model {
         // A worktree it works in, never touched: one it made, changed since (its branch switched,
         // the worktrees folder moved), or one it did not make.
         let Some((_, tree)) = self.task_worktree(id).and_then(|path| self.linked_worktree(path)) else {
-            return tip.into();
+            return tip;
         };
         let made = self.tasks.get(id).and_then(|t| t.made.as_ref()).is_some_and(|m| !m.removed && m.path == tree.path);
         let why = if made { "no longer as the task made it" } else { "the task did not make it" };
@@ -1041,6 +1058,18 @@ mod tests {
         m.update(Action::QuitConfirm);
         assert_eq!(state(&m, 1), Some(State::Done));
         assert!(m.pane(pane).is_none() && m.space() != &of, "its pane closed with it");
+        // An owned window with unsaved changes asks too, as its own close would.
+        let mut m = in_its_worktree();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        if let Some(p) = m.panes.iter_mut().find(|p| p.id == pane) {
+            let (bundle, title) = (Some("com.example.notes".into()), "notes".into());
+            (p.kind, p.owned) = (crate::model::Kind::App { window: 7, title, bundle, name: "Notes".into() }, true);
+        }
+        m.update(Action::WindowEdited { pane, edited: true }.sent_by(Origin::System));
+        m.update(Action::TaskDoneAsked { id: 1, running: Vec::new() });
+        let asked = m.confirm.clone().unwrap_or_default();
+        assert_eq!((asked.done, asked.lines()), (Some(1), vec![format!("pane {pane} · Notes, unsaved changes")]));
         // Nothing running: no question.
         let mut m = in_its_worktree();
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
@@ -1157,17 +1186,30 @@ mod tests {
     #[test]
     fn dones_tip_names_the_worktree_and_what_done_does_with_it() {
         let mut m = in_its_worktree();
-        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
         assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login, unless it has changes"));
+        // A terminal of its own workspace in it closes with it: the worktree goes still.
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
-        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
-        let cwd = Some(format!("{WORKTREE}/src"));
-        let terminals = vec![crate::model::TerminalInfo { pane, cwd, program: None, shell: None }];
-        m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));
+        let own = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let inside = |pane| crate::model::TerminalInfo {
+            pane,
+            cwd: Some(format!("{WORKTREE}/src")),
+            program: None,
+            shell: None,
+        };
+        m.update(Action::SetTerminals { terminals: vec![inside(own)], home: None }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login, unless it has changes"));
+        // One of another workspace keeps it.
+        split_beside(&mut m);
+        let beside = m.panes.last().map(|p| p.id).unwrap_or_default();
+        m.update(
+            Action::SetTerminals { terminals: vec![inside(own), inside(beside)], home: None }.sent_by(Origin::System),
+        );
         assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree fix-login: a terminal is in it"));
         // Gone from the list: nothing to say of it.
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
         assert_eq!(m.done_tip(1), tip);
+        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
         // A worktree it works in that it did not make: named, kept.
         let mut m = idle();
         m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
@@ -1188,7 +1230,7 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
-        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
         assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree fix-login once made, unless it has changes"));
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),

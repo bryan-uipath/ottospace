@@ -230,7 +230,7 @@ impl Workspace {
     /// The question answered, by a key or a button. Where each shell is now, first, for a delete:
     /// the core keeps a worktree a terminal went into since.
     fn confirm_answered(&mut self, answer: Action, window: &Window, cx: &mut Context<Self>) {
-        if self.model.confirm.as_ref().is_some_and(Confirm::destroys) {
+        if self.model.confirm.as_ref().is_some_and(|c| c.destroys() || c.done.is_some()) {
             // Its time from now: the question's yes waits until it has been seen.
             self.dispatch(Action::Tick { now: crate::now_ms() }, Origin::System, window, cx);
             self.tell_terminals();

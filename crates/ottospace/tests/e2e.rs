@@ -14916,7 +14916,7 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     let space = selected_space(&otto);
     assert_eq!(space["worktree"], json!(made), "{space}");
     // Done's tip says what it will do with the worktree.
-    let tip = "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes";
+    let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace · Removes worktree fix-login, unless it has changes";
     assert_eq!(finish(&otto)["tip"], tip);
     // Dirty: kept, said, and "Remove this worktree?" asked. A client's answer is refused; Esc keeps it.
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
