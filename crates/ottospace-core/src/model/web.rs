@@ -30,8 +30,12 @@ pub enum WebStep {
 pub(crate) fn web_url(url: &str) -> Option<String> {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let web = lower.starts_with("http://") || lower.starts_with("https://");
-    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control());
-    (web && clean && url.len() > "https://".len() && url.len() <= MAX_ADDRESS).then(|| url.to_string())
+    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
+    // A host, and no user or password before it (`https://example.com@evil.example`): the header
+    // would name a site the page is not on.
+    let host = url.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    let plain = host.is_some_and(|host| !host.is_empty() && !host.contains('@'));
+    (web && clean && plain && url.len() <= MAX_ADDRESS).then(|| url.to_string())
 }
 
 /// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
@@ -44,6 +48,9 @@ pub(crate) fn address(typed: &str) -> Option<String> {
         return web_url(typed);
     }
     let host_port = typed.split(['/', '?', '#']).next().unwrap_or_default();
+    if host_port.contains('@') {
+        return None;
+    }
     let (host, port) = match host_port.rsplit_once(':') {
         Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => (host, true),
         // A colon with no port after it: a scheme of its own (`javascript:x`, `mailto:a@b`).
@@ -128,8 +135,30 @@ mod tests {
         assert_eq!(address("  http://example.com  "), Some("http://example.com".into()));
         assert_eq!(address("HTTPS://Example.com"), Some("HTTPS://Example.com".into()));
         assert_eq!(address("localhost:3000/x"), Some("http://localhost:3000/x".into()));
-        for refused in ["", "two words", "javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "about:blank"]
-        {
+        assert_eq!(address("127.0.0.1:8799/a"), Some("http://127.0.0.1:8799/a".into()));
+        assert_eq!(address("myhost:8080"), Some("http://myhost:8080".into()));
+        assert_eq!(address("[::1]:3000"), Some("http://[::1]:3000".into()));
+        assert_eq!(address("localhost"), Some("http://localhost".into()));
+        // Escapes are kept, a long address too.
+        assert_eq!(address("https://example.com/Q4%20report"), Some("https://example.com/Q4%20report".into()));
+        let long = format!("https://example.com/?q={}", "a".repeat(4000));
+        assert_eq!(address(&long), Some(long.clone()));
+        let refused = [
+            "",
+            "two words",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "about:blank",
+            "mailto:a@b.c",
+            "https://",
+            // A user before the host: the header would name another site.
+            "https://example.com@evil.example/",
+            "example.com@evil.example",
+            "https://user:pw@example.com",
+            "https:\\\\evil.example",
+        ];
+        for refused in refused {
             assert_eq!(address(refused), None, "{refused}");
         }
     }
@@ -138,7 +167,14 @@ mod tests {
     fn the_user_types_an_address_and_the_page_goes_there() {
         let mut m = Model::default();
         let pane = web(&mut m);
+        // Its address clicked while another pane has the keys: the page has them after ↵.
+        m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
         m.update(Action::WebAddressEdit { pane });
+        assert_eq!(m.focused, Some(pane));
+        // Never in the state: an address may carry a token.
+        let state = serde_json::to_string(&m.mark_input).unwrap_or_default();
+        assert!(!state.contains("example.com"), "{state}");
+        assert!(m.field_hidden());
         assert_eq!(
             m.field().map(|(of, f)| (of, f.text().to_string())),
             Some(("address", "https://example.com/a".into()))
