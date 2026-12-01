@@ -222,8 +222,9 @@ default ("keep default the permissions to see + act like we added to agent mode"
   unnamed grouping nodes give way to their children; text runs, line breaks and a text repeating
   its parent's name go; a value of bullets (a password field's mask) makes the node an
   `AXSecureTextField`, so `seen` drops it. Chromium gives a password field no value at all
-  (checked). The reply adds `captured.url`, the page's address: to the task granted, never in the
-  state. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look.
+  (checked). The reply adds `captured.url`, the page's address without its query or fragment (a
+  sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
+  the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look.
 - **Act**: next (clicks, typing, going to an address, by a node the last read gave).
 
 ## What exists today

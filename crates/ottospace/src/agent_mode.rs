@@ -87,7 +87,8 @@ fn tip(level: Level, task: Option<TaskId>) -> String {
 }
 
 /// `app_read`'s reply: the window, the read's time and its tree, quoted as untrusted. No `task`: a test's canary.
-/// A read's reply; a web page's also gives its address (`url`: `web_url` checked it), to its task only.
+/// A read's reply; a web page's also gives its address (`url`: `web_url` checked it, no query or
+/// fragment), to its task only.
 fn read_answer(
     pane: PaneId,
     task: Option<TaskId>,
@@ -434,10 +435,6 @@ impl Workspace {
         // The page's place in ottospace's window, as an app read gives its window's.
         let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
         let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
-        let url = match self.model.pane(pane).map(|pane| &pane.kind) {
-            Some(ottospace_core::Kind::Web { url, .. }) => Some(url.clone()),
-            _ => None,
-        };
         let read = cx.background_executor().spawn(async move {
             #[derive(serde::Deserialize)]
             struct Full {
@@ -451,11 +448,19 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
-            let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
-            let answer = match read {
-                _ if !seeing => control::error("agent mode went off on this pane while it was read"),
-                Err(why) => control::error(why),
-                Ok(read) => read_answer(pane, Some(task), read, url),
+            // The page's address as it is now, read with the grant: no query or fragment (a sign-in
+            // link's token, a session's id), only where the page is.
+            let seen = this.update(cx, |this, _| {
+                let url = match this.model.pane(pane).map(|pane| &pane.kind) {
+                    Some(ottospace_core::Kind::Web { url, .. }) => url.split(['?', '#']).next().map(str::to_string),
+                    _ => None,
+                };
+                this.still_answers(pane, (task, pass.as_ref())).then_some(url)
+            });
+            let answer = match (read, seen.ok().flatten()) {
+                (_, None) => control::error("agent mode went off on this pane while it was read"),
+                (Err(why), _) => control::error(why),
+                (Ok(read), Some(url)) => read_answer(pane, Some(task), read, url),
             };
             let _ = reply.send(answer);
         })

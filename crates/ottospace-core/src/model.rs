@@ -15088,6 +15088,9 @@ mod tests {
         let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
         assert_eq!(m.agent.panes.get(&page).map(|g| (g.level, g.task)), Some((Level::Act, Some(task))));
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));
+        // Another profile is other logins: Off, until the user picks a level again.
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));
     }
 
     #[test]
