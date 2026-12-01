@@ -321,8 +321,8 @@ impl Model {
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
-            // A row of an explorer on show.
-            MenuOf::Explorer(pane, _) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(pane)),
+            // A row of an explorer on show, in the main window or a tab out's.
+            MenuOf::Explorer(pane, _) => self.shown_panes().contains(pane),
             // On the row of the space on show; never Home's own, nor Decisions'.
             MenuOf::Tab(id) => self.space_tabs(self.shown_space()).iter().any(|at| {
                 self.tabs

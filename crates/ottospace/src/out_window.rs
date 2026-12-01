@@ -207,7 +207,9 @@ impl Workspace {
         let body = div().flex_1().min_h_0().w_full().flex();
         let body = if left { body.child(rail).child(panes) } else { body.child(panes).child(rail) };
         let root = self.input_handlers(root.track_focus(focus), cx);
-        let drawn = root.child(self.out_strip(at, cx)).child(body).into_any_element();
+        // A row menu opened in this window is drawn here, its items noted with its controls.
+        let menu = self.render_row_menu(window, cx).filter(|_| self.row_menu_out == Some(tab));
+        let drawn = root.child(self.out_strip(at, cx)).child(body).children(menu).into_any_element();
         std::mem::swap(&mut self.controls, &mut self.out_controls);
         drawn
     }
@@ -367,6 +369,9 @@ fn open(ws: WeakEntity<Workspace>, tab: u32, frame: ottospace_core::ax::Frame, q
             let activation = cx.observe_window_activation(window, move |_: &mut OutWindow, window, cx| {
                 if window.is_window_active() {
                     in_main(&keys, Action::KeyWindow { tab }, Origin::User, cx);
+                } else if keys.read_with(cx, |ws, _| ws.row_menu_out == Some(tab)).unwrap_or(false) {
+                    // The user went to another window: a row menu open in this one closes.
+                    in_main(&keys, Action::RowMenuClose, Origin::User, cx);
                 }
             });
             let filled = ws.clone();

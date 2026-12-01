@@ -3985,7 +3985,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
             MenuOf::Tab(id) => m.space_tabs(m.shown_space()).iter().any(|at| m.tabs[*at].id == *id),
-            MenuOf::Explorer(pane, _) => m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(pane)),
+            MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,

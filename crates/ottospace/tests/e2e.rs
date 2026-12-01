@@ -18978,6 +18978,56 @@ fn a_right_click_on_a_link_offers_open_link_and_copy_link() {
     assert_eq!((&state["row_menu"], &state["counts"]["link_opens"]), (&Value::Null, &json!(1)), "a client's");
 }
 
+/// A link's menu in a tab out's window: drawn there, at the pointer, and its items taken there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_links_menu_opens_in_a_tab_outs_window() {
+    let dir = support::temp(&format!("ottospace-e2e-link-menu-out-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::fs::canonicalize(&dir).unwrap().join("links.md");
+    let url = "https://example.com/docs";
+    std::fs::write(&file, format!("[made-up words of a link across the first line]({url})\n\nMore text.\n")).unwrap();
+    let otto = Otto::launch_with("link-menu-out", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
+    let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
+    let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
+    otto.call(json!({"cmd": "open_file", "path": file}));
+    viewer_read(&otto, 1, 3);
+    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
+    let tab = state["out"][0]["tab"].as_u64().expect("a tab out");
+    otto.wait_for("the tab out's window", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["windows"][1]["frames"].as_u64().filter(|n| *n > 0)
+    });
+    let event = |action: &str, button: &str, p: [f64; 2]| json!({"cmd": "mouse", "action": action, "button": button, "x": p[0], "y": p[1], "as": "user", "tab": tab});
+    let right = |p: [f64; 2]| {
+        otto.call(event("down", "right", p));
+        otto.call(event("up", "right", p));
+        otto.drawn()
+    };
+    // Its panes under the "From" strip, from its left edge: down them until a right click finds the link.
+    let p = (0..80)
+        .map(|n| [80., 40. + f64::from(n) * 4.])
+        .find(|p| {
+            let menu = right(*p)["row_menu"].clone();
+            assert!(menu.is_null() || menu["items"][0]["item"] == "open_link", "another menu: {menu}");
+            !menu.is_null()
+        })
+        .expect("the link's menu");
+    // Drawn in the tab out's window, at the pointer there.
+    let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
+    assert!((item[0] - p[0]).abs() < 8.0 && (item[1] - p[1]).abs() < 60.0, "not at the pointer: {item:?} {p:?}");
+    let copy = at(item, 0.5, 0.5);
+    otto.call(event("down", "left", copy));
+    let copied = otto.call(event("up", "left", copy));
+    assert_eq!((&copied["copied"], &copied["row_menu"]), (&json!(url), &Value::Null));
+    // A press in the tab out's window outside the menu closes it, and opens nothing.
+    assert!(!right(p)["row_menu"].is_null(), "open again");
+    otto.call(event("down", "left", [600., 500.]));
+    let closed = otto.call(event("up", "left", [600., 500.]));
+    assert_eq!((&closed["row_menu"], &closed["counts"]["link_opens"]), (&Value::Null, &json!(0)));
+}
+
 /// The fixture's structure as drawn: callouts, footnotes at the foot, task boxes; a code line
 /// and a table wider than the pane scroll across, their right edge fading as the cue.
 #[test]

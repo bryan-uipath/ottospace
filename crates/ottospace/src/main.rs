@@ -1276,6 +1276,8 @@ struct Workspace {
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
+    /// The tab out whose window the open row menu was opened in, and is drawn in; none: the main one.
+    pub(crate) row_menu_out: Option<u32>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed temporary workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -1584,6 +1586,10 @@ impl Workspace {
                 cx.notify();
                 if !window.is_window_active() {
                     this.left_on_activation = None;
+                    // The user went to another window: a row menu open in this one closes.
+                    if this.row_menu_out.is_none() && this.model.row_menu().is_some() {
+                        this.dispatch(Action::RowMenuClose, Origin::User, window, cx);
+                    }
                     return;
                 }
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
@@ -2172,6 +2178,7 @@ impl Workspace {
             row_hovered: None,
             row_menu_spent: false,
             row_menu_at: None,
+            row_menu_out: None,
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
@@ -3299,7 +3306,18 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                self.inject(events, origin, reply, window, cx);
+                // A tab out's window, when the request names one.
+                let out = match &request {
+                    Request::Mouse { tab: Some(tab), .. } => match self.out_windows.iter().find(|(id, _)| id == tab) {
+                        Some((_, Some(handle))) => Some(*handle),
+                        _ => {
+                            let _ = reply.send(control::error("no window of that tab out"));
+                            continue;
+                        }
+                    },
+                    _ => None,
+                };
+                self.inject(events, origin, out, reply, window, cx);
                 continue;
             }
             let mut failure: Option<String> = None;
@@ -4578,7 +4596,7 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                this.inject(vec![up], Origin::Socket, std::sync::mpsc::channel().0, window, cx);
+                this.inject(vec![up], Origin::Socket, None, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }
@@ -4592,11 +4610,16 @@ impl Workspace {
         &self,
         events: Vec<Mouse>,
         origin: Origin,
+        out: Option<gpui::AnyWindowHandle>,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = ns_view(window) else {
+        let view = match out {
+            Some(handle) => handle.update(cx, |_, window, _| ns_view(window)).ok().flatten(),
+            None => ns_view(window),
+        };
+        let Some(view) = view else {
             return drop(reply.send(control::error("no window to send the pointer to")));
         };
         // A task of its own: the handlers update the app, which this update holds.
@@ -4610,6 +4633,12 @@ impl Workspace {
             for event in events {
                 // An error: the window is gone, and `view` with it.
                 if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                    break;
+                }
+                // A tab out's window drawn too: its handlers hit-test its last frame.
+                if let Some(handle) = out
+                    && cx.update_window(handle, |_, window, cx| window.draw(cx).clear()).is_err()
+                {
                     break;
                 }
                 made = unsafe { ottospace_mac::window::send_mouse(view, event) };
@@ -10537,7 +10566,7 @@ impl Render for Workspace {
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
-            .children(self.render_row_menu(window, cx))
+            .children(self.render_row_menu(window, cx).filter(|_| self.row_menu_out.is_none()))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
             .children(self.render_week_focus(cx))
