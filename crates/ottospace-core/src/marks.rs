@@ -399,6 +399,11 @@ pub(crate) fn plain(text: &str, most: usize) -> bool {
 }
 
 impl PaneRecord {
+    /// That web page's profile (`web_profile`), a name `model::web::profile_name` takes.
+    pub(crate) fn web_profile(&self) -> Option<String> {
+        self.extra.get("web_profile")?.as_str().and_then(crate::model::web::profile_name)
+    }
+
     /// An empty pane's web page, if it was one (`web`, a web address only).
     pub(crate) fn web(&self) -> Option<String> {
         let url = self.extra.get("web")?.as_str()?;
@@ -915,11 +920,12 @@ impl Model {
         let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| pane.kind == Kind::Terminal);
         // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
         // build without web panes reads as an empty pane. None known (a new pane's): none.
-        let web = match &pane.kind {
-            Kind::Web { url } => crate::model::web::web_url(url),
-            _ => None,
+        let (web, profile) = match &pane.kind {
+            Kind::Web { url, profile } => (crate::model::web::web_url(url), profile.clone()),
+            _ => (None, None),
         };
-        let extra: Extra = web.map(|url| ("web".to_string(), serde_json::Value::String(url))).into_iter().collect();
+        let profile = profile.filter(|_| web.is_some()).map(|name| ("web_profile".to_string(), name.into()));
+        let extra: Extra = web.map(|url| ("web".to_string(), url.into())).into_iter().chain(profile).collect();
         PaneRecord { id: pane.id, kind, cwd, extra }
     }
 
@@ -1226,7 +1232,8 @@ impl Model {
                 (RecordKind::Empty, None) => match empty.record.web() {
                     Some(url) if self.features.on(crate::features::Feature::WebPanes) => {
                         if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
-                            open.kind = Kind::Web { url };
+                            let profile = empty.record.web_profile();
+                            open.kind = Kind::Web { url, profile };
                         }
                     }
                     Some(_) => self.unfilled(pane, "web panes are off".into()),

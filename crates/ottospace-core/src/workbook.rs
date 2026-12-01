@@ -855,13 +855,16 @@ impl Model {
         // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say). A
         // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
-            let web = match self.pane(pane.id).map(|open| &open.kind) {
-                Some(crate::model::Kind::Web { url }) => crate::model::web::web_url(url),
-                _ => pane.web(),
+            let (web, profile) = match self.pane(pane.id).map(|open| &open.kind) {
+                Some(crate::model::Kind::Web { url, profile }) => (crate::model::web::web_url(url), profile.clone()),
+                _ => (pane.web(), pane.web_profile()),
             };
             pane.extra.clear();
             if let Some(url) = web.filter(|_| pane.kind == RecordKind::Empty) {
                 pane.extra.insert("web".into(), serde_json::json!(url));
+                if let Some(profile) = profile {
+                    pane.extra.insert("web_profile".into(), serde_json::json!(profile));
+                }
             }
             if let RecordKind::App { title, extra, .. } = &mut pane.kind {
                 title.clear();

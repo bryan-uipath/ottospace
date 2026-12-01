@@ -74,7 +74,11 @@ impl Pages {
 
     pub(crate) fn start(&mut self) {}
 
-    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, bool, bool)>) {}
+    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {}
+
+    pub(crate) fn profiles(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
 
@@ -170,6 +174,8 @@ mod cef_pages {
         hidden: bool,
         /// Told Chromium it has the keyboard.
         focused: bool,
+        /// The profile it was opened in (none: the default): another, and it opens again.
+        profile: Option<String>,
     }
 
     #[derive(Default)]
@@ -612,7 +618,10 @@ mod cef_pages {
                 return Pages::Off("No ottospace folder to keep the browser's profile in");
             };
             let settings = Settings {
-                root_cache_path: home.join("web").to_string_lossy().as_ref().into(),
+                root_cache_path: {
+                    let _ = ROOT.set(home.join("web"));
+                    home.join("web").to_string_lossy().as_ref().into()
+                },
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
@@ -637,26 +646,27 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// A page for each web pane in `panes` (pane, url, on show, focused); the page of a pane
-        /// gone is closed, and one not on show is hidden: Chromium paints nothing for it meanwhile.
-        /// The focused one's page has the keyboard: its caret blinks, its fields take keys.
-        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, bool, bool)>) {
+        /// A page for each web pane in `panes` (pane, url, profile, on show, focused); the page of
+        /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
+        /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
+        /// keys. A pane whose profile changed has its page closed, and opened again in that one.
+        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
-                let kept = panes.iter().any(|(id, ..)| id == pane);
+                let kept = panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref());
                 if !kept && let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
                 kept
             });
-            for (pane, url, shown, focused) in panes {
+            for (pane, url, profile, shown, focused) in panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 // Only once on show: a restored tab not looked at contacts no site.
                 if !pages.contains_key(&pane)
                     && !url.is_empty()
                     && shown
-                    && let Some(page) = open(url)
+                    && let Some(page) = open(url, profile)
                 {
                     pages.insert(pane, page);
                 }
@@ -750,6 +760,18 @@ mod cef_pages {
                 }),
                 _ => (false, false),
             }
+        }
+
+        /// The profiles made so far (their folders under the browser's), by name.
+        pub(crate) fn profiles(&self) -> Vec<String> {
+            let Some(root) = ROOT.get() else { return Vec::new() };
+            let Ok(dirs) = std::fs::read_dir(root.join("profiles")) else { return Vec::new() };
+            let mut names: Vec<String> = dirs
+                .filter_map(|dir| dir.ok()?.file_name().into_string().ok())
+                .filter_map(|name| ottospace_core::model::web::profile_name(&name).filter(|n| *n == name))
+                .collect();
+            names.sort();
+            names
         }
 
         /// Where each page went since the last look.
@@ -1134,7 +1156,32 @@ mod cef_pages {
     }
 
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
-    fn open(url: &str) -> Option<Page> {
+    /// The browser's folder (`<home>/web`): each profile's is `profiles/<name>` in it.
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+    thread_local! {
+        /// Each profile's request context (its cookies and storage), made once.
+        static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
+    }
+
+    /// Profile `name`'s request context: its own folder (`profiles/<name>`), made at first use.
+    fn context(name: &str) -> Option<RequestContext> {
+        if let Some(found) = CONTEXTS.with_borrow(|all| all.get(name).map(|c| Clone::clone(&**c))) {
+            return Some(found);
+        }
+        let path = ROOT.get()?.join("profiles").join(name);
+        let settings = RequestContextSettings {
+            size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+            cache_path: path.to_string_lossy().as_ref().into(),
+            persist_session_cookies: 1,
+            ..Default::default()
+        };
+        let made = request_context_create_context(Some(&settings), None)?;
+        CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
+        Some(made)
+    }
+
+    fn open(url: &str, profile: Option<&str>) -> Option<Page> {
         // Quitting: no new page.
         if QUIT.get().is_some() {
             return None;
@@ -1167,8 +1214,10 @@ mod cef_pages {
             Some(&url.into()),
             Some(&settings),
             None,
-            None,
+            // A profile's own; none: the default one (the browser's folder).
+            profile.and_then(context).as_mut(),
         )?;
-        Some(Page { browser: Live::new(browser), frame, hidden: false, focused: false })
+        let profile = profile.map(str::to_string);
+        Some(Page { browser: Live::new(browser), frame, hidden: false, focused: false, profile })
     }
 }

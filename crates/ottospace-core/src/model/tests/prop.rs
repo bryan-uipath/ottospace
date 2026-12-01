@@ -1385,6 +1385,10 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path() },
+    |g| {
+        let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
+        Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
+    },
     |g| Action::WebPopOut { pane: g.pane() },
     |_| Action::WebNew,
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -3123,7 +3127,7 @@ fn check(m: &Model) -> Result<(), String> {
     // A web pane shows a web page, or none known (left for `about:blank`): never a file, a script
     // or another app's link, nor a user before its host.
     for pane in &m.panes {
-        if let Kind::Web { url } = &pane.kind {
+        if let Kind::Web { url, .. } = &pane.kind {
             let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
         }

@@ -927,6 +927,7 @@ mod tests {
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
         let web = m.focused.unwrap_or_default();
         m.update(Action::WebAt { pane: web, url: "https://example.com/b?token=x".into() }.sent_by(Origin::System));
+        m.update(Action::WebProfile { pane: web, profile: Some("work".into()) });
         let written = write(&m.layout_file(&[], &[], 0));
         assert!(written.contains("https://example.com/b?token=x"), "{written}");
         // Each tab on show in turn: a tab's panes fill as it shows.
@@ -941,12 +942,19 @@ mod tests {
             m.panes
                 .iter()
                 .filter_map(|p| match &p.kind {
-                    Kind::Web { url } => Some(url.clone()),
+                    Kind::Web { url, .. } => Some(url.clone()),
                     _ => None,
                 })
                 .collect()
         };
         assert_eq!(webs(&back), ["https://example.com/b?token=x"]);
+        let profiles: Vec<_> = (back.panes.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Web { profile, .. } => Some(profile.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(profiles, [Some("work".to_string())], "its profile comes back with it");
         let state = serde_json::to_string(&back.panes).unwrap_or_default();
         assert!(!state.contains("example.com"), "{state}");
         // Web panes off: the pane is empty.
