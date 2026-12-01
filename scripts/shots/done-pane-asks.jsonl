@@ -1,0 +1,18 @@
+# ✓ Done on a task whose own workspace has a terminal running something: "Done, and close
+# fix the zoom's workspace?" asks first, naming what ends.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"commit":"repos/canvas"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/canvas"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"type","text":"sleep 60\r"}
+{"settle":800}
+{"click":"talk"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":800}
+{"shot":"asked"}

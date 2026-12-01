@@ -204,15 +204,26 @@ impl Model {
                 // The seal plays where it was pressed: the drawer on this task.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 self.put_task_away(id, State::Done, effects);
+                // Its workspace first: a terminal of it in the worktree has closed by then.
+                let (hid, book) = self.close_done_space(id, effects).unzip();
                 let kept = self.remove_worktree(id, effects);
-                let (hid, book) = self.hide_done_space(id, effects).unzip();
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
                 self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
-                // Its workspace gone from view: no seal folding into another's rail.
-                if shown && hid != Some(true) {
+                // Its workspace gone from view: no seal folding into another's rail; what needs
+                // the user next is on show instead, as ⌘J would.
+                if hid == Some(true) {
+                    if self.next_task().is_some() {
+                        self.act(self.next_needs_you(), effects);
+                    }
+                } else if shown {
                     effects.push(Effect::Seal { task: id });
                 }
+            }
+            Action::TaskDoneAsked { id, running } => {
+                // The question is ottospace's own UI: a live window would cover it.
+                self.leave(effects);
+                self.confirm = Some(super::Confirm { running, done: Some(id), ..Default::default() });
             }
             Action::TaskAwait { id } => {
                 let Some(title) = self.tasks.live(id).filter(|t| t.state != State::Done).map(|t| t.title.clone())
@@ -293,24 +304,46 @@ impl Model {
         self.set_aside(id, effects);
     }
 
-    /// Done on the last task of the workspace made for it (with its own worktree, `Task::made`),
-    /// no pane in it: the workspace leaves the row and Workspaces. `Some`: whether it was on show,
-    /// and its workbook, taken off the list (the shell deletes its file).
-    fn hide_done_space(
+    /// Done would close the task's workspace: the one made for it (with its own worktree,
+    /// `Task::made`, or one git still makes), no other task there not done.
+    fn done_closes(&self, id: TaskId) -> bool {
+        let of = Owner::Task { id };
+        let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_none_or(|t| !t.undone());
+        let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
+        let making = self.making.iter().any(|making| making.task == id && !making.bug);
+        let made = making || self.tasks.get(id).is_some_and(|t| t.made.is_some());
+        alone && made && self.shown_spaces().iter().any(|space| space.of == of)
+    }
+
+    /// The user's Done: what the workspace it closes runs, if anything (`running` of its panes).
+    pub(super) fn done_asks(&self, id: TaskId, mut running: Vec<super::Running>) -> Option<Vec<super::Running>> {
+        let of = Owner::Task { id };
+        let tabs = self.tabs.iter().zip(self.tab_panes());
+        let panes: Vec<super::PaneId> = tabs.filter(|(tab, _)| tab.space == of).flat_map(|(_, panes)| panes).collect();
+        running.retain(|r| panes.contains(&r.pane));
+        let live = self.tasks.live(id).is_some_and(|t| t.state != State::Done);
+        (live && self.done_closes(id) && !running.is_empty()).then_some(running)
+    }
+
+    /// Done closes the task's workspace (`done_closes`): off the row, its tabs and panes closed,
+    /// its workbook off Workspaces (the shell deletes its file). `Some`: whether it was on show, and
+    /// the workbook, for Undo.
+    fn close_done_space(
         &mut self,
         id: TaskId,
         effects: &mut Vec<Effect>,
     ) -> Option<(bool, Option<crate::workbook::Workbook>)> {
-        let of = Owner::Task { id };
-        let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_none_or(|t| !t.undone());
-        let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
-        let made = self.tasks.get(id).is_some_and(|t| t.made.is_some());
-        if !alone || self.space_holds(&of) || !made {
+        if !self.done_closes(id) {
             return None;
         }
+        let of = Owner::Task { id };
         let at = self.shown_spaces().iter().position(|space| space.of == of)?;
         let shown = *self.shown_space() == of;
         self.hide_space(Some(at), effects);
+        // What was open in it ends with the task: asked first if a terminal ran something.
+        while let Some(at) = (0..self.tabs.len()).find(|at| self.tabs[*at].space == of && *at != self.active) {
+            self.close_background_tab(at, effects);
+        }
         let book = self.workbooks.bound_to(id).and_then(|book| self.workbooks.take(book));
         Some((shown, book))
     }
@@ -521,14 +554,8 @@ impl Model {
     pub(super) fn late_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         if self.put_away(id) && self.tasks.get(id).is_some_and(|t| t.state == State::Done) {
             let kept = self.remove_worktree(id, effects);
-            // Its Done just now: its workspace goes too, as it would have then.
-            let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == id && offer.hid.is_none());
-            let hid = if offered { self.hide_done_space(id, effects) } else { None };
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {
                 offer.kept = kept;
-                if let Some((shown, book)) = hid {
-                    (offer.hid, offer.book) = (Some(shown), book);
-                }
             }
         }
     }
@@ -910,6 +937,14 @@ mod tests {
         m
     }
 
+    /// A terminal in the repository's workspace, beside the task's: Done closes only its own.
+    fn split_beside(m: &mut Model) {
+        let task = m.space().clone();
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Workbook { id: 1 } });
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        m.update(Action::SpaceOpen { space: task });
+    }
+
     fn removes(effects: &[Effect]) -> bool {
         effects.contains(&Effect::RemoveWorktree {
             task: Some(1),
@@ -969,13 +1004,47 @@ mod tests {
         assert_eq!((on_row(&m), m.space() == &of), (true, true));
     }
 
-    /// The workspace stays on the row while it holds a pane, or a task not done.
+    /// Its workspace closed while on show: what needs the user next is on show, as ⌘J would.
     #[test]
-    fn a_workspace_with_a_pane_or_another_task_stays_on_the_row() {
-        let mut m = with_a_pane();
-        let of = m.space().clone();
+    fn done_closing_its_workspace_goes_to_what_needs_you_next() {
+        let mut m = in_its_worktree();
+        let assign = crate::tasks::Assign::default();
+        let other = Action::TaskAdd { title: "review".into(), priority: 1, state: State::NeedsYou, tab: None, assign };
+        m.update(other.sent_by(Origin::System));
+        assert_eq!(m.next_task(), Some(2));
         m.update(Action::TaskDone { id: 1 });
-        assert_eq!(m.space(), &of, "a pane in it");
+        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(2)));
+        // Nothing needs you: the neighbour, as a workspace's × leaves it.
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.space(), &crate::model::Owner::Workbook { id: 1 });
+    }
+
+    /// Done closes the workspace with its panes, asked first if a terminal there runs something
+    /// (`TaskDoneAsked`); a workspace with another task not done stays.
+    #[test]
+    fn done_closes_its_workspaces_panes_and_asks_first_if_one_runs_something() {
+        let mut m = in_its_worktree();
+        let of = m.space().clone();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let running = vec![crate::model::Running { pane, program: Some("cargo".into()), background: false }];
+        m.update(Action::TaskDoneAsked { id: 1, running: running.clone() });
+        let asked = m.confirm.clone().unwrap_or_default();
+        assert_eq!((asked.done, asked.running.len(), asked.quits()), (Some(1), 1, false));
+        assert_eq!(state(&m, 1), Some(State::NeedsYou), "not done until the user says so");
+        assert_eq!(m.refusal(&Action::QuitConfirm, Origin::Socket), Some(USERS_ALONE));
+        m.update(Action::QuitCancel);
+        assert_eq!((state(&m, 1), m.space()), (Some(State::NeedsYou), &of));
+        m.update(Action::TaskDoneAsked { id: 1, running });
+        m.update(Action::QuitConfirm);
+        assert_eq!(state(&m, 1), Some(State::Done));
+        assert!(m.pane(pane).is_none() && m.space() != &of, "its pane closed with it");
+        // Nothing running: no question.
+        let mut m = in_its_worktree();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        m.update(Action::TaskDoneAsked { id: 1, running: Vec::new() });
+        assert_eq!((m.confirm.is_none(), state(&m, 1)), (true, Some(State::Done)));
         let mut m = in_its_worktree();
         let of = m.space().clone();
         m.update(Action::OpenCompose { text: "write docs".into() });
@@ -992,8 +1061,8 @@ mod tests {
         m.update(Action::TaskDone { id: 1 });
         removed(&mut m, None);
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
-        let spaces = m.spaces.len();
         let effects = m.update(Action::DoneUndo);
+        let spaces = m.spaces.len();
         let add = Effect::AddWorktree {
             repo: "/code/app".into(),
             branch: "fix-login".into(),
@@ -1062,9 +1131,9 @@ mod tests {
         let said = m.done_notice().map(|n| n.text);
         assert_eq!(said.as_deref(), Some("Done · fix login · Kept the worktree: 3 uncommitted changes"));
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
-        // A terminal of the workspace is in it: kept, not asked of git.
+        // A terminal of another workspace is in it: kept, not asked of git.
         let mut m = in_its_worktree();
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        split_beside(&mut m);
         let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
         let cwd = Some(format!("{WORKTREE}/src"));
         let terminals = vec![crate::model::TerminalInfo { pane, cwd, program: None, shell: None }];
@@ -1407,7 +1476,7 @@ mod tests {
         m.update(Action::OpenCompose { text: "write docs".into() });
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
         let mut m = in_its_worktree();
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        split_beside(&mut m);
         let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
         let info = crate::model::TerminalInfo {
             pane,
@@ -1462,10 +1531,18 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::RemoveWorktree { .. })), "{effects:?}");
     }
 
-    /// `in_its_worktree` with a terminal pane: its workspace stays on the row after Done.
-    fn with_a_pane() -> Model {
-        let mut m = in_its_worktree();
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+    /// A task started in the repository's own checkout (⌥⌘N): it takes the repository's
+    /// workspace, which stays after its Done.
+    fn in_the_checkout() -> Model {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: app(&[]) });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeEnter);
+        let session = Some("8f14e45f-ceea-467f-a8d3-0242ac130003".into());
+        m.update(Action::AgentStarted { task: ONE, session, at: 1 }.sent_by(Origin::System));
+        replied(&mut m);
         m
     }
 
@@ -1475,7 +1552,7 @@ mod tests {
         let mut m = in_its_worktree();
         m.update(Action::TaskDone { id: 1 });
         assert!(!m.done_here(), "its workspace left the row");
-        let mut m = with_a_pane();
+        let mut m = in_the_checkout();
         m.update(Action::TaskDone { id: 1 });
         assert!(m.done_here());
         m.update(Action::SpaceSelect { index: 0 });
@@ -1485,7 +1562,7 @@ mod tests {
     /// New task here is the user's alone: a client's or a timer's is refused and opens no box.
     #[test]
     fn only_the_user_takes_new_task_here() {
-        let mut m = with_a_pane();
+        let mut m = in_the_checkout();
         m.update(Action::TaskDone { id: 1 });
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&Action::DoneNewTask, origin), Some(NEW_TASK_USERS));

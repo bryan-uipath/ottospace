@@ -1440,6 +1440,8 @@ export interface Confirm {
   delete: string | null;
   /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
   discard: Discard | null;
+  /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */
+  done: TaskId | null;
   /** The quit question's running agents, by their conversation's name. */
   agents: string[];
   /** The quit question's drafts quitting loses: kind and place, never the words. Only the user's click on one goes to it. */

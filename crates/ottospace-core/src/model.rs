@@ -205,6 +205,9 @@ pub struct Confirm {
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
+    /// Not the quit question: "Close <task>'s workspace?" for this task's Done, whose workspace's
+    /// terminals in `running` end with it.
+    pub done: Option<TaskId>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -249,6 +252,7 @@ impl Confirm {
             _ if self.edited.is_some() => ("Cancel", "Close"),
             _ if self.unlist.is_some() => ("Cancel", "Unlist"),
             _ if self.close.is_some() => ("Cancel", "Close workspace"),
+            _ if self.done.is_some() => ("Cancel", "Done, close workspace"),
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ => ("Cancel", "Quit"),
@@ -273,6 +277,9 @@ impl Confirm {
         }
         if self.close.is_some() {
             return "Close this workspace?".into();
+        }
+        if self.done.is_some() {
+            return "Done, and close its workspace?".into();
         }
         if self.delete.is_some() {
             return "Delete this worktree?".into();
@@ -2308,6 +2315,13 @@ pub enum Action {
     TaskDone {
         id: TaskId,
     },
+    /// The user's Done, with what its workspace's terminals run (`running`, as for `QuitAsked`):
+    /// a workspace Done closes whose terminal runs something asks first (`Confirm::done`). Else,
+    /// and anyone else's: `TaskDone`.
+    TaskDoneAsked {
+        id: TaskId,
+        running: Vec<Running>,
+    },
     /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
     /// back on the rail at the next thing that needs the user. Only the user's.
     TaskAwait {
@@ -3232,6 +3246,7 @@ impl Action {
             | Action::SessionRead { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
+            | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
@@ -3814,6 +3829,7 @@ impl Action {
             | Action::SessionMissing { .. }
             | Action::TaskStop { .. }
             | Action::TaskDone { .. }
+            | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::DoneNewTask
@@ -5813,7 +5829,9 @@ impl Model {
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
             // Done, Snooze and Done's Undo are the user's.
-            Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+            Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::TaskAwait { .. } | Action::DoneUndo => {
+                Some(finish::USERS_ALONE)
+            }
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
@@ -5832,6 +5850,10 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.dismiss.is_some()) =>
             {
                 Some(agents::USERS_ALONE)
+            }
+            // "Done, and close its workspace?" too: Done is theirs.
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.done.is_some()) => {
+                Some(finish::USERS_ALONE)
             }
             // A done task's Clear (its word, or `x` on it) is the user's.
             Action::RowDismiss { id } if self.done_row(*id) => Some(tasks::CLEAR_USERS),
@@ -6611,6 +6633,11 @@ impl Model {
         // A client's × is a hide: only the user is asked, and closes one.
         let action = match action {
             Action::SpaceHideAsked { index, .. } if !user => Action::SpaceHide { index },
+            // Done asks first only if the workspace it closes runs something.
+            Action::TaskDoneAsked { id, running } => match self.done_asks(id, running) {
+                Some(running) if user => Action::TaskDoneAsked { id, running },
+                _ => Action::TaskDone { id },
+            },
             action => action,
         };
         let out_from = self.out_from();
@@ -6709,6 +6736,10 @@ impl Model {
                 None if confirm.delete.is_some() => deletable,
                 // "Remove this worktree?" goes once its task is not done, or the worktree went.
                 None if confirm.discard.is_some() => discardable,
+                // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
+                None if let Some(id) = confirm.done => {
+                    !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
+                }
                 // "Close this workspace?" goes once nothing in it runs, or it is not on the row to close.
                 None if let Some(id) = confirm.close => !confirm.running.is_empty() && self.closable(id),
                 // Nor is there one once every draft and agent it names is gone too.
@@ -8175,6 +8206,11 @@ impl Model {
                 self.confirm = None;
                 self.close_pane(pane, effects);
             }
+            // Yes to "Done, and close its workspace?": its terminals end with it.
+            Action::QuitConfirm if let Some(id) = self.confirm.as_ref().and_then(|c| c.done) => {
+                self.confirm = None;
+                self.finish_act(Action::TaskDone { id }, effects);
+            }
             // Yes to "Remove this worktree?": its changes go with it.
             Action::QuitConfirm if let Some(discard) = self.confirm.as_ref().and_then(|c| c.discard.clone()) => {
                 self.confirm = None;
@@ -8504,6 +8540,7 @@ impl Model {
             }
             Action::LocalDay { day } => self.local_day = day,
             action @ (Action::TaskDone { .. }
+            | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
@@ -12782,6 +12819,7 @@ mod tests {
         Action::SessionRead { .. },
         Action::TaskStop { .. },
         Action::TaskDone { .. },
+        Action::TaskDoneAsked { .. },
         Action::TaskAwait { .. },
         Action::DoneUndo,
         Action::DoneNewTask,
@@ -13078,6 +13116,7 @@ mod tests {
             Action::SpaceCycle { delta: 1 },
             Action::SpaceHide { index: None },
             Action::SpaceHideAsked { index: None, running: Vec::new() },
+            Action::TaskDoneAsked { id: 1, running: Vec::new() },
             Action::SpaceOpen { space: Owner::Task { id: 1 } },
             Action::SelectVisibleTab { index: 0 },
             Action::Tick { now: 0 },
@@ -14090,7 +14129,10 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. }
+                    | Action::TaskDoneAsked { .. }
+                    | Action::TaskAwait { .. }
+                    | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -22096,7 +22138,10 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
-                    Action::TaskDone { .. } | Action::TaskAwait { .. } | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    Action::TaskDone { .. }
+                    | Action::TaskDoneAsked { .. }
+                    | Action::TaskAwait { .. }
+                    | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),

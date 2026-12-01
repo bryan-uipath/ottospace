@@ -2038,6 +2038,7 @@ function confirm(value: unknown, at: string): Confirm {
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
     discard: orNull(discard)(o.discard, `${at}.discard`),
+    done: orNull(num)(o.done, `${at}.done`),
     agents: list(str)(o.agents, `${at}.agents`),
     unsent: list(unsent)(o.unsent, `${at}.unsent`),
   };
