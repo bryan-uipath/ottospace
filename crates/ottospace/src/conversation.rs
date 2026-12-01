@@ -790,11 +790,11 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// A click on a link: a web page in the default browser (with `web_panes`, a pane), a file of the repository (or of the
-    /// viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text or markdown file opens in
-    /// the viewer instead (`viewer::opens_on_click`). Only the user's click, and only what
-    /// `links::target` gave; a file is checked again with its links resolved, so a symlink cannot
-    /// lead out of the folder.
+    /// A click on a link: a web page in the default browser (with `web_panes`, a pane), a file of
+    /// the repository (or of the viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text
+    /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
+    /// click, and only what `links::target` gave; a file is checked again with its links
+    /// resolved, so a symlink cannot lead out of the folder.
     fn open_link(&mut self, of: &Links, target: &Target, cmd: bool, window: &Window, cx: &mut Context<Self>) {
         if self.input != Origin::User {
             self.error = Some("only the user's click opens a link".into());
