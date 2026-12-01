@@ -170,8 +170,8 @@ pub enum MenuOf {
     Explorer(crate::model::PaneId, String),
     /// A link in a reply or a viewer (its pane): a right click on it.
     Link(Target, Option<crate::model::PaneId>),
-    /// The shown conversation's model, at the drawer's foot.
-    Model,
+    /// A conversation's model, at the drawer's foot: open only while that conversation shows.
+    Model(crate::talk::Subject),
 }
 
 impl From<ListRow> for MenuOf {
@@ -262,9 +262,9 @@ impl Model {
             }
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
-            MenuOf::Model => {
-                let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task);
-                let count = shown.map_or(0, |subject| self.talk_models(subject).len().min(u8::MAX.into()));
+            MenuOf::Model(subject) => {
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
                 return (0..count as u8).map(Item::Model).collect();
             }
             MenuOf::Pane(_) if !self.features.on(Feature::Slots) => &[],
@@ -319,10 +319,9 @@ impl Model {
             Item::SlotResort => format!("Re-sort {app} windows by size"),
             // Its short name; the one it runs on checked: `✓ opus-5.5`.
             Item::Model(at) => {
-                let Some(subject) = self.talk.as_ref().map(|talk| &talk.task) else { return String::new() };
+                let MenuOf::Model(subject) = &menu.row else { return String::new() };
                 let Some(id) = self.talk_models(subject).get(usize::from(at)) else { return String::new() };
-                let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
-                let on = on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == id);
+                let on = self.talk_on(subject, id);
                 let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
                 if on { format!("✓ {short}") } else { short }
             }
@@ -335,7 +334,7 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model => true,
+            MenuOf::Transcript | MenuOf::Model(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -401,8 +400,7 @@ impl Model {
             (_, Item::Pause) => return Some(Action::ListenPause { at }),
             (_, Item::Resume) => return Some(Action::ListenResume { at }),
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
-            (MenuOf::Model, Item::Model(at)) => {
-                let subject = &self.talk.as_ref()?.task;
+            (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
                 return Some(Action::TalkModel { model });
             }

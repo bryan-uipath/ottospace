@@ -315,7 +315,7 @@ impl Gen<'_> {
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
             ),
-            9 => MenuOf::Model,
+            9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
             1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
@@ -4041,7 +4041,9 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             // The shown conversation's agent runs natively on a runner that changes models.
-            MenuOf::Model => m.talk.as_ref().is_some_and(|talk| !m.talk_models(&talk.task).is_empty()),
+            MenuOf::Model(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
+            }
             // A pane's ⋯: on show, an app pane or a slot, `slots` on.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));

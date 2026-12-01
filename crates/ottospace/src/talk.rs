@@ -527,7 +527,9 @@ impl Workspace {
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
             ("talk", "talk-model", _) => {
-                self.open_row_menu(MenuOf::Model, true, window, cx);
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Model(subject), true, window, cx);
+                }
                 return true;
             }
             ("talk", "talk-done" | "offer-done", Some(id)) => {
@@ -793,21 +795,25 @@ impl Workspace {
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };
         let after = rest[model.len()..].to_string();
-        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Model);
-        let button = div()
-            .id("talk-model")
-            .flex_none()
-            .ml(px(-4.))
-            .px_1()
-            .rounded_sm()
-            .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
-            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-            .child(format!("{model} ▾"))
-            .child(self.controls.mark("talk:talk-model"))
-            // The press must not reach the drawer, which takes the keyboard on a press.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::Model, false, window, cx)))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the agent's next step".into()))));
+        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Model(_)));
+        let of = subject.clone();
+        let button =
+            div()
+                .id("talk-model")
+                .flex_none()
+                .ml(px(-4.))
+                .px_1()
+                .rounded_sm()
+                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(format!("{model} ▾"))
+                .child(self.controls.mark("talk:talk-model"))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::Model(of.clone()), false, window, cx)
+                }))
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the agent's next step".into()))));
         let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
         Some(div().child(row))
     }

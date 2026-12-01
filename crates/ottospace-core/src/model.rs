@@ -5746,9 +5746,9 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            Action::RowMenu { row: crate::row_menu::MenuOf::Model, .. } => Some(chat::USERS_ALONE),
+            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_), .. } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
-                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Model) =>
+                if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_))) =>
             {
                 Some(chat::USERS_ALONE)
             }

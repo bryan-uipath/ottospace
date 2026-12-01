@@ -34,7 +34,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
         MenuOf::Transcript => Some("listen-menu".into()),
         MenuOf::ReposAdd => Some("bar:add".into()),
-        MenuOf::Model => Some("talk:talk-model".into()),
+        MenuOf::Model(_) => Some("talk:talk-model".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),

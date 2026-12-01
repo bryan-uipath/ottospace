@@ -242,9 +242,11 @@ impl Claude {
     fn model_set(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
         let Some(at) = self.models.iter().position(|id| response["request_id"] == id.as_str()) else { return false };
         self.models.remove(at);
-        if response["subtype"] == "success"
-            && let Some(model) = model_of(&response["response"]["model"])
-        {
+        if response["subtype"] != "success" {
+            // Refused (a model the account lacks): said in the conversation, the old model runs on.
+            let why = response["error"].as_str().unwrap_or("refused");
+            emit.push(Event::Note { text: Untrusted::new(&format!("Model not changed: {why}"), MAX_TEXT) });
+        } else if let Some(model) = model_of(&response["response"]["model"]) {
             emit.push(Event::Started { session: None, model: Some(model), mode: None });
         }
         true
@@ -809,6 +811,12 @@ mod tests {
         let model = Some("claude-haiku-5-5".into());
         assert_eq!(claude.read(&answer(id)).events, [Event::Started { session: None, model, mode: None }]);
         assert_eq!(claude.read(&answer(id)).events, [], "answered once");
+        // Refused: a note, the model unchanged.
+        let line = claude.write(Input::SetModel { model: "claude-fable-5-2".into() }).unwrap();
+        let id = serde_json::from_str::<Value>(&line[0]).unwrap()["request_id"].as_str().unwrap().to_string();
+        let refused = json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "no access"}});
+        let text = Untrusted::new("Model not changed: no access", MAX_TEXT);
+        assert_eq!(claude.read(&refused.to_string()).events, [Event::Note { text }]);
         assert_eq!(claude.write(Input::SetModel { model: "--x".into() }), Err(Refused("not a model's id")));
     }
 

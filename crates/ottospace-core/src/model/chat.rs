@@ -364,6 +364,12 @@ impl Model {
         }
     }
 
+    /// True if `subject`'s agent runs on `model`, its 1M window or not: `claude-opus-5-5[1m]`.
+    pub fn talk_on(&self, subject: &Subject, model: &str) -> bool {
+        let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
+        on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == model)
+    }
+
     /// True if the conversation can be drawn natively: its runner's structured mode is verified
     /// (Claude Code's; Codex's app server is experimental and stays in a terminal).
     pub fn drawable(&self, subject: &Subject) -> bool {
@@ -1148,7 +1154,10 @@ impl Model {
                 }
             }
             Action::TalkModel { model } => {
-                let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
+                // The one it runs on asks nothing: `claude-opus-5-5` would drop its `[1m]` window.
+                let switch =
+                    |subject: &Subject| self.talk_models(subject).contains(&model) && !self.talk_on(subject, &model);
+                let Some(subject) = shown.filter(switch) else { return };
                 effects.push(Effect::AgentSetModel { task: subject, model });
             }
             Action::TalkView { shows } => {
@@ -2292,7 +2301,7 @@ pub(in crate::model) mod tests {
         let one = first(&m);
         let model = Some("claude-opus-5-5".into());
         events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
-        m.update(Action::RowMenu { row: MenuOf::Model, dots: None, keys: true });
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
         assert_eq!(items, (0..4).map(Item::Model).collect::<Vec<_>>());
         let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
@@ -2304,15 +2313,23 @@ pub(in crate::model) mod tests {
         // The client's own: refused, menu or not.
         let pick = Action::TalkModel { model: "claude-haiku-5-5".into() };
         assert_eq!(m.update(pick.clone().sent_by(Origin::Socket)), []);
-        let open = Action::RowMenu { row: MenuOf::Model, dots: None, keys: true };
+        let open = Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true };
         assert_eq!(m.update(open.sent_by(Origin::Socket)), []);
         assert_eq!(m.row_menu(), None);
         assert_eq!(m.update(Action::TalkModel { model: "gpt-6-astra".into() }), [], "not Claude's");
+        // The one it runs on, its 1M window too: nothing asked, the window kept.
+        let model = Some("claude-opus-5-5[1m]".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        assert_eq!(m.update(Action::TalkModel { model: "claude-opus-5-5".into() }), []);
+        // Another conversation's menu does not open over this one.
+        let two = Subject::Task(m.tasks.list[1].id);
+        m.update(Action::RowMenu { row: MenuOf::Model(two), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
         assert_eq!(m.update(pick.clone()), [haiku]);
         // Its agent ended: nothing to switch, no menu.
-        m.update(Action::AgentExited { task: one }.sent_by(Origin::System));
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!(m.update(pick), []);
-        m.update(Action::RowMenu { row: MenuOf::Model, dots: None, keys: true });
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         assert_eq!(m.row_menu(), None);
     }
 
