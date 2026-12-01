@@ -73,7 +73,9 @@ impl WebAct {
             WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => Err(format!(
                 "no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown"
             )),
-            WebAct::Scroll(dy) if dy.abs() > SCROLL_MOST => Err(format!("at most {SCROLL_MOST} points at once")),
+            WebAct::Scroll(dy) if !(-SCROLL_MOST..=SCROLL_MOST).contains(dy) => {
+                Err(format!("at most {SCROLL_MOST} points at once"))
+            }
             WebAct::Go(url) => ottospace_core::ax_web::agent_address(url).map(drop).map_err(str::to_string),
             _ => Ok(()),
         }
@@ -736,40 +738,60 @@ async fn web_act(
             }
             let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
             let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
-            for (kind, button) in [("mouseMoved", "none"), ("mousePressed", "left"), ("mouseReleased", "left")] {
-                let event = json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
-                ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
+            // What is drawn at its middle must be it (or inside it): a dialog over it gets no click.
+            let object = ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let hit = json!({
+                "objectId": object["object"]["objectId"],
+                "functionDeclaration": HIT,
+                "arguments": [{ "value": x }, { "value": y }],
+                "returnByValue": true,
+            });
+            let hit = ask(this, cx, pane, who, "Runtime.callFunctionOn", hit).await?;
+            if hit["result"]["value"] != json!(true) {
+                return Err(format!("something else is drawn over node {node} (a dialog?): nothing clicked"));
+            }
+            let mouse =
+                |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await?;
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
+            // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
+            let release = this.update(cx, |this, _| {
+                this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", "left"))
+            });
+            if let Ok(Some(answer)) = release {
+                cx.background_executor()
+                    .spawn(async move { answer.recv_timeout(WEB_WAIT) })
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
             }
         }
         WebAct::Type(node, text) => {
-            let described = ask(this, cx, pane, who, "DOM.describeNode", json!({ "backendNodeId": node }))
-                .await
-                .map_err(gone(node))?;
-            let attributes: Vec<String> = described["node"]["attributes"]
-                .as_array()
-                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            if ottospace_core::ax_web::secret(&attributes) {
-                return Err(format!("node {node} is a password field: a task never types into one"));
+            let (_, name, attributes) =
+                describe(this, cx, pane, who, json!({ "backendNodeId": node })).await.map_err(gone(node))?;
+            if !ottospace_core::ax_web::typable(&name, &attributes) {
+                return Err(format!("node {node} is not a text field a task types into (never a password)"));
             }
             ask(this, cx, pane, who, "DOM.focus", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
-            // What has the keys now, just before the text: the field asked for, still no credential
-            // one (a page may move focus, or change the field, on focus).
-            let active = json!({ "expression": "document.activeElement", "returnByValue": false });
-            let active = ask(this, cx, pane, who, "Runtime.evaluate", active).await?;
-            let object = active["result"]["objectId"].as_str().unwrap_or_default().to_string();
-            let focused = ask(this, cx, pane, who, "DOM.describeNode", json!({ "objectId": object })).await?;
-            let attributes: Vec<String> = focused["node"]["attributes"]
-                .as_array()
-                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            if focused["node"]["backendNodeId"].as_u64() != Some(node) || ottospace_core::ax_web::secret(&attributes) {
+            // What has the keys now, just before the text: that field still (a page may move focus,
+            // or change the field, on focus).
+            let (id, name, attributes) = focused(this, cx, pane, who).await?;
+            if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
                 return Err(format!("node {node} did not take the keys as itself: nothing typed"));
             }
             ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await?;
         }
         WebAct::Key(name) => {
             let key = ottospace_core::ax_web::key(&name).ok_or_else(|| format!("no key {name:?}"))?;
+            if ottospace_core::ax_web::edits(&key) {
+                let (_, _, attributes) = focused(this, cx, pane, who).await?;
+                if ottospace_core::ax_web::secret(&attributes) {
+                    return Err("a password field has the keys: a task never edits one".into());
+                }
+            }
             let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
             for kind in [down, "keyUp"] {
                 let mut event =
@@ -835,4 +857,42 @@ async fn web_read(
         }
     }
     Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), url))
+}
+
+/// Is the element drawn at (x, y) this node, inside it, or the element holding this text? Asked of
+/// the node's own root (a shadow root's elements are its own).
+const HIT: &str = "function (x, y) { const root = this.getRootNode(); \
+    const hit = (root.elementFromPoint ? root : document).elementFromPoint(x, y); \
+    return !!hit && (hit === this || this.contains(hit) || (this.nodeType === 3 && hit.contains(this))); }";
+
+/// What has the keys in the page, followed into shadow roots: its node id, name and attributes.
+const ACTIVE: &str = "(() => { let e = document.activeElement; \
+    while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e; })()";
+
+/// A node's `backendNodeId`, `nodeName` and attributes (`DOM.describeNode`).
+async fn describe(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    which: serde_json::Value,
+) -> Result<(Option<u64>, String, Vec<String>), String> {
+    let described = ask(this, cx, pane, who, "DOM.describeNode", which).await?;
+    let node = &described["node"];
+    let name = node["nodeName"].as_str().unwrap_or_default().to_string();
+    let attributes =
+        node["attributes"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+    Ok((node["backendNodeId"].as_u64(), name, attributes.unwrap_or_default()))
+}
+
+/// The element with the page's keys (`ACTIVE`): its `backendNodeId`, name and attributes.
+async fn focused(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+) -> Result<(Option<u64>, String, Vec<String>), String> {
+    let active = ask(this, cx, pane, who, "Runtime.evaluate", serde_json::json!({ "expression": ACTIVE })).await?;
+    let Some(object) = active["result"]["objectId"].as_str() else { return Ok((None, String::new(), Vec::new())) };
+    describe(this, cx, pane, who, serde_json::json!({ "objectId": object })).await
 }

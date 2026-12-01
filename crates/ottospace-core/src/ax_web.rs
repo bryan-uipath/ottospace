@@ -244,6 +244,32 @@ pub fn key(name: &str) -> Option<Key> {
     })
 }
 
+/// Whether a node a task types into is a text field, by `DOM.describeNode`'s `nodeName` and
+/// attributes: an `INPUT` of text (no `type`, `text`, `search`, `email`, `url`, `tel`, `number`),
+/// a `TEXTAREA`, or an element made editable; never a credential field (`secret`), a label, a
+/// frame or a shadow host that hands the keys to something else.
+pub fn typable(node_name: &str, attributes: &[String]) -> bool {
+    let attribute = |name: &str| {
+        attributes.chunks(2).find_map(|pair| match pair {
+            [n, value] if n.eq_ignore_ascii_case(name) => Some(value.to_ascii_lowercase()),
+            _ => None,
+        })
+    };
+    let text = ["text", "search", "email", "url", "tel", "number"];
+    let field = match node_name.to_ascii_uppercase().as_str() {
+        "INPUT" => attribute("type").is_none_or(|kind| text.contains(&kind.as_str())),
+        "TEXTAREA" => true,
+        _ => attribute("contenteditable").is_some_and(|value| value != "false"),
+    };
+    field && !secret(attributes)
+}
+
+/// Whether a named key changes what a field holds (Space types, Backspace and Delete take away):
+/// never pressed while a credential field has the keys.
+pub fn edits(key: &Key) -> bool {
+    key.text == Some(" ") || matches!(key.key, "Backspace" | "Delete")
+}
+
 /// Where a task may send its page (`web_go`): a web address (`model::web::address`) on the
 /// internet, never this Mac or the local network (`localhost`, a `.local` or one-word host,
 /// `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `0.x`, IPv6 loopback, link-local or
@@ -347,6 +373,23 @@ mod tests {
         assert_eq!(key("down").map(|k| k.windows), Some(40));
         assert_eq!(key("a"), None);
         assert_eq!(key("cmd-q"), None);
+    }
+
+    #[test]
+    fn a_task_types_only_into_a_text_field() {
+        let attrs = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(typable("INPUT", &attrs(&["id", "e"])));
+        assert!(typable("input", &attrs(&["type", "Email"])));
+        assert!(typable("TEXTAREA", &[]));
+        assert!(typable("DIV", &attrs(&["contenteditable", "true"])));
+        assert!(!typable("DIV", &attrs(&["contenteditable", "false"])));
+        assert!(!typable("INPUT", &attrs(&["type", "password"])));
+        assert!(!typable("INPUT", &attrs(&["type", "text", "autocomplete", "current-password"])));
+        assert!(!typable("LABEL", &attrs(&["for", "pw"])));
+        assert!(!typable("IFRAME", &[]));
+        assert!(!typable("INPUT", &attrs(&["type", "checkbox"])));
+        assert!(key("space").is_some_and(|k| edits(&k)) && key("backspace").is_some_and(|k| edits(&k)));
+        assert!(key("enter").is_some_and(|k| !edits(&k)));
     }
 
     #[test]

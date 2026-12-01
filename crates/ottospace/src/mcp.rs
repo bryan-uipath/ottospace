@@ -239,7 +239,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal writes nothing, but it is no read: a card for the user.
-            "annotations": { "readOnlyHint": tool.cmd.is_some_and(|cmd| cmd != "settings_propose" && !cmd.starts_with("web_")) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| cmd == "settings_propose" || cmd.starts_with("web_")) },
         })
     };
     TOOLS.iter().map(tool).collect()

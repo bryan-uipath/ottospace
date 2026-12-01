@@ -320,7 +320,7 @@
         "additionalProperties": false
       },
       "annotations": {
-        "readOnlyHint": false
+        "readOnlyHint": true
       }
     }
   ]
