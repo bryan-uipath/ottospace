@@ -42,7 +42,21 @@ impl Proc {
         }
         let proc = Self { child, socket, who };
         wait_for(&format!("{name}'s socket"), || UnixStream::connect(&proc.socket).ok().map(|_| ()));
+        if who == "otto" {
+            proc.fold_sidebar();
+        }
         proc
+    }
+
+    /// The sidebar open at start (Repos) folds: it floats over the left pane, where tests click.
+    fn fold_sidebar(&self) {
+        let open = self.call(json!({"cmd": "state"}))["state"]["sidebar"].clone();
+        if let Some(section) = open.as_str() {
+            self.call(json!({"cmd": "section", "section": section}));
+        }
+        wait_for("the sidebar folded", || {
+            self.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+        });
     }
 
     fn call(&self, request: Value) -> Value {
@@ -2856,6 +2870,13 @@ fn a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it() {
     let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
     // A point of a labelled control (`fx`, `fy` of its frame), from one pass of sneak mode.
     let control = |id: &str, fx: f64, fy: f64| -> [f64; 2] {
+        // The overlays at rest: one sliding in or back moves what is on it.
+        wait_for("the overlays at rest", || {
+            let s = state();
+            let open = [s["state"]["sidebar"].is_null(), s["drawer"]["collapsed"] == true];
+            let drawn = [s["overlays"]["sidebar"].is_null(), s["overlays"]["drawer"].is_null()];
+            (open == drawn).then_some(())
+        });
         let reply = otto.call(json!({"cmd": "sneak"}));
         otto.call(json!({"cmd": "key", "keys": "escape"}));
         let targets = reply["sneak"]["targets"].as_array().cloned().unwrap_or_default();
