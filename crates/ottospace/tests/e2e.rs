@@ -19071,7 +19071,7 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
 
 /// With `web_panes` the user's ⌘-click on a terminal's link opens it in a web pane beside, not in
 /// the browser; a client's opens nothing. Its URL is not in the state: the title is the host.
-/// A test run starts no browser: the pane says so.
+/// Clicked again, its pane is focused. A test run starts no browser: the pane says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
@@ -19086,6 +19086,10 @@ fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
     assert_eq!(webs(&reply), [json!({"type": "web"})]);
     assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(0), "not in the browser");
     assert_eq!(otto.drawn()["titles"]["2"], "example.com");
+    // Again: its pane is focused, not a second opened.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    let reply = click_with(&otto, on, &["cmd"], true);
+    assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
