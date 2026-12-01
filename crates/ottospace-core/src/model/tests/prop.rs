@@ -2519,7 +2519,7 @@ const MAKERS: &[Make] = &[
     |g| Action::OfferList { pane: g.app_pane() },
     |g| Action::OfferDismiss { window: g.offered() },
     |g| Action::OfferGone { window: g.offered() },
-    // A click outside the side overlays: the user's alone, and only with `overlay_panels` on.
+    // A click outside the side overlays: the user's alone.
     |_| Action::OverlayDismiss,
     // Random flags: what a feature turned off shows goes, and its actions do nothing (`Run::step`).
     |g| {
@@ -3087,10 +3087,6 @@ fn check(m: &Model) -> Result<(), String> {
     }
     check_cards(m)?;
     check_slots(m)?;
-    // With the overlays on, the panes' room never depends on the sidebar or the drawer being open.
-    ensure!(!m.overlays() || !(m.sidebar_takes_room() || m.drawer_takes_room()), "an overlay takes the panes' room");
-    ensure!(m.overlays() || m.sidebar_takes_room() == m.sidebar.is_some(), "the sidebar's room with the flag off");
-    ensure!(m.overlays() || m.drawer_takes_room() != m.drawer_collapsed(), "the drawer's room with the flag off");
     check_offers(m)?;
     check_out(m)?;
     check_reorder(m)?;
@@ -4800,8 +4796,9 @@ impl Run {
         let closed_to = m.talk.clone().filter(|talk| !talk.open && clicked);
         let written = m.compose_line().is_some_and(|line| !line.is_empty());
         let composing_before = m.composing() && written && !m.compose_theirs && origin != Origin::User;
-        // The drawer the user collapsed: no client opens the new-task box in it.
-        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User;
+        // The drawer the user collapsed: no client opens the new-task box in it, but by its draft.
+        let draft = origin == Origin::Socket && matches!(action, Action::OpenCompose { .. });
+        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User && !draft;
         let pin_before =
             m.compose_to.clone().filter(|_| m.compose.is_some() && m.capture.is_none() && origin != Origin::User);
         let agents_before = (m.agents.clone(), m.starting.clone());
@@ -4942,8 +4939,8 @@ impl Run {
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
-        // With the overlays on, no client or timer opens one over the user's work.
-        if m.overlays() && origin != Origin::User {
+        // No client or timer opens an overlay over the user's work by the way: only by asking for one.
+        if origin != Origin::User && !Model::opens_overlay(&action, origin) {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -7074,8 +7071,9 @@ const BASES: &[(&str, Setup)] = &[
                     day: 0,
                 }
             },
-            |_| Action::ToggleSection { section: Section::Tasks },
+            // The tab first: a move of the view closes the sidebar (an overlay).
             |_| Action::SelectTab { index: 1 },
+            |_| Action::ToggleSection { section: Section::Tasks },
         ],
     ),
     // App panes: one measured, one in a background tab.
@@ -7166,7 +7164,8 @@ const DECISIONS: &[(&str, Setup)] = &[(
 )];
 
 const MODES: &[(Mode, Setup)] = &[
-    (Mode::Normal, &[|_| Action::Leave]),
+    // Esc out of an open sidebar's list too: it closes (an overlay).
+    (Mode::Normal, &[|_| Action::Leave, |_| Action::LeaveList]),
     (
         Mode::App,
         &[
@@ -7187,6 +7186,8 @@ const MODES: &[(Mode, Setup)] = &[
         &[
             |_| Action::SetApps { names: vec!["Slack".into(), "Safari".into()] },
             |_| Action::Leave,
+            // From a closed sidebar: ⌘L on an open one's list would leave it.
+            |_| Action::LeaveList,
             |_| Action::FocusList,
         ],
     ),
@@ -7856,7 +7857,8 @@ fn every_start_is_in_its_mode() {
     };
     let (splits, tasks, hosted, marks) = (model(1), model(2), model(3), model(4));
     assert_eq!((splits.tabs.len(), splits.panes.len()), (3, 6));
-    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, Some(Section::Tasks)));
+    // In normal mode: Esc closed the Tasks section the base opened (an overlay).
+    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
     assert_eq!((marks.marks.list.len(), marks.marks.unfilled().len(), marks.marks.removed().is_some()), (3, 1, true));
 }
@@ -8209,8 +8211,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["marks", "transcripts", "multi_monitor", "overlay_panels", "decisions", "code_city"])
-            .sent_by(Origin::System),
+        set_features(&["marks", "transcripts", "multi_monitor", "decisions", "code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8222,7 +8223,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["transcripts", "agent_mode", "overlay_panels", "decisions"]).sent_by(Origin::System),
+        set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -8285,7 +8286,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["agent_mode", "overlay_panels", "code_city"]).sent_by(Origin::User),
+        set_features(&["agent_mode", "code_city"]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -10364,7 +10365,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode", "overlay_panels"]).into(),
+        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10382,7 +10383,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
 #[test]
 fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
     replay(&[
-        set_features(&["apps_section", "slots", "agent_mode", "overlay_panels"]).into(),
+        set_features(&["apps_section", "slots", "agent_mode"]).into(),
         Action::FocusList.into(),
         Action::AppsFilter { on: true }.into(),
         Action::OpenRepo { path: "relative".into(), axis: Axis::Right }.into(),
@@ -10395,7 +10396,7 @@ fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
 #[test]
 fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard() {
     replay(&[
-        set_features(&["marks", "transcripts", "overlay_panels"]).into(),
+        set_features(&["marks", "transcripts"]).into(),
         by(
             Origin::Socket,
             Action::OpenFile {
@@ -10427,7 +10428,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots", "multi_monitor", "overlay_panels"]).into(),
+        set_features(&["slots", "multi_monitor"]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])

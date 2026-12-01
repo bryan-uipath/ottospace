@@ -12,7 +12,9 @@
 {"cmd":"task_set_state","id":1,"state":"needs_you"}
 {"settle":700}
 {"shot":"open"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"click":"listen-start:1"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"until":"listen_lines","len":6}
 {"click":"drawer-rail:transcript"}
 {"cmd":"section","section":"tasks"}

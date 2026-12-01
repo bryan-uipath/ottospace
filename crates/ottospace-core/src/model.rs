@@ -1135,7 +1135,7 @@ pub enum Action {
     OpenCompose {
         text: String,
     },
-    /// ⌘⇧N: the quick note box (`overlay_panels`), its pills what is there at `now`; `word` names
+    /// ⌘⇧N: the quick note box, its pills what is there at `now`; `word` names
     /// its note's folder (made up by the shell). Only the user's.
     QuickOpen {
         now: u64,
@@ -2319,7 +2319,7 @@ pub enum Action {
     },
     /// ⌘⇧R: collapse the drawer into its rail, or open it again (the conversation, else the transcript).
     TalkToggle,
-    /// The user's click outside the side overlays and their rails (`overlay_panels`): each closes.
+    /// The user's click outside the side overlays and their rails: each closes.
     OverlayDismiss,
     /// Put a task of the selected workspace in front (its row, or the drawer's rail). The user's alone.
     TalkFront {
@@ -2341,7 +2341,7 @@ pub enum Action {
     TalkResize {
         width: f32,
     },
-    /// Pull the drawer out over the panes, an edge of them left showing, or back (`overlay_panels`).
+    /// Pull the drawer out over the panes, an edge of them left showing, or back.
     TalkWide,
     /// Collapse the shown conversation's dial to its marker, or open it again: kept per task.
     DialToggle,
@@ -3421,9 +3421,6 @@ impl Action {
             | Action::AppsFilter { .. } => Some(Feature::AppsSection),
             Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => Some(Feature::MultiMonitor),
             Action::FillWindow { out: Some(_) } => Some(Feature::MultiMonitor),
-            Action::OverlayDismiss | Action::QuickOpen { .. } | Action::QuickPill { .. } | Action::TalkWide => {
-                Some(Feature::OverlayPanels)
-            }
             Action::CityCamera { .. } | Action::CityOpen { .. } | Action::SessionEvents { .. } => {
                 Some(Feature::CodeCity)
             }
@@ -3520,7 +3517,11 @@ impl Action {
             | Action::OfferAccept { .. }
             | Action::OfferDismiss { .. }
             | Action::OfferList { .. }
-            | Action::OfferGone { .. } => None,
+            | Action::OfferGone { .. }
+            | Action::OverlayDismiss
+            | Action::QuickOpen { .. }
+            | Action::QuickPill { .. }
+            | Action::TalkWide => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4721,7 +4722,7 @@ pub struct Model {
     /// The box was opened while the keyboard was in the drawer's conversation.
     #[serde(skip)]
     pub(crate) compose_talked: bool,
-    /// The user's ⌘N opened the box over the panes, centred (`overlay_panels`): see `compose_centred`.
+    /// The user's ⌘N opened the box over the panes, centred: see `compose_centred`.
     #[serde(skip)]
     pub(crate) compose_centred: bool,
     /// The quick note box (⌘⇧N): the box is it while this is set. Never in the state.
@@ -5266,13 +5267,8 @@ impl Default for Model {
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
-            // In this crate's tests every feature is on (a test of one that is off turns it off), but
-            // `overlay_panels`: an experiment that changes how the sidebar and the drawer close.
-            features: if cfg!(test) {
-                Features::all().with(Feature::OverlayPanels, false)
-            } else {
-                Features::default()
-            },
+            // In this crate's tests every feature is on (a test of one that is off turns it off).
+            features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
@@ -5433,8 +5429,10 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
-            // With the flag on, no client opens an overlay over the user's work, or dismisses theirs.
-            _ if self.overlay_refusal(action).is_some() => self.overlay_refusal(action),
+            // A timer's draft never opens the drawer the user folded: it waits behind the rail.
+            Action::OpenCompose { .. } if origin == Origin::System && self.drawer_collapsed() => {
+                Some(rail::DRAWER_USERS)
+            }
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
@@ -5476,8 +5474,6 @@ impl Model {
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
             Action::TalkToggle => Some(rail::DRAWER_USERS),
             Action::TalkWide => Some(overlay::WIDE_USERS),
-            // Nor opens the new-task box in a drawer the user collapsed: its ⌘N, the bar's or the rail's +.
-            Action::OpenCompose { .. } if self.folded.is_some() => Some(rail::DRAWER_USERS),
             Action::TalkKeys { on: true } if self.listen.shown => Some(rail::RAIL_USERS),
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
@@ -8663,7 +8659,9 @@ impl Model {
             }
             // A press on the panes while the box's ✎ marks up is a mark, not a click outside.
             Action::OverlayDismiss if self.pen_marking() => {}
-            Action::OverlayDismiss => self.overlay_dismiss(effects),
+            // A click outside: only the user's; a client closes the sidebar by its toggle.
+            Action::OverlayDismiss if self.by_user => self.overlay_dismiss(effects),
+            Action::OverlayDismiss => {}
             // Reopened as it was collapsed: the transcript, or the box (its line back).
             Action::TalkToggle
                 if self.by_user && self.folded == Some(rail::Folded::Transcript) && self.listen_item() =>
@@ -9443,9 +9441,11 @@ impl Model {
         (self.known.paths, self.known.entries, self.known_line) = (Vec::new(), Vec::new(), None);
         (self.known_typing, self.known_place) = (None, None);
         self.compose_reset();
-        // An empty box takes back the line a conversation put aside, with what it pointed at.
+        // An empty box takes back the line a conversation put aside, with what it pointed at; a
+        // client's takes back only its own.
         if kept
             && text.is_empty()
+            && self.compose_kept.as_ref().is_some_and(|kept| self.by_user || kept.theirs)
             && let Some(kept) = self.compose_kept.take()
         {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
@@ -9453,16 +9453,16 @@ impl Model {
             self.compose_picked = kept.picked;
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
-        self.compose_centred = self.by_user && self.overlays() && !self.welcome();
+        self.compose_centred = self.by_user && !self.welcome();
     }
 
-    /// The box is drawn centred over the dimmed panes, not in the drawer: the user's ⌘N with
-    /// `overlay_panels` on. Still the drawer's box to every rule (`compose_host`); ↵ grows it into the drawer.
+    /// The box is drawn centred over the dimmed panes, not in the drawer: the user's ⌘N.
+    /// Still the drawer's box to every rule (`compose_host`); ↵ grows it into the drawer.
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away.
         let drawers = self.edits_compose() || self.welcome() || self.pen_marking();
-        self.compose_centred && self.overlays() && self.compose_host() == Some(Host::Drawer) && !drawers
+        self.compose_centred && self.compose_host() == Some(Host::Drawer) && !drawers
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -13936,6 +13936,9 @@ mod tests {
                 sneak(&mut m, 3);
                 let refused = match action {
                     _ if origin == Origin::User => None,
+                    Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
+                        Some(rail::DRAWER_USERS)
+                    }
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
@@ -14107,10 +14110,6 @@ mod tests {
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } => false,
-                    // Its flag is off here: absent, it ends nothing.
-                    Action::OverlayDismiss | Action::QuickOpen { .. } | Action::QuickPill { .. } | Action::TalkWide => {
-                        false
-                    }
                     _ => origin == Origin::User,
                 };
                 assert_eq!(m.sneak.is_none(), ends, "{action:?} from {origin:?}");
@@ -14373,7 +14372,8 @@ mod tests {
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Enter { pane: 1 });
         assert_eq!(m.update(Action::ToggleSection { section: Section::Apps }), [Effect::Parked(1)]);
-        assert_eq!(m.mode(), Mode::Normal);
+        // The user's opening gives its list the keyboard.
+        assert_eq!(m.mode(), Mode::List);
     }
 
     #[test]
@@ -15609,6 +15609,8 @@ mod tests {
             (&of, vec![1, 2, 3], Some(2), vec![1, 2, 3])
         );
         assert_eq!(r.workbooks.bound_to(1), Some(1));
+        // The restore's drawer waits behind the rail: the user opens it.
+        r.update(Action::TalkToggle);
         // The front one's ↵ goes on with its session; so does each other's, once in front.
         for (id, session) in [(2, HELD), (3, BUSY), (1, IDLE)] {
             r.update(Action::TalkFront { task: id });
@@ -16664,7 +16666,6 @@ mod tests {
         assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Apps)));
         m.update(Action::FocusList);
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::FocusList);
         // The repository's name is a row, over its checkouts; the list starts on the first checkout.
         assert_eq!((m.mode(), m.sidebar, m.list), (Mode::List, Some(Section::Repos), Some(1)));
         let rows = [
@@ -16696,7 +16697,6 @@ mod tests {
             });
         }
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         let (heading, task) = (ListRow::Heading, ListRow::Task);
         // The headings are rows too; the selection starts on the first task. "a" has a tab, and
         // stays under Needs you with the others.
@@ -16737,7 +16737,6 @@ mod tests {
             });
         }
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: 1 }); // on b
         // An agent files a more urgent task above, and another task leaves: still on b.
         m.update(Action::TaskAdd {
@@ -16771,7 +16770,6 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetApps { names: vec!["Notes".into(), "Safari".into()] });
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::FocusList);
         m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Marks, with no rows yet
         assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Marks), vec![]));
         m.update(Action::ListSection { delta: 3 }); // then Repos again, Tasks, and Apps
@@ -16787,12 +16785,13 @@ mod tests {
             (m.sidebar, m.list, m.update(Action::ListChoose { axis: Right })),
             (Some(Section::Tasks), Some(0), vec![])
         );
-        // Closing the bar, or a click on a pane, ends list mode. A second FocusList leaves too.
+        // Closing the bar, or a click on a pane, ends list mode. A second FocusList leaves too, and
+        // the overlay closes with it.
         m.update(Action::CloseSidebar);
         assert_eq!((m.mode(), m.list), (Mode::Normal, None));
         m.update(Action::FocusList);
         m.update(Action::FocusList);
-        assert_eq!((m.mode(), m.sidebar), (Mode::Normal, Some(Section::Apps)));
+        assert_eq!((m.mode(), m.sidebar), (Mode::Normal, None));
         // Not behind the picker.
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
         m.update(Action::FocusList);
@@ -17705,10 +17704,6 @@ mod tests {
         assert_eq!((line(&m).len(), choices(&m).agent.as_str()), (MAX_PROMPT, "codex"));
         // The quick note has none, and no list stays open from the box it was.
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::OverlayPanels, true) }
-                .sent_by(Origin::System),
-        );
         m.update(Action::ComposePicker { mark: Some('@') });
         m.update(Action::QuickOpen { now: 0, word: "note".into(), transcript: None }.sent_by(Origin::User));
         assert_eq!((m.quick.is_some(), m.picker_menu()), (true, None));
@@ -17770,7 +17765,7 @@ mod tests {
         m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
         m.put_compose_aside();
         assert_eq!(m.compose_picked, Picked::default());
-        m.open_box(String::new(), true, &mut Vec::new());
+        m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((line(&m), m.compose_choices().and_then(|c| c.place)), ("fix zoom", Some("app".into())));
     }
 
@@ -17782,7 +17777,7 @@ mod tests {
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         assert_eq!(m.refusal(&Action::CloseCompose, Origin::Socket), Some(spaces::BOX_TYPING));
         m.put_compose_aside();
-        m.open_box(String::new(), true, &mut Vec::new());
+        m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_choices().map(|c| c.agent), Some("codex".into()));
     }
 
@@ -18147,7 +18142,6 @@ mod tests {
         assert_eq!(web.bar.tip(), "1 needs you · 1 running · 1 later · 1 done");
         // List mode walks the projects, their tasks and their Done lines; ↵ on one folds it.
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         // A client's switch is not written; the user's is, once.
         assert_eq!(m.update(Action::TasksView { view: TasksView::Project }.sent_by(Origin::Socket)), []);
         m.update(Action::TasksView { view: TasksView::State }.sent_by(Origin::Socket));
@@ -18262,7 +18256,6 @@ mod tests {
             m.update(Action::TaskAdd { title: title.into(), priority: 2, state, tab: None, assign: Assign::default() });
         }
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: 1 }); // on "b"
         m.update(Action::ToggleGroup { heading: Heading::Running });
         assert_eq!(sections(&m), [(Heading::NeedsYou, 2, vec![1, 2]), (Heading::Running, 1, vec![])]);
@@ -18311,7 +18304,6 @@ mod tests {
         assert_eq!(m.list_rows(), [ListRow::Heading(Heading::Sessions)]);
         assert_eq!(Heading::Sessions.title(), "Elsewhere");
         // ↵ on the heading unfolds it, as any other.
-        m.update(Action::FocusList);
         m.update(Action::ListChoose { axis: Right });
         assert_eq!(m.list_rows()[1], ListRow::Session("claude".into(), "busy".into()));
     }
@@ -18413,12 +18405,10 @@ mod tests {
         let sessions = [row("busy", "claude"), row("idle", "codex"), row("old", "codex")];
         assert_eq!(m.list_rows(), [&tasks[..], &sessions[..]].concat());
         // ↵ on the heading folds the group. None in range: the heading stays, to widen it again.
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::ListChoose { axis: Right });
         assert_eq!((m.list_rows(), m.list), (tasks.to_vec(), Some(2)));
         m.update(Action::ListChoose { axis: Right });
-        m.update(Action::LeaveList);
         m.update(Action::Tick { now: now + 9 * sessions::DAY_MS });
         m.update(Action::SetSessions { found: vec![session("codex", "old", "/code/app", false, 0)], day: now });
         assert_eq!((session_rows(&m), m.list_rows().len()), ((0, vec![], 1), 3));
@@ -19466,7 +19456,7 @@ mod tests {
         assert_eq!(m.talk.as_ref().map(|t| &t.task), Some(&shown));
     }
 
-    /// The owner's case: a terminal session opened from its card with `overlay_panels`. The
+    /// The owner's case: a terminal session opened from its card. The
     /// sidebar closes as the row opens; the space on show says the sessions are still to be read
     /// (`shows_session`), so its watch, its city and the counts hold; its tab is its checkout's.
     #[test]
@@ -19497,6 +19487,13 @@ mod tests {
         // Another space on show: nothing asks for the sessions.
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(!m.shows_session());
+        // Resumed by our agent: still read, so still listed, its Track drawn.
+        let idle = session("claude", "i", "/code/app", false, now);
+        m.update(Action::SetSessions { found: vec![idle], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "i".into() });
+        let resumed = Subject::Session { runner: "claude".into(), id: "i".into() };
+        m.agents.push(resumed.clone());
+        assert!(m.agent_runs(&resumed) && m.shows_session() && m.session_listed("claude", "i"));
     }
 
     /// The owner's case (`terminal_tasks`): opening a terminal session (its card, or its agent in
@@ -19991,8 +19988,9 @@ mod tests {
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&there));
         // Its space is selected; the workspace's panes are on show again once it is.
         assert_eq!(m.space(), &Owner::Session { runner: "claude".into(), id: "there".into() });
-        // The workspace's, before the session's.
+        // The workspace's, before the session's; the move closed the sidebar: open it again.
         m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::ToggleSection { section: Section::Tasks });
         // A click on one row, then on another: the selection is on the one clicked last.
         m.update(Action::SetSessions {
             found: vec![
@@ -20111,7 +20109,6 @@ mod tests {
         // So is its `x` in list mode.
         m.update(Action::ToggleGroup { heading: Heading::Done });
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: 2 });
         assert_eq!(m.selected_task(), Some(2));
         assert_eq!(m.refusal(&Action::ListDismiss, Origin::Socket), Some(tasks::CLEAR_USERS));
@@ -20307,7 +20304,6 @@ mod tests {
         );
         // ↵ on a task's row is that click; the drawer's width stays within bounds.
         m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
         let row = m.list_rows().iter().position(|row| *row == ListRow::Task(1)).unwrap();
         m.update(Action::ListMove { delta: row as i32 - m.list.unwrap() as i32 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), [], "↵ shows it, starting nothing");
@@ -20452,7 +20448,8 @@ mod tests {
         // the task: no agent, and no tab.
         let theirs = Action::OpenCompose { text: "theirs".into() };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(spaces::CHAT_TYPING));
-        m.update(Action::TalkKeys { on: false });
+        // The keys out, the drawer left open: the user's TalkKeys would fold it, and no client opens it.
+        m.talk_keys(false, &mut Vec::new());
         m.update(theirs.sent_by(Origin::Socket));
         assert_eq!(m.update(Action::ComposeEnter.sent_by(Origin::Socket)), []);
         assert_eq!((m.tasks.list.len(), m.tab_task(), m.agent_runs(&Subject::Task(6))), (6, Some(5), false));
@@ -20610,7 +20607,8 @@ mod tests {
         // Not a repository's own folder, even one that holds some: said, and nothing is written.
         assert_eq!(m.update(add("/tmp", vec![])), notice("Not a repository: /tmp"));
         assert_eq!(m.update(add("/src", vec![repo("/src/zed")])), notice("Not a repository: /src"));
-        assert_eq!((m.repo_dirs.dirs.len(), m.list), (1, None));
+        // The user's opening put the keyboard in the empty list, on its first place.
+        assert_eq!((m.repo_dirs.dirs.len(), m.list), (1, Some(0)));
         // A repository: the whole list written, it last, and its row selected in list mode.
         let both = vec![dir("~/w/app", "/code/app"), dir("/src/zed", "/src/zed")];
         assert_eq!(m.update(add("/src/zed", vec![repo("/src/zed")])), [Effect::SaveRepos { dirs: both.clone() }]);
@@ -20653,7 +20651,6 @@ mod tests {
         // In the entries' order; the group folded, a row of its own.
         assert_eq!(m.list_rows(), [head("/w/zed"), row("/w/zed"), group("/clients"), head("/w/app"), row("/w/app")]);
         // ↵ on it unfolds: its repositories by name. Anyone may fold.
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: 1 });
         assert_eq!(m.selected_repo().as_deref(), Some("/clients"));
         m.update(Action::ListChoose { axis: Right });
@@ -20763,7 +20760,6 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::FocusList);
         m.update(Action::ListMove { delta: 1 }); // the worktree's row
         assert_eq!((m.list, m.selected_repo().as_deref()), (Some(2), Some("/code/app")));
         // ← folds the repository of the row: the selection goes to its name, and ↵ there unfolds.
@@ -21951,6 +21947,9 @@ mod tests {
                 let user = origin == Origin::User;
                 let refused = match action {
                     _ if user => None,
+                    Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
+                        Some(rail::DRAWER_USERS)
+                    }
                     _ if writes_settings(action) => Some(apps::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),

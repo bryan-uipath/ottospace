@@ -42,14 +42,14 @@ pub enum Binding {
     ZoomOut,
     SaveWorkbook,
     NewTask,
-    /// ⌘⇧N, the quick note box (`overlay_panels`).
+    /// ⌘⇧N, the quick note box.
     QuickNote,
     /// ⌘J. `next_task` was ⌘⇧N's: its count is of the old key, so it is not read.
     NextNeedsYou,
     TalkFocus,
     /// ⌘⇧R. `talk_toggle` was ⌘⇧L's: its count is of the old key, so it is not read.
     DrawerToggle,
-    /// ⌘⌥R, the drawer pulled out over the panes (`overlay_panels`).
+    /// ⌘⌥R, the drawer pulled out over the panes.
     DrawerWide,
     SidebarToggle,
     DialToggle,
@@ -825,8 +825,8 @@ mod tests {
             list.map(|(_, lines)| lines.into_iter().filter_map(what).collect::<Vec<_>>()).unwrap_or_default()
         };
         let mut m = Model::default();
+        // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
-        m.update(Action::FocusList);
         assert_eq!(m.mode(), crate::model::Mode::List);
         m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
         let off = notes(&m);

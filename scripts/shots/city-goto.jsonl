@@ -6,7 +6,6 @@
 {"cmd":"open_repo","path":"{ROOT}/repos/app"}
 {"cmd":"close"}
 {"cmd":"key","keys":"escape","as":"user"}
-{"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"until":"city.picture","timeout_ms":30000}
 {"settle":800}
 {"cmd":"key","keys":"cmd-p","as":"user"}

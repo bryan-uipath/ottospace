@@ -1607,7 +1607,7 @@ mod tests {
             wrong,
             [
                 "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage"
+                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
@@ -1622,7 +1622,6 @@ mod tests {
             .with(crate::features::Feature::Slots, false)
             .with(crate::features::Feature::AgentMode, false)
             .with(crate::features::Feature::MultiMonitor, false)
-            .with(crate::features::Feature::OverlayPanels, false)
             .with(crate::features::Feature::Decisions, false)
             .with(crate::features::Feature::CodeCity, false)
             .with(crate::features::Feature::SessionWaits, false)
