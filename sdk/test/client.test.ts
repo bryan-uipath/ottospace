@@ -248,8 +248,8 @@ test("sneak mode labels the controls, and a typed label acts as a click", async 
     const tasks = labelled.sneak?.targets.find((t) => t.source.type === "own" && t.source.id === "rail:tasks");
     assert.ok(tasks, "the Tasks icon has a label");
     const after = await client.key({ keys: tasks.label.split("").join(" ") });
-    // The click is the client's: it opens no side overlay.
-    assert.deepEqual([after.mode, after.sneak, after.state.sidebar], ["normal", null, null]);
+    // A client may open a section, as by its own click.
+    assert.deepEqual([after.mode, after.sneak, after.state.sidebar], ["normal", null, "tasks"]);
   });
 });
 
