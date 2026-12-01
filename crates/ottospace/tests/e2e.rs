@@ -14007,6 +14007,42 @@ fn a_codex_conversation_offers_no_btw() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The foot's model opens a menu of Claude's models, the one it runs on checked. The user's pick
+/// asks the running CLI to go on with it (`set_model`); its answer is the conversation's model.
+/// A client's click opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_running_agents_model_switches_from_the_foot() {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, record, env) = native_setup("model-switch", &[("turn1.jsonl", format!("{init}\n{done}"))], &[]);
+    let otto = launch_env("model-switch", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let model =
+        |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["model"].clone();
+    otto.start_task(1);
+    otto.wait_for("the model from init", |o| (model(o) == "claude-opus-5-5").then_some(()));
+    let button = otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
+
+    // A client's click: no menu.
+    let reply = otto.click(at(button, 0.5, 0.5), 1);
+    assert!(reply["row_menu"].is_null(), "{}", reply["row_menu"]);
+
+    let menu = otto.user_click(at(button, 0.5, 0.5))["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["fable-5.2", "✓ opus-5.5", "sonnet-5.5", "haiku-5.5"], "{menu}");
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    otto.wait_for("the CLI's answer", |o| (model(o) == "claude-haiku-5-5").then_some(()));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let set = stdin.lines().find(|line| line.contains(r#""subtype":"set_model""#)).unwrap_or_default();
+    assert!(set.contains(r#""model":"claude-haiku-5-5""#), "{stdin}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A multi-select question: space and a click pick options, "Other…" takes the user's words,
 /// and ↵ sends them all, joined as Claude Code reads them (a label that holds `", "` quoted).
 /// The words never reach the state.

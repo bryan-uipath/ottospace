@@ -2213,6 +2213,11 @@ pub enum Action {
     TalkEscape,
     /// Stop the shown conversation's turn; the session goes on. Only the user's.
     TalkInterrupt,
+    /// The shown conversation's agent goes on with `model`, one its runner lists, from its next
+    /// model call (`structured.set_model`). Only the user's.
+    TalkModel {
+        model: String,
+    },
     /// The shown conversation in the other view: its agent ends and its session goes on there.
     /// Not while a turn runs or a card waits. Only the user's.
     TalkView {
@@ -3323,6 +3328,7 @@ impl Action {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
@@ -3845,6 +3851,7 @@ impl Action {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::BtwOpen
             | Action::BtwKeys { .. }
@@ -4492,6 +4499,11 @@ pub enum Effect {
     AgentInterrupt {
         task: Subject,
     },
+    /// A native agent goes on with `model` from its next model call.
+    AgentSetModel {
+        task: Subject,
+        model: String,
+    },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
     OpenEditor {
@@ -5034,6 +5046,8 @@ pub struct Model {
     /// Conversations whose agent was stopped for a switch of view: gone on with once it is gone.
     #[serde(skip)]
     switching: Vec<Subject>,
+    /// The model the user last picked for a session no task owns (`TalkModel`): its resume runs on it.
+    session_models: Vec<(Subject, String)>,
     /// Conversations whose agent was asked to stop and has not ended yet: nothing starts on
     /// its session until its process is gone (the shell says `AgentExited` only then).
     #[serde(skip)]
@@ -5319,6 +5333,7 @@ impl Default for Model {
             dials: Vec::new(),
             conversation_view: crate::settings::DEFAULT_VIEW,
             switching: Vec::new(),
+            session_models: Vec::new(),
             ending: Vec::new(),
             by_user: false,
             divider: None,
@@ -5733,6 +5748,13 @@ impl Model {
             {
                 Some(crate::slot::USERS_ALONE)
             }
+            // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_), .. } => Some(chat::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_))) =>
+            {
+                Some(chat::USERS_ALONE)
+            }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -5968,6 +5990,7 @@ impl Model {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkView { .. } => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
@@ -8569,6 +8592,7 @@ impl Model {
             | Action::TalkDenyNote
             | Action::TalkEscape
             | Action::TalkInterrupt
+            | Action::TalkModel { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -9072,7 +9096,7 @@ impl Model {
             Subject::Session { runner, id } => {
                 let session = self.facts(runner, id).flatten().filter(|s| !self.in_use(s));
                 let session = session.filter(|_| !self.tasks.adopted(runner, id))?;
-                Some((resume(runner, id)?, Some(self.resume_dir(session)?)))
+                Some((resume(runner, id, self.picked_model(subject))?, Some(self.resume_dir(session)?)))
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
@@ -9091,7 +9115,7 @@ impl Model {
                             Some(s) => Some(self.resume_dir(s)?),
                             None => task.dir().cloned(),
                         };
-                        resume(&link.runner, &link.id).map(|r| (r, cwd))
+                        resume(&link.runner, &link.id, self.picked_model(subject)).map(|r| (r, cwd))
                     }
                     None => {
                         let default = self.default_agent();
@@ -9111,17 +9135,17 @@ impl Model {
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
-    fn resume_start(runner: &str, id: &str) -> Option<agents::Start> {
+    fn resume_start(runner: &str, id: &str, model: Option<String>) -> Option<agents::Start> {
         let runner = RunnerId::named(runner).filter(|_| agents::is_uuid(id))?;
         let takes = runner.spec().attach.take_over_when_idle == Support::Yes;
-        takes.then(|| agents::Start::Resume { runner, session: id.into() })
+        takes.then(|| agents::Start::Resume { runner, session: id.into(), model })
     }
 
     /// A session's conversation not listed (the Tasks section is closed) nor read yet: a resume
     /// reads it first (`ReadSession`), then goes on with it if it can.
     fn session_unread(&self, subject: &Subject) -> bool {
         let Subject::Session { runner, id } = subject else { return false };
-        let can = Self::resume_start(runner, id).is_some() && !self.tasks.adopted(runner, id);
+        let can = Self::resume_start(runner, id, None).is_some() && !self.tasks.adopted(runner, id);
         can && self.facts(runner, id).is_none()
     }
 
@@ -13069,6 +13093,7 @@ mod tests {
         Action::TalkDenyNote,
         Action::TalkEscape,
         Action::TalkInterrupt,
+        Action::TalkModel { .. },
         Action::TalkView { .. },
         Action::BtwOpen,
         Action::BtwKeys { .. },
@@ -13558,6 +13583,7 @@ mod tests {
             Action::TalkDenyNote,
             Action::TalkEscape,
             Action::TalkInterrupt,
+            Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
             Action::BtwOpen,
             Action::BtwKeys { on: true },
@@ -13658,6 +13684,7 @@ mod tests {
                 | Action::TalkDenyNote
                 | Action::TalkEscape
                 | Action::TalkInterrupt
+                | Action::TalkModel { .. }
                 | Action::TalkView { .. }
         )
     }
@@ -18706,7 +18733,7 @@ mod tests {
 
     /// `claude --resume <id>` (or Codex's) for `subject`, in `cwd`.
     fn resumed(subject: Subject, runner: &str, id: &str, cwd: &str) -> Effect {
-        let start = agents::Start::Resume { runner: RunnerId::named(runner).unwrap(), session: id.into() };
+        let start = agents::Start::Resume { runner: RunnerId::named(runner).unwrap(), session: id.into(), model: None };
         Effect::StartAgent { task: subject, start, cwd: Some(cwd.into()), brief: None, command: None }
     }
 
@@ -20499,7 +20526,7 @@ mod tests {
         assert_eq!(m.followed_sessions(), [("claude".to_string(), UUID.to_string())]);
         // Its terminal gone, a click goes on with that session: nothing of the task is sent again.
         system(&mut m, Action::AgentExited { task: Subject::Task(2) });
-        let resume = agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into() };
+        let resume = agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into(), model: None };
         let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: false };
         assert_eq!(started(&mut m, Action::TaskTalk { id: 2 }), [read]);
         let none = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past: Vec::new() };
