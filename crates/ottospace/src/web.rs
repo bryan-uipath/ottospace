@@ -341,7 +341,8 @@ mod cef_pages {
         }
     }
 
-    /// GPUI's pointer for Chromium's; a shape it has none of (a custom image) is the arrow.
+    /// GPUI's pointer for Chromium's; a shape it has none of (a custom image) is the arrow, and
+    /// so is none: GPUI hides the pointer until it moves, and a page asking for it back could not.
     fn cursor_style(kind: sys::cef_cursor_type_t) -> gpui::CursorStyle {
         use gpui::CursorStyle as C;
         use sys::cef_cursor_type_t as T;
@@ -352,6 +353,15 @@ mod cef_pages {
             T::CT_VERTICALTEXT => C::IBeamCursorForVerticalLayout,
             T::CT_EASTWESTRESIZE => C::ResizeLeftRight,
             T::CT_NORTHSOUTHRESIZE => C::ResizeUpDown,
+            T::CT_EASTRESIZE => C::ResizeRight,
+            T::CT_WESTRESIZE => C::ResizeLeft,
+            T::CT_NORTHRESIZE => C::ResizeUp,
+            T::CT_SOUTHRESIZE => C::ResizeDown,
+            T::CT_NORTHWESTSOUTHEASTRESIZE | T::CT_NORTHWESTRESIZE | T::CT_SOUTHEASTRESIZE => C::ResizeUpLeftDownRight,
+            T::CT_NORTHEASTSOUTHWESTRESIZE | T::CT_NORTHEASTRESIZE | T::CT_SOUTHWESTRESIZE => C::ResizeUpRightDownLeft,
+            T::CT_NODROP | T::CT_DND_NONE => C::OperationNotAllowed,
+            T::CT_DND_COPY => C::DragCopy,
+            T::CT_DND_LINK => C::DragLink,
             T::CT_COLUMNRESIZE => C::ResizeColumn,
             T::CT_ROWRESIZE => C::ResizeRow,
             T::CT_NOTALLOWED => C::OperationNotAllowed,
@@ -360,7 +370,6 @@ mod cef_pages {
             T::CT_ALIAS => C::DragLink,
             T::CT_COPY => C::DragCopy,
             T::CT_CONTEXTMENU => C::ContextualMenu,
-            T::CT_NONE => C::None,
             _ => C::Arrow,
         }
     }
