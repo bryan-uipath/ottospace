@@ -72,36 +72,37 @@ impl Texts {
     /// Before row `id`, drawn in full: its texts start here.
     pub(crate) fn row(&self, id: u64) -> AnyElement {
         let texts = self.clone();
-        let mark = move |_, _, _: &mut Window, _: &mut gpui::App| {
+        // At prepaint, as each text notes itself (`picked_parts`).
+        let mark = move |_, _: &mut Window, _: &mut gpui::App| {
             let mut drawn = texts.0.borrow_mut();
             let at = drawn.laid.len();
             drawn.marks.push((Some(id), at));
         };
-        canvas(|_, _, _| {}, mark).absolute().size_0().into_any_element()
+        canvas(mark, |_, _, _, _| {}).absolute().size_0().into_any_element()
     }
 
     /// Row `id` standing in, `height` tall: blank, its texts as last drawn still selectable.
     pub(crate) fn stand_in(&self, id: u64, height: Pixels) -> AnyElement {
         let texts = self.clone();
-        let paint = move |bounds: Bounds<Pixels>, _, _: &mut Window, _: &mut gpui::App| {
+        let note = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
             let mut drawn = texts.0.borrow_mut();
             let at = drawn.laid.len();
             drawn.marks.push((None, at));
             let kept = drawn.rows.get(&id).cloned().unwrap_or_default();
             drawn.laid.extend(kept.into_iter().map(|laid| Laid { stand_in: Some(bounds), ..laid }));
         };
-        canvas(|_, _, _| {}, paint).w_full().h(height).flex_none().into_any_element()
+        canvas(note, |_, _, _, _| {}).w_full().h(height).flex_none().into_any_element()
     }
 
     /// After the rows: what follows is no row's.
     pub(crate) fn rows_end(&self) -> AnyElement {
         let texts = self.clone();
-        let mark = move |_, _, _: &mut Window, _: &mut gpui::App| {
+        let mark = move |_, _: &mut Window, _: &mut gpui::App| {
             let mut drawn = texts.0.borrow_mut();
             let at = drawn.laid.len();
             drawn.marks.push((None, at));
         };
-        canvas(|_, _, _| {}, mark).absolute().size_0().into_any_element()
+        canvas(mark, |_, _, _, _| {}).absolute().size_0().into_any_element()
     }
 
     /// The texts drawn of `subject`, as the core's `Selection` takes them.
