@@ -6104,6 +6104,8 @@ impl Workspace {
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
             self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id) }, self.input, window, cx);
+            // The pane's own click would take focus back from the page's pane.
+            cx.stop_propagation();
             return;
         }
         // ⌘-click on a text file's path: the viewer beside, reused for the next one.
