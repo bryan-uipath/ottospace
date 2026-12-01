@@ -15220,7 +15220,14 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_a_new_task_starts_in_th
         let rows = state["repos_bar"][0]["rows"].as_array().cloned().unwrap_or_default();
         rows.iter().any(|row| row["path"] == json!(made) && row["done"] == true).then_some(())
     });
-    // Its × (the dot's place) asks Delete worktree…'s question; Esc keeps it.
+    // Its × (the dot's place) asks Delete worktree…'s question; Esc keeps it. Repos opened by the
+    // user, at rest (its slide moves the rows).
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let last = std::cell::RefCell::new(Value::Null);
+    otto.wait_for("the sidebar at rest", |o| {
+        let at = o.drawn()["overlays"]["sidebar"].clone();
+        (at.is_array() && last.replace(at.clone()) == at).then_some(())
+    });
     otto.user_click(at(otto.control(&format!("repo-delete:{made}")), 0.5, 0.5));
     let asked = otto.call(json!({"cmd": "state"}));
     assert_eq!(asked["state"]["confirm"]["delete"], json!(made), "{}", asked["state"]["confirm"]);
