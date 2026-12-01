@@ -7,7 +7,7 @@ use std::ffi::c_void;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSControlStateValueOn, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSControlStateValueOn, NSEvent, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSPoint, NSString};
 
 /// One row of the menu.
@@ -76,4 +76,9 @@ pub unsafe fn pop_up(ns_view: *mut c_void, x: f64, y: f64, entries: &[Entry]) ->
     let none: Option<&NSMenuItem> = None;
     let _: bool = unsafe { msg_send![&menu, popUpMenuPositioningItem: none, atLocation: at, inView: view] };
     CHOSEN.take()
+}
+
+/// The right mouse button is down now.
+pub fn right_button_down() -> bool {
+    NSEvent::pressedMouseButtons() & 2 != 0
 }

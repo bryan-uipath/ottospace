@@ -2209,7 +2209,7 @@ impl Workspace {
         // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); a
         // page's paint draws the workspace again.
         if this.model.features.on(Feature::WebPanes) {
-            this.web.start(ns_view(window));
+            this.web.start();
         }
         if this.web.running() {
             cx.spawn(async move |this, cx| {

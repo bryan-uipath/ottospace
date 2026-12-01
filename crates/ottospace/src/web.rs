@@ -72,7 +72,7 @@ impl Pages {
         false
     }
 
-    pub(crate) fn start(&mut self, _view: Option<*mut std::ffi::c_void>) {}
+    pub(crate) fn start(&mut self) {}
 
     pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, bool, bool)>) {}
 
@@ -119,6 +119,9 @@ mod cef_pages {
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
         origin: Point<Pixels>,
+        /// The `NSView` of the window that draws it (the main one, or a tab out's): a right-click's
+        /// menu opens there.
+        view: *mut std::ffi::c_void,
         /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
         wheel: (f32, f32),
         /// The pointer's shape the page asks for over itself (a link's hand, a field's I-beam).
@@ -388,18 +391,25 @@ mod cef_pages {
                 callback: Option<&mut RunContextMenuCallback>,
             ) -> ::std::os::raw::c_int {
                 let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
-                let view = VIEW.get();
-                if view.is_null() || std::env::var_os("OTTOSPACE_E2E").is_some() {
+                let (origin, view) = {
+                    let frame = self.painter.frame.borrow();
+                    (frame.origin, frame.view)
+                };
+                // Not while quitting: its window may be gone.
+                if view.is_null() || QUIT.get().is_some() || std::env::var_os("OTTOSPACE_E2E").is_some() {
                     callback.cancel();
                     return 1;
                 }
-                use ottospace_mac::context_menu::{Entry, pop_up};
+                use ottospace_mac::context_menu::{Entry, pop_up, right_button_down};
                 use sys::cef_menu_item_type_t as T;
-                let entries: Vec<Entry> = (0..model.count())
+                let view_source = sys::cef_menu_id_t::MENU_ID_VIEW_SOURCE as i32;
+                let mut entries: Vec<Entry> = (0..model.count())
                     .filter_map(|i| match *model.type_at(i).as_ref() {
                         T::MENUITEMTYPE_SEPARATOR => Some(Entry::Separator),
-                        // A submenu (spelling's) is left out.
+                        // A submenu (spelling's) is left out, and View Page Source: its popup
+                        // would be refused (`on_before_popup`).
                         T::MENUITEMTYPE_SUBMENU => None,
+                        _ if model.command_id_at(i) == view_source => None,
                         _ => Some(Entry::Item {
                             id: model.command_id_at(i),
                             // `&` marks a mnemonic on Windows; `&&` is one.
@@ -409,12 +419,21 @@ mod cef_pages {
                         }),
                     })
                     .collect();
-                let origin = self.painter.frame.borrow().origin;
+                // No separator first, last or twice.
+                entries.dedup_by(|a, b| matches!((a, b), (Entry::Separator, Entry::Separator)));
+                while matches!(entries.last(), Some(Entry::Separator)) {
+                    entries.pop();
+                }
+                if matches!(entries.first(), Some(Entry::Separator)) {
+                    entries.remove(0);
+                }
+                // The button's release, if not already sent: the menu takes it.
+                let held = right_button_down();
                 let (x, y) = (f32::from(origin.x) + params.xcoord() as f32, f32::from(origin.y) + params.ycoord() as f32);
-                // SAFETY: GPUI's window view, live while Chromium runs; outside GPUI's updates.
+                // SAFETY: the view of the window that drew the pane last, not quitting; outside GPUI's updates.
                 let chosen = unsafe { pop_up(view, x.into(), y.into(), &entries) };
                 // The menu took the button's release: the page gets it.
-                if let Some(host) = browser.and_then(|browser| browser.host()) {
+                if held && let Some(host) = browser.and_then(|browser| browser.host()) {
                     let event = MouseEvent { x: params.xcoord(), y: params.ycoord(), modifiers: 0 };
                     host.send_mouse_click_event(Some(&event), MouseButtonType::from(sys::cef_mouse_button_type_t::MBT_RIGHT), 1, 1);
                 }
@@ -425,11 +444,6 @@ mod cef_pages {
                 1
             }
         }
-    }
-
-    thread_local! {
-        /// The window's `NSView` (`Pages::start`): a right-click's menu opens there.
-        static VIEW: std::cell::Cell<*mut std::ffi::c_void> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     }
 
     /// GPUI's pointer for Chromium's; a shape it has none of (a custom image) is the arrow, and
@@ -497,9 +511,7 @@ mod cef_pages {
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
         /// run-loop observer trips a check and the app crashes. A test run starts none, unless it asks (`OTTOSPACE_E2E_WEB`),
         /// its profile then in the folder it names (`OTTOSPACE_HOME`).
-        /// `view`: the window's `NSView`, where a page's right-click menu opens.
-        pub(crate) fn start(&mut self, view: Option<*mut std::ffi::c_void>) {
-            VIEW.set(view.unwrap_or(std::ptr::null_mut()));
+        pub(crate) fn start(&mut self) {
             if let Pages::Idle = self {
                 *self = Pages::started();
             }
@@ -717,7 +729,11 @@ mod cef_pages {
                     canvas(
                         move |bounds, window, _| {
                             let size = (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32);
-                            frame.borrow_mut().origin = bounds.origin;
+                            {
+                                let mut frame = frame.borrow_mut();
+                                frame.origin = bounds.origin;
+                                frame.view = ns_view(window);
+                            }
                             let scale = window.scale_factor();
                             let changed = {
                                 let mut frame = frame.borrow_mut();
@@ -853,6 +869,15 @@ mod cef_pages {
         }
     }
 
+    /// The `NSView` of `window`, or null.
+    fn ns_view(window: &gpui::Window) -> *mut std::ffi::c_void {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::AppKit(appkit)) => appkit.ns_view.as_ptr(),
+            _ => std::ptr::null_mut(),
+        }
+    }
+
     /// Chromium's flags for the keys held, e.g. ⇧ → `EVENTFLAG_SHIFT_DOWN`.
     fn flags(modifiers: Modifiers) -> u32 {
         use sys::cef_event_flags_t as F;
@@ -888,6 +913,7 @@ mod cef_pages {
             origin: Point::default(),
             wheel: (0., 0.),
             cursor: gpui::CursorStyle::Arrow,
+            view: std::ptr::null_mut(),
             popup: None,
             scale: 2.,
             surface: None,
