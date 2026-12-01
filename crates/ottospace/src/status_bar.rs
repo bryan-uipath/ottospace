@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
 use ottospace_core::features::Feature;
-use ottospace_core::status_bar::{self, Agents, Fit, Meeting, Part, Place, Widths};
+use ottospace_core::status_bar::{self, Agents, Fit, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
@@ -92,6 +92,50 @@ fn read(dir: &Path, roots: &[String]) -> Option<Checkout> {
     Some(Checkout { branch, dirty: said.is_some_and(|said| !said.out.trim().is_empty()) })
 }
 
+/// How often the Mac's load is sampled.
+const USAGE_EVERY: Duration = Duration::from_secs(2);
+
+/// Samples the Mac's load on a thread of its own while `system_usage` is on, and wakes the loop
+/// only when what the bar draws changed. Dropped, the thread ends at its next sample.
+pub struct UsageReader {
+    reads: Receiver<Usage>,
+    _alive: Sender<()>,
+}
+
+impl UsageReader {
+    pub fn new() -> Self {
+        let (alive, stop) = std::sync::mpsc::channel::<()>();
+        let (done, reads) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut sampler = ottospace_mac::usage::Sampler::default();
+            // The CPU's baseline: the first sample sent says it, so the segment does not widen after.
+            sampler.sample();
+            let mut sent = None;
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
+                let usage = sampler.sample();
+                // Only what is drawn changing is sent.
+                let parts = Some(usage.parts());
+                if sent != parts {
+                    sent = parts;
+                    if done.send(usage).is_err() {
+                        return;
+                    }
+                    // A routine result: the loop runs once, nothing said to have happened.
+                    ottospace_mac::wake::nudge();
+                }
+            }
+        });
+        Self { reads, _alive: alive }
+    }
+}
+
+/// A test run's stand-in for the Mac's load: `OTTOSPACE_SYSTEM_USAGE` (made-up JSON, `Usage`'s
+/// fields), else none read. A test run never samples the real Mac.
+fn test_usage() -> Usage {
+    let json = std::env::var("OTTOSPACE_SYSTEM_USAGE").ok();
+    json.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
 /// A line's width in points at the bar's size, as drawn.
 pub(crate) fn width(window: &Window, text: &str) -> f32 {
     width_at(window, text, rems(0.75))
@@ -117,6 +161,7 @@ pub(crate) fn width_at(window: &Window, text: &str, size: Rems) -> f32 {
 
 /// The segments to draw, shortened to fit.
 pub struct Segments {
+    pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
@@ -141,6 +186,28 @@ impl Workspace {
         let program = self.terminals.get(&pane).and_then(|t| t.foreground_command());
         self.status_git.ask(folder.as_deref(), self.model.checkout_roots(), program, pane);
         if self.status_git.take() {
+            cx.notify();
+        }
+    }
+
+    /// Starts or ends the sampler as `system_usage` says; takes its samples. A test run reads
+    /// its stand-in instead. Redraws when what is drawn changed.
+    pub(crate) fn read_status_usage(&mut self, cx: &mut Context<Self>) {
+        let on = self.on(Feature::SystemUsage);
+        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+        let before = self.status_usage;
+        match (&self.usage_reader, on && !test) {
+            (None, true) => self.usage_reader = Some(UsageReader::new()),
+            (Some(_), false) => self.usage_reader = None,
+            _ => {}
+        }
+        self.status_usage = match (on, test, &self.usage_reader) {
+            (false, ..) => Usage::default(),
+            (true, true, _) => test_usage(),
+            (true, false, Some(reader)) => reader.reads.try_iter().last().unwrap_or(self.status_usage),
+            (true, false, None) => self.status_usage,
+        };
+        if self.status_usage != before {
             cx.notify();
         }
     }
@@ -190,7 +257,17 @@ impl Workspace {
         };
         let meeting_width =
             |short: bool| meeting.as_ref().map_or(0., |m| width(window, &Self::meeting_line(m, short)) + ICON);
+        // As drawn: each figure, a dot between, 6 points either side of each dot; and its gap.
+        let parts = self.status_usage.parts();
+        let usage_width = match parts.len() {
+            0 => 0.,
+            n => {
+                let figures: f32 = parts.iter().map(|(text, _)| width(window, text)).sum();
+                figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
+            }
+        };
         let widths = Widths {
+            usage: usage_width,
             folder: place_width(false),
             folder_name: place_width(true),
             meeting: meeting_width(false),
@@ -200,9 +277,11 @@ impl Workspace {
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
         let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some());
+        // The load's gap is in its width: it may be left out.
         let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle;
         let fit = status_bar::fit(room, widths);
         Segments {
+            usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
@@ -241,6 +320,26 @@ impl Workspace {
                     }))
             }
         }
+    }
+
+    /// `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, muted; a figure running high in amber, full in red.
+    fn usage_segment(&self) -> Stateful<Div> {
+        let parts = self.status_usage.parts().into_iter().enumerate().flat_map(|(n, (text, load))| {
+            let color = theme::level(load);
+            let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
+            dot.into_iter().chain([div().text_color(rgb(color)).child(text)])
+        });
+        let tip = usage_tip(&self.status_usage);
+        div()
+            .id("status-usage")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .children(parts)
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .child(mark(&self.marks, Mark::StatusUsage))
     }
 
     fn meeting_segment(&self, meeting: &Meeting, short: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -393,9 +492,20 @@ impl Workspace {
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
+            "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({ "text": self.status_usage.text(), "rect": rect })),
             "shrink": fit.steps(),
         })
     }
+}
+
+/// The load's hover: each figure named in full, the disk's size with its room.
+fn usage_tip(usage: &Usage) -> String {
+    let share = |name: &str, n: Option<u8>| n.map(|n| format!("{name} {n}% used"));
+    let disk = usage.disk.map(|(free, total)| {
+        format!("Startup disk {} free of {}", status_bar::bytes_text(free), status_bar::bytes_text(total))
+    });
+    let lines = [share("CPU", usage.cpu), share("GPU", usage.gpu), share("Memory", usage.memory), disk];
+    lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
 }
 
 fn icon(path: &'static str) -> gpui::Svg {

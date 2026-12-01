@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents;
 use crate::apps;
-use crate::ax::Target;
+use crate::ax::{Source, Target};
 use crate::calendar::{self, Calendar};
 use crate::capture::{self, Content, Facts, Tool};
 use crate::capture_model::Collection;
@@ -5573,6 +5573,12 @@ impl Model {
             {
                 Some(crate::slot::SLOT_PANE)
             }
+            // Over the box the user is typing: no client's labels take their next letter.
+            Action::Sneak { .. } | Action::SneakEnter { .. }
+                if self.sneak.is_none() && self.mode() == Mode::Compose =>
+            {
+                Some(crate::sneak::BOX_USERS)
+            }
             // A label in another app presses there: only the user's own letters spell one.
             Action::SneakType { text } if self.sneak.as_ref().is_some_and(|s| s.reaches_app(text)) => {
                 Some(crate::sneak_apps::USERS_ALONE)
@@ -7996,6 +8002,10 @@ impl Model {
                     let app =
                         self.focused.and_then(|id| self.pane(id)).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
                     self.sneak = Sneak::leaving_room(targets, app);
+                } else if self.mode() == Mode::Compose && !self.keys {
+                    // Over the box: only its own controls; Esc gives its line the keys back.
+                    let own = |t: &Target| matches!(&t.source, Source::Own { id } if crate::sneak::in_compose(id));
+                    self.sneak = Sneak::leaving_room(targets.into_iter().filter(own).collect(), false);
                 }
                 // Two sets of chips from one alphabet would not say which a letter means.
                 if let Some(sneak) = &mut self.sneak {
@@ -8030,6 +8040,8 @@ impl Model {
             }
             // The user's that enters became `Enter` (`app_wheel`).
             Action::AppWheel { .. } => {}
+            // Over the new-task box only its own controls have labels: none in an app behind it.
+            Action::SneakApp { .. } if self.compose_keys() => {}
             Action::SneakApp { pane, read } => {
                 // Zoomed out the pane is a tile: its app's controls are not where its tree says.
                 let shown = self.pane(pane).is_some() && self.live != Some(pane) && self.zoom.is_none();
@@ -9738,7 +9750,7 @@ impl Model {
     }
 
     /// The one line under the box: what ↵ does with the line as it is, then the other keys. `None`:
-    /// the box is closed. `↵ start · ⌘⇧↵ later · Esc`, `↵ takes >app · Esc closes the list`,
+    /// the box is closed. `↵ start · ⌘⇧↵ later · ⌃G editor · Esc`, `↵ takes >app · Esc closes the list`,
     /// `↵ file for later · ⌘↵ start now · Esc`.
     pub fn compose_status(&self) -> Option<String> {
         let plan = self.compose_plan()?;
@@ -9779,7 +9791,9 @@ impl Model {
         // A workspace with something in it is about to be the task's: said, whatever else is.
         // Not "this workspace" while the box goes to another: its pinned line names that one.
         let takes = if self.compose_binds() && !self.compose_elsewhere() { BINDS_TOO } else { "" };
-        Some(format!("↵ start{takes} · ⌘⇧↵ later · Esc"))
+        // ⌃G only where it edits this line: not a capture's title in the bar.
+        let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
+        Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
@@ -14183,12 +14197,26 @@ mod tests {
         m.update(Action::Enter { pane: 1 });
         assert_eq!((sneak(&mut m, 3), m.mode(), m.live), (vec![], Mode::App, Some(1)));
         m.update(Action::Leave);
-        // The picker, the new-task box and the key reference cover the controls.
+        // The picker and the key reference cover the controls.
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
         assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Pick));
         m.update(Action::ClosePicker);
+        // Over the new-task box: its own controls alone, and Esc gives its line the keys back.
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose));
+        assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose), "none of the box's");
+        let box_controls = vec![
+            control("c0", 0.),
+            control("pick:worktree", 30.),
+            control("picker:#", 60.),
+            control("snapshot:0", 90.),
+        ];
+        let client = Action::Sneak { targets: box_controls.clone() };
+        assert_eq!(m.refusal(&client, Origin::Socket), Some(crate::sneak::BOX_USERS), "the user is typing");
+        assert_eq!((m.update(Action::Sneak { targets: box_controls }), m.mode()), (vec![], Mode::Sneak));
+        assert_eq!((label_of(&m, "c0"), label_of(&m, "pick:worktree").is_some()), (None, true));
+        assert_eq!(label_of(&m, "snapshot:0").map(|l| l.len()), Some(2), "it drops the snapshot");
+        m.update(Action::LeaveSneak);
+        assert_eq!(m.mode(), Mode::Compose);
         m.update(Action::CloseCompose);
         m.update(Action::ToggleKeys);
         assert_eq!((sneak(&mut m, 3), m.sneak.is_none()), (vec![], true));
@@ -15198,7 +15226,7 @@ mod tests {
         let before = (pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone());
         m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · Esc")));
+        assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc")));
         let effects = m.update(Action::ComposeEnter);
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         assert_eq!((m.tab_task(), m.mode(), m.tabs.len()), (Some(1), Mode::Talk, 3));
@@ -15231,7 +15259,7 @@ mod tests {
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone());
         assert_eq!(row(&m), [home.clone(), (book.clone(), false, vec![0, 1])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeEnter);
         // The workspace is the task's space: where it was on the row, with all its tabs. It is
         // still listed, bound to the task, and its row opens the task's space.
@@ -15369,7 +15397,7 @@ mod tests {
         let mut m = workspace_of_one_task();
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m));
         m.update(Action::OpenCompose { text: "second".into() });
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
         // No space is made, no pane moves; the new one is in front, in the first one's folder.
@@ -15617,7 +15645,7 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
         term(&mut m);
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
         let cwd = effects.iter().find_map(|effect| match effect {
@@ -15653,7 +15681,7 @@ mod tests {
         assert_eq!((m.space(), m.workbooks.list[0].task), (&Owner::Workbook { id: 1 }, None));
         // For later: no.
         m.update(Action::OpenCompose { text: "later".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!(m.workbooks.list[0].task, None);
         // The user's ↵: bound, with nothing said, since it takes nothing.
@@ -16034,7 +16062,7 @@ mod tests {
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::OpenCompose { text: "first".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         let cwd = |effects: &[Effect], id: TaskId| {
             effects.iter().find_map(|effect| match effect {
                 Effect::StartAgent { task: Subject::Task(task), cwd, .. } if *task == id => cwd.clone(),
@@ -16194,7 +16222,7 @@ mod tests {
         m.update(toggle);
         assert_eq!(m.compose_worktree(), choice(true, "fix-the-zoom"));
         // A workspace of its own: not this one.
-        let said = "↵ start · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let path = format!("{root}/app/fix-the-zoom");
         let asked = |branch: &str, path: &str| Effect::AddWorktree {
@@ -17206,7 +17234,7 @@ mod tests {
         keys(&mut m, " folder");
         // ↵ will start the agent there; the path stays in the title as typed.
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("~/notes/"));
-        let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // ↵ at once, before the shell read the line again: the folder is where its listing was.
         m.update(Action::ComposeSubmit { open: false });
@@ -17828,7 +17856,7 @@ mod tests {
         assert_eq!((m.compose_status(), m.compose_hint()), (None, None), "closed");
         m.update(Action::OpenCompose { text: String::new() });
         // Empty: what ↵ will do once there is a title. No tags until asked for.
-        let said = "↵ start · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!((m.compose_status().as_deref(), m.compose_hint()), (Some(said), None));
         // The sheet: "?" or ⌘/ (the key reference's key) while the line has the keyboard.
         m.update(Action::ComposeSheet);
@@ -17848,11 +17876,11 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
         m.update(Action::ComposeComplete);
         assert_eq!(line(&m), "fix zoom >app ");
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         keys(&mut m, "fix zoom");
         m.update(Action::ComposePick { mark: '@', name: Some("codex-gpt-6-astra".into()) });
-        let said = "↵ start · ⌘⇧↵ later · Esc";
+        let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // A saved agent as the default: ↵ starts nothing, and the box says so.
         m.update(Action::ComposePick { mark: '@', name: None });

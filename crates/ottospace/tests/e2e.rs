@@ -4789,7 +4789,7 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
     assert_eq!(reply["compose_plan"]["dir"], "~/notes/2026/");
     // The pane is in the workspace made for it (Home holds none): ↵ starts it there.
     // Once the folder's own rows are read: until then ↵ waits for the list.
-    let said = "↵ start in this workspace · ⌘⇧↵ later · Esc";
+    let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
     otto.wait_for("↵ to start the agent there", |o| {
         (o.call(json!({"cmd": "state"}))["compose_status"] == said).then_some(())
     });
@@ -4939,7 +4939,7 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
             (rect(&typed["compose_rects"]["compose-edge"]), rect(&typed["compose_rects"]["compose-tags"]));
         assert!(tags[1] >= edge[1] + edge[3] - 0.5, "the pickers' row {tags:?} is under the edge {edge:?}");
         for (of, row, ids) in [
-            ("edge", edge, &["compose-attach", "picker:@", "compose-start"][..]),
+            ("edge", edge, &["compose-attach", "compose-editor", "picker:@", "compose-start"][..]),
             ("tags", tags, &["picker:#", "picker:>"]),
         ] {
             for id in ids {
@@ -5020,7 +5020,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     let plan = json!({"agent": "codex", "starts": true, "dir": null, "branch": null});
     assert_eq!(reply["compose_plan"], plan);
     // One line says what ↵ does; the tags only on demand.
-    assert_eq!(reply["compose_status"], json!("↵ start · ⌘⇧↵ later · Esc"));
+    assert_eq!(reply["compose_status"], json!("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
     assert_eq!(reply["compose_hint"], Value::Null);
     // Typing goes into it; ⌘⇧↵ files the task for later and the box closes. A task is open now:
     // the drawer goes.
@@ -5035,7 +5035,7 @@ fn with_nothing_open_the_drawer_offers_a_new_task() {
     // ⌘N opens it again, empty: what ↵ will do once it has words; ⌘/ shows the tags, again every key.
     let reply = key("cmd-n");
     assert_eq!(reply["compose_host"], "drawer");
-    assert_eq!(reply["compose_status"], "↵ start · ⌘⇧↵ later · Esc");
+    assert_eq!(reply["compose_status"], "↵ start · ⌘⇧↵ later · ⌃G editor · Esc");
     let reply = otto.user_key("cmd-/");
     assert!(
         reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")),
@@ -5888,10 +5888,12 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     otto.call(json!({"cmd": "select_space", "index": 0}));
     // The top row's + is the user's: a client's label on it makes no workspace.
     assert_eq!(sneak_to(&otto, "top:new_workspace")["workbooks"], json!([]));
-    // ⌘N opens the box, a top-bar button the picker. Neither lets sneak mode start.
+    // ⌘N opens the box, a top-bar button the picker. Over the box only the user's ⌘; starts sneak
+    // mode (their keys type its line); over the picker nobody's does.
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-n"}))["mode"], "compose");
     let refused = otto.raw(r#"{"cmd":"sneak"}"#);
-    assert!(refused["error"].as_str().is_some_and(|e| e.contains("normal, list or talk")), "{refused}");
+    assert_eq!(refused["error"], ottospace_core::sneak::BOX_USERS, "{refused}");
+    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "compose", "a client's key starts none");
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     assert_eq!(sneak_to(&otto, "top:split_down")["state"]["picker"]["axis"], "down");
     assert_eq!(otto.raw(r#"{"cmd":"sneak"}"#)["ok"], false);
@@ -8963,7 +8965,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
     otto.user_key("cmd-n");
     otto.user_key("o n e");
     let here = otto.user_key("cmd-alt-n");
-    assert_eq!(here["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · Esc");
+    assert_eq!(here["compose_status"], "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc");
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -9032,6 +9034,77 @@ fn a_repos_arrow_goes_to_its_own_folders_workspace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The user's ⌘; over the new-task box: labels on its controls alone, a label flips the worktree,
+/// and Esc gives the line back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back() {
+    let root = support::temp(&format!("ottospace-e2e-box-sneak-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let home = user_folder("box-sneak", &json!({"repos": repos_in(&root.join("repos"))}).to_string());
+    // A made-up PNG for ⌘V: its signature and a header that says 64 by 64, then bytes of no picture.
+    let png = root.join("made-up.png");
+    let header =
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
+    std::fs::write(&png, [&header[..], &[7u8; 64]].concat()).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_CLIPBOARD_IMAGE", png.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("box-sneak", &env);
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    let new = otto.user_key("F i x")["compose_worktree"]["new"].as_bool().expect("a worktree offered");
+
+    // ⌘;: labels on the box's controls alone, none on the rail or the panes behind it.
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert!(labels.keys().all(|id| ottospace_core::sneak::in_compose(id)), "{labels:?}");
+    // The worktree's label flips this checkout and a new worktree, as its click does.
+    let chosen = otto.user_key(&letters(&labels["pick:worktree"]));
+    assert_eq!((&chosen["mode"], &chosen["compose_worktree"]["new"]), (&json!("compose"), &json!(!new)), "{chosen}");
+
+    // Esc: the line has the keys again, its words as they were.
+    sneak_labels(&otto.user_key("cmd-;"));
+    otto.user_key("escape");
+    let typed = otto.user_key("e s");
+    assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("Fixes")), "{typed}");
+
+    // A pasted image's ×: two letters, and the image goes, as its click.
+    assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert_eq!(labels["compose-image:0"].len(), 2, "{labels:?}");
+    assert_eq!(otto.user_key(&letters(&labels["compose-image:0"]))["compose_images"], 0);
+
+    // Start's label with a picker's list open: as its click, the list closes, its row not taken, and the task is made.
+    let listed = otto.user_key("tab tab tab");
+    assert!(!listed["compose_picker"].is_null(), "{}", listed["compose_picker"]);
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    let started = otto.user_key(&letters(&labels["compose-start"]));
+    let titles: Vec<&Value> =
+        started["state"]["tasks"]["list"].as_array().unwrap().iter().map(|t| &t["title"]).collect();
+    assert_eq!((&started["compose_host"], titles), (&Value::Null, vec![&json!("Fixes")]), "{started}");
+
+    // The tags' sheet: a cap's label types its mark, as its click; the priority's example has none.
+    otto.user_key("cmd-n");
+    assert!(!otto.user_key("cmd-/")["compose_hint"].is_null());
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert!(!labels.contains_key("compose:tag:p1"), "{labels:?}");
+    let tagged = otto.user_key(&letters(&labels["compose:tag:#"]));
+    assert_eq!((&tagged["mode"], &tagged["field"]["text"]), (&json!("compose"), &json!("#")), "{tagged}");
+
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
@@ -9075,7 +9148,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ start · ⌘⇧↵ later · Esc";
+    let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
     assert_eq!(chosen["compose_status"], said);
     let was = space(&chosen)["of"].clone();
 
@@ -9893,6 +9966,26 @@ fn overlay_panels_the_new_task_box_is_centred_and_grows_into_the_drawer() {
     assert_eq!(frames(&calm), 0, "no frames under Reduce Motion");
 }
 
+/// Sneak over the quick note (`overlay_panels`): the × of its pill of what is in front, in two
+/// letters, leaves it out, as its click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn sneak_over_the_quick_note_leaves_a_pill_out() {
+    let home = user_folder("quick-sneak", "{}");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0], OVERLAYS[1]];
+    let otto = Otto::launch_with("quick-sneak", &env);
+    overlay_panes(&otto);
+    let has_front =
+        |reply: &Value| reply["quick_pills"].as_array().is_some_and(|pills| pills.contains(&json!("front")));
+    assert!(has_front(&otto.user_key("cmd-shift-n")));
+    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    assert_eq!(labels["pill:front"].len(), 2, "{labels:?}");
+    let left = otto.user_key(&letters(&labels["pill:front"]));
+    assert!(!has_front(&left) && left["mode"] == "compose", "{}", left["quick_pills"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// ⌘⇧N (`overlay_panels`): the quick note box, centred, with a pill for the meeting on now and
 /// the workspace in front. The title is drawn, never in the state; ↵ files a task for later that
 /// starts nothing; `note` and the brief give what it was filed with, the title as untrusted data.
@@ -10530,11 +10623,16 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     assert_eq!((&open["state"]["talk"]["open"], &open["agent_chip"]), (&json!(true), &Value::Null), "open: no chip");
 
     // Closed by the user: the chip, with what the agent does. One tab, so no second row: it
-    // is on the top row, right of the spaces (Home, the workspace, the task's).
+    // is on the top row, right of the spaces (Home, the workspace, the task's). Whole or its badge
+    // alone by the room the spaces leave: they share the row, so CI's 1024-wide window has the badge.
     let closed = otto.user_key("cmd-shift-r");
     let chip = closed["agent_chip"].clone();
-    let said = json!([chip["task"], chip["space"], chip["state"], chip["line"], chip["short"]]);
-    assert_eq!(said, json!([1, 2, "running", "Working", false]), "{chip}");
+    let said = json!([chip["task"], chip["space"], chip["state"], chip["line"]]);
+    assert_eq!(said, json!([1, 2, "running", "Working"]), "{chip}");
+    // The default 1400-wide window has room for it whole.
+    if std::env::var_os("OTTOSPACE_E2E_WINDOW").is_none() {
+        assert_eq!(chip["short"], false, "{chip}");
+    }
     let (drawn, space) = (rect(&chip["rect"]), rect(&closed["space_rects"][2]));
     assert!(drawn[1] >= space[1] && drawn[1] + drawn[3] <= space[1] + space[3], "{drawn:?} on the top row {space:?}");
     assert!(drawn[0] >= space[0] + space[2], "{drawn:?} right of the spaces {space:?}");
@@ -11993,6 +12091,27 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// With `system_usage`, the status bar says the Mac's load (a made-up one: a test run samples none)
+/// left of the agents, and leaves it out first when the window is narrow. Off, nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window() {
+    let usage = r#"{"cpu":23,"gpu":8,"memory":91,"disk":[412000000000,994000000000]}"#;
+    let bar = |o: &Otto| o.drawn()["status_bar"].clone();
+    let off = Otto::launch_with("usage-off", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    assert_eq!(bar(&off)["usage"], Value::Null, "flag off");
+    drop(off);
+    let otto = Otto::launch_with("usage", &[("OTTOSPACE_FEATURES", "system_usage"), ("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    let shown = otto.wait_for("the load", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
+    assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 91% · 412 GB free", "{shown}");
+    let (load, agents) = (rect(&shown["usage"]["rect"]), rect(&shown["agents"]["rect"]));
+    assert!(load[0] + load[2] <= agents[0], "left of the agents: {shown}");
+    assert_eq!(shown["shrink"], 0, "{shown}");
+    otto.call(json!({"cmd": "window_width", "width": 340}));
+    let narrow = otto.wait_for("the narrow bar", |o| Some(bar(o)).filter(|b| b["shrink"].as_u64() >= Some(1)));
+    assert_eq!(narrow["usage"], Value::Null, "left out first: {narrow}");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_status_bar_says_where_you_are_whats_next_and_whos_working_and_shortens_in_a_narrow_window() {
@@ -13207,6 +13326,18 @@ fn a_question_card_sends_the_users_pick() {
 
 /// Two made-up tasks whose agents each wait on a question card, under `decisions`. Returns the
 /// app, the fake's record, and the test's folder.
+/// Starts tasks 1 and 2, each to its question card. Task 1's question moves the rows: task 2's is
+/// clicked where it then is.
+fn start_two_asking(otto: &Otto) {
+    let asks = |o: &Otto, id: &str| {
+        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
+    };
+    otto.start_task(1);
+    otto.wait_for("the first question card", |o| asks(o, "1").then_some(()));
+    otto.start_task(2);
+    otto.wait_for("the second question card", |o| asks(o, "2").then_some(()));
+}
+
 fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
     let questions = json!([{"question": "Which colour?", "header": "Colour", "multiSelect": false,
         "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"}]}]);
@@ -13216,12 +13347,7 @@ fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
-    otto.start_task(1);
-    otto.start_task(2);
-    let asks = |o: &Otto, id: &str| {
-        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
-    };
-    otto.wait_for("two question cards", |o| (asks(o, "1") && asks(o, "2")).then_some(()));
+    start_two_asking(&otto);
     (otto, record, root)
 }
 
@@ -13296,12 +13422,7 @@ fn decisions_put_this_weeks_focus_first() {
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a size #atlas >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
-    otto.start_task(1);
-    otto.start_task(2);
-    let asks = |o: &Otto, id: &str| {
-        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id]["transcript"]["cards"][0]["ask"].is_object()
-    };
-    otto.wait_for("two question cards", |o| (asks(o, "1") && asks(o, "2")).then_some(()));
+    start_two_asking(&otto);
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
     assert_eq!(open["task"], 2, "in focus first: {open}");
@@ -16045,7 +16166,7 @@ fn ctrl_g_edits_the_draft_in_the_users_editor_and_sends_nothing() {
 }
 
 /// ⌃G in the new-task box: its line in the editor, in the drawer; saved, the line is the
-/// editor's text as one line, and no task is filed.
+/// editor's text, and no task is filed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ctrl_g_edits_the_new_task_line_in_the_users_editor() {

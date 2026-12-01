@@ -1,0 +1,13 @@
+# `overlay_panels`: sneak mode (⌘;) over ⌘N's box centred over the dimmed panes: labels on its own
+# controls alone, none on the panes, tabs or rail under it. Made-up lines.
+{"write":"home/settings.json","text":"{\"repos\": [], \"features\": {\"overlay_panels\": true}}\n"}
+{"until":"state.features","is":["overlay_panels"]}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
+{"settle":500}
+{"cmd":"key","keys":"cmd-;","as":"user"}
+{"settle":300}
+{"shot":"labels"}

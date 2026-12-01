@@ -378,7 +378,7 @@ impl Workspace {
         // The folder taken from the dropdown: the agent runs there. × leaves the path in the line.
         let folder = self.model.compose_folder().map(|folder| {
             let text = format!("runs in {}", ottospace_core::transcript::clean(folder));
-            let x = off("compose-folder-clear".into(), None, Action::ComposeFolderClear);
+            let x = off("compose-folder-clear".into(), Some("compose-folder-clear".into()), Action::ComposeFolderClear);
             ui::chip(text, None).id("compose-folder").child(x).into_any_element()
         });
         let images = self.image_chips(self.model.compose_images(), "compose-image", cx);
@@ -611,6 +611,19 @@ impl Workspace {
                     }),
                 )
         });
+        // ⌃G as a button: room for a long brief (a spec) in the user's editor.
+        let editor = self.model.bar_draft().is_none().then(|| {
+            ui::button("compose-editor", ui::Button::Ghost(ui::Face::Icon("icons/editor.svg")), ui::State::Rest)
+                .child(self.controls.mark("compose-editor"))
+                .tooltip(tip("Write it in your editor · ⌃G"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(Action::EditorOpen, this.input, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        });
         let quick = self.model.quick_pills().is_some();
         let line = div()
             .relative()
@@ -634,6 +647,7 @@ impl Workspace {
             None => edge
                 .child(attach)
                 .children(pen)
+                .children(editor)
                 .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
                 .child(div().flex_1())
                 .children(self.agent_picker(cx))

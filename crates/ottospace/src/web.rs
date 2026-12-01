@@ -32,7 +32,7 @@ impl Pages {
         false
     }
 
-    pub(crate) fn pump(&mut self) -> bool {
+    pub(crate) fn painted(&mut self) -> bool {
         false
     }
 
@@ -220,6 +220,7 @@ mod cef_pages {
             if started != 1 {
                 return Pages::Off("Chromium did not start");
             }
+            pump();
             Pages::Running(HashMap::new())
         }
 
@@ -227,10 +228,9 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// Chromium's work on the main thread; true if a page painted since the last call.
-        pub(crate) fn pump(&mut self) -> bool {
+        /// True if a page painted since the last call.
+        pub(crate) fn painted(&mut self) -> bool {
             let Pages::Running(pages) = self else { return false };
-            do_message_loop_work();
             // Taken here, not by the draw: a page not on show must not ask for frames forever.
             pages.values().filter(|page| std::mem::take(&mut page.frame.borrow_mut().fresh)).count() > 0
         }
@@ -303,6 +303,20 @@ mod cef_pages {
                 })
                 .into_any_element()
         }
+    }
+
+    /// Chromium's work, ~120 times a second, from a main run loop timer: outside GPUI's updates.
+    /// The work runs AppKit's events; inside an update GPUI could not take them and dropped them
+    /// (every key). Default mode: not inside a menu's or a modal's loop, nor a live resize's.
+    fn pump() {
+        use core_foundation::{date::CFDate, runloop::*};
+        // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
+        extern "C" fn work(_: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
+            do_message_loop_work();
+        }
+        let timer = CFRunLoopTimer::new(CFDate::now().abs_time(), 0.008, 0, 0, work, std::ptr::null_mut());
+        // SAFETY: a constant of CoreFoundation's. The run loop retains the timer, for the app's life.
+        CFRunLoop::get_main().add_timer(&timer, unsafe { kCFRunLoopDefaultMode });
     }
 
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
