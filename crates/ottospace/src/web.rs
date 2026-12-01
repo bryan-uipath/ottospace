@@ -941,13 +941,24 @@ mod cef_pages {
             // A quit held: once every browser closed (or its time is up), Chromium shuts down,
             // here, outside GPUI's updates, and the quit goes on.
             let Some(until) = QUIT.get() else { return };
-            if BROWSERS.with_borrow(Vec::is_empty) || std::time::Instant::now() >= until {
+            let closed = BROWSERS.with_borrow(Vec::is_empty);
+            if closed || std::time::Instant::now() >= until {
                 TIMER.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
                 // SAFETY: this timer, live (never released: `pump`).
                 unsafe { CFRunLoopTimerInvalidate(timer) };
-                // A browser not closed in time is kept, as the pages' are after (`Live`).
+                // A page not closed in time (one still loading): no shutdown, which would wait on it
+                // up to Chromium's own watchdog (10 s), then kill the app. Its helpers end with the app.
+                if closed {
+                    // Its work run out first (as CEF's sample's external pump does: ten turns, 50 ms
+                    // apart): shut down with work still posted, Chromium waited for its watchdog.
+                    for _ in 0..10 {
+                        do_message_loop_work();
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    shutdown();
+                }
+                // Kept from here on, as the pages' are (`Live`): a release could reach freed state.
                 std::mem::forget(BROWSERS.take());
-                shutdown();
                 SHUT.set(true);
                 ottospace_mac::quit::let_go();
             }
