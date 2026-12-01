@@ -186,14 +186,11 @@ fn node_of(node: &CdpNode, secret: &[u64]) -> Node {
 /// The most fields of a page asked of the DOM at a read: those past it keep no value.
 pub const FIELDS_ASKED: usize = 200;
 
-/// Roles of a field that holds what is typed.
-const FIELDS: [&str; 4] = ["textbox", "searchbox", "combobox", "spinbutton"];
-
 impl CdpNode {
-    /// A field that holds typed text: its value is read only once the DOM says it is no credential.
-    pub fn field(&self) -> bool {
-        let role = self.role.as_ref().and_then(CdpValue::text).unwrap_or_default();
-        FIELDS.contains(&role.as_str())
+    /// A node with a value (a field, whatever role a page gives it): its value is read only once
+    /// the DOM says it is no credential field.
+    pub fn valued(&self) -> bool {
+        self.value.as_ref().and_then(CdpValue::text).is_some()
     }
 }
 
@@ -338,7 +335,10 @@ mod tests {
         assert!(secret(&attrs(&["type", "text", "autocomplete", "username current-password"])));
         assert!(secret(&attrs(&["autocomplete", "one-time-code"])));
         assert!(!secret(&attrs(&["type", "email", "name", "password"])));
-        assert!(node("1", "textbox", "", &[], None).field() && !node("1", "button", "", &[], None).field());
+        let mut valued = node("1", "presentation", "", &[], None);
+        assert!(!valued.valued());
+        valued.value = Some(CdpValue { value: Some(Value::Text("hunter22".into())) });
+        assert!(valued.valued());
     }
 
     #[test]

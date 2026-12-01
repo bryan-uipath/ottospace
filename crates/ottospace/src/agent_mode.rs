@@ -815,12 +815,12 @@ async fn web_read(
     }
     let full = ask(this, cx, pane, who, "Accessibility.getFullAXTree", json!({})).await?;
     let full: Full = serde_json::from_value(full).map_err(|_| "the page's tree could not be read")?;
-    // Each field of this tree asked of the DOM: a credential one (a password, shown as text or not,
-    // a one-time code) keeps no value. One the DOM cannot describe, or past the most asked, is
-    // taken for one.
+    // Each node of this tree with a value asked of the DOM, whatever its role: a credential field (a
+    // password, shown as text or not, a one-time code) keeps no value. One the DOM cannot describe,
+    // or past the most asked, is taken for one.
     let mut secret = Vec::new();
     for (at, id) in
-        full.nodes.iter().filter(|node| node.field()).filter_map(|node| node.backend_dom_node_id).enumerate()
+        full.nodes.iter().filter(|node| node.valued()).filter_map(|node| node.backend_dom_node_id).enumerate()
     {
         let attributes = match at < ottospace_core::ax_web::FIELDS_ASKED {
             true => ask(this, cx, pane, who, "DOM.describeNode", json!({ "backendNodeId": id })).await.ok(),
