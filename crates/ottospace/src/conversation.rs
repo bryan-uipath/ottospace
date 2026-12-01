@@ -14,9 +14,9 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource,
-    InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, ScrollHandle, ScrollWheelEvent,
-    StrikethroughStyle, UnderlineStyle, Window, div, img, prelude::*, px, rgb,
+    AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
+    KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, ScrollWheelEvent, StrikethroughStyle, UnderlineStyle,
+    Window, div, img, prelude::*, px, rgb,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Ticket};
@@ -106,9 +106,21 @@ pub struct Look {
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     context: bool,
-    /// Each row drawn last, its id and its child's place in the scroll; the scroll's width then.
-    rows: std::cell::RefCell<(Vec<(u64, usize)>, f32)>,
+    /// The rows drawn last, to measure from (`Rows`).
+    rows: std::cell::RefCell<Rows>,
 }
+
+/// The rows of a transcript as drawn last: each row's id, its child's place in the scroll and what
+/// it showed (`Item::look`, opened); the scroll's size and the sub-agent drilled into then. A
+/// row's height is known again only while all of it is as it was.
+#[derive(Clone, Default, PartialEq)]
+struct Rows {
+    placed: Vec<(u64, usize, RowLook)>,
+    size: (f32, f32),
+    drilled: Option<String>,
+}
+
+type RowLook = ((usize, Option<ottospace_core::transcript::Call>, bool), bool);
 
 /// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
 const LAST_ROWS: usize = 2;
@@ -982,31 +994,47 @@ impl Workspace {
         };
         let items: Vec<&ottospace_core::transcript::Item> = t.items().filter(mine).collect();
         // Rows far from the view stand in at their last height: a frame lays out what is seen.
-        let (laid, width) = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
-        let (view, wide) = (scroll.bounds(), f32::from(scroll.bounds().size.width));
-        let last: HashMap<u64, Bounds<Pixels>> = (wide == width)
-            .then(|| laid.iter().filter_map(|(id, at)| Some((*id, scroll.bounds_for_item(*at)?))).collect())
+        let was = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
+        let view = scroll.bounds();
+        let size = (f32::from(view.size.width), f32::from(view.size.height));
+        let opened = |id: u64| look.is_some_and(|look| look.open.contains(&id));
+        let last: HashMap<u64, (usize, RowLook)> = (was.size == size && was.drilled == drilled)
+            .then(|| was.placed.iter().map(|(id, at, row)| (*id, (*at, *row))).collect())
             .unwrap_or_default();
+        // As it was: the same look, at its place then. Else not measured.
         let rows: Vec<ottospace_core::shown_rows::Laid> = items
             .iter()
-            .map(|item| last.get(&item.id).map(|b| (f32::from(b.top() - view.top()), f32::from(b.size.height))))
+            .map(|item| {
+                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == (item.look(), opened(item.id)))?;
+                let b = scroll.bounds_for_item(*at)?;
+                Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
+            })
             .collect();
-        let top = f32::from(-scroll.offset().y);
-        let shown = ottospace_core::shown_rows::shown(&rows, (top, f32::from(view.size.height)), LAST_ROWS);
+        // Following the latest, the view is the foot (`scroll_to_bottom` moves it at prepaint).
+        let foot = rows.iter().flatten().map(|(at, tall)| at + tall).fold(0., f32::max);
+        let top = if away { f32::from(-scroll.offset().y) } else { (foot - size.1).max(0.) };
+        let shown = ottospace_core::shown_rows::shown(&rows, (top, size.1), LAST_ROWS);
+        self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
         let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
         let (mut children, mut placed) = (Vec::new(), Vec::new());
-        for ((item, full), row) in items.iter().zip(shown).zip(&rows) {
-            placed.push((item.id, before + children.len() + usize::from(full)));
-            match (full, row) {
-                (false, Some((_, height))) => children.push(self.drawer.texts.stand_in(item.id, px(*height))),
-                _ => {
-                    children.push(self.drawer.texts.row(item.id));
+        for ((item, shown), row) in items.iter().zip(shown).zip(&rows) {
+            // Only a row whose texts are kept stands in: ⌘A and ⌘C still take all of them.
+            let stand = row.filter(|_| !shown && self.drawer.texts.kept(subject, item.id));
+            placed.push((
+                item.id,
+                before + children.len() + usize::from(stand.is_none()),
+                (item.look(), opened(item.id)),
+            ));
+            match stand {
+                Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
+                None => {
+                    children.push(self.drawer.texts.row(subject, item.id));
                     children.push(self.chat_item(subject, &key, item, cx));
                 }
             }
         }
         if let Some(look) = look {
-            look.rows.replace((placed, wide));
+            look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
         }
         let list = div()
             .id(ElementId::Name(format!("chat-scroll:{key}").into()))

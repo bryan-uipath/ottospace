@@ -14643,6 +14643,14 @@ fn a_long_transcript_draws_the_rows_near_the_view_and_still_copies_them_all() {
     let near = first(&otto);
     assert!(near[0][1] >= body[1] && near[0][1] < body[1] + body[3], "in view: {near:?} in {body:?}");
     assert!(near.windows(2).all(|w| w[1][1] > w[0][1]), "drawn in full: {near:?}");
+    // Jump to latest from there: the rows it lands on are drawn in full, not standing in.
+    otto.user_click(at(otto.control("talk:chat-latest"), 0.5, 0.5));
+    let shown: Vec<[f64; 4]> = texts(&otto)
+        .into_iter()
+        .map(|(_, r)| r)
+        .filter(|r| r[1] + r[3] > body[1] && r[1] < body[1] + body[3])
+        .collect();
+    assert!(shown.len() >= 3 && shown.windows(2).all(|w| w[1][1] > w[0][1]), "in view, in full: {shown:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

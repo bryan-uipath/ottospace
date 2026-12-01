@@ -42,9 +42,12 @@ impl Laid {
 struct Drawn {
     subject: Option<Subject>,
     laid: Vec<Laid>,
-    /// Where each row's texts start in `laid`, as painted: its id, drawn in full; `None` after the rows.
-    marks: Vec<(Option<u64>, usize)>,
-    /// Each row's texts the last time it was drawn in full: what it gives while it stands in.
+    /// Where each row's texts start in `laid`, as noted: its subject and id, drawn in full; `None`
+    /// after the rows, or a stand-in.
+    marks: Vec<(Option<(Subject, u64)>, usize)>,
+    /// Each row of `cached`'s transcript, its texts the last time it was drawn in full: what it
+    /// gives while it stands in.
+    cached: Option<Subject>,
     rows: HashMap<u64, Vec<Laid>>,
 }
 
@@ -56,27 +59,52 @@ impl Texts {
     /// rows drawn in full, kept for when they stand in.
     pub(crate) fn begin(&self, subject: &Subject) {
         let mut drawn = self.0.borrow_mut();
-        if drawn.subject.as_ref() != Some(subject) {
+        // One transcript's rows are kept: another's drawn (a switch, a seal) starts it again.
+        if drawn.cached.as_ref() != Some(subject) {
             drawn.rows.clear();
+            drawn.cached = Some(subject.clone());
         }
         let (marks, laid) = (std::mem::take(&mut drawn.marks), std::mem::take(&mut drawn.laid));
         for (n, (row, from)) in marks.iter().enumerate() {
             let to = marks.get(n + 1).map_or(laid.len(), |(_, to)| *to);
-            if let Some(row) = row {
-                drawn.rows.insert(*row, laid[*from..to].to_vec());
+            if let Some((_, id)) = row.as_ref().filter(|(of, _)| of == subject) {
+                drawn.rows.insert(*id, laid[*from..to].to_vec());
             }
         }
         drawn.subject = Some(subject.clone());
     }
 
-    /// Before row `id`, drawn in full: its texts start here.
-    pub(crate) fn row(&self, id: u64) -> AnyElement {
+    /// Row `id` of `subject` can stand in: its texts are kept.
+    pub(crate) fn kept(&self, subject: &Subject, id: u64) -> bool {
+        let drawn = self.0.borrow();
+        drawn.cached.as_ref() == Some(subject) && drawn.rows.contains_key(&id)
+    }
+
+    /// Only the rows `subject`'s transcript still has are kept (it drops its oldest).
+    pub(crate) fn retain(&self, subject: &Subject, ids: &std::collections::HashSet<u64>) {
+        let mut drawn = self.0.borrow_mut();
+        if drawn.cached.as_ref() == Some(subject) {
+            drawn.rows.retain(|id, _| ids.contains(id));
+        }
+    }
+
+    /// Before row `id` of `subject`, drawn in full: its texts start here.
+    pub(crate) fn row(&self, subject: &Subject, id: u64) -> AnyElement {
+        self.mark(Some((subject.clone(), id)))
+    }
+
+    /// After the rows: what follows is no row's.
+    pub(crate) fn rows_end(&self) -> AnyElement {
+        self.mark(None)
+    }
+
+    fn mark(&self, row: Option<(Subject, u64)>) -> AnyElement {
         let texts = self.clone();
         // At prepaint, as each text notes itself (`picked_parts`).
         let mark = move |_, _: &mut Window, _: &mut gpui::App| {
             let mut drawn = texts.0.borrow_mut();
             let at = drawn.laid.len();
-            drawn.marks.push((Some(id), at));
+            drawn.marks.push((row.clone(), at));
         };
         canvas(mark, |_, _, _, _| {}).absolute().size_0().into_any_element()
     }
@@ -92,17 +120,6 @@ impl Texts {
             drawn.laid.extend(kept.into_iter().map(|laid| Laid { stand_in: Some(bounds), ..laid }));
         };
         canvas(note, |_, _, _, _| {}).w_full().h(height).flex_none().into_any_element()
-    }
-
-    /// After the rows: what follows is no row's.
-    pub(crate) fn rows_end(&self) -> AnyElement {
-        let texts = self.clone();
-        let mark = move |_, _: &mut Window, _: &mut gpui::App| {
-            let mut drawn = texts.0.borrow_mut();
-            let at = drawn.laid.len();
-            drawn.marks.push((None, at));
-        };
-        canvas(mark, |_, _, _, _| {}).absolute().size_0().into_any_element()
     }
 
     /// The texts drawn of `subject`, as the core's `Selection` takes them.
