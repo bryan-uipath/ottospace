@@ -15341,7 +15341,7 @@ mod tests {
         let mut m = Model::default();
         let task = add_task(&mut m, "book the flight", State::Running);
         m.update(Action::SpaceOpen { space: task_space(task) });
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
         assert_eq!(m.agent.panes.get(&page).map(|g| (g.level, g.task)), Some((Level::Act, Some(task))));
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));

@@ -1458,7 +1458,7 @@ mod tests {
         let task = m.tasks.list.last().map(|task| task.id).unwrap_or_default();
         m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id: task } });
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let level = |m: &Model| {
             let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
             page.and_then(|page| m.agent.panes.get(&page)).map(|grant| grant.level)
