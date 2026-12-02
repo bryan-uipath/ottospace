@@ -13357,7 +13357,7 @@ mod tests {
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::WebAt { pane: 1, url: text() },
-            Action::LinkOpen { url: text(), pane: None },
+            Action::LinkOpen { url: text(), pane: None, browser: false },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },

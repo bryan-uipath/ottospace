@@ -130,7 +130,7 @@ mod tests {
     use crate::model::{Action, Origin};
 
     fn web(m: &mut Model) -> PaneId {
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default()
     }
 
