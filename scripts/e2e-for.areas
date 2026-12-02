@@ -56,7 +56,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(layout|layout_file|restore|workbook|motion|divider|reorder)(\.rs|/)      split|layout|resize|divider|swap|drop|dragged|drag_|header|workbook|restart|quitting|restored|tabs_keep|kept_between|dragged_along|row_dragged
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
 /src/(.*/)?(edit|field|compose|complete|tags)(\.rs|/)                        text_field|new_task|tag|dropdown|path_typed|files_dropped|composer|ctrl_g|multi_select|several_questions|long_question|side_question|message_
-/src/(.*/)?(conversation|chat|chat_select|btw|ask|talk|agent|agents|editor)(\.rs|/)   conversation|(?<!quit_)question|btw|cards|tool_rows|transcript_text|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue
+/src/(.*/)?(conversation|chat|chat_select|shown_rows|btw|ask|talk|agent|agents|editor)(\.rs|/)   conversation|(?<!quit_)question|btw|cards|tool_rows|transcript_text|long_transcript|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue
 /src/(.*/)?working(\.rs|/)                                                   working_line|tasks_are_listed
 ^crates/ottospace-agents/(src|tests/fakes)/                                  conversation|(?<!quit_)question|btw|cards|tool_rows|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|dial|follows_its_agent
 /src/(.*/)?(sessions|activity|cadence|station|snapshot|claude|codex)(\.rs|/) session|dial|watched|tool_rows|native_conversation
@@ -83,6 +83,8 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(sneak|sneak_place|sneak_apps)(\.rs|/)                            sneak
 /src/(.*/)?marks(\.rs|/)                                                     mark
 /src/(.*/)?projects(\.rs|/)                                                  projects_section|a_project_dragged
+/src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
+^crates/ottospace-routines/                                                   routines_section|routines_run
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd
 # Never in a test run (OTTOSPACE_E2E): unit tests only.
 /src/(.*/)?caps_return(\.rs|/)                                               -
@@ -104,7 +106,8 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
-/src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section
+/src/(.*/)?place_box\.rs                                                     place_box|new_task|empty|overlay_panels
+/src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run
 /src/(.*/)?event_log(\.rs|/)                                                 log_says
 /src/(.*/)?(links|diff)(\.rs|/)                                              tool_rows|watched|cmd_click
 /src/(.*/)?runner(\.rs|/)                                                    native_conversation|codex|btw|agent_tag|real_cli

@@ -175,6 +175,12 @@ pub fn projects_dir() -> Option<PathBuf> {
     Some(home.join(expand_home(&dir, &user_home())))
 }
 
+/// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
+/// None in a test run with no folder of its own: nothing is read.
+pub fn routines_dir() -> Option<PathBuf> {
+    get().home.as_ref().and_then(|home| std::path::absolute(home.join("routines")).ok())
+}
+
 /// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
 static NAMED: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
 
