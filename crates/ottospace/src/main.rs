@@ -28,6 +28,7 @@ use gpui::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
+use ottospace_core::ax::Shortcut;
 use ottospace_core::calendar::DayStep;
 use ottospace_core::clip::{self, Verb};
 use ottospace_core::compose;
@@ -136,6 +137,7 @@ mod record;
 mod reorder;
 mod repos;
 mod review_pane;
+mod routines;
 mod row_menu;
 mod running;
 #[cfg(test)]
@@ -586,6 +588,7 @@ impl AssetSource for Assets {
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
+            "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -715,6 +718,17 @@ const SPLITS: [(&str, &str, &str, Axis); 2] = [
     ("split_down", "icons/split-down.svg", "Split down…  ⌘⇧E", Axis::Down),
 ];
 
+/// ⌘N, as sneak mode shows it on a control that starts a new task.
+pub(crate) fn new_task_key(cx: &App) -> Option<Shortcut> {
+    commands::key_of(&cx.key_bindings().borrow(), ottospace_core::commands::Command::NewTask).map(Shortcut::Key)
+}
+
+/// A numbered family's key for `n` (1–9), e.g. `⌘⌃2`: as the key reference writes it.
+fn number_key(binding: Binding, n: usize) -> Option<Shortcut> {
+    let keys = binding.keys()?.strip_suffix("1–9")?;
+    (1..=9).contains(&n).then(|| Shortcut::Key(format!("{keys}{n}")))
+}
+
 /// A rail cell's control id: `rail:tasks`. The Workspaces cell keeps `rail:workbook`, as the
 /// requests and the state keep that name.
 pub(crate) fn rail_id(label: &str) -> String {
@@ -723,10 +737,11 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 7] = [
+const SECTIONS: [(Section, &str, &str); 8] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
+    (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Workbook, "icons/workbook.svg", "Workspaces"),
@@ -777,6 +792,8 @@ enum Mark {
     Checkout(usize),
     /// A project's row in the Projects section, by its place in the list.
     Project(usize),
+    /// A row of the Routines section, by its place in the list.
+    Routine(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -1107,6 +1124,8 @@ struct Workspace {
     held: bool,
     /// Releases a button no request came back for. Replaced, so stopped, by each `mouse` request.
     abandoned: Option<gpui::Task<()>>,
+    /// The tab out's window a test's held press is in (`mouse`'s `tab`): its release goes there.
+    held_out: Option<gpui::AnyWindowHandle>,
     /// The pointer event in hand came from a `mouse` or `drag` request, not from the user.
     injected: bool,
     /// A launched app's window is being looked for, some time after the click that started it.
@@ -1185,6 +1204,8 @@ struct Workspace {
     double_cmds: u64,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
+    /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
+    key_pending: Option<serde_json::Value>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
     /// The displays last told to the core, and the main window's (`watch_displays`).
@@ -1210,7 +1231,7 @@ struct Workspace {
     /// Where the main window was last drawn, for a pane's window placed from a tab out's window.
     main_geo: Option<Geo>,
     /// The controls a tab out's window draws, apart from the main window's (`out_window`).
-    out_controls: sneak::Controls,
+    out_controls: HashMap<u32, sneak::Controls>,
     /// A terminal's or hosted window's output asked for a frame not drawn yet: a stall too.
     output: bool,
     /// What the home screen last drew, and the lattice lines kept between frames.
@@ -1276,6 +1297,8 @@ struct Workspace {
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
+    /// The tab out whose window the open row menu was opened in, and is drawn in; none: the main one.
+    row_menu_out: Option<u32>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed temporary workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -1327,6 +1350,8 @@ struct Workspace {
     prs: prs::Reader,
     /// Reads `projects_dir` while the Projects section is open.
     projects: projects::Reader,
+    /// Reads `<home>/routines` while the Routines section is open.
+    routines: routines::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1586,6 +1611,8 @@ impl Workspace {
                     this.left_on_activation = None;
                     return;
                 }
+                // The user came to this window: a row menu open in a tab out's closes.
+                this.close_menu_away(None, window, cx);
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
                 if settled {
                     // The click that caused this may still be on its way: see `click_pane`.
@@ -1596,6 +1623,7 @@ impl Workspace {
             // A key's binding ran: counted, if the key was the user's. A menu or the palette runs
             // the same action with no keystroke, so it counts for nothing.
             cx.observe_keystrokes(|this, event, _, _| {
+                this.key_taken(event.action.as_deref().map_or("none", |action| action.name()));
                 if let Some(binding) = event.action.as_deref().and_then(key_use::binding_of) {
                     this.key_used(binding);
                 }
@@ -1605,8 +1633,15 @@ impl Workspace {
             // whole: no binding and no key handler sees it.
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
-                    this.confirm_intercepts(&event.keystroke, window, cx)
-                        || this.shortcut_leaves_sneak(&event.keystroke, window, cx)
+                    this.key_arrived(&event.keystroke);
+                    // After the whole dispatch: a key no binding logged went to a key handler.
+                    let workspace = cx.entity();
+                    cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
+                    let confirm = this.confirm_intercepts(&event.keystroke, window, cx);
+                    if confirm {
+                        this.key_taken("confirm");
+                    }
+                    confirm || this.shortcut_leaves_sneak(&event.keystroke, window, cx)
                 });
                 if taken.unwrap_or(false) {
                     cx.stop_propagation();
@@ -1877,6 +1912,7 @@ impl Workspace {
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_projects(window, cx);
+                        this.tick_routines(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -1943,6 +1979,12 @@ impl Workspace {
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects { on: config::projects_dir().is_some(), listed: Vec::new() };
         model.update(projects.sent_by(Origin::System));
+        let routines = Action::SetRoutines {
+            dir: config::routines_dir().map(|dir| dir.to_string_lossy().into_owned()),
+            listed: Vec::new(),
+            broken: Vec::new(),
+        };
+        model.update(routines.sent_by(Origin::System));
         let kept = config::read_projects();
         let restore = Action::RestoreProjects { placed: kept.placed, used: kept.used.into_iter().collect() };
         model.update(restore.sent_by(Origin::System));
@@ -2003,6 +2045,7 @@ impl Workspace {
             reorder_room: 0.,
             held: false,
             abandoned: None,
+            held_out: None,
             injected: false,
             launched_later: false,
             marks: Marks::default(),
@@ -2048,6 +2091,7 @@ impl Workspace {
             cmd_taps: Default::default(),
             double_cmds: 0,
             stall_log: event_log::Streak::default(),
+            key_pending: None,
             on_display: None,
             displays_told: None,
             displays_changed: None,
@@ -2060,7 +2104,7 @@ impl Workspace {
             out_filled: HashMap::new(),
             out_geos: HashMap::new(),
             main_geo: None,
-            out_controls: sneak::Controls::default(),
+            out_controls: HashMap::new(),
             output: false,
             home: home::Shared::default(),
             controls: sneak::Controls::default(),
@@ -2103,6 +2147,7 @@ impl Workspace {
             told: None,
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
+            routines: routines::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -2172,6 +2217,7 @@ impl Workspace {
             row_hovered: None,
             row_menu_spent: false,
             row_menu_at: None,
+            row_menu_out: None,
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
@@ -2376,7 +2422,13 @@ impl Workspace {
         // The centred box: where it was, for its ghost once it leaves.
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
         let shut = (self.model.sidebar.is_none(), self.model.drawer_collapsed());
+        let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
+        if closed && self.model.compose_placed() {
+            self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+            self.tell_compose_context(cx);
+        }
         // A client's or the system's step that opened an overlay over the user's panes: logged, not refused.
         let opened =
             [("sidebar", shut.0 && self.model.sidebar.is_some()), ("drawer", shut.1 && !self.model.drawer_collapsed())];
@@ -2482,6 +2534,9 @@ impl Workspace {
                     drop(self.native_input(task, answers));
                 }
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
+                Effect::AgentSetModel { task, model } => {
+                    drop(self.native_input(task, NativeInput::SetModel(model.clone())))
+                }
                 Effect::AgentSideQuestion { task, id, question, history } => {
                     agents.extend(self.side_question(task, *id, question, history))
                 }
@@ -2683,9 +2738,16 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::RemoveWorktree { task, repo, path } => {
+                Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
-                    worktree::start_remove(*task, repo.clone(), path.clone(), root, self.removals.0.clone());
+                    worktree::start_remove(
+                        *task,
+                        repo.clone(),
+                        path.clone(),
+                        root,
+                        force.clone(),
+                        self.removals.0.clone(),
+                    );
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
@@ -3244,6 +3306,17 @@ impl Workspace {
                 let _ = reply.send(control::error(CONFIRM_UP));
                 continue;
             }
+            // A tab out's window, when the request names one: checked before a press is held.
+            let out = match &request {
+                Request::Mouse { tab: Some(tab), .. } => match self.out_windows.iter().find(|(id, _)| id == tab) {
+                    Some((_, Some(handle))) => Some(*handle),
+                    _ => {
+                        let _ = reply.send(control::error("no window of that tab out"));
+                        continue;
+                    }
+                },
+                _ => None,
+            };
             // So do pointer events, through the window's own handlers: a drag is GPUI's state.
             let events = match &request {
                 Request::Mouse { action, button, x, y, clicks, modifiers, dx, dy, precise, .. } => {
@@ -3301,7 +3374,8 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                self.inject(events, origin, reply, window, cx);
+                self.held_out = out.filter(|_| self.held);
+                self.inject(events, origin, out, reply, window, cx);
                 continue;
             }
             let mut failure: Option<String> = None;
@@ -4433,7 +4507,7 @@ impl Workspace {
             }
         }
         if let Some(confirm) = &self.model.confirm {
-            let why = if confirm.delete.is_some() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
+            let why = if confirm.destroys() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
         }
         // ⌘V into a terminal: the user's clipboard, theirs alone to paste (`Action::Paste`).
@@ -4587,7 +4661,8 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                this.inject(vec![up], Origin::Socket, std::sync::mpsc::channel().0, window, cx);
+                let out = this.held_out.take();
+                this.inject(vec![up], Origin::Socket, out, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }
@@ -4601,11 +4676,16 @@ impl Workspace {
         &self,
         events: Vec<Mouse>,
         origin: Origin,
+        out: Option<gpui::AnyWindowHandle>,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = ns_view(window) else {
+        let view = match out {
+            Some(handle) => handle.update(cx, |_, window, _| ns_view(window)).ok().flatten(),
+            None => ns_view(window),
+        };
+        let Some(view) = view else {
             return drop(reply.send(control::error("no window to send the pointer to")));
         };
         // A task of its own: the handlers update the app, which this update holds.
@@ -4619,6 +4699,12 @@ impl Workspace {
             for event in events {
                 // An error: the window is gone, and `view` with it.
                 if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                    break;
+                }
+                // A tab out's window drawn too: its handlers hit-test its last frame.
+                if let Some(handle) = out
+                    && cx.update_window(handle, |_, window, cx| window.draw(cx).clear()).is_err()
+                {
                     break;
                 }
                 made = unsafe { ottospace_mac::window::send_mouse(view, event) };
@@ -4858,6 +4944,7 @@ impl Workspace {
             "compose_host": self.model.compose_host(),
             // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
+            "compose_placed": self.model.compose_placed(),
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -4923,6 +5010,9 @@ impl Workspace {
             // its order: `placed`, `file`, `note`, `modified`, `used` and where it was drawn. Never a
             // project's title or path: those are the user's. Off and empty with the flag off.
             "projects_bar": self.projects_bar(),
+            // The Routines section (`routines`): `on` while there is a routines folder, and each row
+            // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
+            "routines_bar": self.routines_bar(),
             // Decisions filed from any source (`decision_sources`), null with the flag off: `open`,
             // `to_sort`, and each one's id, source, `via`, triage, status, revision, times and counts
             // of options and evidence. Never its words: `decision` gives those, labelled untrusted.
@@ -5741,6 +5831,27 @@ impl Workspace {
         }
     }
 
+    /// A ⌘ shortcut reached GPUI: kept with the mode and focus it met, logged when taken. Plain
+    /// keys are never logged: they are what the user types; nor a held key's repeats.
+    fn key_arrived(&mut self, key: &Keystroke) {
+        if key.modifiers.platform && !ottospace_mac::window::key_repeating() {
+            // A client may name any key (`cmd-/a/path`): only a key's own name is logged.
+            let named = key.key.chars().count() == 1
+                || (key.key.len() <= 9 && key.key.chars().all(|c| c.is_ascii_alphanumeric()));
+            let keys = if named { key.unparse() } else { Keystroke { key: "other".into(), ..key.clone() }.unparse() };
+            let (mode, focus, by) = (self.model.mode(), self.model.focus_target(), format!("{:?}", self.input));
+            self.key_pending = Some(serde_json::json!({ "keys": keys, "mode": mode, "focus": focus, "by": by }));
+        }
+    }
+
+    /// The kept shortcut's line, `taken` by: a binding's action, `confirm`, `handler` or `none`.
+    fn key_taken(&mut self, taken: &str) {
+        if let Some(mut fields) = self.key_pending.take() {
+            fields["taken"] = taken.into();
+            event_log::event("key", fields);
+        }
+    }
+
     /// Keys go to the focused terminal. ⌘ shortcuts do not encode, so they fall through to bindings.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
@@ -6178,10 +6289,16 @@ impl Workspace {
         }
         let Some(at) = self.cell_under(id, event.position) else { return };
         // ⌘-click on a link: the browser, if the core says so (the user's click, a web page).
+        // ⌘⇧-click: with `web_panes`, a pane beside.
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id) }, self.input, window, cx);
+            let browser = !event.modifiers.shift;
+            self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
+            // A page's pane took focus: the pane's own click would take it back.
+            if self.model.focused != Some(id) {
+                cx.stop_propagation();
+            }
             return;
         }
         // ⌘-click on a text file's path: the viewer beside, reused for the next one.
@@ -7068,7 +7185,8 @@ impl Workspace {
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
-                    .child(self.controls.mark(mark))
+                    // Tasks' + is ⌘N: sneak mode shows the key.
+                    .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
             .child(
@@ -7145,12 +7263,12 @@ impl Workspace {
     /// Worktrees git made, or did not: the list is read again; a made one opens, a failure is said.
     fn take_worktrees(&mut self, window: &Window, cx: &mut Context<Self>) {
         let removed: Vec<worktree::Removed> = self.removals.1.try_iter().collect();
-        for worktree::Removed { task, path, kept } in removed {
-            self.dispatch(Action::WorktreeRemoved { task, path, kept }, Origin::System, window, cx);
+        for worktree::Removed { task, path, kept, changes } in removed {
+            self.dispatch(Action::WorktreeRemoved { task, path, kept, changes }, Origin::System, window, cx);
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, result } in made {
             let repos = repos::scan();
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
@@ -7161,15 +7279,18 @@ impl Workspace {
                         && !repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path)) =>
                 {
                     self.error = Some(format!("Made {path}: its repository is not listed"));
-                    self.dispatch(Action::WorktreeFailed { asked, fresh, repos }, Origin::System, window, cx);
+                    self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
                 }
                 Ok(path) => {
                     let made = Action::WorktreeAdded { repo, path, asked, fresh, repos };
                     drop(self.dispatch(made, Origin::System, window, cx))
                 }
+                // Taken: the core asks for the next pair, unsaid; past its tries it says why.
                 Err(why) => {
-                    self.error = Some(why);
-                    self.dispatch(Action::WorktreeFailed { asked, fresh, repos }, Origin::System, window, cx);
+                    if !(taken && self.model.retries_worktree(&asked)) {
+                        self.error = Some(why);
+                    }
+                    self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
                 }
             }
             cx.notify();
@@ -7276,6 +7397,7 @@ impl Workspace {
             Section::Marks => self.render_marks(cx).into_any_element(),
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
+            Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         div()
@@ -7632,7 +7754,7 @@ impl Workspace {
                 .child(div().flex_1().child("New task"))
                 .child(div().text_xs().text_color(rgb(theme::MUTED)).child("⌘N"))
                 .relative()
-                .child(self.controls.mark("task-new"))
+                .child(self.controls.mark_key("task-new", Some(Shortcut::Drawn)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
             div().flex().flex_col().gap_2().child(div().px_2().pt_1().text_sm().child(title)).child(new)
         });
@@ -8713,7 +8835,13 @@ impl Workspace {
     /// The top row, in the window bar beside the traffic lights: a tab a space, the selected one
     /// raised with a line in its colour along its top; a quiet × hides one. They shrink, then
     /// clip: the + and the buttons on the right always show.
-    fn render_spaces(&self, left: f32, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_spaces(
+        &self,
+        left: f32,
+        room: f32,
+        (reserve, whole): (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let selected = self.model.shown_space().clone();
         let shown = self.model.shown_spaces();
         // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
@@ -8986,7 +9114,13 @@ impl Workspace {
                 .children(dots)
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
                 .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
-                .child(self.controls.mark(format!("space:{place}")))
+                // ⌘⌃1–9 select the first nine (`SpaceSelect`), as a click on one not selected.
+                .child(
+                    self.controls.mark_key(
+                        format!("space:{place}"),
+                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                    ),
+                )
                 .children(bar)
                 // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
                 .when_some(book, |d, id| {
@@ -9034,9 +9168,8 @@ impl Workspace {
                     this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
                 }))
         });
-        // With one tab there is no second row: the agent chip is here, in room kept for its badge.
-        let reserve = self.chip_reserve();
-        let chip = self.agent_chip(TOP_BAR, cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
+        // With one tab there is no second row: the agent chip is here, in room kept for it (`chip_reserve`).
+        let chip = self.agent_chip(TOP_BAR, Some(whole), cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
             div().relative().flex_1().min_w(px(reserve)).h_full().flex().child(badge).child(whole)
         });
         let new_space = div()
@@ -9139,7 +9272,11 @@ impl Workspace {
     /// Whole Display, its arrows out while off and in while on.
     fn render_top_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Each the same: an icon, its sneak label, its tip.
-        let button = |id: ElementId, icon: &'static str, name: String, tip: &'static str| {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        // Its key, which sneak mode shows in place of letters.
+        let key = |action: &dyn gpui::Action| commands::action_key(&keymap, action).map(Shortcut::Key);
+        let button = |id: ElementId, icon: &'static str, name: String, tip: &'static str, key: Option<Shortcut>| {
             div()
                 .id(id)
                 .w(px(28.))
@@ -9151,24 +9288,25 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .child(svg().path(icon).size(px(16.)).text_color(rgb(theme::MUTED)))
-                .child(self.controls.mark(format!("top:{name}")))
+                .child(self.controls.mark_key(format!("top:{name}"), key))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
         let splits = SPLITS.iter().enumerate().map(|(i, (name, icon, tip, axis))| {
             let axis = *axis;
-            button(("split", i).into(), icon, name.to_string(), tip)
+            let pick: &dyn gpui::Action = if axis == Axis::Right { &PickPane } else { &PickPaneDown };
+            button(("split", i).into(), icon, name.to_string(), tip, key(pick))
                 .on_click(cx.listener(move |this, _, window, cx| this.top_button(axis, window, cx)))
         });
         let on = self.model.fill_display;
         let tip = if on { "Back from the whole display  ⌃⌘F" } else { "Fill the whole display  ⌃⌘F" };
-        let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip).on_click(
-            cx.listener(|this, _, window, cx| {
+        let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip, key(&FillDisplay))
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.dispatch(Action::FillWindow { out: None }, this.input, window, cx);
-            }),
-        );
+            }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
-            button("report-bug".into(), BUG_ICON, "bug".into(), "Report a bug in ottospace  ⌃⌘B").on_click(cx.listener(
+            let tip = "Report a bug in ottospace  ⌃⌘B";
+            button("report-bug".into(), BUG_ICON, "bug".into(), tip, key(&ReportBug)).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.error = this.bug_start(this.input, window, cx).err();
                     cx.notify();
@@ -9191,7 +9329,7 @@ impl Workspace {
             return None;
         }
         let colour = self.space_colour(&of);
-        let chip = self.agent_chip(SPACE_TABS, cx);
+        let chip = self.agent_chip(SPACE_TABS, None, cx);
         let dots = self.model.listen_dots();
         // The tab on show scrolls into view once, when it changes: a scroll may move it out again.
         // Asked after the row's layout: `scroll_to_item` reads the row's bounds of the frame before.
@@ -9207,8 +9345,11 @@ impl Workspace {
             };
             canvas(ask, |_, _, _, _| {}).absolute().size_0()
         });
-        let tabs =
-            places.into_iter().filter_map(|place| Some((place, self.model.tabs.get(place)?))).map(|(place, tab)| {
+        let tabs = places
+            .into_iter()
+            .enumerate()
+            .filter_map(|(n, place)| Some((n, place, self.model.tabs.get(place)?)))
+            .map(|(n, place, tab)| {
                 let (active, id) = (place == main, tab.id);
                 let out = self.model.is_out(id);
                 let title = SharedString::from(tab.title.clone());
@@ -9289,7 +9430,8 @@ impl Workspace {
                             .child(self.render_field("name", cx)),
                         false => cut_text(tab.title.clone()).flex_1(),
                     })
-                    .child(self.controls.mark(format!("tab:{}", tab.id)))
+                    // ⌘1–9 select the first nine (`SelectVisibleTab`).
+                    .child(self.controls.mark_key(format!("tab:{}", tab.id), number_key(Binding::TabNumber, n + 1)))
                     .when(out, |d| d.child(self.fold_in_button(id, cx)))
                     .when(!out, |d| {
                         d.child(
@@ -10530,9 +10672,13 @@ impl Render for Workspace {
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
         let toast_left = if bar_over.is_some() { SECTION * left_in } else { 0. };
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
-        // the buttons and the agent chip's badge.
+        // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
-        let room = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - self.chip_reserve();
+        // The chip whole only while Home and the selected space keep their room; else its badge alone.
+        let whole = self.chip_reserve(window);
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140.;
+        let reserve = if whole <= free - HOME_SPACE - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
+        let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
         // round them, so they show through; while opaque, as one fill.
         let around = self.city_background(window);
@@ -10575,7 +10721,7 @@ impl Render for Workspace {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(self.render_spaces(left, room, cx))
+                            .child(self.render_spaces(left, room, (reserve, whole), cx))
                             .child(
                                 div()
                                     .flex_1()
@@ -10639,7 +10785,7 @@ impl Render for Workspace {
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
-            .children(self.render_row_menu(window, cx))
+            .children(self.render_row_menu(window, cx).filter(|_| self.row_menu_out.is_none()))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
             .children(self.render_week_focus(cx))

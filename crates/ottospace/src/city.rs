@@ -1807,6 +1807,8 @@ impl Workspace {
         let walls = self.model.features.on(ottospace_core::features::Feature::CityWallNames);
         let kinds = self.model.features.on(ottospace_core::features::Feature::CityKinds);
         let (home, hints) = (self.home.clone(), self.home.clone());
+        // The new-task box at the place's foot: the city fits above it.
+        let foot = if self.has_foot(floor) { px(crate::home::FOOT_ROOM) } else { px(0.) };
         // Its picture made, or (the folder changed: a workspace switched) the one it will ask for
         // kept: no lattice for a frame before it.
         let shows = {
@@ -1829,6 +1831,8 @@ impl Workspace {
                 }
                 let hints = if behind { Bounds::default() } else { hints.borrow().hints_at(floor) };
                 let bounds = area(floor_bounds, hints);
+                let bounds =
+                    Bounds { size: gpui::size(bounds.size.width, (bounds.size.height - foot).max(px(0.))), ..bounds };
                 let mut held = drawn.borrow_mut();
                 // Too small for a city: the place's whole floor, not the part under the hints.
                 let room = (f32::from(floor_bounds.size.width), f32::from(floor_bounds.size.height));
