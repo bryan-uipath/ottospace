@@ -3192,11 +3192,10 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(m.heads.keys().all(|path| m.repo_listed(path)), "a dot for a checkout that is gone: {:?}", m.heads.keys());
     // A task the user marked done has no agent at work: none runs, or its stop was asked. Nor
     // is one put away (Done, Later) on the drawer's rail. One still snoozed was put away with
-    // Later, and a report of done waits for its agent to end (`settle_finish` wakes it then).
+    // Later, and a report of done waits for its agent's news (`settle_finish` wakes it then).
     for id in m.finish.away.iter().copied() {
         let subject = Subject::Task(id);
-        let snoozed = m.finish.snoozed.iter().any(|snooze| snooze.task == id);
-        let done = !snoozed && m.tasks.get(id).is_some_and(|t| t.state == State::Done);
+        let done = !m.snoozed(id) && m.tasks.get(id).is_some_and(|t| t.state == State::Done);
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
