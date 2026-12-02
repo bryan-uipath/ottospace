@@ -6213,7 +6213,14 @@ impl Workspace {
             .px_1()
             .text_color(rgb(if out { theme::TEXT } else { theme::MUTED }))
             .child("↗")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // As ‹ › ↻: the press focuses the pane and does not reach the header.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
+                }),
+            )
             .when(out, |d| {
                 d.cursor_pointer().hover(|s| s.text_color(rgb(theme::PRIMARY))).on_click(cx.listener(
                     move |this, _, window, cx| {
