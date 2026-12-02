@@ -64,7 +64,39 @@ private func chosen(_ name: String?) async -> Locale? {
 private func reserve(_ locale: Locale) async throws {
     _ = try await AssetInventory.reserve(locale: locale)
 }
+
+/// XPC's "connection invalid" (seen with `anonymous connection failed to decode send port`).
+private func unreachable(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == NSCocoaErrorDomain && error.code == 4099
+}
+
+/// After ready said yes, `.supported`: in by now (a nil request, then `.installed`: it just came),
+/// 3 when there is a model to install, else 10, the speech service cannot be reached from here.
+@available(macOS 26, *)
+private func settled(_ module: SpeechTranscriber) async -> Int32 {
+    do {
+        if try await AssetInventory.assetInstallationRequest(supporting: [module]) != nil { return 3 }
+    } catch {
+        return unreachable(error) ? 10 : 3
+    }
+    return await AssetInventory.status(forModules: [module]) == .installed ? 0 : 10
+}
 #endif
+
+/// Mach port names this process holds, or -1: for the event log, to see whether ports leak.
+@_cdecl("ottospace_listen_ports")
+public func ottospace_listen_ports() -> Int32 {
+    var names: mach_port_name_array_t?
+    var types: mach_port_type_array_t?
+    var count: mach_msg_type_number_t = 0
+    var typesCount: mach_msg_type_number_t = 0
+    guard mach_port_names(mach_task_self_, &names, &count, &types, &typesCount) == KERN_SUCCESS else { return -1 }
+    let word = vm_size_t(MemoryLayout<mach_port_name_t>.size)
+    if let names { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: names), vm_size_t(count) * word) }
+    if let types { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: types), vm_size_t(typesCount) * word) }
+    return Int32(clamping: count)
+}
 
 /// 0: no recogniser here (below macOS 26, or built without its SDK). 1: supported, its model not
 /// installed. 2: installed. 3: being downloaded. 4: this locale is not supported. 5: macOS 26, but
@@ -180,7 +212,7 @@ final class Recogniser: @unchecked Sendable {
 /// built without its SDK). 2: no supported language. 3, 4, 5: the model is supported but not
 /// installed, downloading, or unsupported. 6: no audio format the transcriber takes. 7:
 /// `sampleRate` is no format. 8: this Mac cannot run the transcriber. 9: the language could not be
-/// reserved (the system's most per app).
+/// reserved (the system's most per app). 10: the speech service cannot be reached (`settled`).
 @_cdecl("ottospace_listen_new")
 public func ottospace_listen_new(
     _ locale: UnsafePointer<CChar>?, _ sampleRate: Double, _ callback: ListenCallback,
@@ -194,11 +226,13 @@ public func ottospace_listen_new(
         let (made, failed): (Recogniser?, Int32) = blocking {
             guard SpeechTranscriber.isAvailable else { return (nil, 8) }
             guard let locale = await chosen(name) else { return (nil, 2) }
-            do { try await reserve(locale) } catch { return (nil, 9) }
+            do { try await reserve(locale) } catch { return (nil, unreachable(error) ? 10 : 9) }
             let transcriber = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
             switch await AssetInventory.status(forModules: [transcriber]) {
             case .installed: break
-            case .supported: return (nil, 3)
+            case .supported:
+                let code = await settled(transcriber)
+                if code != 0 { return (nil, code) }
             case .downloading: return (nil, 4)
             default: return (nil, 5)
             }

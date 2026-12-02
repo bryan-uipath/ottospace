@@ -101,6 +101,7 @@ mod tests {
             frame: Frame { x: 0., y: 0., w: 9., h: 9. },
             source: Source::Own { id: "pane:1".into() },
             clip: None,
+            key: None,
         };
         m.update(Action::Sneak { targets: vec![pane] });
         // As the wheel over a terminal, a scroll ends no mode: the labels stay up.

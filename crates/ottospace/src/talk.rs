@@ -13,6 +13,7 @@ use gpui::{
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::repo_dots::Activity;
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
 use ottospace_core::tasks::{Group, TaskId};
@@ -186,21 +187,22 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session } => {
+            Start::Resume { runner, session, model } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
-                    self.in_checkout(dir)?;
+                    self.resumes_in(task, dir)?;
                 }
                 (
                     agents::resume(
                         *runner,
                         session,
+                        model.as_deref(),
                         resumed(task.is_some(), *runner, self.see_apps(), server.as_ref()),
                     )
                     .ok_or("no command for this session")?,
                     None,
-                    runner.name().to_string(),
+                    model.clone().unwrap_or_else(|| runner.name().to_string()),
                 )
             }
         };
@@ -234,6 +236,18 @@ impl Workspace {
         let native = self.drawer.native.iter().filter(|(_, native)| !native.reaped());
         let native = native.filter_map(|(subject, native)| Some((native.pass.as_ref()?.pass(), subject.task()?)));
         crate::pass::caller(given, terminals.chain(native))
+    }
+
+    /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
+    /// run, the routines folder it started in (both resolved).
+    pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
+        let routine = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.routine.is_some());
+        let routines = crate::config::routines_dir().and_then(|routines| std::fs::canonicalize(routines).ok());
+        let real = std::fs::canonicalize(dir).ok();
+        match (routine, routines, real) {
+            (true, Some(routines), Some(real)) if real == routines => Ok(()),
+            _ => self.in_checkout(dir),
+        }
     }
 
     /// `dir`, its links resolved, is in a listed repository or worktree, also resolved.
@@ -513,6 +527,12 @@ impl Workspace {
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
+            ("talk", "talk-model", _) => {
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Model(subject), true, window, cx);
+                }
+                return true;
+            }
             ("talk", "talk-done" | "offer-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
@@ -756,7 +776,7 @@ impl Workspace {
 
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
-    fn agent_foot(&self, subject: &Subject, width: f32) -> Option<Div> {
+    fn agent_foot(&self, subject: &Subject, width: f32, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -769,7 +789,34 @@ impl Workspace {
             None => text,
         };
         let foot = div().id("talk-foot").flex_none().px_3().pb_1().w(px(width)).text_xs().text_color(rgb(color));
-        (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)))
+        // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
+        let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
+        let switch = !self.model.talk_models(subject).is_empty();
+        let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
+            return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
+        };
+        let after = rest[model.len()..].to_string();
+        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Model(_)));
+        let of = subject.clone();
+        let button =
+            div()
+                .id("talk-model")
+                .flex_none()
+                .ml(px(-4.))
+                .px_1()
+                .rounded_sm()
+                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(format!("{model} ▾"))
+                .child(self.controls.mark("talk:talk-model"))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::Model(of.clone()), false, window, cx)
+                }))
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the agent's next step".into()))));
+        let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
+        Some(div().child(row))
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
@@ -1144,7 +1191,7 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            .children(self.agent_foot(&talk.task, width));
+            .children(self.agent_foot(&talk.task, width, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         let row = div().flex_none().w(px(whole)).h_full().flex().bg(rgb(theme::BACKGROUND)).border_l_1();
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())

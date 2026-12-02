@@ -14,7 +14,7 @@ use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, Pixels,
     Window, black, canvas, div, point, prelude::*, px, rgb,
 };
-use ottospace_core::ax::{Frame, Labelled, Source, Target};
+use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::marks::Field;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
@@ -73,8 +73,9 @@ pub fn chip() -> Div {
 struct Painted {
     /// Counts frames, so a caller can wait for the next one.
     frame: u64,
-    /// Each control's id, the part of it that shows and what its scroll area shows, in window points.
-    controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>)>,
+    /// Each control's id, the part of it that shows, what its scroll area shows (window points),
+    /// and its key if it has one (`mark_key`).
+    controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>,
 }
 
 /// ottospace's own controls as the last frame drew them: what sneak mode puts labels on.
@@ -92,13 +93,19 @@ impl Controls {
     /// An invisible layer over its parent that notes where the parent is. Goes beside a control's
     /// click handler; `Workspace::activate` must know the id. e.g. `rail:apps`, `tab:2`, `pane:1`.
     pub fn mark(&self, id: impl Into<String>) -> AnyElement {
+        self.mark_key(id, None)
+    }
+
+    /// As `mark`, for a control whose click a key does too: sneak mode shows `key`, not letters.
+    /// e.g. `top:bug` with `⌘⌃B`. `None`: no key, as `mark`.
+    pub fn mark_key(&self, id: impl Into<String>, key: Option<Shortcut>) -> AnyElement {
         let (painted, id) = (self.0.clone(), id.into());
         let note = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
             // Only the part that shows: a row scrolled out of its list gets no label.
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
             if shown.size.width > px(1.) && shown.size.height > px(1.) {
-                painted.borrow_mut().controls.insert(id, (shown, clip));
+                painted.borrow_mut().controls.insert(id, (shown, clip, key.clone()));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
@@ -106,7 +113,7 @@ impl Controls {
 
     /// Where the control `id` was last drawn, if it was.
     pub fn bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
-        self.0.borrow().controls.get(id).map(|(shown, _)| *shown)
+        self.0.borrow().controls.get(id).map(|(shown, ..)| *shown)
     }
 
     /// Each control drawn whose id starts with `prefix`, and where.
@@ -116,7 +123,7 @@ impl Controls {
             .controls
             .iter()
             .filter(|(id, _)| id.starts_with(prefix))
-            .map(|(id, (shown, _))| (id.clone(), *shown))
+            .map(|(id, (shown, ..))| (id.clone(), *shown))
             .collect()
     }
 
@@ -129,11 +136,13 @@ impl Controls {
     }
 
     fn targets(&self) -> Vec<Target> {
-        let target = |(id, (shown, clip)): (&String, &(Bounds<Pixels>, Bounds<Pixels>))| Target {
-            frame: frame(*shown),
-            source: Source::Own { id: id.clone() },
-            clip: Some(frame(*clip)),
-        };
+        let target =
+            |(id, (shown, clip, key)): (&String, &(Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>))| Target {
+                frame: frame(*shown),
+                source: Source::Own { id: id.clone() },
+                clip: Some(frame(*clip)),
+                key: key.clone(),
+            };
         self.0.borrow().controls.iter().map(target).collect()
     }
 }
@@ -151,7 +160,7 @@ pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
         .filter(|t| t.pill.is_some_and(|p| !p.intersects(&t.target.frame)))
         .map(|t| rect(t.target.frame).rounded_sm().border_1().border_color(Hsla::from(tint(t)).opacity(0.6)));
     let pills = sneak.visible().filter_map(|t| {
-        let (typed, rest) = t.label.split_at(sneak.typed.len().min(t.label.len()));
+        let (typed, rest) = t.text().split_at(sneak.typed.len().min(t.label.len()));
         let chip = chip()
             .bg(tint(t))
             .size_full()
@@ -163,6 +172,17 @@ pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
             .font_weight(FontWeight::BOLD)
             .child(div().text_color(dim).child(typed.to_uppercase()))
             .child(rest.to_uppercase());
+        // A key, not letters: outlined, as a key cap, so it does not read as a label to type.
+        let chip = match t.target.key.is_some() {
+            true => chip
+                .bg(rgb(theme::BACKGROUND))
+                .text_color(tint(t))
+                .border_1()
+                .border_color(tint(t))
+                .px(px(1.))
+                .text_size(px(10.)),
+            false => chip,
+        };
         // At the core's rect and size, so what the state says is what shows.
         Some(rect(t.pill?).child(chip))
     });
@@ -417,6 +437,11 @@ impl Workspace {
                 }
                 None
             }
+            // A routine's ▶, by its row's place: Run now, the user's own act.
+            ("routine-run", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineRun { name })
+            }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name
@@ -470,7 +495,7 @@ impl Workspace {
                 self.new_task(window, cx);
                 None
             }
-            ("home", "new_task") => {
+            ("home", "new_task") | ("place-box", _) => {
                 self.new_task(window, cx);
                 None
             }

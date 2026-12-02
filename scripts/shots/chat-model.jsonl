@@ -1,0 +1,17 @@
+# The model at the drawer's foot: a menu of Claude's models, the one it runs on checked; a pick
+# switches the running agent, and the foot says the new one.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.model","is":"claude-opus-5-5"}
+{"settle":300}
+{"shot":"foot"}
+{"click":"talk:talk-model"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:3"}
+{"until":"drawer.native.chats.1.transcript.model","is":"claude-haiku-5-5"}
+{"settle":300}
+{"shot":"switched"}
