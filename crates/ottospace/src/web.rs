@@ -34,6 +34,17 @@ pub(crate) enum Pointer {
     },
 }
 
+/// An Edit menu command for a page, as ⌘C and the like press it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WebEdit {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Undo,
+    Redo,
+}
+
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
 pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
 
@@ -73,6 +84,8 @@ impl Pages {
 
     pub(crate) fn key_up(&self, _pane: PaneId, _key: &Keystroke) {}
 
+    pub(crate) fn edit(&self, _pane: PaneId, _edit: WebEdit) {}
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -94,7 +107,7 @@ mod cef_pages {
     };
     use ottospace_core::model::PaneId;
 
-    use super::{Pointer, unavailable};
+    use super::{Pointer, WebEdit, unavailable};
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
@@ -464,6 +477,23 @@ mod cef_pages {
                 host.send_key_event(Some(&text));
             }
             true
+        }
+
+        /// An Edit menu command to pane `pane`'s page, in its focused frame. A test run's page
+        /// never copies, cuts or pastes: Chromium would use the user's clipboard.
+        pub(crate) fn edit(&self, pane: PaneId, edit: WebEdit) {
+            let Pages::Running(pages) = self else { return };
+            let Some(frame) = pages.get(&pane).and_then(|page| page.browser.focused_frame()) else { return };
+            let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+            match edit {
+                WebEdit::Copy if !test => frame.copy(),
+                WebEdit::Cut if !test => frame.cut(),
+                WebEdit::Paste if !test => frame.paste(),
+                WebEdit::SelectAll => frame.select_all(),
+                WebEdit::Undo => frame.undo(),
+                WebEdit::Redo => frame.redo(),
+                _ => {}
+            }
         }
 
         /// A key let go while pane `pane` has the keyboard, to its page.
