@@ -23,6 +23,7 @@ use crate::model::city::CameraStep;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::reorder::{Reorder, ReorderItem};
+use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
@@ -1400,6 +1401,16 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path() },
+    |g| Action::WebAddressEdit { pane: g.pane() },
+    |g| {
+        let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
+        Action::WebStep { pane: g.pane(), step }
+    },
+    |g| {
+        let urls = ["https://example.com/b", "about:blank", "javascript:x", "file:///etc/passwd"];
+        let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
+        Action::WebAt { pane: g.pane(), url }
+    },
     |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
@@ -3158,10 +3169,11 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
-    // A web pane shows a web page: never a file, a script or another app's link.
+    // A web pane shows a web page, or none known (left for `about:blank`): never a file, a script
+    // or another app's link, nor a user before its host.
     for pane in &m.panes {
         if let Kind::Web { url } = &pane.kind {
-            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+            let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
         }
     }
@@ -3221,7 +3233,12 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!shown(Section::Marks), "the Marks section with marks off");
         let waits = !matches!(
             m.mark_input,
-            None | Some(MarkInput::Workbook { .. } | MarkInput::Tab { .. } | MarkInput::Worktree { .. })
+            None | Some(
+                MarkInput::Workbook { .. }
+                    | MarkInput::Tab { .. }
+                    | MarkInput::Worktree { .. }
+                    | MarkInput::Address { .. }
+            )
         );
         ensure!(!waits, "a mark waits with marks off: {:?}", m.mark_input);
         let listed = m.palette.iter().flat_map(Palette::matches).any(|c| c.feature() == Some(Feature::Marks));
@@ -3626,7 +3643,9 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "worktree", field)), Some(name), ..) => std::ptr::eq(field, name),
+        (Some(("mark" | "workbook" | "tab" | "worktree" | "address", field)), Some(name), ..) => {
+            std::ptr::eq(field, name)
+        }
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
         (Some(("palette", field)), None, None, ..) => m.palette.as_ref().is_some_and(|p| std::ptr::eq(field, &p.query)),
         (Some(("clone", field)), None, None, ..) => {
@@ -3845,6 +3864,10 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Worktree { repo, text }) => {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
+        }
+        Some(MarkInput::Address { pane, .. }) => {
+            let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+            ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -5969,10 +5992,13 @@ impl Run {
                 | Action::TabEdit { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
+                // And of a web pane's address.
+                | Action::WebAddressEdit { .. }
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
-        let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. }));
+        // And a copy from it (`Copied`): the name typed so far stays.
+        let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -6012,6 +6038,9 @@ impl Run {
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+            // An address being typed goes with its pane (`settle_web_address`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // Marks turned off take a mark's wait with them; an action of a feature off ends none.
             let gone = gone || (!m.features.on(Feature::Marks) && matches!(action, Action::SetFeatures { .. }));
             let kept =
@@ -6872,6 +6901,17 @@ impl Run {
                 Effect::OpenPr { url } => {
                     ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
                     ensure!(crate::prs::openable(url), "{url} is opened");
+                }
+                // A web pane goes where the user typed, a web page; steps by the user's ‹ › ↻ alone.
+                Effect::WebLoad { pane, url } => {
+                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    ensure!(web, "{url} is loaded in pane {pane}");
+                }
+                Effect::WebGo { pane, .. } => {
+                    ensure!(user && matches!(action, Action::WebStep { .. }), "{origin:?}'s {action:?} stepped {pane}");
+                    let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+                    ensure!(web, "pane {pane}, no web pane, stepped");
                 }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {

@@ -1,0 +1,249 @@
+//! A web pane's address and history: the user types where it goes (its address, a field in its
+//! header) and steps back, forward or reloads; the page says where it went.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Effect, Kind, Model, PaneId};
+use crate::edit::{Edit, Field};
+use crate::marks::MarkInput;
+
+/// Why a client's address, step or field key is refused: a page goes where the user says.
+pub(crate) const USERS_ALONE: &str = "only the user takes a web page somewhere";
+/// Why a client's word of where a page went is refused.
+pub(crate) const SHELLS_ALONE: &str = "only the page says where it went";
+
+/// The longest address typed: a browser's own limit is near this.
+const MAX_ADDRESS: usize = 8192;
+
+/// A step through a page's history, or a reload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebStep {
+    Back,
+    Forward,
+    Reload,
+}
+
+/// A web page's address as it is kept and shown: `http` or `https`, no space or control
+/// character, at most `MAX_ADDRESS` bytes; escapes (`%20`) kept as they are. Its host may be any:
+/// Chromium judges it.
+pub(crate) fn web_url(url: &str) -> Option<String> {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
+    // A host, and no user or password before it (`https://example.com@evil.example`): the header
+    // would name a site the page is not on.
+    let host = url.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    let plain = host.is_some_and(|host| !host.is_empty() && !host.contains('@'));
+    (web && clean && plain && url.len() <= MAX_ADDRESS).then(|| url.to_string())
+}
+
+/// `url` with no user or password before its host: `https://u:p@example.com/x` →
+/// `https://example.com/x`. Only a page's own address is cleaned so: a typed one with them is refused.
+fn without_user(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_string(),
+    }
+}
+
+/// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
+/// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
+/// `https://` (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
+pub(crate) fn address(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let lower = typed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return web_url(typed);
+    }
+    let host_port = typed.split(['/', '?', '#']).next().unwrap_or_default();
+    if host_port.contains('@') {
+        return None;
+    }
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => (host, true),
+        // A colon with no port after it: a scheme of its own (`javascript:x`, `mailto:a@b`).
+        Some(_) => return None,
+        None => (host_port, false),
+    };
+    let local = host == "localhost" || host.starts_with("127.") || host == "[::1]";
+    let scheme = if port || local { "http" } else { "https" };
+    web_url(&format!("{scheme}://{typed}"))
+}
+
+impl Model {
+    /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
+    /// after ↵), its URL in a field there, all selected.
+    pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+        let Some(Kind::Web { url }) = self.pane(pane).map(|p| &p.kind) else { return };
+        // Only a pane on show has its address to click: none of another tab.
+        if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
+            return;
+        }
+        let url = url.clone();
+        self.focus(pane, effects);
+        let mut text = Field::new(&url, MAX_ADDRESS);
+        text.apply(Edit::SelectAll);
+        self.mark_input = Some(MarkInput::Address { pane, text });
+    }
+
+    /// ↵ in the address: a web address goes (`Effect::WebLoad`) and is the pane's; anything else
+    /// leaves the field open, as typed.
+    pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
+        let Some(url) = address(typed) else { return };
+        self.mark_input = None;
+        if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
+            && let Kind::Web { url: was } = &mut found.kind
+        {
+            *was = url.clone();
+            effects.push(Effect::WebLoad { pane, url });
+        }
+    }
+
+    /// The page of web pane `pane` went to `url` (a link, its history): kept as its own, its
+    /// user and password taken out (the header names the host the page is on). Not a web address
+    /// (`about:blank`, an error page's): none, never the address before, which the page has left.
+    pub(crate) fn web_at(&mut self, pane: PaneId, url: &str) {
+        let url = web_url(&without_user(url)).unwrap_or_default();
+        if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
+            && let Kind::Web { url: was } = &mut found.kind
+        {
+            *was = url;
+        }
+    }
+
+    /// An address typed for a pane that closed meanwhile: the typing ends.
+    pub(crate) fn settle_web_address(&mut self) {
+        if let Some(MarkInput::Address { pane, .. }) = &self.mark_input
+            && !self.panes.iter().any(|p| p.id == *pane)
+        {
+            self.mark_input = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Action, Origin};
+
+    fn web(m: &mut Model) -> PaneId {
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default()
+    }
+
+    fn url(m: &Model, pane: PaneId) -> Option<String> {
+        match &m.pane(pane)?.kind {
+            Kind::Web { url } => Some(url.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_address_is_a_web_page_and_nothing_else() {
+        assert_eq!(address("example.com/a"), Some("https://example.com/a".into()));
+        assert_eq!(address("  http://example.com  "), Some("http://example.com".into()));
+        assert_eq!(address("HTTPS://Example.com"), Some("HTTPS://Example.com".into()));
+        assert_eq!(address("localhost:3000/x"), Some("http://localhost:3000/x".into()));
+        assert_eq!(address("127.0.0.1:8799/a"), Some("http://127.0.0.1:8799/a".into()));
+        assert_eq!(address("myhost:8080"), Some("http://myhost:8080".into()));
+        assert_eq!(address("[::1]:3000"), Some("http://[::1]:3000".into()));
+        assert_eq!(address("localhost"), Some("http://localhost".into()));
+        // Escapes are kept, a long address too.
+        assert_eq!(address("https://example.com/Q4%20report"), Some("https://example.com/Q4%20report".into()));
+        let long = format!("https://example.com/?q={}", "a".repeat(4000));
+        assert_eq!(address(&long), Some(long.clone()));
+        let refused = [
+            "",
+            "two words",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "about:blank",
+            "mailto:a@b.c",
+            "https://",
+            // A user before the host: the header would name another site.
+            "https://example.com@evil.example/",
+            "example.com@evil.example",
+            "https://user:pw@example.com",
+            "https:\\\\evil.example",
+        ];
+        for refused in refused {
+            assert_eq!(address(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_user_types_an_address_and_the_page_goes_there() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        // Its address clicked while another pane has the keys: the page has them after ↵.
+        m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
+        m.update(Action::WebAddressEdit { pane });
+        assert_eq!(m.focused, Some(pane));
+        // Never in the state: an address may carry a token.
+        let state = serde_json::to_string(&m.mark_input).unwrap_or_default();
+        assert!(!state.contains("example.com"), "{state}");
+        assert!(m.field_hidden());
+        assert_eq!(
+            m.field().map(|(of, f)| (of, f.text().to_string())),
+            Some(("address", "https://example.com/a".into()))
+        );
+        m.update(Action::FieldEdit { edit: Edit::Insert("example.org/b".into()) });
+        let effects = m.update(Action::MarkSubmit);
+        assert!(effects.contains(&Effect::WebLoad { pane, url: "https://example.org/b".into() }), "{effects:?}");
+        assert_eq!(m.keyboard_web(), Some(pane));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
+        assert!(m.mark_input.is_none());
+        // Not a web address: the field stays, nothing loads.
+        m.update(Action::WebAddressEdit { pane });
+        m.update(Action::FieldEdit { edit: Edit::Insert("javascript:alert(1)".into()) });
+        assert_eq!(m.update(Action::MarkSubmit), []);
+        assert!(m.field().is_some());
+        // A copy from it keeps it open, the words typed so far too.
+        m.update(Action::Copied {
+            pane: None,
+            verb: crate::clip::Verb::Copied,
+            amount: Default::default(),
+            range: None,
+        });
+        assert!(m.field().is_some());
+        // Esc leaves it as it was.
+        m.update(Action::MarkCancel);
+        assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
+    }
+
+    #[test]
+    fn only_the_user_steers_a_page_and_only_the_shell_says_where_it_went() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        for origin in [Origin::Socket, Origin::System] {
+            assert_eq!(m.refusal(&Action::WebAddressEdit { pane }, origin), Some(USERS_ALONE));
+            assert_eq!(m.refusal(&Action::WebStep { pane, step: WebStep::Back }, origin), Some(USERS_ALONE));
+        }
+        assert_eq!(
+            m.update(Action::WebStep { pane, step: WebStep::Back }),
+            [Effect::WebGo { pane, step: WebStep::Back }]
+        );
+        assert_eq!(
+            m.refusal(&Action::WebAt { pane, url: "https://x.example".into() }, Origin::Socket),
+            Some(SHELLS_ALONE)
+        );
+        m.update(Action::WebAt { pane, url: "https://example.net/c".into() }.sent_by(Origin::System));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://example.net/c"));
+        // An escaped address, as Chromium shows it.
+        m.update(Action::WebAt { pane, url: "https://example.org/Q4%20report".into() }.sent_by(Origin::System));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/Q4%20report"));
+        // A user and password before the host: taken out, the host the page is on kept.
+        m.update(Action::WebAt { pane, url: "https://u:p@evil.example/x".into() }.sent_by(Origin::System));
+        assert_eq!(url(&m, pane).as_deref(), Some("https://evil.example/x"));
+        // Not a web address (a page's `about:blank`): none, never the page it left.
+        m.update(Action::WebAt { pane, url: "about:blank".into() }.sent_by(Origin::System));
+        assert_eq!(url(&m, pane).as_deref(), Some(""));
+        // A client types in no address the user opened.
+        m.update(Action::WebAddressEdit { pane });
+        assert_eq!(m.refusal(&Action::FieldEdit { edit: Edit::Insert("x".into()) }, Origin::Socket), Some(USERS_ALONE));
+    }
+}

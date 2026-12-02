@@ -2258,10 +2258,17 @@ impl Workspace {
             this.web.start();
         }
         if this.web.running() {
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 loop {
                     web::PAINTED.rung().await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    // Where a page went is the core's (`Action::WebAt`); a paint is drawn.
+                    let told = this.update_in(cx, |this, window, cx| {
+                        for (pane, url) in this.web.take_went() {
+                            this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
+                        }
+                        cx.notify()
+                    });
+                    if told.is_err() {
                         return;
                     }
                 }
@@ -2718,6 +2725,8 @@ impl Workspace {
                     None => drop(ottospace_mac::meeting::open_url(url)),
                 },
                 Effect::OpenPr { .. } => {}
+                Effect::WebLoad { pane, url } => self.web.load(*pane, url),
+                Effect::WebGo { pane, step } => self.web.go(*pane, *step),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -6161,6 +6170,65 @@ impl Workspace {
         }
     }
 
+    /// A web pane's header: ‹ › ↻ and its address, a field while the user types one (a click on
+    /// it). The whole address shows here, never in the state.
+    fn web_header(&self, id: PaneId, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        use ottospace_core::model::web::WebStep;
+        let (back, forward) = self.web.history(id);
+        let button = |name: &'static str, glyph: &'static str, step: WebStep, on: bool| {
+            div()
+                .id((name, id))
+                .flex_none()
+                .px_1()
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                .child(glyph)
+                // The press focuses the pane, and does not reach the header: an unsteady click
+                // would start a drag.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
+                    }),
+                )
+                .when(on, |d| {
+                    d.cursor_pointer().hover(|s| s.text_color(rgb(theme::PRIMARY))).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            drop(this.dispatch(Action::WebStep { pane: id, step }, this.input, window, cx))
+                        },
+                    ))
+                })
+        };
+        let buttons = [
+            button("web-back", "‹", WebStep::Back, back),
+            button("web-forward", "›", WebStep::Forward, forward),
+            button("web-reload", "↻", WebStep::Reload, true),
+        ];
+        let typing = matches!(&self.model.mark_input, Some(MarkInput::Address { pane, .. }) if *pane == id);
+        let address = match typing {
+            true => div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(theme::TEXT))
+                .child(self.render_field("address", cx))
+                .into_any_element(),
+            false => div()
+                .id(("address", id))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .cursor(CursorStyle::IBeam)
+                .child(cut_text(url.to_string()))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    drop(this.dispatch(Action::WebAddressEdit { pane: id }, this.input, window, cx))
+                }))
+                .into_any_element(),
+        };
+        div().flex().flex_1().min_w_0().gap_1().items_center().children(buttons).child(address).into_any_element()
+    }
+
     /// A web pane's page, its pointer and wheel handed to it (`web::Pointer`). A press still
     /// reaches the pane: it focuses it.
     fn web_body(&self, id: PaneId, url: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -8385,7 +8453,10 @@ impl Workspace {
                     .overflow_hidden()
                     .items_center()
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
-                    .child(cut_text(title))
+                    .child(match &pane.kind {
+                        Kind::Web { url } => self.web_header(id, url, cx),
+                        _ => cut_text(title).into_any_element(),
+                    })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
                     // A filled slot says so.
                     .children(self.slot_mark(id)),
@@ -9459,6 +9530,7 @@ impl Workspace {
                 Some(MarkInput::Rename { .. } | MarkInput::Workbook { .. } | MarkInput::Tab { .. }) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
         };

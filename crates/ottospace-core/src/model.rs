@@ -1075,6 +1075,21 @@ pub enum Action {
     PrOpen {
         path: String,
     },
+    /// The user's click on web pane `pane`'s address: its URL in a field there, all selected;
+    /// ↵ (`MarkSubmit`) goes to a web address typed (`Effect::WebLoad`).
+    WebAddressEdit {
+        pane: PaneId,
+    },
+    /// The user's ‹, › or ↻ in web pane `pane`'s header (`Effect::WebGo`).
+    WebStep {
+        pane: PaneId,
+        step: web::WebStep,
+    },
+    /// The shell: web pane `pane`'s page went to `url` (a link, its history). Never in the state.
+    WebAt {
+        pane: PaneId,
+        url: String,
+    },
     /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
     /// viewer's: it opens in the browser, or with `web_panes` beside `pane` (none: the focused one).
     /// `browser`: the browser even with `web_panes` (a chat's ⌘-click, a terminal's without ⇧).
@@ -3027,6 +3042,7 @@ impl Action {
             | Action::TabEdit { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
+            | Action::WebAddressEdit { .. }
             // And the clone dialog's line.
             | Action::CloneOpen
             | Action::CloneMove { .. }
@@ -3122,6 +3138,8 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::WebStep { .. }
+            | Action::WebAt { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -3475,6 +3493,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
+            Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => Some(Feature::WebPanes),
             Action::ToggleSection { section: Section::Marks }
             | Action::MarkAdd { .. }
             | Action::MarkToggle { .. }
@@ -4163,6 +4182,16 @@ pub enum Effect {
     OpenWeb {
         url: String,
     },
+    /// Web pane `pane`'s page goes to `url` (the user's address).
+    WebLoad {
+        pane: PaneId,
+        url: String,
+    },
+    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻).
+    WebGo {
+        pane: PaneId,
+        step: web::WebStep,
+    },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
     /// `fresh`: a new task's, whose branch must be new (taken: not made).
@@ -4595,6 +4624,7 @@ pub mod focus;
 pub mod rail;
 pub mod spaces;
 mod tab_name;
+pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod agent;
@@ -5834,6 +5864,19 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+            Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Address { .. })) =>
+            {
+                Some(web::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
             Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
@@ -6420,6 +6463,7 @@ impl Model {
         self.settle_brief();
         self.settle_row_menu();
         self.settle_tab_name();
+        self.settle_web_address();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
@@ -6513,7 +6557,8 @@ impl Model {
         );
         // A name being typed is a text field: an edit of it is the wait's own, too.
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
-        let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. }));
+        // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
+        let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         if user && !own_mark {
             self.mark_input = None;
         }
@@ -6947,6 +6992,13 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
+            Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
+            Action::WebStep { pane, step } => {
+                if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
+                    effects.push(Effect::WebGo { pane, step });
+                }
+            }
+            Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
@@ -7368,7 +7420,7 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the draft's title in
             // the right bar beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "worktree") => {
+                Some("mark" | "workbook" | "tab" | "worktree" | "address") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -9040,7 +9092,12 @@ impl Model {
         }
         let marking = !matches!(
             self.mark_input,
-            None | Some(MarkInput::Workbook { .. } | MarkInput::Tab { .. } | MarkInput::Worktree { .. })
+            None | Some(
+                MarkInput::Workbook { .. }
+                    | MarkInput::Tab { .. }
+                    | MarkInput::Worktree { .. }
+                    | MarkInput::Address { .. }
+            )
         );
         if marking && !self.features.on(Feature::Marks) {
             self.mark_input = None;
@@ -11466,6 +11523,7 @@ impl Model {
             Some(MarkInput::Workbook { text, .. }) => return Some(("workbook", text)),
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
+            Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -11510,6 +11568,10 @@ impl Model {
                 Some(MarkInput::Tab { text, .. }) => Some(text),
                 _ => None,
             },
+            "address" => match &self.mark_input {
+                Some(MarkInput::Address { text, .. }) => Some(text),
+                _ => None,
+            },
             _ => self.compose.as_ref(),
         }
     }
@@ -11528,6 +11590,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) => "workbook",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -12813,6 +12876,9 @@ mod tests {
         Action::SetPrs { .. },
         Action::SetHeads { .. },
         Action::PrOpen { .. },
+        Action::WebAddressEdit { .. },
+        Action::WebStep { .. },
+        Action::WebAt { .. },
         Action::LinkOpen { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
@@ -13288,6 +13354,9 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
+            Action::WebAddressEdit { pane: 1 },
+            Action::WebStep { pane: 1, step: web::WebStep::Back },
+            Action::WebAt { pane: 1, url: text() },
             Action::LinkOpen { url: text(), pane: None, browser: false },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
@@ -14307,6 +14376,8 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
@@ -22432,6 +22503,8 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::WebAddressEdit { .. } | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),

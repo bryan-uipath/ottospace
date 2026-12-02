@@ -164,7 +164,7 @@ impl Workspace {
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
             "apps" => self.apps_field.clone(),
-            "mark" | "workbook" | "tab" | "worktree" => self.mark_field.clone(),
+            "mark" | "workbook" | "tab" | "worktree" | "address" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -197,7 +197,9 @@ impl Workspace {
 
     /// A field opened, closed or lost the keyboard: a drag begun before is over.
     pub fn field_changed_hands(&mut self) {
-        for of in ["compose", "note", "picker", "apps", "mark", "workbook", "tab", "worktree", "inspector", "slot"] {
+        for of in
+            ["compose", "note", "picker", "apps", "mark", "workbook", "tab", "worktree", "address", "inspector", "slot"]
+        {
             self.drawn_of(of).borrow_mut().selecting = false;
         }
         // The new-task box closed: its panel is nowhere, and nothing is pointed at.
@@ -209,7 +211,10 @@ impl Workspace {
     /// True if a mark's name is being typed and `position` is in its field: a click there
     /// places the cursor, and does not end the typing.
     pub fn in_mark_name(&self, position: gpui::Point<Pixels>) -> bool {
-        let renaming = self.model.field().is_some_and(|(of, _)| matches!(of, "mark" | "workbook" | "tab" | "worktree"));
+        let renaming = self
+            .model
+            .field()
+            .is_some_and(|(of, _)| matches!(of, "mark" | "workbook" | "tab" | "worktree" | "address"));
         renaming && self.drawn_of("mark").borrow().bounds.contains(&position)
     }
 

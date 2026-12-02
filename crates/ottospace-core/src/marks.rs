@@ -212,6 +212,13 @@ pub enum MarkInput {
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
     /// workbook's name is. The user's alone.
     Worktree { repo: String, text: crate::edit::Field },
+    /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
+    /// text is never in the state: an address may carry a token.
+    Address {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
@@ -221,7 +228,8 @@ impl MarkInput {
             MarkInput::Rename { text, .. }
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
-            | MarkInput::Worktree { text, .. } => Some(text),
+            | MarkInput::Worktree { text, .. }
+            | MarkInput::Address { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -231,7 +239,8 @@ impl MarkInput {
             MarkInput::Rename { text, .. }
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
-            | MarkInput::Worktree { text, .. } => Some(text),
+            | MarkInput::Worktree { text, .. }
+            | MarkInput::Address { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1308,7 +1317,8 @@ impl Model {
                 MarkInput::Rename { .. }
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
-                | MarkInput::Worktree { .. },
+                | MarkInput::Worktree { .. }
+                | MarkInput::Address { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1322,7 +1332,8 @@ impl Model {
                 MarkInput::Rename { .. }
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
-                | MarkInput::Worktree { .. },
+                | MarkInput::Worktree { .. }
+                | MarkInput::Address { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1354,6 +1365,10 @@ impl Model {
             Some(MarkInput::Worktree { repo, text }) => {
                 let (repo, branch) = (repo.clone(), text.text().trim().to_string());
                 self.worktree_submit(repo, branch, effects);
+            }
+            Some(MarkInput::Address { pane, text }) => {
+                let (pane, typed) = (*pane, text.text().to_string());
+                self.web_address_submit(pane, &typed, effects);
             }
             _ => {}
         }
