@@ -26,6 +26,7 @@ pub mod recovery;
 pub mod right_option;
 pub mod speech;
 pub mod status_item;
+pub mod thread;
 pub mod time;
 pub mod usage;
 pub mod wake;
