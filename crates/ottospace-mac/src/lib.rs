@@ -2,6 +2,7 @@
 
 pub mod app_audio;
 pub mod ax;
+pub mod ax_mode;
 pub mod ax_press;
 pub mod ax_tree;
 pub mod capture;

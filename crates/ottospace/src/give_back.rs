@@ -34,6 +34,20 @@ fn read() -> Vec<Entry> {
 /// Changes the record under a lock (`hosted.lock`): two ottospaces, or one and the last run's
 /// guardian, may change it at once. Written whole (temp file and rename), 0600.
 fn update(change: impl FnOnce(&mut Vec<Entry>)) {
+    locked(|home| {
+        let mut entries = read();
+        let before = entries.clone();
+        change(&mut entries);
+        if entries != before {
+            let _ = config::write_private(home, NAME, restore::to_text(&entries).as_bytes());
+        }
+    });
+}
+
+/// Runs `then` with the user's folder while holding `hosted.lock`, which every record of this
+/// folder that a guardian also changes shares (`hosted.json`, `ax_mode.json`). Nothing in a test
+/// run that named no folder.
+pub(crate) fn locked(then: impl FnOnce(&Path)) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     unsafe extern "C" {
@@ -48,17 +62,12 @@ fn update(change: impl FnOnce(&mut Vec<Entry>)) {
     if unsafe { flock(lock.as_raw_fd(), 2) } != 0 {
         return;
     }
-    let mut entries = read();
-    let before = entries.clone();
-    change(&mut entries);
-    if entries != before {
-        let _ = config::write_private(home, NAME, restore::to_text(&entries).as_bytes());
-    }
+    then(home);
 }
 
 const LOCK: &str = "hosted.lock";
 
-fn me() -> u32 {
+pub(crate) fn me() -> u32 {
     std::process::id()
 }
 
@@ -89,7 +98,7 @@ fn settle(handled: &[Entry], kept: &[Entry]) {
 }
 
 /// True while the ottospace that wrote an entry runs (this one, or a live process named ottospace).
-fn running(owner: u32) -> bool {
+pub(crate) fn running(owner: u32) -> bool {
     let named = |pid: i32| process::name(pid).is_some_and(|name| name.starts_with("ottospace"));
     owner == me() || i32::try_from(owner).is_ok_and(|pid| process::alive(pid) && named(pid))
 }
@@ -162,6 +171,7 @@ fn old_record() -> Option<PathBuf> {
 /// At start: puts back the windows an ottospace that is no longer running left hosted. Returns
 /// how many it moved. Entries whose window could not be verified back stay for the next try.
 pub fn leftovers(only: Option<i32>) -> usize {
+    crate::ax_mode::reset_left(only, |entry| !running(entry.owner));
     left_by(only, |e| !running(e.owner))
 }
 
@@ -223,7 +233,7 @@ pub fn guard(parent: Option<&String>) -> ! {
     while std::os::unix::process::parent_id() == parent {
         std::thread::sleep(Duration::from_millis(250));
     }
-    if !read().iter().any(|e| e.owner == parent) {
+    if !read().iter().any(|e| e.owner == parent) && !crate::ax_mode::left_by(parent) {
         std::process::exit(0);
     }
     // A moment for an app that moves its window again once ottospace lets go: checked after it.
@@ -232,6 +242,8 @@ pub fn guard(parent: Option<&String>) -> ! {
     if !ax::is_trusted(false) {
         std::process::exit(1);
     }
+    // The accessibility modes it turned on, off first: Chrome's animate the moves below.
+    crate::ax_mode::reset_left(host_only(), |entry| entry.owner == parent);
     let entries = read();
     let theirs: Vec<Entry> = entries.iter().filter(|e| e.owner == parent).copied().collect();
     let (kept, _) = give_back(&theirs, host_only(), &recovery::screens(), &hosted_elsewhere(&entries));

@@ -86,9 +86,11 @@ could press Delete or Send in another app. The user: "multi letter sneak labels 
   could otherwise press "Send" in Mail or "Allow" in a permission dialog with ottospace's
   Accessibility grant; the user's typed letter is the trust decision, and it is theirs alone. The
   agent requests in accessibility.md ("Next step 2") stay a separate decision.
-- **Fuller accessibility modes.** ottospace does not write `AXManualAccessibility` (Electron) or
-  `AXEnhancedUserInterface` (Chromium). Such apps expose little until a client does, so they get
-  few labels; the status bar's count (`N controls in <App>`) makes that visible.
+- **Fuller accessibility modes.** Without the `ax_mode` flag ottospace does not write
+  `AXManualAccessibility` (Electron) or `AXEnhancedUserInterface` (Chromium). Such apps expose
+  little until a client does, so they get few labels; the status bar's count (`N controls in
+  <App>`) makes that visible. With it, the user's own sneak mode is a reason to write it, and its
+  end writes it off ([pick-and-app-profiles.md](pick-and-app-profiles.md) §3, slice 1).
 
 ## Tests
 
@@ -173,7 +175,6 @@ when quiet, `PeekCheck` and `Effect::Peek`.
 
 ## Open questions
 
-- A per-app, user-initiated request for the full tree (`AXManualAccessibility` /
-  `AXEnhancedUserInterface`) for Electron and Chromium apps, with its cost (Chromium animates
-  AX-driven moves once it is on).
+- A per-app, user-initiated request for the full tree: built behind `ax_mode`
+  ([pick-and-app-profiles.md](pick-and-app-profiles.md), slice 1).
 - `AXPress` reports success in some web views and does nothing. No fallback click is made.

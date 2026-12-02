@@ -87,7 +87,7 @@ ottospace            # opens on the Repos list
 | See your projects | Set `projects_dir` to your projects folder (the `projects` flag): Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
 | See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions); a click shows its latest run. Nothing fires by itself yet |
 | Close the bar | × in its header |
-| Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field |
+| Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
 
 ## Apps
 

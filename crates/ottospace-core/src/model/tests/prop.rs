@@ -7,6 +7,7 @@
 use super::*;
 use crate::agent_mode::{AppUse, Level};
 use crate::ax::{Frame, Shortcut, Source};
+use crate::ax_mode::By;
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
@@ -108,6 +109,15 @@ impl Gen<'_> {
     fn app_pane(&mut self) -> PaneId {
         let real: Vec<PaneId> = self.m.agent.panes.keys().copied().collect();
         self.one_of(&real, Self::pane)
+    }
+
+    /// A process an app's mode has an entry for, half the time; else one of a few.
+    fn ax_pid(&mut self) -> i32 {
+        let real: Vec<i32> = self.m.ax_mode.apps.iter().map(|app| app.pid).collect();
+        match real.is_empty() || self.rng.coin() {
+            true => self.rng.pick(&[0, 501, 502, 77]),
+            false => self.rng.pick(&real),
+        }
     }
 
     /// A slot pane half the time, if there is one.
@@ -2564,6 +2574,19 @@ const MAKERS: &[Make] = &[
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
     },
+    |g| {
+        let frameworks = ["Electron Framework.framework", "Google Chrome Framework.framework", "Sparkle.framework"];
+        let frameworks = g.rng.coin().then(|| g.rng.pick(&frameworks).to_string()).into_iter().collect();
+        Action::AxFacts { pane: g.app_pane(), pid: g.ax_pid(), frameworks }
+    },
+    |g| {
+        let pid = g.ax_pid();
+        let asked = g.m.ax_mode.app(pid).map_or(0, |app| app.check);
+        let check = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
+        Action::AxModeChecked { pid, check, already: g.rng.coin() }
+    },
+    |g| Action::AxModeFilled { pid: g.ax_pid(), filled: g.rng.coin() },
+    |g| Action::AxModeOff { pane: g.app_pane() },
     SLOT_MAKERS[0],
     SLOT_MAKERS[1],
     SLOT_MAKERS[2],
@@ -2784,6 +2807,23 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
     )
+}
+
+/// An app's accessibility mode has an entry only while a reason holds: the user's own sneak mode,
+/// on, on one of that app's panes, with the flag on; one entry a process.
+fn check_ax_mode(m: &Model) -> Result<(), String> {
+    ensure!(m.ax_mode.apps.len() <= 1, "more than one app has a reason: {:?}", m.ax_mode.apps);
+    for app in &m.ax_mode.apps {
+        ensure!(m.features.on(Feature::AxMode), "{app:?}: on with the flag off");
+        let pane = m.ax_mode.sneak.filter(|_| m.sneak.is_some());
+        let facts = pane.and_then(|pane| m.ax_mode.facts.get(&pane));
+        ensure!(facts.is_some_and(|facts| facts.pid == app.pid), "{app:?} with no sneak on its pane");
+        ensure!(!app.reasons.is_empty(), "{app:?} has no reason");
+    }
+    for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
+        ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");
+    }
+    Ok(())
 }
 
 /// Tabs out: each a tab, not Home's, on a listed display that is not the main window's, one per
@@ -3149,6 +3189,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    check_ax_mode(m)?;
     check_decisions(m)?;
     check_focus(m)?;
     check_filed(m)?;
@@ -4930,6 +4971,7 @@ impl Run {
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
+        let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
         let setting_before = m.setting_asks.pending.clone();
@@ -5958,6 +6000,8 @@ impl Run {
                 | Action::LeaveSneak
                 | Action::SneakApp { .. }
                 | Action::AppWheel { .. }
+                // The accessibility icon ends its app's mode, not sneak's.
+                | Action::AxModeOff { .. }
         ) || counted;
         let mark_own = counted
             || matches!(
@@ -6551,6 +6595,27 @@ impl Run {
                         m.agent_runs(to) && !m.agent_runs(from),
                         "{from:?} moved to {to:?}, and it runs for neither"
                     );
+                }
+                // A check only for an app that has a new reason; a write on only after a check said
+                // it was off; a write off only of what ottospace wrote on, once.
+                Effect::AxModeCheck { pid, .. } => {
+                    let now = m.ax_mode.app(*pid).map(|app| app.by);
+                    ensure!(now == Some(By::Checking), "{action:?} checked {pid}, now {now:?}");
+                    ensure!(!ax_before.iter().any(|app| app.pid == *pid), "{action:?} checked {pid} again");
+                }
+                Effect::AxModeWrite { pid, on: true, .. } => {
+                    let was = ax_before.iter().find(|app| app.pid == *pid).map(|app| app.by);
+                    ensure!(was == Some(By::Checking), "{action:?} wrote {pid} on, it was {was:?}");
+                    ensure!(
+                        matches!(action, Action::AxModeChecked { already: false, .. }),
+                        "{action:?} wrote {pid} on"
+                    );
+                    ensure!(origin != Origin::Socket, "a client's {action:?} wrote {pid} on");
+                }
+                Effect::AxModeWrite { pid, on: false, .. } => {
+                    let was = ax_before.iter().find(|app| app.pid == *pid);
+                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not ottospace's: {was:?}");
+                    ensure!(m.ax_mode.app(*pid).is_none(), "{action:?} wrote {pid} off and kept it");
                 }
                 Effect::PressApp { pane, path, role, at, .. } => {
                     // Only the user's own letter presses in another app, and only what was labelled.
@@ -11357,6 +11422,20 @@ fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
         }
         .sent_by(Origin::System),
         Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The slot dialog's title words over an open editor: the words have the keys, not the editor.
+#[test]
+fn seed_1133_a_slot_dialogs_title_words_take_the_keys_from_the_editor() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::EditorOpen.sent_by(Origin::User),
+        slot_dialog_open(2, "{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":10,\"title\":\"PICKEDTITLE a\u{200b}@z'\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":10}").sent_by(Origin::User),
+        Action::SlotDialogSet { choice: crate::model::slots::Choice::Test(crate::slot::Test::StartsWith) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

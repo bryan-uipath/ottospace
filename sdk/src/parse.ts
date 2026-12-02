@@ -72,6 +72,8 @@ import type {
   Editor,
   AxTarget,
   AgentMode,
+  AxMode,
+  AxModeApp,
   AppLookReply,
   WebActReply,
   AppReadReply,
@@ -1927,6 +1929,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
+  if (value === "ax_mode") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2332,6 +2335,7 @@ function model(value: unknown, at: string): Model {
     dictate_card: orNull(dictateCard)(o.dictate_card, `${at}.dictate_card`),
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
+    ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
     slots: map(slot)(o.slots, `${at}.slots`),
     offers: list(offer)(o.offers, `${at}.offers`),
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
@@ -2445,6 +2449,27 @@ function agentMode(value: unknown, at: string): AgentMode {
   };
   const open = orNull(menu)(o.menu, `${at}.menu`);
   return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
+}
+
+function axMode(value: unknown, at: string): AxMode {
+  const o = fields(value, at);
+  const app = (value: unknown, at: string): AxModeApp => {
+    const a = fields(value, at);
+    const by = a.by;
+    if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
+    const reason = (value: unknown, at: string): "sneak" => {
+      if (value === "sneak") return value;
+      throw wrong(at, "a reason", value);
+    };
+    return {
+      pid: num(a.pid, `${at}.pid`),
+      app: str(a.app, `${at}.app`),
+      by,
+      filled: bool(a.filled, `${at}.filled`),
+      reasons: list(reason)(a.reasons, `${at}.reasons`),
+    };
+  };
+  return { apps: list(app)(o.apps, `${at}.apps`) };
 }
 
 function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts"] {
@@ -3067,6 +3092,7 @@ export function snapshot(value: unknown): Snapshot {
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
     dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
+    ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);

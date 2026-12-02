@@ -823,6 +823,10 @@ impl Model {
                 run.away = None;
             }
         }
+        // A window's process goes with it.
+        let facts = &mut self.ax_mode.facts;
+        let (fa, fb) = (facts.remove(&a), facts.remove(&b));
+        facts.extend(fb.map(|f| (a, f)).into_iter().chain(fa.map(|f| (b, f))));
         effects.push(Effect::SlotSwapped { a, b });
     }
 

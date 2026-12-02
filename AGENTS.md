@@ -381,6 +381,14 @@ Design note: `docs/ai/attention/plan.md`.
   user's pick (`user`) or a client's `open_app`, for agent mode's robot and its grants. A read of it,
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
+- `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
+  of a made-up process, for the extended accessibility mode (`ax_mode` flag): its mode on already or
+  not, its tree filling after a write or not; nothing is written to any app. The state's
+  `counts.ax_mode_ons` and `counts.ax_mode_offs` count the writes asked for, and `ax_mode_rects`
+  (null outside a test run) where each pane's accessibility icon was drawn. In an app-window run
+  `OTTOSPACE_E2E_ELECTRON` makes the canary an Electron app's, and the canary with
+  `CANARY_AX_MANUAL` (`on`/`off`) answers `AXManualAccessibility` and counts writes (`manual` in its
+  state). See `docs/ai/pick-and-app-profiles.md`.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run of the web bundle
   (`scripts/web-bundle`) starts Chromium for web panes (`web_panes`), its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane

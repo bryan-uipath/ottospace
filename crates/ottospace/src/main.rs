@@ -72,6 +72,7 @@ mod agent_mode;
 mod app_wheel;
 mod apps;
 mod ax_debug;
+mod ax_mode;
 mod btw;
 mod bug;
 mod calendar;
@@ -317,6 +318,9 @@ struct Hosted {
     parked_at: CGPoint,
     /// The width the window kept when its pane asked for less: no split may leave it narrower.
     min_width: Option<f64>,
+    /// Its app's accessibility mode, while ottospace has it on and the app animates moves with it
+    /// on (Chrome): turned off around each park or move, on again after.
+    ax_moves: Option<ottospace_core::ax_mode::Attribute>,
 }
 
 impl Hosted {
@@ -393,6 +397,7 @@ impl Hosted {
             placed: CGRect::default(),
             parked_at: CGPoint::ZERO,
             min_width: None,
+            ax_moves: None,
         })
     }
 
@@ -426,6 +431,8 @@ impl Hosted {
     fn park(&mut self, size: CGSize, scale: f64, crop: f64) {
         // On a display of the pane's scale, so the app draws the window at it.
         let spot = display::parking_spot(scale);
+        let moves = (size != self.parked_size || crop != self.crop || spot != self.parked_at).then_some(self.ax_moves);
+        self.ax_moving(moves.flatten(), false);
         // Only resize/reconfigure when the pane changed; redoing it on every park flickers.
         if size != self.parked_size || crop != self.crop {
             // Move first. Resized where it stood, macOS clamps the window to what fits above the
@@ -441,6 +448,15 @@ impl Hosted {
             self.parked_at = spot;
         }
         self.placed = CGRect::default();
+        self.ax_moving(moves.flatten(), true);
+    }
+
+    /// Around a move of a window whose app animates moves with its accessibility mode on: off
+    /// before (`on` false), on again after. Nothing for any other window.
+    fn ax_moving(&self, attribute: Option<ottospace_core::ax_mode::Attribute>, on: bool) {
+        if let Some(attribute) = attribute {
+            let _ = ottospace_mac::ax_mode::write(self.pid, attribute, on);
+        }
     }
 
     /// Makes the stream show what the pane and the window share now: a window that refused the
@@ -494,8 +510,12 @@ impl Hosted {
     /// Places the window over pane content `rect`, raised by `crop` so its title bar covers the header.
     fn place(&mut self, rect: CGRect, crop: f64) {
         let frame = raised(rect, crop);
+        // Every call moves the window: a new rect, or one the app or the user moved away.
+        let moves = self.ax_moves;
+        self.ax_moving(moves, false);
         let _ = self.window.set_size(frame.size);
         let _ = self.window.set_position(frame.origin);
+        self.ax_moving(moves, true);
         self.placed = rect;
         // Live shorter than parked (above the Dock while the window fills its display): the next
         // park sizes it again.
@@ -579,6 +599,7 @@ impl AssetSource for Assets {
             "icons/codicons/chevron-right.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-right.svg")),
             "icons/codicons/chevron-down.svg" => Some(include_bytes!("../assets/icons/codicons/chevron-down.svg")),
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
+            "icons/accessibility.svg" => Some(include_bytes!("../assets/icons/accessibility.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
             "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
@@ -1259,6 +1280,7 @@ struct Workspace {
     dictate_card_spent: bool,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
+    ax_modes: ax_mode::AxModes,
     /// Scrolls held for an app pane the wheel entered, and counts.
     wheel: app_wheel::Wheel,
     /// Whose key, click or request is being handled now: the person's, unless the control socket
@@ -1664,6 +1686,8 @@ impl Workspace {
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
+                // Accessibility modes off before the windows move back: Chrome's animate with it on.
+                this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
                     hosted.give_back();
                 });
@@ -1907,6 +1931,7 @@ impl Workspace {
                         this.sync_row_menu(window, cx);
                         this.sync_agent_looks();
                         this.read_sneak_app(window, cx);
+                        this.take_ax_mode(window, cx);
                         this.tick_timeline(window, cx);
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
@@ -2119,6 +2144,7 @@ impl Workspace {
             zoom_spent: false,
             dictate_card_spent: false,
             sneak_reads: sneak_apps::Reads::default(),
+            ax_modes: ax_mode::AxModes::default(),
             wheel: app_wheel::Wheel::default(),
             input: Origin::User,
             badges: Default::default(),
@@ -2786,6 +2812,12 @@ impl Workspace {
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
                 Effect::Reveal { .. } => {}
                 Effect::PressApp { pane, path, role, at, .. } => self.press_app(*pane, path, role, *at, window, cx),
+                Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
+                    self.ax_mode_check(*pid, *check, *attribute, *full_nodes, *count)
+                }
+                Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } => {
+                    self.ax_mode_write(*pid, *attribute, *on, *settle_ms, *animates_moves)
+                }
                 Effect::HostWindow { mark, bundle, name, title, into, axis, launch } => {
                     let (bundle, name, title) = (bundle.clone(), name.clone(), title.clone());
                     let (mark, into, axis, launch) = (*mark, *into, *axis, *launch);
@@ -4011,6 +4043,10 @@ impl Workspace {
                     self.dispatch(Action::Open { kind, axis: Axis::Right, beside: None }, origin, window, cx);
                     None
                 }
+                Request::AxModeFixture { pane, already, filled } => {
+                    failure = self.serve_ax_mode_fixture(pane, already, filled, window, cx).err();
+                    None
+                }
                 Request::WindowFixture { pane, title, identifier, subrole, size, modal } => {
                     let new = pop_ups::Fixture { pane, title, identifier, subrole, size, modal };
                     failure = self.window_fixture(new, window, cx).err();
@@ -5207,6 +5243,12 @@ impl Workspace {
                 };
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
+            // Test runs only: where each app pane's accessibility icon was drawn, by pane. Null
+            // outside a test run.
+            "ax_mode_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let drawn = |pane: &PaneId| Some((pane.to_string(), rect(self.controls.bounds(&format!("ax-mode:{pane}"))?)));
+                self.model.ax_mode.facts.keys().filter_map(drawn).collect::<BTreeMap<_, _>>()
+            }),
             // Test runs only: where each Tasks heading's fold mark, name and count were drawn
             // (`done:fold`, `done:label`, `done:count`). Null outside a test run.
             "heading_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
@@ -5291,6 +5333,10 @@ impl Workspace {
             }
             counts.insert("scale".into(), (window.scale_factor() as f64).into());
             counts.insert("parking_scale".into(), display::parking_scale(window.scale_factor() as f64).into());
+            // Accessibility mode writes asked for, on and off (`ax_mode`).
+            let writes = |on: bool| self.ax_modes.writes.iter().filter(|(_, was)| *was == on).count();
+            counts.insert("ax_mode_ons".into(), writes(true).into());
+            counts.insert("ax_mode_offs".into(), writes(false).into());
         }
         // Where the box offers a choice of where the task works: `new` (a new worktree, the user's
         // choice), the repository's name and the `branch` it would make; else null.
@@ -5335,7 +5381,13 @@ impl Workspace {
 
     /// Adds an app pane for an already-captured window. `None`: the core opened no pane for it,
     /// and the window is back where it was.
-    fn attach(&mut self, hosted: Hosted, action: Action, window: &Window, cx: &mut Context<Self>) -> Option<PaneId> {
+    fn attach(
+        &mut self,
+        mut hosted: Hosted,
+        action: Action,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PaneId> {
         let pid = hosted.pid;
         if !self.known.iter().any(|(p, _)| *p == pid) {
             // Its dialogs open now too: only those that open later are judged (`adopt_new_windows`).
@@ -5349,8 +5401,12 @@ impl Workspace {
             // A pane in a background tab is not drawn, so the layout sync never parks its
             // window. Move it off screen now; it is sized when its tab is first shown.
             let drawn = self.model.shown_panes().contains(id);
+            hosted.ax_moves = self.ax_modes.moves.get(&pid).copied();
             if !drawn {
-                let _ = hosted.window.set_position(display::parking_spot(window.scale_factor() as f64));
+                let spot = display::parking_spot(window.scale_factor() as f64);
+                hosted.ax_moving(hosted.ax_moves, false);
+                let _ = hosted.window.set_position(spot);
+                hosted.ax_moving(hosted.ax_moves, true);
             }
             if hosted.off_screen {
                 self.broke(format!("{}'s window was off screen: it goes back to the middle of the screen", hosted.app));
@@ -5358,6 +5414,7 @@ impl Workspace {
             trace::record("host", serde_json::json!({ "pane": id, "window": hosted.window_id }));
             self.cells.insert(*id, hosted.bounds.clone());
             self.hosted.insert(*id, hosted);
+            self.ax_facts(*id, pid, window, cx);
             return Some(*id);
         }
         trace::record("host_refused", serde_json::json!({ "window": hosted.window_id }));
@@ -8593,6 +8650,8 @@ impl Workspace {
             .children(self.listen_header(id, cx))
             // Agent mode's robot: what the workspace's task may do here. Never shrinks.
             .children(self.agent_header(id, cx))
+            // The app's fuller accessibility tree, while ottospace (or someone) has it on.
+            .children(self.ax_header(id, cx))
             // A window its app opened by itself, floating: offered here, with why it is in no pane.
             .children(self.offer_header(id, cx))
             // A program's ask to copy: it waits here for the user's Copy, Always or ×.
@@ -11284,7 +11343,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 27] = [
+        const TESTS_ONLY: [&str; 28] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -11298,6 +11357,7 @@ mod tests {
             "record_stop",
             "listen_end",
             "app_fixture",
+            "ax_mode_fixture",
             "audio_probe_start",
             "audio_probe_stop",
             "zoom_press",

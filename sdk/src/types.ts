@@ -191,6 +191,7 @@ export type Feature =
   | "city_wall_names"
   | "city_kinds"
   | "city_goto"
+  | "ax_mode"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -1710,6 +1711,11 @@ export interface Model {
   /** Agent mode: each app pane's level and the task it is given to. Only the user sets a level. */
   agent_mode: AgentMode;
   /**
+   * Each app's extended accessibility mode ottospace has a reason for (`ax_mode` flag): who has it
+   * on and why. No text of any app.
+   */
+  ax_mode: AxMode;
+  /**
    * Each slot, by its pane's id, filled or not. Never what it selects or a window's title. A slot
    * is the user's: a client cannot make, fill, clear, close, move or swap one.
    */
@@ -1852,6 +1858,24 @@ export interface AgentMode {
   default: AgentLevel;
   /** The robot's open menu: its pane, the item the keys are on. */
   menu: { pane: PaneId; selected: number | null } | null;
+}
+
+/** The extended accessibility mode of each app ottospace has a reason for. */
+export interface AxMode {
+  apps: AxModeApp[];
+}
+
+/** One app's mode, by its process. */
+export interface AxModeApp {
+  pid: number;
+  /** Its name, as its panes have it. */
+  app: string;
+  /** `checking`: whether it is on already is being read; `already`: someone else's, never written; `ottospace`: ottospace wrote it on. */
+  by: "checking" | "already" | "ottospace";
+  /** ottospace's write filled the tree: it grew within the settle time. */
+  filled: boolean;
+  /** Why it is on: the user's sneak mode on one of its panes. */
+  reasons: "sneak"[];
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */
@@ -2610,6 +2634,8 @@ export interface Snapshot {
   dictate_rects: Record<string, Rect> | null;
   /** Test runs only: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`, while it shows) were drawn. Else null. */
   offer_rects: Record<string, Rect> | null;
+  /** Test runs only: where each app pane's accessibility icon was drawn, by pane. */
+  ax_mode_rects: Record<string, Rect> | null;
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn
    * (`done:fold`, `done:label`, `done:count`). Else null. */
   heading_rects: Record<string, Rect> | null;

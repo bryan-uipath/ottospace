@@ -94,7 +94,8 @@ impl Model {
             Target::Compose => Mode::Compose,
             Target::Chat(_) => Mode::Talk,
         };
-        self.editor_shown() && self.mode() == mode
+        // The slot dialog's title words take the keys over all else (`Model::field`).
+        self.editor_shown() && self.mode() == mode && self.slot_words().is_none()
     }
 
     /// What the status bar says of the last text the editor gave back, for `NOTE_MS`.

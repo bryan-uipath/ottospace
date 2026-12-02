@@ -53,10 +53,11 @@ pub enum Feature {
     SystemUsage,
     Routines,
     PlaceBox,
+    AxMode,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 24] = [
+pub const ALL: [Feature; 25] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -81,6 +82,7 @@ pub const ALL: [Feature; 24] = [
     Feature::SystemUsage,
     Feature::Routines,
     Feature::PlaceBox,
+    Feature::AxMode,
 ];
 
 /// Flags whose feature is stable now: a setting of one is ignored, with a warning.
@@ -114,6 +116,7 @@ impl Feature {
             Feature::SystemUsage => "system_usage",
             Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
+            Feature::AxMode => "ax_mode",
         }
     }
 
@@ -141,7 +144,8 @@ impl Feature {
             | Feature::CityGoto
             | Feature::Dictation
             | Feature::SystemUsage
-            | Feature::Routines => Stage::Experimental,
+            | Feature::Routines
+            | Feature::AxMode => Stage::Experimental,
             Feature::PlaceBox => Stage::Preview,
         }
     }
@@ -178,6 +182,7 @@ impl Feature {
             Feature::SystemUsage => "System usage",
             Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
+            Feature::AxMode => "Fuller accessibility trees",
         }
     }
 
@@ -253,6 +258,9 @@ impl Feature {
             Feature::PlaceBox => {
                 "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
             }
+            Feature::AxMode => {
+                "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
+            }
         }
     }
 
@@ -287,6 +295,7 @@ impl Feature {
             Feature::SystemUsage => "feature off: system_usage",
             Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
+            Feature::AxMode => "feature off: ax_mode",
         }
     }
 }
@@ -436,7 +445,8 @@ mod tests {
                 Feature::Dictation,
                 Feature::SystemUsage,
                 Feature::Routines,
-                Feature::PlaceBox
+                Feature::PlaceBox,
+                Feature::AxMode
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -463,10 +473,11 @@ mod tests {
                 .with(Feature::Dictation, true)
                 .with(Feature::SystemUsage, true)
                 .with(Feature::Routines, true)
-                .with(Feature::PlaceBox, true),
+                .with(Feature::PlaceBox, true)
+                .with(Feature::AxMode, true),
             Features::all()
         );
-        let list = " place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -590,7 +601,8 @@ mod tests {
                     ("dictation", false),
                     ("system_usage", false),
                     ("routines", false),
-                    ("place_box", true)
+                    ("place_box", true),
+                    ("ax_mode", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -615,7 +627,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
