@@ -315,12 +315,17 @@ fn local_host(host: &str) -> bool {
     if host.contains(':') {
         return match host.parse::<Ipv6Addr>() {
             Ok(ip) => {
-                let first = ip.segments()[0];
-                ip.is_loopback()
-                    || ip.is_unspecified()
-                    || (first & 0xfe00) == 0xfc00
-                    || (first & 0xffc0) == 0xfe80
-                    || ip.to_ipv4_mapped().or_else(|| ip.to_ipv4()).is_some_and(v4)
+                let seg = ip.segments();
+                let at = |i: usize| Ipv4Addr::from((u32::from(seg[i]) << 16) | u32::from(seg[i + 1]));
+                // IPv4 inside: mapped or compatible, NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`, its gateway).
+                let nat64 = seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+                let inside = ip
+                    .to_ipv4_mapped()
+                    .or_else(|| ip.to_ipv4())
+                    .or_else(|| if nat64 { Some(at(6)) } else { (seg[0] == 0x2002).then(|| at(1)) });
+                // Unique-local, link-local, the old site-local (`fec0::/10`).
+                let ranges = (seg[0] & 0xfe00) == 0xfc00 || matches!(seg[0] & 0xffc0, 0xfe80 | 0xfec0);
+                ip.is_loopback() || ip.is_unspecified() || ranges || inside.is_some_and(v4)
             }
             Err(_) => true,
         };
@@ -445,6 +450,7 @@ mod tests {
         assert_eq!(agent_address("https://0x8.0x8.0x8.0x8/").map(|_| ()), Ok(()));
         assert_eq!(agent_address("https://[2606:4700::1111]/").map(|_| ()), Ok(()));
         assert_eq!(agent_address("https://xn--bcher-kva.example/").map(|_| ()), Ok(()));
+        assert_eq!(agent_address("https://[64:ff9b::808:808]/").map(|_| ()), Ok(()));
         for local in [
             "localhost:3000",
             "http://127.0.0.1:8799/",
@@ -474,6 +480,10 @@ mod tests {
             "http://１２７．０．０．１/",
             "http://127。0。0。1/",
             "http://ｌｏｃａｌｈｏｓｔ/",
+            "http://127.0.0.1\u{ad}/",
+            "http://[64:ff9b::10.0.0.1]/",
+            "http://[2002:a00:1::]/",
+            "http://[fec0::1]/",
         ] {
             assert!(agent_address(local).is_err(), "{local}");
         }
