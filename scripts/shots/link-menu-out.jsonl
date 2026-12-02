@@ -1,0 +1,14 @@
+# A link right-clicked in a tab out's window (multi_monitor): its menu drawn there, at the
+# pointer. Before, the menu went to the main window, at that point of its own.
+{"env":{"OTTOSPACE_FEATURES":"multi_monitor"}}
+{"cmd":"displays_set","displays":[{"uid":"main","frame":[0,0,1728,1117]},{"uid":"right","frame":[1728,0,1400,900]}],"main":"main"}
+{"cmd":"open_file","path":"{ROOT}/links.md"}
+{"settle":500}
+{"cmd":"key","keys":"cmd-shift-o","as":"user"}
+{"until":"windows.1.frames"}
+{"settle":500}
+{"cmd":"mouse","action":"down","button":"right","x":80,"y":89,"as":"user","tab":1}
+{"cmd":"mouse","action":"up","button":"right","x":80,"y":89,"as":"user","tab":1}
+{"settle":500}
+{"shot":"main"}
+{"shot":"out","window":1}

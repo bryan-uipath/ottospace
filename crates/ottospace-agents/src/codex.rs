@@ -621,6 +621,7 @@ impl Wire for Codex {
             }
             // `RunnerSpec::structured.side_question` is false: none is offered.
             Input::SideQuestion { .. } => Err(Refused("Codex takes no side questions yet")),
+            Input::SetModel { .. } => Err(Refused("Codex takes no model change yet")),
         }
     }
 }
