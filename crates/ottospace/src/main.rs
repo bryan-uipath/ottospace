@@ -6164,7 +6164,10 @@ impl Workspace {
                 this.web.pointer(id, at, pointer, modifiers)
             }
         };
-        let mut body = div().id(("web", id)).size_full();
+        // The pointer's shape the page asks for (a link's hand, a field's I-beam); not while a
+        // click captures the pane.
+        let cursor = if self.model.annotated().is_none() { self.web.cursor(id) } else { CursorStyle::Arrow };
+        let mut body = div().id(("web", id)).size_full().cursor(cursor);
         for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
             let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
                 send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
