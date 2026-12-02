@@ -501,6 +501,11 @@ impl Settings {
         crate::features::Features::from_settings(&self.features)
     }
 
+    /// A test run's: only the flags the file turns on, a preview one too, as every flag is off in one.
+    pub fn features_named(&self) -> crate::features::Features {
+        crate::features::Features::from_settings(&self.features).only(|f| self.features.get(f.name()) == Some(&true))
+    }
+
     /// Reads the file's text, keeping every key that is right. One wrong key must not undo the
     /// others: with a tasks folder of one's own, falling back to every default would show an
     /// empty inbox. Returns what is wrong, one line a key, each starting with the key's name.
@@ -1607,12 +1612,15 @@ mod tests {
             wrong,
             [
                 "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage"
+                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
         assert!(Settings::parse(r#"{"features": {"marks": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
+        // A test run's: a preview flag the file does not name is off.
+        let named = Settings::read(r#"{"features": {"marks": true, "slots": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("marks").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"marks\": true}\n}\n";
         let set = with_feature(text, "apps_section", true).unwrap();
@@ -1637,7 +1645,8 @@ mod tests {
             .with(crate::features::Feature::WebPanes, false)
             .with(crate::features::Feature::CityGoto, false)
             .with(crate::features::Feature::Dictation, false)
-            .with(crate::features::Feature::SystemUsage, false);
+            .with(crate::features::Feature::SystemUsage, false)
+            .with(crate::features::Feature::Routines, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
         assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));

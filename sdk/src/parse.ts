@@ -90,6 +90,7 @@ import type {
   Amount,
   Clip,
   Confirm,
+  Discard,
   Unsent,
   ComposeMenu,
   Field,
@@ -175,6 +176,8 @@ import type {
   ReposGroup,
   ProjectsBar,
   ProjectRow,
+  RoutinesBar,
+  RoutineRow,
   RepoDirs,
   CheckoutRow,
   PullRequest,
@@ -331,7 +334,7 @@ function mode(value: unknown, at: string): Mode {
 
 function section(value: unknown, at: string): Section {
   if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
-  if (value === "marks" || value === "calendar" || value === "projects") return value;
+  if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -793,6 +796,7 @@ function task(value: unknown, at: string): Task {
     ...(o.finished_at === undefined ? {} : { finished_at: num(o.finished_at, `${at}.finished_at`) }),
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
+    ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
   };
 }
 
@@ -1787,6 +1791,27 @@ function projectsBar(value: unknown, at: string): ProjectsBar {
   return { on: bool(o.on, `${at}.on`), rows: list(projectRow)(o.rows, `${at}.rows`) };
 }
 
+function routinesBar(value: unknown, at: string): RoutinesBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(routineRow)(o.rows, `${at}.rows`) };
+}
+
+function routineRow(value: unknown, at: string): RoutineRow {
+  const o = fields(value, at);
+  return {
+    kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
+    next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
+    bypass: bool(o.bypass, `${at}.bypass`),
+    run: orNull(routineRun)(o.run, `${at}.run`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
+function routineRun(value: unknown, at: string): { task: number; state: TaskState } {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`) };
+}
+
 function projectRow(value: unknown, at: string): ProjectRow {
   const o = fields(value, at);
   return {
@@ -1902,7 +1927,7 @@ function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2037,9 +2062,17 @@ function confirm(value: unknown, at: string): Confirm {
     close: orNull(num)(o.close, `${at}.close`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
+    // An older app has neither field.
+    discard: o.discard === undefined ? null : orNull(discard)(o.discard, `${at}.discard`),
+    done: o.done === undefined ? null : orNull(num)(o.done, `${at}.done`),
     agents: list(str)(o.agents, `${at}.agents`),
     unsent: list(unsent)(o.unsent, `${at}.unsent`),
   };
+}
+
+function discard(value: unknown, at: string): Discard {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), changes: num(o.changes, `${at}.changes`) };
 }
 
 function unsent(value: unknown, at: string): Unsent {
@@ -2205,7 +2238,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here",
+      "terminal_here", "open_link", "copy_link", "model",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2561,7 +2594,12 @@ function axTarget(value: unknown, at: string): AxTarget {
 }
 
 function sneakTarget(value: unknown, at: string): SneakTarget {
-  return { ...axTarget(value, at), pill: frame(fields(value, at).pill, `${at}.pill`) };
+  const o = fields(value, at);
+  return {
+    ...axTarget(value, at),
+    ...(o.pill === undefined ? {} : { pill: frame(o.pill, `${at}.pill`) }),
+    ...(o.key === undefined ? {} : { key: str(o.key, `${at}.key`) }),
+  };
 }
 
 function sneak(value: unknown, at: string): Sneak {
@@ -2986,6 +3024,7 @@ export function snapshot(value: unknown): Snapshot {
     compose_read: bool(o.compose_read, "compose_read"),
     compose_host: orNull(composeHost)(o.compose_host, "compose_host"),
     compose_centred: bool(o.compose_centred, "compose_centred"),
+    compose_placed: bool(o.compose_placed, "compose_placed"),
     quick_pills: orNull(list(pillKind))(o.quick_pills, "quick_pills"),
     compose_plan: orNull(composePlan)(o.compose_plan, "compose_plan"),
     compose_status: orNull(str)(o.compose_status, "compose_status"),
@@ -3009,6 +3048,7 @@ export function snapshot(value: unknown): Snapshot {
     sessions_bar: sessionsBar(o.sessions_bar, "sessions_bar"),
     repos_bar: list(reposGroup)(o.repos_bar, "repos_bar"),
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
+    routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     filed: orNull(filed)(o.filed, "filed"),
     // Absent from an older build's reply: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),

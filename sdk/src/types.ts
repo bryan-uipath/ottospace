@@ -174,7 +174,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects";
+export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "marks"
@@ -197,7 +197,9 @@ export type Feature =
   | "zoom_out"
   | "decision_sources"
   | "web_panes"
-  | "dictation";
+  | "dictation"
+  | "routines"
+  | "place_box";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -557,6 +559,8 @@ export interface Task {
   work?: Work[];
   /** Its identity colour: an index into the app's palette of 8, kept on the task. Absent: none yet. */
   colour?: number;
+  /** The routine it is a run of, by name. Absent: no routine's. */
+  routine?: string;
 }
 
 /** A bug report's mark: a box (0..1 of the picture, from its top left) or the whole app (`rect` null), and the user's comment. */
@@ -1014,6 +1018,27 @@ export interface ProjectsBar {
   rows: ProjectRow[];
 }
 
+/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+export interface RoutinesBar {
+  /** There is a routines folder and the flag is on. */
+  on: boolean;
+  /** In the section's order: files that did not read first, then the soonest to fire. */
+  rows: RoutineRow[];
+}
+
+export interface RoutineRow {
+  /** `broken`: a file that did not read. */
+  kind: "broken" | "cron" | "event" | "watch";
+  /** Its next fire, ms since 1970, or null (an event trigger, or none to come). */
+  next_fire: number | null;
+  /** It runs with `bypassPermissions`. */
+  bypass: boolean;
+  /** Its latest run's task, or null: none yet. */
+  run: { task: number; state: TaskState } | null;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
 export interface ProjectRow {
   /** The user placed it. */
   placed: boolean;
@@ -1418,6 +1443,12 @@ export interface Clip {
   at: number;
 }
 
+/** A done task's own worktree git kept for its uncommitted changes. */
+export interface Discard {
+  task: TaskId;
+  changes: number;
+}
+
 /** The quit question: the terminals that run something. */
 export interface Confirm {
   running: Running[];
@@ -1431,6 +1462,10 @@ export interface Confirm {
   edited: PaneId | null;
   /** Not the quit question: "Delete this worktree?" for the linked one at this path. ⌘↵ deletes, ↵ alone does nothing; Esc or any other key keeps it. Only the user answers it. */
   delete: string | null;
+  /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
+  discard: Discard | null;
+  /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */
+  done: TaskId | null;
   /** The quit question's running agents, by their conversation's name. */
   agents: string[];
   /** The quit question's drafts quitting loses: kind and place, never the words. Only the user's click on one goes to it. */
@@ -1523,7 +1558,7 @@ export interface RowMenu {
     item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here";
+      | "terminal_here" | "open_link" | "copy_link" | "model";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2014,8 +2049,10 @@ export interface Sneak {
 }
 
 export interface SneakTarget extends AxTarget {
-  /** Where the label is drawn: beside a small control, touching it; inside a large one. */
-  pill: Frame;
+  /** Where the label is drawn: beside a small control, touching it; inside a large one. None for a control that draws its own key (Home's rows). */
+  pill?: Frame;
+  /** A control with a key of its own (`⌘E`): its pill says it, and `label` is empty. */
+  key?: string;
 }
 
 export interface SneakApp {
@@ -2492,6 +2529,8 @@ export interface Snapshot {
   compose_host: "drawer" | "bar" | null;
   /** The user's box is drawn centred over the dimmed panes, not in the drawer. */
   compose_centred: boolean;
+  /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
+  compose_placed: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
@@ -2533,6 +2572,7 @@ export interface Snapshot {
   /** The Repos section: `state.repos` as its rows, and where each was laid out. */
   repos_bar: ReposGroup[];
   projects_bar: ProjectsBar;
+  routines_bar: RoutinesBar;
   /** Decisions filed from any source (`decision_sources`), null with the flag off. */
   filed: Filed | null;
   /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */

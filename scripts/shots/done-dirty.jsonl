@@ -1,0 +1,18 @@
+# ✓ Done on a task whose own worktree has an uncommitted change: git keeps it, and
+# "Remove the <branch> worktree?" asks whether the change goes too (⌘↵), or stays (Esc).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"commit":"repos/canvas"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/canvas"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"until":"compose_worktree.branch"}
+{"keep":"compose_worktree.branch","as":"BRANCH"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"click":"talk"}
+{"write":"home/worktrees/canvas/{BRANCH}/notes.md","text":"made-up"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":1500}
+{"shot":"asked"}
