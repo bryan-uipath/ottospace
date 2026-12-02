@@ -276,7 +276,8 @@ pub fn edits(key: &Key) -> bool {
 /// internet, never this Mac or the local network (`localhost`, a `.local` or one-word host,
 /// `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `0.x`, IPv6 loopback, link-local or
 /// unique-local): with the user's logins there, the page reaches what the agent's shell cannot.
-/// Hosts are judged by name only (a public name may still resolve to a local address).
+/// An address is read as a browser reads it (`local_host`); a name is judged as a name only (a
+/// public name may still resolve to a local address).
 pub fn agent_address(typed: &str) -> Result<String, &'static str> {
     let url = crate::model::web::address(typed).ok_or("not a web address: http or https only")?;
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
@@ -285,25 +286,64 @@ pub fn agent_address(typed: &str) -> Result<String, &'static str> {
         Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
         None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
     };
-    let host = host.trim_end_matches('.');
-    let v4: Option<Vec<u8>> = host.split('.').map(|part| part.parse().ok()).collect();
-    let local = match v4.as_deref() {
-        Some([a, b, _, _]) => {
-            matches!((a, b), (0 | 10 | 127, _) | (169, 254) | (192, 168)) || (*a == 172 && (16..32).contains(b))
-        }
-        Some(_) => true,
-        None if host.contains(':') => {
-            host == "::1"
-                || host == "::"
-                || ["fc", "fd", "fe8", "fe9", "fea", "feb"].iter().any(|p| host.starts_with(p))
-        }
-        None => host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.'),
-    };
+    let local = local_host(host.trim_end_matches('.'));
     if local {
         Err("not on the internet: a task sends a page to this Mac or the local network only by the user's hand")
     } else {
         Ok(url)
     }
+}
+
+/// Whether `host` (lower case, no port) is this Mac or the local network, read as a browser reads
+/// it: an IPv4 address in any form it takes (`0x7f.1`, `2130706433`, `0177.0.0.1`), IPv6 (also
+/// IPv4 inside it, `::ffff:127.0.0.1`), or a local name. A host it cannot read is local: refused.
+fn local_host(host: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let v4 = |ip: Ipv4Addr| {
+        let [a, b, ..] = ip.octets();
+        ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_broadcast()
+            || a == 0
+            || (a == 100 && (64..128).contains(&b))
+    };
+    if host.contains('%') {
+        return true;
+    }
+    if host.contains(':') {
+        return match host.parse::<Ipv6Addr>() {
+            Ok(ip) => {
+                let first = ip.segments()[0];
+                ip.is_loopback()
+                    || ip.is_unspecified()
+                    || (first & 0xfe00) == 0xfc00
+                    || (first & 0xffc0) == 0xfe80
+                    || ip.to_ipv4_mapped().or_else(|| ip.to_ipv4()).is_some_and(v4)
+            }
+            Err(_) => true,
+        };
+    }
+    // WHATWG: a host whose last part is a number is an IPv4 address, each part decimal, `0x` hex or `0` octal.
+    let number = |part: &str| match part.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(if hex.is_empty() { "0" } else { hex }, 16).ok(),
+        None if part.len() > 1 && part.starts_with('0') => u64::from_str_radix(&part[1..], 8).ok(),
+        None => part.parse().ok(),
+    };
+    let parts: Vec<&str> = host.split('.').collect();
+    let last = parts.last().copied().unwrap_or_default();
+    let numeric = !last.is_empty() && (last.chars().all(|c| c.is_ascii_digit()) || last.starts_with("0x"));
+    if numeric {
+        let values: Option<Vec<u64>> = parts.iter().map(|part| number(part)).collect();
+        let Some(values) = values.filter(|values| (1..=4).contains(&values.len())) else { return true };
+        let (head, tail) = values.split_at(values.len() - 1);
+        if head.iter().any(|v| *v > 255) || tail[0] >= 1u64 << (8 * (5 - values.len())) {
+            return true;
+        }
+        let ip = head.iter().enumerate().fold(tail[0], |ip, (i, v)| ip | (v << (8 * (3 - i))));
+        return u32::try_from(ip).map_or(true, |ip| v4(Ipv4Addr::from(ip)));
+    }
+    host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.')
 }
 
 #[cfg(test)]
@@ -400,6 +440,9 @@ mod tests {
     fn a_task_sends_its_page_only_to_the_internet() {
         assert_eq!(agent_address("example.com/a"), Ok("https://example.com/a".into()));
         assert_eq!(agent_address("https://172.32.0.1/"), Ok("https://172.32.0.1/".into()));
+        assert_eq!(agent_address("https://8.8.8.8/"), Ok("https://8.8.8.8/".into()));
+        assert_eq!(agent_address("https://0x8.0x8.0x8.0x8/").map(|_| ()), Ok(()));
+        assert_eq!(agent_address("https://[2606:4700::1111]/").map(|_| ()), Ok(()));
         for local in [
             "localhost:3000",
             "http://127.0.0.1:8799/",
@@ -413,6 +456,19 @@ mod tests {
             "http://intranet/",
             "http://api.localhost/",
             "file:///etc/passwd",
+            // As a browser reads them: other forms of an IPv4 address, IPv4 in IPv6; a sign-in before `@` (`web_url`).
+            "http://0x7f.0.0.1/",
+            "http://0177.0.0.1/",
+            "http://2130706433/",
+            "http://127.1/",
+            "http://0x7f000001/",
+            "http://x@127.0.0.1/",
+            "http://user:pw@10.0.0.1:8080/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:7f00:1]/",
+            "http://[fe80::1]/",
+            "http://100.64.0.1/",
+            "http://127.0.0.1./",
         ] {
             assert!(agent_address(local).is_err(), "{local}");
         }
