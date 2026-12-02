@@ -222,6 +222,11 @@ mod cef_pages {
                 // No keychain prompt for Chromium's own storage.
                 if let Some(line) = command_line {
                     line.append_switch(Some(&"use-mock-keychain".into()));
+                    // No copy of the app per launch (`X/<bundle id>.code_sign_clone`): a killed run leaks ~400 MB.
+                    line.append_switch_with_value(
+                        Some(&"disable-features".into()),
+                        Some(&"MacAppCodeSignClone".into()),
+                    );
                 }
             }
         }
