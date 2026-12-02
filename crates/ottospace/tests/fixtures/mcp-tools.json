@@ -67,6 +67,136 @@
       }
     },
     {
+      "name": "web_click",
+      "description": "At See and act on a web pane: click node `ref` of `app_read`'s tree.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "a pane id from `workspace`"
+          },
+          "ref": {
+            "type": "integer",
+            "description": "a node's `ref` from `app_read`"
+          }
+        },
+        "required": [
+          "pane",
+          "ref"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "web_type",
+      "description": "Type text into field `ref` (never a password).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "a pane id from `workspace`"
+          },
+          "ref": {
+            "type": "integer",
+            "description": "a node's `ref` from `app_read`"
+          },
+          "text": {
+            "type": "string",
+            "description": "at most 4000 characters"
+          }
+        },
+        "required": [
+          "pane",
+          "ref",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "web_key",
+      "description": "Press a key in the page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "a pane id from `workspace`"
+          },
+          "key": {
+            "type": "string",
+            "description": "enter, tab, escape, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown"
+          }
+        },
+        "required": [
+          "pane",
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "web_scroll",
+      "description": "Scroll the page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "a pane id from `workspace`"
+          },
+          "dy": {
+            "type": "integer",
+            "description": "points, down positive, at most 5000"
+          }
+        },
+        "required": [
+          "pane",
+          "dy"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "web_go",
+      "description": "Send the page to an address.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "a pane id from `workspace`"
+          },
+          "url": {
+            "type": "string",
+            "description": "http or https"
+          }
+        },
+        "required": [
+          "pane",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "capture",
       "description": "A terminal pane's text. The user's terminals are theirs: read one only when the task needs it.",
       "inputSchema": {

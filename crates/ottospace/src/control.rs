@@ -470,6 +470,37 @@ pub enum Request {
     AppLook {
         pane: PaneId,
     },
+    /// At See and act, on a web pane, for its task (as `app_read`): a click in the middle of the
+    /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
+    /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state.
+    WebClick {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+    },
+    /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
+    WebType {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+        text: String,
+    },
+    /// A key pressed in the page: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `up`,
+    /// `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
+    WebKey {
+        pane: PaneId,
+        key: String,
+    },
+    /// The page scrolled by `dy` points (down positive), at most 5000 either way.
+    WebScroll {
+        pane: PaneId,
+        dy: i32,
+    },
+    /// The page sent to `url` (`http`, `https`, or a host as the address bar takes it).
+    WebGo {
+        pane: PaneId,
+        url: String,
+    },
     /// `app_read`'s older name (default: the focused pane), on its terms. The reply is `app_read`'s.
     AxTree {
         #[serde(default)]
@@ -958,7 +989,13 @@ pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'stati
         | Request::FocusSet { .. }
         | Request::SettingsPropose { .. } => Feature::DecisionSources,
         // `ax_tree` says so itself: an app-window test run reads it with the flag off.
-        Request::AppRead { .. } | Request::AppLook { .. } => Feature::AgentMode,
+        Request::AppRead { .. }
+        | Request::AppLook { .. }
+        | Request::WebClick { .. }
+        | Request::WebType { .. }
+        | Request::WebKey { .. }
+        | Request::WebScroll { .. }
+        | Request::WebGo { .. } => Feature::AgentMode,
         Request::Section { section, .. } => section.feature()?,
         _ => return None,
     };

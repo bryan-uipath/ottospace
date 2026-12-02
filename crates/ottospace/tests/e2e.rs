@@ -16182,6 +16182,19 @@ fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
     says(ask("app_read", Some(&second)), "not in task 2's workspace");
     says(ask("app_read", Some(&first)), "no page open");
     says(ask("app_look", Some(&first)), "no page open");
+    // At See and act its acts are let through too; a bad one is refused before any page is asked.
+    let act = |line: Value| {
+        let reply = otto.raw(&line.to_string());
+        assert_eq!(reply["ok"], false, "{line} -> {reply}");
+        reply["error"].as_str().unwrap_or_default().to_string()
+    };
+    says(act(json!({"cmd": "web_click", "pane": page, "ref": 3, "pass": first})), "no page open");
+    says(act(json!({"cmd": "web_key", "pane": page, "key": "cmd-q", "pass": first})), "no key");
+    says(act(json!({"cmd": "web_go", "pane": page, "url": "file:///etc/passwd", "pass": first})), "not a web address");
+    says(
+        act(json!({"cmd": "web_type", "pane": page, "ref": 3, "text": "x", "pass": second})),
+        "not in task 2's workspace",
+    );
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

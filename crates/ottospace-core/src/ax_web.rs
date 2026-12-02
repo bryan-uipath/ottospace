@@ -178,6 +178,7 @@ fn node_of(node: &CdpNode, secret: &[u64]) -> Node {
         description: node.description.as_ref().and_then(CdpValue::text),
         value,
         enabled: disabled.then_some(false),
+        reference: node.backend_dom_node_id,
         ..Node::default()
     }
 }
@@ -205,6 +206,104 @@ pub fn secret(attributes: &[String]) -> bool {
         }
         _ => false,
     })
+}
+
+/// The longest text a task types at once (`web_type`).
+pub const MAX_TYPED: usize = 4000;
+
+/// A key a task presses on a page (`web_key`), as DevTools' `Input.dispatchKeyEvent` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub key: &'static str,
+    pub code: &'static str,
+    pub windows: u32,
+    /// What it types (Enter's `\r` submits a form).
+    pub text: Option<&'static str>,
+}
+
+/// A key by its name: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows,
+/// `home`, `end`, `pageup`, `pagedown`. None: any other (a letter is typed with `web_type`).
+pub fn key(name: &str) -> Option<Key> {
+    let key = |key, code, windows, text| Key { key, code, windows, text };
+    Some(match name {
+        "enter" => key("Enter", "Enter", 13, Some("\r")),
+        "tab" => key("Tab", "Tab", 9, None),
+        "escape" => key("Escape", "Escape", 27, None),
+        "backspace" => key("Backspace", "Backspace", 8, None),
+        "delete" => key("Delete", "Delete", 46, None),
+        "space" => key(" ", "Space", 32, Some(" ")),
+        "left" => key("ArrowLeft", "ArrowLeft", 37, None),
+        "up" => key("ArrowUp", "ArrowUp", 38, None),
+        "right" => key("ArrowRight", "ArrowRight", 39, None),
+        "down" => key("ArrowDown", "ArrowDown", 40, None),
+        "home" => key("Home", "Home", 36, None),
+        "end" => key("End", "End", 35, None),
+        "pageup" => key("PageUp", "PageUp", 33, None),
+        "pagedown" => key("PageDown", "PageDown", 34, None),
+        _ => return None,
+    })
+}
+
+/// Whether a node a task types into is a text field, by `DOM.describeNode`'s `nodeName` and
+/// attributes: an `INPUT` of text (no `type`, `text`, `search`, `email`, `url`, `tel`, `number`),
+/// a `TEXTAREA`, or an element made editable; never a credential field (`secret`), a label, a
+/// frame or a shadow host that hands the keys to something else.
+pub fn typable(node_name: &str, attributes: &[String]) -> bool {
+    let attribute = |name: &str| {
+        attributes.chunks(2).find_map(|pair| match pair {
+            [n, value] if n.eq_ignore_ascii_case(name) => Some(value.to_ascii_lowercase()),
+            _ => None,
+        })
+    };
+    let text = ["text", "search", "email", "url", "tel", "number"];
+    let field = match node_name.to_ascii_uppercase().as_str() {
+        "INPUT" => attribute("type").is_none_or(|kind| text.contains(&kind.as_str())),
+        "TEXTAREA" => true,
+        // An element that holds another document (whose keys go there) is never one, whatever it says.
+        "IFRAME" | "FRAME" | "FRAMESET" | "OBJECT" | "EMBED" | "FENCEDFRAME" | "PORTAL" => false,
+        _ => attribute("contenteditable").is_some_and(|value| value != "false"),
+    };
+    field && !secret(attributes)
+}
+
+/// Whether a named key changes what a field holds (Space types, Backspace and Delete take away):
+/// pressed only while a text field a task may type into (`typable`) has the keys.
+pub fn edits(key: &Key) -> bool {
+    key.text == Some(" ") || matches!(key.key, "Backspace" | "Delete")
+}
+
+/// Where a task may send its page (`web_go`): a web address (`model::web::address`) on the
+/// internet, never this Mac or the local network (`localhost`, a `.local` or one-word host,
+/// `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `0.x`, IPv6 loopback, link-local or
+/// unique-local): with the user's logins there, the page reaches what the agent's shell cannot.
+/// Hosts are judged by name only (a public name may still resolve to a local address).
+pub fn agent_address(typed: &str) -> Result<String, &'static str> {
+    let url = crate::model::web::address(typed).ok_or("not a web address: http or https only")?;
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
+        None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
+    };
+    let host = host.trim_end_matches('.');
+    let v4: Option<Vec<u8>> = host.split('.').map(|part| part.parse().ok()).collect();
+    let local = match v4.as_deref() {
+        Some([a, b, _, _]) => {
+            matches!((a, b), (0 | 10 | 127, _) | (169, 254) | (192, 168)) || (*a == 172 && (16..32).contains(b))
+        }
+        Some(_) => true,
+        None if host.contains(':') => {
+            host == "::1"
+                || host == "::"
+                || ["fc", "fd", "fe8", "fe9", "fea", "feb"].iter().any(|p| host.starts_with(p))
+        }
+        None => host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.'),
+    };
+    if local {
+        Err("not on the internet: a task sends a page to this Mac or the local network only by the user's hand")
+    } else {
+        Ok(url)
+    }
 }
 
 #[cfg(test)]
@@ -268,6 +367,55 @@ mod tests {
         assert!(!valued.valued());
         valued.value = Some(CdpValue { value: Some(Value::Text("hunter22".into())) });
         assert!(valued.valued());
+    }
+
+    #[test]
+    fn a_task_presses_named_keys() {
+        assert_eq!(key("enter").map(|k| (k.key, k.text)), Some(("Enter", Some("\r"))));
+        assert_eq!(key("down").map(|k| k.windows), Some(40));
+        assert_eq!(key("a"), None);
+        assert_eq!(key("cmd-q"), None);
+    }
+
+    #[test]
+    fn a_task_types_only_into_a_text_field() {
+        let attrs = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(typable("INPUT", &attrs(&["id", "e"])));
+        assert!(typable("input", &attrs(&["type", "Email"])));
+        assert!(typable("TEXTAREA", &[]));
+        assert!(typable("DIV", &attrs(&["contenteditable", "true"])));
+        assert!(!typable("DIV", &attrs(&["contenteditable", "false"])));
+        assert!(!typable("INPUT", &attrs(&["type", "password"])));
+        assert!(!typable("INPUT", &attrs(&["type", "text", "autocomplete", "current-password"])));
+        assert!(!typable("LABEL", &attrs(&["for", "pw"])));
+        assert!(!typable("IFRAME", &[]));
+        assert!(!typable("iframe", &attrs(&["contenteditable", "true"])));
+        assert!(!typable("FENCEDFRAME", &attrs(&["contenteditable", ""])));
+        assert!(!typable("INPUT", &attrs(&["type", "checkbox"])));
+        assert!(key("space").is_some_and(|k| edits(&k)) && key("backspace").is_some_and(|k| edits(&k)));
+        assert!(key("enter").is_some_and(|k| !edits(&k)));
+    }
+
+    #[test]
+    fn a_task_sends_its_page_only_to_the_internet() {
+        assert_eq!(agent_address("example.com/a"), Ok("https://example.com/a".into()));
+        assert_eq!(agent_address("https://172.32.0.1/"), Ok("https://172.32.0.1/".into()));
+        for local in [
+            "localhost:3000",
+            "http://127.0.0.1:8799/",
+            "http://10.0.0.1/admin",
+            "http://192.168.1.1",
+            "http://172.20.0.5",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[::1]:8080/",
+            "http://[fd00::1]/",
+            "http://printer.local/",
+            "http://intranet/",
+            "http://api.localhost/",
+            "file:///etc/passwd",
+        ] {
+            assert!(agent_address(local).is_err(), "{local}");
+        }
     }
 
     #[test]

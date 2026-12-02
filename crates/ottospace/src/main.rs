@@ -3793,6 +3793,27 @@ impl Workspace {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), reply, window, cx);
                     continue;
                 }
+                // At See and act, the page's task acts on it (agent mode): its pass says who asks.
+                Request::WebClick { pane, node } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebType { pane, node, text } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Type(node, text), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebKey { pane, key } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Key(key), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebScroll { pane, dy } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Scroll(dy), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebGo { pane, url } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
+                    continue;
+                }
                 Request::AxOverlay { refresh } => {
                     failure = self.toggle_ax_overlay(refresh, window, cx).err();
                     None
@@ -6095,8 +6116,10 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // A web pane with the keyboard: the key to its page. ⌘ shortcuts stay ottospace's.
+        // A web pane with the keyboard: the user's key to its page. ⌘ shortcuts stay ottospace's.
+        // A client's key never reaches a page: a task acts on one only by agent mode's acts.
         if let Some(id) = self.model.keyboard_web()
+            && self.input == Origin::User
             && !key.modifiers.platform
             && self.web.key(id, key, event.is_held)
         {
@@ -6336,7 +6359,8 @@ impl Workspace {
         use web::Pointer;
         // While a picture is annotated a click on another pane captures it: the page gets none.
         let send = move |this: &mut Self, at, pointer, modifiers| {
-            if this.model.annotated().is_none() {
+            // Only the user's hand: a client's click never reaches a page (agent mode's acts do).
+            if this.model.annotated().is_none() && this.input == Origin::User {
                 this.web.pointer(id, at, pointer, modifiers)
             }
         };
@@ -10244,7 +10268,7 @@ impl Workspace {
         root.on_key_down(cx.listener(Self::key_down))
             // A key let go: the page with the keyboard hears it (`web::Pages::key`).
             .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                if let Some(id) = this.model.keyboard_web() {
+                if let Some(id) = this.model.keyboard_web().filter(|_| this.input == Origin::User) {
                     this.web.key_up(id, &event.keystroke);
                 }
             }))

@@ -459,6 +459,10 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 pub const MCP_TOOLS: [&str; 9] =
     ["workspace", "app_read", "app_look", "capture", "wait", "task_brief", "settings", "settings_propose", "guide"];
 
+/// The tools that act on a web page (agent mode's See and act): served, never let run unasked, so
+/// the runner asks the user before each, as its own permission mode says.
+pub const MCP_ACTS: [&str; 5] = ["web_click", "web_type", "web_key", "web_scroll", "web_go"];
+
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools. It cannot know the `agent_mode` flag, so it says how to ask for See.
 pub fn mcp_instructions() -> String {

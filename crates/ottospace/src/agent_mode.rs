@@ -24,6 +24,64 @@ const WIDTH: f32 = 250.;
 const ITEM: f32 = 30.;
 /// The longest side of a look's picture, in pixels.
 const LOOK_MOST: usize = 1600;
+/// What a task does on its web page, at See and act (`web_click`, `web_type`, …).
+pub(crate) enum WebAct {
+    /// A click in the middle of a node of the page's tree, by its `ref`.
+    Click(u64),
+    /// Text typed into a field, by its `ref`.
+    Type(u64, String),
+    /// A named key (`ax_web::key`).
+    Key(String),
+    /// Scrolled, in points, down positive.
+    Scroll(i32),
+    /// Sent to an address.
+    Go(String),
+}
+
+/// The farthest a task scrolls a page at once, in points.
+const SCROLL_MOST: i32 = 5000;
+
+impl WebAct {
+    fn used(&self) -> AppUse {
+        match self {
+            WebAct::Click(_) => AppUse::Click,
+            WebAct::Type(..) => AppUse::Type,
+            WebAct::Key(_) => AppUse::Key,
+            WebAct::Scroll(_) => AppUse::Scroll,
+            WebAct::Go(_) => AppUse::Go,
+        }
+    }
+
+    /// What its reply says it did.
+    fn done(&self) -> &'static str {
+        match self {
+            WebAct::Click(_) => "click",
+            WebAct::Type(..) => "type",
+            WebAct::Key(_) => "key",
+            WebAct::Scroll(_) => "scroll",
+            WebAct::Go(_) => "go",
+        }
+    }
+
+    /// What is wrong with it before any page is asked: an unknown key, too long a text, an address
+    /// that is not a web page's, too far a scroll.
+    fn check(&self) -> Result<(), String> {
+        match self {
+            WebAct::Type(_, text) if text.chars().count() > ottospace_core::ax_web::MAX_TYPED => {
+                Err(format!("at most {} characters at once", ottospace_core::ax_web::MAX_TYPED))
+            }
+            WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => Err(format!(
+                "no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown"
+            )),
+            WebAct::Scroll(dy) if !(-SCROLL_MOST..=SCROLL_MOST).contains(dy) => {
+                Err(format!("at most {SCROLL_MOST} points at once"))
+            }
+            WebAct::Go(url) => ottospace_core::ax_web::agent_address(url).map(drop).map_err(str::to_string),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
@@ -331,6 +389,8 @@ impl Workspace {
             (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
             (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), limits, reply, cx),
             (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
+            // An act comes by `serve_web_act`.
+            _ => drop(reply.send(control::error("not a read"))),
         }
     }
 
@@ -356,6 +416,40 @@ impl Workspace {
                 let _ = reply.send(answer);
             })
             .detach();
+    }
+
+    /// At See and act on a web pane, for the task whose pass asks: a click, typing, a key, a scroll
+    /// or an address (`WebAct`), through the page's DevTools. Each is a row in the task's
+    /// conversation; the grant is checked again before each step reaches the page.
+    pub(crate) fn serve_web_act(
+        &mut self,
+        pane: PaneId,
+        act: WebAct,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, act.used(), at).and_then(|task| act.check().map(|_| task));
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what: act.used(), refused, at }, Origin::System, window, cx);
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let done = act.done();
+        cx.spawn(async move |this, cx| {
+            let answer = match web_act(&this, cx, pane, (task, pass), act).await {
+                Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                Err(why) => control::error(&why),
+            };
+            let _ = reply.send(answer);
+        })
+        .detach();
     }
 
     /// Still granted to `task` at See or more, the flag on: an answer read before an Off is dropped.
@@ -612,6 +706,119 @@ async fn ask(
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
+/// A task's act on its web page, step by step through DevTools.
+async fn web_act(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    (task, pass): (TaskId, Option<Pass>),
+    act: WebAct,
+) -> Result<(), String> {
+    use serde_json::json;
+    let who = (task, pass.as_ref(), Level::Act);
+    // The page could not do it for this node: it is gone. Any other refusal stands as it is.
+    let gone = |node: u64| {
+        move |why: String| match why.starts_with(PAGE_FAILED) {
+            true => format!("no node {node} on the page now: app_read it again"),
+            false => why,
+        }
+    };
+    match act {
+        WebAct::Click(node) => {
+            ask(this, cx, pane, who, "DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let quads = ask(this, cx, pane, who, "DOM.getContentQuads", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let quad: Vec<f64> =
+                quads["quads"][0].as_array().map(|q| q.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
+            if quad.len() != 8 {
+                return Err(format!("node {node} is not drawn: nothing to click"));
+            }
+            let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
+            let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
+            // What is drawn at its middle must be it (or inside it): a dialog over it gets no click.
+            let object = ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node }))
+                .await
+                .map_err(gone(node))?;
+            let hit = json!({
+                "objectId": object["object"]["objectId"],
+                "functionDeclaration": HIT,
+                "arguments": [{ "value": x }, { "value": y }],
+                "returnByValue": true,
+            });
+            let hit = ask(this, cx, pane, who, "Runtime.callFunctionOn", hit).await?;
+            if hit["result"]["value"] != json!(true) {
+                return Err(format!("something else is drawn over node {node} (a dialog?): nothing clicked"));
+            }
+            let mouse =
+                |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await?;
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
+            // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
+            let release = this.update(cx, |this, _| {
+                this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", "left"))
+            });
+            if let Ok(Some(answer)) = release {
+                cx.background_executor()
+                    .spawn(async move { answer.recv_timeout(WEB_WAIT) })
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
+            }
+        }
+        WebAct::Type(node, text) => {
+            let (_, name, attributes) =
+                describe(this, cx, pane, who, json!({ "backendNodeId": node })).await.map_err(gone(node))?;
+            if !ottospace_core::ax_web::typable(&name, &attributes) {
+                return Err(format!("node {node} is not a text field a task types into (never a password)"));
+            }
+            ask(this, cx, pane, who, "DOM.focus", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
+            // What has the keys now, just before the text: that field still (a page may move focus,
+            // or change the field, on focus).
+            let (id, name, attributes) = focused(this, cx, pane, who).await?;
+            if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
+                return Err(format!("node {node} did not take the keys as itself: nothing typed"));
+            }
+            ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await?;
+        }
+        WebAct::Key(name) => {
+            let key = ottospace_core::ax_web::key(&name).ok_or_else(|| format!("no key {name:?}"))?;
+            if ottospace_core::ax_web::edits(&key) {
+                // Only into a text field it knows (`typable`): anything else (unknown, a frame that
+                // hides what has its keys, a credential field) is refused. A button is clicked.
+                let (id, name, attributes) = focused(this, cx, pane, who).await?;
+                if id.is_none() || !ottospace_core::ax_web::typable(&name, &attributes) {
+                    return Err("no text field has the keys (never a password): web_type, or web_click a button".into());
+                }
+            }
+            let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
+            for kind in [down, "keyUp"] {
+                let mut event =
+                    json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
+                if let (Some(text), true) = (key.text, kind == "keyDown") {
+                    event["text"] = text.into();
+                }
+                ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await?;
+            }
+        }
+        WebAct::Scroll(dy) => {
+            let metrics = ask(this, cx, pane, who, "Page.getLayoutMetrics", json!({})).await?;
+            let view = &metrics["cssVisualViewport"];
+            let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
+            let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
+        }
+        WebAct::Go(url) => {
+            let url = ottospace_core::ax_web::agent_address(&url)?;
+            ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
+        }
+    }
+    Ok(())
+}
+
 /// A web page's tree for its task, its credential fields' values left out, and where the page is:
 /// the address it committed (not one still loading), no query or fragment (a sign-in link's token).
 async fn web_read(
@@ -652,4 +859,42 @@ async fn web_read(
         }
     }
     Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), url))
+}
+
+/// Is the element drawn at (x, y) this node, inside it, or the element holding this text? Asked of
+/// the node's own root (a shadow root's elements are its own).
+const HIT: &str = "function (x, y) { const root = this.getRootNode(); \
+    const hit = (root.elementFromPoint ? root : document).elementFromPoint(x, y); \
+    return !!hit && (hit === this || this.contains(hit) || (this.nodeType === 3 && hit.contains(this))); }";
+
+/// What has the keys in the page, followed into shadow roots: its node id, name and attributes.
+const ACTIVE: &str = "(() => { let e = document.activeElement; \
+    while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e; })()";
+
+/// A node's `backendNodeId`, `nodeName` and attributes (`DOM.describeNode`).
+async fn describe(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    which: serde_json::Value,
+) -> Result<(Option<u64>, String, Vec<String>), String> {
+    let described = ask(this, cx, pane, who, "DOM.describeNode", which).await?;
+    let node = &described["node"];
+    let name = node["nodeName"].as_str().unwrap_or_default().to_string();
+    let attributes =
+        node["attributes"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+    Ok((node["backendNodeId"].as_u64(), name, attributes.unwrap_or_default()))
+}
+
+/// The element with the page's keys (`ACTIVE`): its `backendNodeId`, name and attributes.
+async fn focused(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+) -> Result<(Option<u64>, String, Vec<String>), String> {
+    let active = ask(this, cx, pane, who, "Runtime.evaluate", serde_json::json!({ "expression": ACTIVE })).await?;
+    let Some(object) = active["result"]["objectId"].as_str() else { return Ok((None, String::new(), Vec::new())) };
+    describe(this, cx, pane, who, serde_json::json!({ "objectId": object })).await
 }

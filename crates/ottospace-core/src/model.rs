@@ -15345,6 +15345,24 @@ mod tests {
         let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
         assert_eq!(m.agent.panes.get(&page).map(|g| (g.level, g.task)), Some((Level::Act, Some(task))));
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));
+        // At See and act its task acts on it, a kind at a time; at See it does not; an app pane is only read.
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Click, 0), Ok(task));
+        m.update(
+            Action::AppUsed { task, pane: page, what: AppUse::Click, refused: None, at: 1_000 }.sent_by(Origin::System),
+        );
+        assert!(
+            m.app_access(page, Caller::Task(task), AppUse::Click, 1_100).is_err_and(|why| why.contains("a moment ago"))
+        );
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Type, 1_100), Ok(task));
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert!(m.app_access(page, Caller::Task(task), AppUse::Go, 9_000).is_err_and(|why| why.contains("is at See")));
+        m.update(Action::Open { kind: app(3), axis: Right, beside: None });
+        let mail = m.focused.unwrap_or_default();
+        assert_eq!(
+            m.app_access(mail, Caller::Task(task), AppUse::Click, 9_000),
+            Err(crate::agent_mode::APPS_SEEN_ONLY.into())
+        );
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         // Another profile is other logins: Off, until the user picks a level again.
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));

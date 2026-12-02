@@ -73,6 +73,7 @@ import type {
   AxTarget,
   AgentMode,
   AppLookReply,
+  WebActReply,
   AppReadReply,
   Untrusted,
   Axis,
@@ -2949,6 +2950,7 @@ function axNode(value: unknown, at: string): AxNode {
   if (o.frame !== undefined) node.frame = frame(o.frame, `${at}.frame`);
   if (o.enabled !== undefined) node.enabled = bool(o.enabled, `${at}.enabled`);
   if (o.actions !== undefined) node.actions = list(str)(o.actions, `${at}.actions`);
+  if (o.ref !== undefined) node.ref = num(o.ref, `${at}.ref`);
   if (o.children !== undefined) node.children = list(axNode)(o.children, `${at}.children`);
   return node;
 }
@@ -3381,8 +3383,18 @@ export function appReadReply(value: unknown): AppReadReply {
       count: num(captured.count, "captured.count"),
       truncated: truncated(captured.truncated, "captured.truncated"),
       tree: axNode(captured.tree, "captured.tree"),
+      ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
     },
   };
+}
+
+export function webActReply(value: unknown): WebActReply {
+  const o = fields(value, "reply");
+  const done = str(o.done, "done");
+  if (done !== "click" && done !== "type" && done !== "key" && done !== "scroll" && done !== "go") {
+    throw wrong("done", "an act", done);
+  }
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), done };
 }
 
 export function appLookReply(value: unknown): AppLookReply {
