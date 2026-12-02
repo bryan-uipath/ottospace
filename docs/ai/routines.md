@@ -1,7 +1,10 @@
 # Routines and agents
 
 Refines #3 of `docs/ideas/1-initial-brainstorm.md` ("The 'routines' ottobot could be subsumed by
-this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Not built. Not agreed.
+this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1 and 2 of the revised
+plan (below) are built (#653, #666); the rest is a plan. Sections 1 to 8 are the first note's: its
+stages 1, 2b and 3 are replaced by the revised plan; the format, trust rules, overlaps and tray
+still hold.
 
 Source (Bryan, 2026-11-12):
 
@@ -16,6 +19,115 @@ Source (Bryan, 2026-11-12):
 Read from ottobot at `8bbc374`. Its `Cargo.toml` says 0.2.0, but there is no `v0.2.0` tag and older
 builds carry the same number, so this note names the commit. Line counts are `wc -l`, tests
 included. Nothing here was run or measured: the stages are a plan.
+
+## Revised plan (2026-12-01)
+
+Source (Bryan, 2026-12-01):
+
+> i'd like to see if we can implement that as a sidebar entry. ideally we can reuse parts of the
+> ottobot-daemon but we should leverage ottospace's task concept and runner model IMO
+
+> ultimately will replace ottobot
+
+Since this note was written, ottospace drives the runners itself (`ottospace-agents`: structured
+Claude Code and Codex, approvals answered in the drawer) and tasks carry `@agent`. So a run needs
+no daemon in between: **a fire is a task whose agent runs on ottospace's own runner path.** This
+replaces stage 1 (a client of ottobot's daemon) and stages 2b and 3 below as the way there. The
+rest of this note (the format, the trust rules, the overlaps, the tray) still holds.
+
+Decided (Bryan):
+
+| Question | Decision |
+|---|---|
+| Where the files are | `~/.ottospace/routines`, ottobot's format unchanged. Files move over one at a time; ottobot runs the rest. No folder is scheduled by both |
+| A permission prompt in an unattended run | Asks by default: the prompt makes its task need you and the run waits. A file opts out with `permission_mode: bypassPermissions`, shown on its row. (ottobot's default is the reverse) |
+| Which runs are tasks | Only alerts and failures show in the inbox and needs-you: one per incident key, at most five open a routine. A run uses the task machinery underneath (conversation, drawer, approvals); a normal run is listed in the Routines section only. From slice 4 (verdicts); until then every run is an ordinary task |
+
+What moves from ottobot: the format and parsing (`skill.rs`), the cron trigger (`trigger.rs`),
+later routing (`route.rs`) and the ledger (`ledger.rs`), into `crates/ottospace-routines`: pure,
+std plus serde_norway, croner (its `sloppy_ranges`, no year: as ottobot's croner 2 reads) and jiff (chrono and humantime are unmaintained, RUSTSEC-2026-0543 and -0542). Not the scheduler, tokio, the daemon, the TUI or
+the tray. Due, dedupe, cooldown and one active run a routine are decided in the core, with tests;
+the shell passes the next fire times in.
+
+Routines fire only while ottospace runs. Overnight routines stay on ottobot until a later
+headless mode (or hide-on-close, open question 12): that step retires ottobot.
+
+Slices, each behind the `routines` flag, each shippable:
+
+| Slice | State | Pull request |
+|---|---|---|
+| 1. Read-only section | Built | #653 |
+| 2. Run now | Built | #666 |
+| 3. Arming and scheduled fires | Next | |
+| 4. Verdicts and reports | Planned | |
+| 5. Event and watch triggers, menu-bar item, headless mode | Later | |
+
+### As built
+
+**Slice 1: the section.** `crates/ottospace-routines` reads `~/.ottospace/routines` and its
+folders (4 deep; hidden names, `node_modules`, `target` and links skipped; 200 routines, 256 KB a
+file; each file opened plain: no link, no pipe). A `.md` file is a routine when its frontmatter has
+a top-level `trigger` (block or flow style); one with none is skipped, one that does not read is
+listed as broken with its reason. Cron reads as ottobot's croner 2 does (`0/10` reads, a year does
+not), in local time; `check_every` as ottobot's durations (`30m`, `1h 30m`). The core
+(`routines.rs`) orders the rows: broken files, then crons by next fire, then event and watch
+triggers, then crons that never fire again; a second file of a name (after cleaning, any case) is
+broken. The shell reads the folder on a thread while the section is open (on opening, then every
+10 s). The state's `routines_bar` gives each row's kind, next fire, `bypass` and rect, never a name,
+file or model.
+
+**Slice 2: Run now.** The row's ▶ (the user's click or sneak label only) is `Action::RoutineRun`.
+The core files a task: its title the routine's name, `Task::routine` the name, its folder the
+routines folder (absolute), its body ottospace's preamble then the file's body
+(`Routine::instructions`), its agent `Routine::agent`. It starts as ⌘↵ starts a task.
+
+| Rule | As built |
+|---|---|
+| Agent | `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. Only built-in tags: never a saved agent's name from a file |
+| Permissions | Every run asks, `bypassPermissions` or not: a prompt makes its task need you. Honoured from slice 3 |
+| ottobot's files | `$OTTO_REPORT`, `$OTTO_REPORT_MD`, `$OTTO_VERDICT`, `$OTTO_MEMORY`, `$OTTO_LEDGER` are not set; the preamble asks the agent to say what it would have written |
+| One at a time | While any of the routine's tasks has an agent at work or starting, ▶ shows that run. The latest run, if its agent never started (its start failed), is started again rather than filed twice. A run whose agent finished (it needs you) does not hold ▶: ▶ means run now |
+| Opening | A click or ↵ on the row (`Action::RoutineOpen`) shows the latest run while it is not done. A done one is in Tasks' Done list: opening it here would revive it |
+| Resume | A routine's run may go on (Resume) in the routines folder, though it is in no listed repository (`resumes_in`); anything else still needs a listed checkout |
+| Who | `RoutineRun`, `RoutineOpen` and ↵ on a row are the user's alone (`routines::USERS_ALONE`). A client's click, key or label runs and opens nothing |
+| Where it shows | A run is an ordinary task, in Tasks and the inbox. Hiding normal runs comes with verdicts (slice 4) |
+
+The row says `running` or `needs you` while its latest run does, else when it fires next. The
+state's `routines_bar.rows[].run` gives the latest run's task id and state; a task's `routine` is
+in the state with it.
+
+Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `RoutineOpen`);
+`ottospace-routines`' own (parsing, cron compatibility, the folder walk); e2e
+`the_routines_section_lists_made_up_routines_broken_first_then_soonest` and
+`the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none` (the agents
+crate's stand-in `claude`); shots `routines` and `routines-run`.
+
+Known gaps, none blocking:
+
+- ottobot's model aliases (`config.json` `models`) are not read.
+- A symlinked `~/.ottospace/routines` is followed: kept, so the folder can be a git repository
+  (open question 13).
+- The shell's folder reader repeats the Projects section's shape; a shared reader is a refactor of
+  its own.
+
+### Next: slice 3, arming and scheduled fires
+
+- **Arming** is the user's act, per routine, from its row. It records the file's hash (whole file:
+  a body change counts, as a run may edit its own instructions). The row shows armed, disarmed,
+  or changed since armed; a changed or new file fires nothing until armed again. Kept beside the
+  tasks, never in the routine file.
+- **Fires** are decided in the core: the shell passes each armed routine's next fire time and the
+  clock (`Tick`); a due routine fires once per scheduled time (the dedupe key: routine and the fire
+  time), never while a run of it is at work, and never twice after a restart (the last fired time
+  is kept). A fire missed while ottospace was closed is not made up; the row says it was missed.
+- **The one exception** to "only the user starts a task's agent": a fire of an armed routine,
+  `Origin::System`, starts its run as Run now does. Nothing else a client or a file can send does.
+- **`bypassPermissions`** is honoured only for an armed routine whose hash still matches, and the
+  row says so before arming.
+- **Pause all**: one key and a rail-cell state that stop every fire; runs at work go on. **Stop** a
+  run from its row.
+- Open: whether a fire opens its run's tab (proposed: no; it is a task like any other, and its
+  needs-you is what asks for the user), and the menu-bar item's place (the tray, below).
 
 ## Words
 

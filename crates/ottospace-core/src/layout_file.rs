@@ -446,8 +446,8 @@ impl Model {
                 .collect(),
             running: self.running_tasks(),
         };
-        // Not the Calendar or Projects: a build without it could not read the file back.
-        let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects));
+        // Not the Calendar, Projects or Routines: a build without it could not read the file back.
+        let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects | Section::Routines));
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
         let repos_folded = self.repos_folded.iter().filter(listed).take(MAX_FOLDED).cloned().collect();
@@ -924,7 +924,7 @@ mod tests {
     fn a_web_pane_comes_back_with_its_page() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let web = m.focused.unwrap_or_default();
         m.update(Action::WebAt { pane: web, url: "https://example.com/b?token=x".into() }.sent_by(Origin::System));
         m.update(Action::WebProfile { pane: web, profile: Some("work".into()) });

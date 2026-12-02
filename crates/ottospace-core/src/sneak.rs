@@ -71,7 +71,17 @@ fn own_id(target: &Target) -> Option<&str> {
 /// row first, and never on a destructive control; the letters left over start the two-letter ones.
 /// e.g. a tab, its × and a pane: `a`, `da`, `s`. `spare`: labels left unused, as for that many
 /// more controls, so an app's elements can be labelled later without changing these.
-fn assign(mut targets: Vec<Target>, spare: usize) -> Vec<Labelled> {
+/// A control with a key of its own gets no letters (label `""`, after the rest): its pill says its
+/// key, or none is drawn if it draws the key already.
+fn assign(targets: Vec<Target>, spare: usize) -> Vec<Labelled> {
+    let (keyed, targets): (Vec<Target>, Vec<Target>) = targets.into_iter().partition(|t| t.key.is_some());
+    let keyed = keyed.into_iter().map(|target| Labelled { label: String::new(), target, pill: None });
+    let mut labelled = lettered(targets, spare);
+    labelled.extend(keyed);
+    labelled
+}
+
+fn lettered(mut targets: Vec<Target>, spare: usize) -> Vec<Labelled> {
     ax::reading_order(&mut targets);
     let letters: Vec<char> = ax::ALPHABET.chars().collect();
     let safe = |target: &Target| !own_id(target).is_some_and(destructive);
@@ -136,12 +146,24 @@ impl Sneak {
         let own = targets.into_iter().filter(|t| own_id(t).is_some()).collect();
         let mut targets = assign(own, room.into());
         sneak_place::place(&mut targets);
-        (!targets.is_empty()).then(|| Self { targets, typed: String::new(), hid_overlay: false, app: None })
+        // Keys alone: nothing to type.
+        targets.iter().any(|t| !t.label.is_empty()).then(|| Self {
+            targets,
+            typed: String::new(),
+            hid_overlay: false,
+            app: None,
+        })
     }
 
-    /// The labels still in play: those that start with what was typed.
+    /// The labels still in play: those that start with what was typed. A key's pill shows until
+    /// a letter is typed.
     pub fn visible(&self) -> impl Iterator<Item = &Labelled> {
         self.targets.iter().filter(|t| t.label.starts_with(&self.typed))
+    }
+
+    /// Whether a label is left to type: not only keys.
+    pub fn has_letters(&self) -> bool {
+        self.targets.iter().any(|t| !t.label.is_empty())
     }
 
     /// Whether a frame that drew `drawn` moved or dropped a labelled control.
@@ -153,13 +175,18 @@ impl Sneak {
     /// longer drawn loses its label, so its letters cannot reach what took its place; a new
     /// control gets none until the mode starts again. An app's labels follow its reads instead.
     pub fn redraw(&mut self, drawn: &[Target]) {
+        // A control that gained a key loses its letters (a tab moved into the first nine); one that
+        // lost its key goes: letters are given only as the mode starts.
         self.targets.retain_mut(|t| match drawn.iter().find(|d| d.source == t.target.source) {
             _ if own_id(&t.target).is_none() => true,
-            Some(now) => {
+            Some(now) if now.key.is_some() || t.target.key.is_none() => {
+                if now.key.is_some() {
+                    t.label.clear();
+                }
                 t.target = now.clone();
                 true
             }
-            None => false,
+            _ => false,
         });
         sneak_place::place(&mut self.targets);
     }
@@ -185,10 +212,10 @@ impl Sneak {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ax::Frame;
+    use crate::ax::{Frame, Shortcut};
 
     fn own(id: &str, x: f64, y: f64) -> Target {
-        Target { frame: Frame { x, y, w: 20., h: 20. }, source: Source::Own { id: id.into() }, clip: None }
+        Target { frame: Frame { x, y, w: 20., h: 20. }, source: Source::Own { id: id.into() }, clip: None, key: None }
     }
 
     /// `n` controls in a row, left to right: `c0`, `c1`, ...
@@ -221,11 +248,63 @@ mod tests {
             frame: Frame { x: 0., y: 0., w: 9., h: 9. },
             source: Source::App { pane: 1, path: vec![0], role: "AXButton".into(), at: Frame::default() },
             clip: None,
+            key: None,
         };
         let sneak = Sneak::new(vec![node.clone(), own("rail:apps", 0., 40.)]).unwrap();
         assert_eq!(sneak.targets.len(), 1);
         assert_eq!(label_of(&sneak, "rail:apps"), "a");
         assert!(Sneak::new(vec![node]).is_none());
+    }
+
+    /// A control with a key of its own (the top row's ⌘⌃B) takes no letter: its pill says its key
+    /// until a letter is typed; one that draws its key (Home's caps) has no pill.
+    #[test]
+    fn a_control_with_a_key_shows_its_key_not_letters() {
+        let key = |id: &str, x: f64, key: Shortcut| Target { key: Some(key), ..own(id, x, 0.) };
+        let bug = key("top:bug", 0., Shortcut::Key("⌘⌃B".into()));
+        let caps = key("home:terminal", 30., Shortcut::Drawn);
+        let mut sneak = Sneak::new(vec![bug.clone(), caps, own("rail:apps", 60., 0.)]).unwrap();
+        assert_eq!((label_of(&sneak, "rail:apps"), label_of(&sneak, "top:bug")), ("a", ""));
+        let drawn = sneak.targets.iter().find(|t| own_id(&t.target) == Some("home:terminal")).unwrap();
+        assert_eq!((drawn.label.as_str(), drawn.pill), ("", None), "no pill on a control that draws its key");
+        // In the state: no `key` and no `pill` for it; a key's pill says its text (the SDK's shape).
+        let json = |t: &Labelled| serde_json::to_value(t).unwrap();
+        assert!(json(drawn).get("key").is_none() && json(drawn).get("pill").is_none());
+        let pill = sneak.targets.iter().find(|t| t.target == bug).unwrap();
+        assert_eq!(json(pill)["key"], "⌘⌃B");
+        assert_eq!(
+            (pill.text(), pill.pill.map(|p| p.w)),
+            ("⌘⌃B", Some(sneak_place::KEY_PAD + 3. * sneak_place::KEY_GLYPH))
+        );
+        assert_eq!(sneak.visible().filter(|t| t.pill.is_some()).count(), 2);
+        assert_eq!(sneak.type_letter('x'), Typed::NoLabel, "a key is not typed as letters");
+        assert_eq!(sneak.type_letter('a'), Typed::Chosen("rail:apps".into()));
+        // Keys alone: nothing to type, no mode.
+        assert!(Sneak::new(vec![bug]).is_none());
+    }
+
+    /// A control that gains a key mid-mode (a tab moved into the first nine) shows it, its letters
+    /// gone; one that loses its key (a space selected) goes: no letters mid-mode.
+    #[test]
+    fn a_redraw_keeps_letters_and_keys_apart() {
+        let key = |id: &str, k: &str| Target { key: Some(Shortcut::Key(k.into())), ..own(id, 0., 0.) };
+        let start = vec![own("tab:10", 0., 0.), key("space:1", "⌘⌃2"), key("tab:2", "⌘2"), own("pane:1", 0., 50.)];
+        let mut sneak = Sneak::new(start).unwrap();
+        sneak.redraw(&[key("tab:10", "⌘9"), own("space:1", 0., 0.), key("tab:2", "⌘1"), own("pane:1", 0., 50.)]);
+        let shown: Vec<_> = sneak.targets.iter().map(|t| (own_id(&t.target).unwrap(), t.text())).collect();
+        assert_eq!(shown, [("tab:10", "⌘9"), ("pane:1", label_of(&sneak, "pane:1")), ("tab:2", "⌘1")]);
+        assert!(label_of(&sneak, "tab:10").is_empty() && sneak.targets.iter().all(|t| t.pill.is_some()));
+    }
+
+    #[test]
+    fn a_typed_letter_hides_the_keys() {
+        let bug = Target { key: Some(Shortcut::Key("⌘⌃B".into())), ..own("top:bug", 0., 0.) };
+        let mut sneak = Sneak::new([vec![bug], row(30)].concat()).unwrap();
+        let first = label_of(&sneak, "c29").chars().next().unwrap();
+        assert_eq!(sneak.type_letter(first), Typed::Narrowed);
+        assert!(sneak.visible().all(|t| !t.label.is_empty()));
+        sneak.backspace();
+        assert!(sneak.visible().any(|t| t.label.is_empty()), "back to nothing typed: the key again");
     }
 
     #[test]
