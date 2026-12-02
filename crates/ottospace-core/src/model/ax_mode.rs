@@ -152,7 +152,8 @@ mod tests {
 
     fn sneak(m: &mut Model, origin: Origin) -> Vec<Effect> {
         let frame = crate::ax::Frame { x: 0., y: 0., w: 20., h: 20. };
-        let target = crate::ax::Target { frame, source: crate::ax::Source::Own { id: "c0".into() }, clip: None, key: None };
+        let target =
+            crate::ax::Target { frame, source: crate::ax::Source::Own { id: "c0".into() }, clip: None, key: None };
         m.update(Action::Sneak { targets: vec![target] }.sent_by(origin))
     }
 

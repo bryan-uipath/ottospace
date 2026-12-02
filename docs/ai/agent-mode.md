@@ -1,6 +1,7 @@
 # Agent mode on an app pane: See, See and act
 
-A design. 2026-11-15. Stages (a) and (b) are built: see "as built" below.
+A design. 2026-11-15. Stages (a) and (b) are built: see "as built" below. **The grant rule of
+stage (b) is superseded by "Every window, every task (2026-11-29)"**, next.
 
 The owner made a workspace, added Spotify, and asked its task "what app am i using right now",
 "testing to see if the agent could see the spotify app (and potentially help me automate it)".
@@ -15,6 +16,39 @@ This is the "separate trust decision" that `CLAUDE.md` (Control socket),
 [accessibility.md](1-initial-brainstorm/accessibility.md) ("Next step 2", lines 186-199) and
 [sneak-apps.md](sneak-apps.md) ("What is not allowed", lines 82-88) leave open. Its answer: the
 user grants it per pane, to one task, and every use shows.
+
+## Every window, every task (2026-11-29)
+
+The owner: "the model we should have is that, if i have a window in ottospace, it should be usable
+by default". Slack was placed first, a task started there later, and the task could read nothing:
+the pane stayed at Off (stage (b): a pane where a task comes later stays Off). A task started in
+its own workspace could not reach a window in another one at all.
+
+Decided, and built:
+
+- **A grant is the pane's, for every task.** `Grant { level }`, no task. Its level is the user's
+  pick on the robot (`AgentMode.chosen`), else the default (`agent_mode` setting, default `act`);
+  Off while the flag is off. Whoever opened the pane (the user, a client's `open_app` or fill, the
+  system), in whatever workspace, it starts at the default.
+- **Any task's agent reads any app pane at See or more** (`Model::app_access`): its live pass is
+  still required (no pass, a made-up or dead one: refused), one read and one look a second, a
+  password field still has no value. Terminals are unchanged: a task's agent reads only its own
+  workspace's (`pane_access`).
+- **The user's pick is kept** over a restart (`layout.json`) and in a tab mark, Off included, and
+  read back it is the pane's again once a window of the same app fills it, whoever fills it. No
+  offer, no click to accept. An older record's `task` is ignored. A slot's pick waits the same way
+  while its window is away.
+- **`workspace` lists the rest** (`elsewhere`): every other workspace's app panes with their
+  grants, so an agent with only the MCP tools can find a pane to read.
+- **Gone:** the offer (`AgentOfferAccept`, the header's "Let … see this?"), the level picked ahead
+  (`AgentMode.ahead`), `by_user` and `from_record` (a pane's origin no longer matters).
+- **Accepted by the owner:** every hosted window is readable by every task's agent, and a level
+  read back from `layout.json` (a file any agent of the same user can write) applies by itself.
+  This reverses the security review's HIGH finding (the first build gave the default to every
+  pane) and its MEDIUM one (a persisted grant only offered), below: both were judged against a
+  per-task grant the owner no longer wants. An agent could already write the `agent_mode` default
+  in `settings.json`.
+- **See and act** still grants only what See does: presses are stage (c).
 
 ## Decided by the owner (2026-11-16)
 
@@ -195,17 +229,18 @@ A small script printed the variable and tried to connect.
   socket (`sandbox.network.allowUnixSockets`). Follow-up: `ottospace mcp`, a stdio server with
   `app_read`, `app_look` and `task_brief` as tools, reading the pass file as `ottospace ctl` does,
   started by the runner outside its sandbox; a `RunnerSpec` field says how each runner is given it.
-- **e2e.** `agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_sets_it`,
+- **e2e** (as of 2026-11-29). `agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it`,
   with a test-only `app_fixture` (an app pane with no window, as the user's pick or a client's):
-  no pass, a made-up pass, a dead one (`GONE`), another task's, Off, a client's pane at Off, the
-  limit, the rows; a client's click, key and ⌘⌃V refused; the user's click and ⌘⌃V set a level; the
-  flag off refuses all. `agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes`:
-  the user's pick is kept in `layout.json`, the default is not; a level planted there comes back
-  Off, a client's fill offers nothing, a client's click on the offer gives nothing, the user's does.
+  no pass, a made-up pass, a dead one (`GONE`), another workspace's task, a client's pane at the
+  default, Off, the limit, the rows; a client's click, key and ⌘⌃V refused; the user's click and
+  ⌘⌃V set a level; the flag off refuses all. `agent_mode_brings_a_kept_level_back_to_its_app`:
+  the user's pick is kept in `layout.json`, the default is not; read back, a client's fill of the
+  same app takes it, an older record's `task` is ignored.
+  `agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes`.
   `e2e-apps` (`OTTOSPACE_E2E` too, so `"as":"user"` keys work):
-  `a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it`, with the stand-in `claude`'s
-  pass: a client's `open_app` at Off refused; the user's See gives the tree (the canary's button
-  in it, `untrusted`) and a 0600 PNG; the user's Off refuses the next read and removes the folder.
+  `a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off`, with the stand-in `claude`'s
+  pass: a client's `open_app` at the default gives the tree (the canary's button in it,
+  `untrusted`) and a 0600 PNG; the user's Off refuses the next read and removes the folder.
 
 ## Web panes: See (2026-12-01)
 
@@ -213,9 +248,10 @@ The owner: agents should drive the browser, exposed through MCP, with agent mode
 default ("keep default the permissions to see + act like we added to agent mode").
 
 - **The grant.** A web pane (`Kind::Web`) is grantable as an app pane is (`agent_mode::grantable`):
-  same `Grant`, robot, menu, default, refusals and property rules. Web panes are opened by the user
-  alone (⌘B, a link's ⌘-click), so one in a task's workspace starts at the default; a restored one
-  at Off. No level is kept over a restart for a web pane (`keep_levels` keeps app panes' only).
+  same `Grant`, robot, menu, default, refusals and property rules: every task's at the default
+  (#590's rule, the owner's choice for web panes too, 2026-12-02), a restored one as well. No level
+  is kept over a restart for a web pane (`keep_levels` keeps app panes' only); another profile sets
+  it Off, as the user's pick.
 - **See.** `app_read` on a web pane asks Chromium's DevTools (`Accessibility.getFullAXTree`, over
   `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
   `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
@@ -228,10 +264,10 @@ default ("keep default the permissions to see + act like we added to agent mode"
   (checked). Not covered: a field in another frame; a look's picture shows what the page shows (a
   password the user reveals included). The reply adds `captured.url`, the address the page committed (`Page.getNavigationHistory`: not
   one still loading) without its query or fragment (a
-  sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
+  sign-in link's token): to the asking task, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
   refused while the page is not on show (a hidden page paints nothing). A restored page, from
-  `layout.json`, a tab mark or a workbook, is a record's (`from_record`): Off. Unanswered DevTools
+  `layout.json`, a tab mark or a workbook, is at the default. Unanswered DevTools
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
   `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,

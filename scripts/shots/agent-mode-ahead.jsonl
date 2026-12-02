@@ -1,6 +1,5 @@
-# Agent mode before a task: Slack placed and set to See in a workspace no task works in. The pick
-# waits (dimmed, "saved for the next task you start here"); the task the user starts there is offered it in the
-# pane's header, and only the user's click gives it.
+# Agent mode before a task: Slack placed in a workspace no task works in is at the default; set to
+# See there, it keeps See once the user starts a task there. Nothing to accept.
 {"env":{"OTTOSPACE_FEATURES":"agent_mode"}}
 {"cmd":"app_fixture","name":"Slack","user":true}
 {"click":"agent:1"}
@@ -11,6 +10,4 @@
 {"cmd":"key","keys":"p l a n space t h e space w e e k","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":500}
-{"shot":"offered"}
-{"click":"agent-offer:1"}
-{"shot":"given"}
+{"shot":"task-started"}
