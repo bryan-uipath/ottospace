@@ -3514,6 +3514,13 @@ impl Workspace {
                     None
                 }
                 // A test's drop on a pane: the user's, as a drag from Finder is.
+                Request::ComposeDrop { paths, pane: Some(pane) }
+                    if matches!(self.model.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) =>
+                {
+                    let paths: Vec<std::path::PathBuf> = paths.iter().map(Into::into).collect();
+                    self.web.drop_files(pane, None, &paths);
+                    None
+                }
                 Request::ComposeDrop { paths, pane: Some(pane) } => {
                     let action = Action::PaneDrop { pane, paths, unreadable: 0 };
                     self.dispatch(action, Origin::User, window, cx);
@@ -6194,6 +6201,13 @@ impl Workspace {
         .on_hover(cx.listener(move |this, hovered: &bool, window, _| {
             if !hovered {
                 send(this, window.mouse_position(), Pointer::Leave, Modifiers::default())
+            }
+        }))
+        // Files from Finder: the page's drop (an upload's drop zone).
+        .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
+        .on_drop(cx.listener(move |this, dropped: &gpui::ExternalPaths, window, _| {
+            if this.model.annotated().is_none() {
+                this.web.drop_files(id, Some(window.mouse_position()), dropped.paths())
             }
         }))
         .child(self.web.body(id, url))

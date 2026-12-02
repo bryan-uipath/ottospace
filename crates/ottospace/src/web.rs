@@ -90,6 +90,8 @@ impl Pages {
         gpui::CursorStyle::Arrow
     }
 
+    pub(crate) fn drop_files(&self, _pane: PaneId, _at: Option<Point<Pixels>>, _paths: &[std::path::PathBuf]) {}
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -129,9 +131,22 @@ mod cef_pages {
         /// A popup's place over the page (a `<select>`'s list), in points, while it shows, and
         /// its newest frame: Chromium paints it apart from the page.
         popup: Option<(Rect, Option<CVPixelBuffer>)>,
+        /// A drag the page started (`start_dragging`), followed by the pane's pointer until let go.
+        drag: Option<Dragging>,
+
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
+    }
+
+    struct Dragging {
+        data: Live<DragData>,
+        /// What the page lets the drag do (copy, move, link).
+        allowed: DragOperationsMask,
+        /// What a drop here would do, as the page says (`update_drag_cursor`).
+        now: DragOperationsMask,
+        /// Over the page: it hears the drag's moves and its drop.
+        inside: bool,
     }
 
     pub(crate) struct Page {
@@ -230,6 +245,35 @@ mod cef_pages {
                     popup.0 = rect.clone();
                 }
                 super::PAINTED.ring();
+            }
+
+            // The page starts a drag (a sortable list's row, selected text): the pane's pointer
+            // carries it (`Pages::pointer`) until let go, over this page only.
+            fn start_dragging(
+                &self,
+                browser: Option<&mut Browser>,
+                drag_data: Option<&mut DragData>,
+                allowed_ops: DragOperationsMask,
+                x: ::std::os::raw::c_int,
+                y: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let (Some(host), Some(source)) = (browser.and_then(|browser| browser.host()), drag_data) else { return 0 };
+                // A copy for the page as the drag's target: without the file contents (an image's),
+                // which a target is never given.
+                let Some(mut data) = ImplDragData::clone(source) else { return 0 };
+                data.reset_file_contents();
+                let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+                let dragging = Dragging { data: Live::new(Clone::clone(&data)), allowed: allowed_ops, now: none, inside: true };
+                self.painter.frame.borrow_mut().drag = Some(dragging);
+                let event = MouseEvent { x, y, modifiers: sys::cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0 };
+                host.drag_target_drag_enter(Some(&mut data), Some(&event), allowed_ops);
+                1
+            }
+
+            fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
+                if let Some(drag) = self.painter.frame.borrow_mut().drag.as_mut() {
+                    drag.now = operation;
+                }
             }
 
             // A GPU frame: Chromium's IOSurface (BGRA), drawn by GPUI's surface as is.
@@ -614,6 +658,9 @@ mod cef_pages {
                 y: f32::from(at.y) as i32,
                 modifiers: flags(modifiers) | held.map_or(0, button_flag),
             };
+            if page.frame.borrow().drag.is_some() {
+                return drag(&page.frame, &host, pointer, &event);
+            }
             let button = |button| {
                 MouseButtonType::from(match button {
                     MouseButton::Right => sys::cef_mouse_button_type_t::MBT_RIGHT,
@@ -640,9 +687,47 @@ mod cef_pages {
             }
         }
 
+        /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
+        /// drop: the user's own drag from Finder (a test's `compose_drop`).
+        pub(crate) fn drop_files(&self, pane: PaneId, at: Option<Point<Pixels>>, paths: &[std::path::PathBuf]) {
+            let Pages::Running(pages) = self else { return };
+            let Some((page, host)) = pages.get(&pane).and_then(|page| Some((page, page.browser.host()?))) else {
+                return;
+            };
+            let Some(mut data) = drag_data_create() else { return };
+            for path in paths {
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                data.add_file(Some(&path.to_string_lossy().as_ref().into()), Some(&name.as_str().into()));
+            }
+            let (x, y) = {
+                let frame = page.frame.borrow();
+                match at {
+                    Some(at) => {
+                        let at = at - frame.origin;
+                        (f32::from(at.x) as i32, f32::from(at.y) as i32)
+                    }
+                    None => (frame.size.0 / 2, frame.size.1 / 2),
+                }
+            };
+            let event = MouseEvent { x, y, modifiers: 0 };
+            let every = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_EVERY);
+            host.drag_target_drag_enter(Some(&mut data), Some(&event), every);
+            host.drag_target_drag_over(Some(&event), every);
+            host.drag_target_drop(Some(&event));
+        }
+
         /// A key pressed while pane `pane` has the keyboard, to its page: its press (`held`: a
         /// repeat), then the text it types. False: no such key.
         pub(crate) fn key(&self, pane: PaneId, key: &Keystroke, held: bool) -> bool {
+            // Esc during the page's drag: the drag ends, as a system drag's does.
+            if key.key == "escape"
+                && let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane).filter(|page| page.frame.borrow().drag.is_some())
+                && let Some(host) = page.browser.host()
+            {
+                cancel_drag(&page.frame, &host);
+                return true;
+            }
             let Some((host, event)) = self.key_event(pane, key) else { return false };
             let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
             let press = KeyEvent {
@@ -889,6 +974,64 @@ mod cef_pages {
         }
     }
 
+    /// The pointer while a page's drag is in flight: its moves are the drag's over the page, its
+    /// leaving the pane leaves it, and its release drops it (on the page, if over it) and ends it.
+    fn drag(frame: &RefCell<Frame>, host: &BrowserHost, pointer: Pointer, event: &MouseEvent) {
+        // Taken out of the frame before Chromium is called: it may call back (`update_drag_cursor`).
+        let Some((data, allowed, now, inside)) =
+            frame.borrow().drag.as_ref().map(|d| (Clone::clone(&*d.data), d.allowed, d.now, d.inside))
+        else {
+            return;
+        };
+        let set_inside = |inside| {
+            if let Some(drag) = frame.borrow_mut().drag.as_mut() {
+                drag.inside = inside;
+            }
+        };
+        match pointer {
+            // No button held: its release was missed (the pane hidden, a picture annotated, the
+            // window left meanwhile): the drag ends, dropping nothing.
+            Pointer::Move(None) => cancel_drag(frame, host),
+            Pointer::Move(Some(_)) => {
+                if !inside {
+                    set_inside(true);
+                    let mut data = data;
+                    host.drag_target_drag_enter(Some(&mut data), Some(event), allowed);
+                }
+                host.drag_target_drag_over(Some(event), allowed);
+            }
+            Pointer::Leave if inside => {
+                set_inside(false);
+                host.drag_target_drag_leave();
+            }
+            // Its own button's release: another's (a right click meanwhile) does not drop it.
+            Pointer::Release { button: MouseButton::Left, .. } => {
+                frame.borrow_mut().drag = None;
+                let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+                let done = if inside {
+                    host.drag_target_drop(Some(event));
+                    now
+                } else {
+                    none
+                };
+                host.drag_source_ended_at(event.x, event.y, done);
+                host.drag_source_system_drag_ended();
+            }
+            _ => {}
+        }
+    }
+
+    /// A page's drag ends without a drop: Esc, or its release missed.
+    fn cancel_drag(frame: &RefCell<Frame>, host: &BrowserHost) {
+        let Some(drag) = frame.borrow_mut().drag.take() else { return };
+        if drag.inside {
+            host.drag_target_drag_leave();
+        }
+        let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+        host.drag_source_ended_at(0, 0, none);
+        host.drag_source_system_drag_ended();
+    }
+
     /// Chromium's flags for the keys held, e.g. ⇧ → `EVENTFLAG_SHIFT_DOWN`.
     fn flags(modifiers: Modifiers) -> u32 {
         use sys::cef_event_flags_t as F;
@@ -926,6 +1069,7 @@ mod cef_pages {
             cursor: gpui::CursorStyle::Arrow,
             view: std::ptr::null_mut(),
             popup: None,
+            drag: None,
             scale: 2.,
             surface: None,
         }));
