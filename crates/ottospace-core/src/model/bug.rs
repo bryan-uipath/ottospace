@@ -99,7 +99,18 @@ impl Model {
         let base = crate::repos::branch_for(&title, |base| taken(&format!("{base}-{tag}")));
         let branch = format!("{base}-{tag}");
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
-        self.making.push(Making { task: id, asked: path.clone(), branch: branch.clone(), bug: true });
+        let (asked, refused) = (path.clone(), Vec::new());
+        let making = Making {
+            task: id,
+            asked,
+            branch: branch.clone(),
+            bug: true,
+            repo: repo.clone(),
+            root: root.clone(),
+            seed: 0,
+            refused,
+        };
+        self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
         // Its own workspace, its conversation open: it says it waits for the worktree.
         self.talk_to(subject, true, effects);

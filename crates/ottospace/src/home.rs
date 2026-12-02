@@ -24,6 +24,11 @@ const BOX_TOP: f32 = 0.18;
 /// The room kept under an empty place's key caps, a share of its height, so they sit above the
 /// floor: 160 points of a window's 846. (A padding's share is of the width: a box's height.)
 const FLOOR_ROOM: f32 = 0.19;
+/// The new-task box at an empty place's foot (`place_box`): its width at most, its margin, and
+/// the room the city keeps clear over the bottom for it.
+const FOOT_WIDTH: f32 = 680.;
+const FOOT_MARGIN: f32 = 24.;
+pub(crate) const FOOT_ROOM: f32 = 160.;
 /// Lines are cut into pieces about this long, in points, so each can fade by itself.
 const PIECE: f32 = 24.;
 /// Half the side of a node's click target, and the room kept between a node and the text.
@@ -330,7 +335,7 @@ impl Workspace {
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
-        let hints = empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints;
+        let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor);
         let list = div()
             .relative()
             .flex()
@@ -341,7 +346,7 @@ impl Workspace {
                 std::mem::replace(drawn.bare.entry(floor).or_default(), bounds) != bounds
             }))
             .children(above)
-            .child(self.hint_list(hints, &prefix, pane, held, cx));
+            .child(self.hint_list(&hints, &prefix, pane, held, cx));
         let shared = drawn.clone();
         let lines = canvas(
             |_, _, _| {},
@@ -360,7 +365,61 @@ impl Workspace {
         let at = self.at_of(floor);
         // With a folder and `code_city`: its city, where the lattice was.
         let backdrop = self.render_city(floor, at, lines.absolute().size_full().into_any_element(), cx);
-        div().relative().size_full().overflow_hidden().child(backdrop).child(place.child(list)).into_any_element()
+        let foot = self.place_box(floor, held, cx);
+        let place = place.child(list);
+        div().relative().size_full().overflow_hidden().child(backdrop).child(place).children(foot).into_any_element()
+    }
+
+    /// `floor` keeps the new-task box at its foot (`Model::box_place`).
+    pub(crate) fn has_foot(&self, floor: Floor) -> bool {
+        let Some(tab) = self.model.box_place() else { return false };
+        match floor {
+            Floor::Main => self.model.tree_at(self.model.main_at()).is_none(),
+            Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
+            Floor::Out(_) => false,
+        }
+    }
+
+    /// `hints` less New task where the box is at the place's foot: it says the same.
+    fn foot_hints(&self, hints: &[empty::Hint], floor: Floor) -> Vec<empty::Hint> {
+        let foot = self.has_foot(floor);
+        hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask)).collect()
+    }
+
+    /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
+    /// the line Esc put aside (or the question) and ⌘N, a click away. None while open elsewhere.
+    fn place_box(&self, floor: Floor, held: Modifiers, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.has_foot(floor) {
+            return None;
+        }
+        let shown = if self.model.compose_placed() {
+            self.render_new_task_centred(relative(1.).into(), cx).into_any_element()
+        } else if self.model.compose.is_none() {
+            let keymap = cx.key_bindings();
+            let stroke = crate::keycaps::stroke(&keymap.borrow(), ottospace_core::commands::Command::NewTask);
+            let (text, colour) = match self.model.kept_line() {
+                Some(line) => (line.lines().next().unwrap_or_default().to_string(), theme::TEXT),
+                None => ("What needs doing?".to_string(), theme::MUTED),
+            };
+            crate::dialog::panel(theme::BORDER_STRONG)
+                .id("place-box")
+                .relative()
+                .p_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .hover(|s| s.border_color(rgb(theme::COMPOSE)))
+                .child(div().flex_1().min_w_0().truncate().text_color(rgb(colour)).child(text))
+                .children(stroke.map(|stroke| crate::keycaps::key_caps(&stroke, held, false)))
+                .child(self.controls.mark("place-box"))
+                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
+                .into_any_element()
+        } else {
+            return None;
+        };
+        let foot = div().absolute().bottom(px(FOOT_MARGIN)).left_0().w_full().px_6().flex().justify_center();
+        Some(foot.child(div().w_full().max_w(px(FOOT_WIDTH)).child(shown)).into_any_element())
     }
 
     /// The home screen: the lattice with a node for each listed task, its heading and key caps
@@ -442,7 +501,13 @@ impl Workspace {
             .items_center()
             .gap_2()
             .children(heading)
-            .child(div().pt_2().child(self.hint_list(empty_hints(on_home, folder), "home", None, held, cx)));
+            .child(div().pt_2().child(self.hint_list(
+                &self.foot_hints(empty_hints(on_home, folder), Floor::Main),
+                "home",
+                None,
+                held,
+                cx,
+            )));
 
         let rows: Vec<_> = (home.needs_you.iter().enumerate())
             .map(|(i, task)| {
@@ -573,6 +638,7 @@ impl Workspace {
             .children(nodes)
             .child(panel)
             .children(legend)
+            .children((!on_home).then(|| self.place_box(Floor::Main, held, cx)).flatten())
             .into_any_element()
     }
 }

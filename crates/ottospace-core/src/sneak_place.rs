@@ -2,7 +2,7 @@
 //! sits beside it, touching its edge, so it never hides what it names; on a large one (a pane) it
 //! sits inside, as it always did. The shell draws the pills at these rects.
 
-use crate::ax::{Frame, Labelled, Source};
+use crate::ax::{Frame, Labelled, Shortcut, Source};
 
 /// A pill's height in points. Its width is padding and a letter's advance each: the shell draws it
 /// this size, so what the state says is what shows.
@@ -26,9 +26,24 @@ pub fn pill_size(label: &str) -> (f64, f64) {
     (PILL_PAD + PILL_LETTER * label.chars().count() as f64, PILL_H)
 }
 
+/// A key's pill (`⌘⌃F`): smaller glyphs, so three fit under the top row's 32-point buttons.
+pub(crate) const KEY_PAD: f64 = 4.;
+pub(crate) const KEY_GLYPH: f64 = 9.;
+
+/// What `l`'s pill takes: its letters', or its key's.
+pub(crate) fn pill_of(l: &Labelled) -> (f64, f64) {
+    match l.target.key {
+        Some(_) => (KEY_PAD + KEY_GLYPH * l.text().chars().count() as f64, PILL_H),
+        None => pill_size(&l.label),
+    }
+}
+
 /// Whether a label inside `target` would hide much of it: under `ROOM` pills wide or high.
 pub fn is_small(target: &Frame, label: &str) -> bool {
-    let (w, h) = pill_size(label);
+    hides(target, pill_size(label))
+}
+
+fn hides(target: &Frame, (w, h): (f64, f64)) -> bool {
     !(target.w >= ROOM * w && target.h >= ROOM * h)
 }
 
@@ -103,10 +118,11 @@ fn holds(a: &Frame, b: &Frame) -> bool {
 /// ×); if none is free, the corner inside it that covers the least, pills above all. The same
 /// labels always get the same rects.
 pub fn place(labels: &mut [Labelled]) {
-    let size: Vec<(f64, f64)> = labels.iter().map(|l| pill_size(&l.label)).collect();
-    let small: Vec<bool> = labels.iter().map(|l| is_small(&l.target.frame, &l.label)).collect();
+    let size: Vec<(f64, f64)> = labels.iter().map(pill_of).collect();
+    let small: Vec<bool> = labels.iter().zip(&size).map(|(l, size)| hides(&l.target.frame, *size)).collect();
     let app: Vec<bool> = labels.iter().map(|l| matches!(l.target.source, Source::App { .. })).collect();
-    let mut order: Vec<usize> = (0..labels.len()).collect();
+    // A control that draws its key gets no pill; others still keep off it.
+    let mut order: Vec<usize> = (0..labels.len()).filter(|&i| labels[i].target.key != Some(Shortcut::Drawn)).collect();
     order.sort_by_key(|&i| (app[i], small[i]));
     let mut pills: Vec<Option<Frame>> = vec![None; labels.len()];
     for i in order {
@@ -153,7 +169,7 @@ mod tests {
 
     fn at(id: &str, label: &str, f: [f64; 4]) -> Labelled {
         let source = Source::Own { id: id.into() };
-        let target = Target { frame: Frame::new(f[0], f[1], f[2], f[3]), source, clip: Some(WINDOW) };
+        let target = Target { frame: Frame::new(f[0], f[1], f[2], f[3]), source, clip: Some(WINDOW), key: None };
         Labelled { label: label.into(), target, pill: None }
     }
 
@@ -253,7 +269,7 @@ mod tests {
         // left cross its left edge. Right, clear of the header's label.
         let pane = Frame::new(320., 99., 500., 400.);
         let source = Source::App { pane: 1, path: vec![0], role: "AXButton".into(), at: Frame::default() };
-        let target = Target { frame: Frame::new(322., 100., 20., 20.), source, clip: Some(pane) };
+        let target = Target { frame: Frame::new(322., 100., 20., 20.), source, clip: Some(pane), key: None };
         let mut labels = own();
         labels.push(Labelled { label: "ta".into(), target, pill: None });
         place(&mut labels);

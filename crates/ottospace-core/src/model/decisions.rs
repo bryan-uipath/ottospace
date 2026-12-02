@@ -192,14 +192,16 @@ impl Model {
     }
 
     /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first (`decision_sources`),
-    /// then as before: P1 first, then the oldest.
+    /// those the user snoozed last, then as before: P1 first, then the oldest.
     pub fn task_inbox(&self) -> Vec<(crate::tasks::Group, &crate::tasks::Task)> {
         let mut rows = self.tasks.inbox();
-        if self.features.on(Feature::DecisionSources) && !self.focus.areas().is_empty() {
-            let out = |task: &crate::tasks::Task| self.task_area(task).is_none();
-            // Stable: within each tier the inbox's own order.
-            rows.sort_by_key(|(group, task)| (*group, *group == crate::tasks::Group::NeedsYou && out(task)));
-        }
+        let focus = self.features.on(Feature::DecisionSources) && !self.focus.areas().is_empty();
+        let out = |task: &crate::tasks::Task| focus && self.task_area(task).is_none();
+        // Stable: within each tier the inbox's own order.
+        rows.sort_by_key(|(group, task)| {
+            let needs = *group == crate::tasks::Group::NeedsYou;
+            (*group, needs && self.snoozed(task.id), needs && out(task))
+        });
         rows
     }
 
@@ -214,7 +216,7 @@ impl Model {
         self.focus.area_of(task.project.as_deref(), repo)
     }
 
-    /// The task ⌘J opens: the first under Needs you, in focus first.
+    /// The task ⌘J opens: the first under Needs you, in focus first, snoozed last.
     pub fn next_task(&self) -> Option<TaskId> {
         let rows = self.task_inbox().into_iter();
         rows.into_iter().find(|(group, _)| *group == crate::tasks::Group::NeedsYou).map(|(_, task)| task.id)
