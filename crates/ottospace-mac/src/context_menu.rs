@@ -7,8 +7,8 @@ use std::ffi::c_void;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSControlStateValueOn, NSEvent, NSMenu, NSMenuItem, NSView};
-use objc2_foundation::{NSPoint, NSString};
+use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOn, NSEvent, NSMenu, NSMenuItem, NSTextField, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 /// One row of the menu.
 pub enum Entry {
@@ -81,4 +81,22 @@ pub unsafe fn pop_up(ns_view: *mut c_void, x: f64, y: f64, entries: &[Entry]) ->
 /// The right mouse button is down now.
 pub fn right_button_down() -> bool {
     NSEvent::pressedMouseButtons() & 2 != 0
+}
+
+/// Asks for a name in AppKit's own dialog (`title`, a field, OK and Cancel) and waits: what was
+/// typed, or none (Cancel, Esc). Only the user's keys type in a dialog AppKit runs.
+///
+/// Main thread, outside any borrow a handler takes (a GPUI update).
+pub fn ask_name(title: &str, info: &str) -> Option<String> {
+    let mtm = MainThreadMarker::new()?;
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(info));
+    alert.addButtonWithTitle(&NSString::from_str("OK"));
+    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), NSSize::new(240., 24.)));
+    alert.setAccessoryView(Some(&field));
+    alert.window().setInitialFirstResponder(Some(&field));
+    let answer = alert.runModal();
+    (answer == NSAlertFirstButtonReturn).then(|| field.stringValue().to_string())
 }

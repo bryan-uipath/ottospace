@@ -896,7 +896,7 @@ mod tests {
         // Open link: as its click (`web_panes` on: a pane).
         open(&mut m, web());
         m.update(Action::RowMenuChoose { index: Some(0) });
-        assert!(m.panes.iter().any(|p| p.kind == Kind::Web { url: url.into() }));
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Web { url: url.into(), profile: None }));
         // A viewer's: opened beside it, as its click is.
         open(&mut m, MenuOf::Link(crate::links::Target::Web(url.into()), Some(1)));
         assert_eq!(

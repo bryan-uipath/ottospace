@@ -83,6 +83,10 @@ pub enum Kind {
     Web {
         #[serde(skip_serializing)]
         url: String,
+        /// Its profile (`model::web`): a login and cookie store of its own, by name; none: the
+        /// default one. Never in the state.
+        #[serde(skip_serializing, default)]
+        profile: Option<String>,
     },
 }
 
@@ -1077,6 +1081,12 @@ pub enum Action {
     /// The user's click on a row's pull request: its link opens in the browser.
     PrOpen {
         path: String,
+    },
+    /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
+    /// name makes one). Its page opens again there.
+    WebProfile {
+        pane: PaneId,
+        profile: Option<String>,
     },
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept.
@@ -3150,6 +3160,7 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
             | Action::WebAt { .. }
@@ -3506,7 +3517,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::WebNew | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+            Action::WebNew | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Marks }
@@ -5879,9 +5890,11 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-            Action::WebNew | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } => {
-                Some(web::USERS_ALONE)
-            }
+            Action::WebNew
+            | Action::WebProfile { .. }
+            | Action::WebPopOut { .. }
+            | Action::WebAddressEdit { .. }
+            | Action::WebStep { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -6937,14 +6950,16 @@ impl Model {
                 // A pane already open on it is focused, not opened again: one on show first.
                 // Not a closing workspace's: focusing it would cancel the user's close.
                 let shown = self.shown_panes();
-                let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of } if *of == url) && !self.in_closing(p.id);
+                let on =
+                    |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
                 let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
                 match open.iter().find(|id| shown.contains(id)).or(open.first()) {
                     Some(&id) => self.focus(id, effects),
                     // A pane on show only: one of another tab would switch tabs.
                     None => {
                         let beside = pane.filter(|pane| shown.contains(pane));
-                        self.open(Kind::Web { url }, Axis::Right, beside, effects);
+                        let profile = self.web_profile_here();
+                        self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
                     }
                 }
             }
@@ -7010,8 +7025,9 @@ impl Model {
                 }
             }
             Action::WebNew => self.web_new(Axis::Right, effects),
+            Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebPopOut { pane } => {
-                if let Some(Kind::Web { url }) = self.pane(pane).map(|p| &p.kind)
+                if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
                     && let Some(url) = web::web_url(url)
                 {
                     effects.push(Effect::OpenWeb { url });
@@ -12911,6 +12927,7 @@ mod tests {
         Action::SetPrs { .. },
         Action::SetHeads { .. },
         Action::PrOpen { .. },
+        Action::WebProfile { .. },
         Action::WebPopOut { .. },
         Action::WebNew,
         Action::WebAddressEdit { .. },
@@ -13391,6 +13408,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
+            Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::WebPopOut { pane: 1 },
             Action::WebNew,
             Action::WebAddressEdit { pane: 1 },
@@ -14416,6 +14434,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::WebNew
+                    | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
                     | Action::WebStep { .. } => Some(web::USERS_ALONE),
@@ -21315,13 +21334,14 @@ mod tests {
             !m.update(open("https://example.com/a")).contains(&Effect::OpenWeb { url: "https://example.com/a".into() })
         );
         let pane = m.focused.filter(|pane| Some(*pane) != from).and_then(|id| m.pane(id)).map(|p| p.kind.clone());
-        assert_eq!(pane, Some(Kind::Web { url: "https://example.com/a".into() }));
+        assert_eq!(pane, Some(Kind::Web { url: "https://example.com/a".into(), profile: None }));
         for url in ["file:///etc/passwd", "javascript:alert(1)"] {
             m.update(open(url));
         }
         assert_eq!(webs(&m), 1);
         // Only the user's click opens one: no action's kind makes a web pane.
-        let split = Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into() } };
+        let split =
+            Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into(), profile: None } };
         m.update(split.sent_by(Origin::Socket));
         assert_eq!(webs(&m), 1);
         // Off, the browser opens it, as before.
@@ -22546,6 +22566,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::WebNew
+                    | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
                     | Action::WebStep { .. } => Some(web::USERS_ALONE),

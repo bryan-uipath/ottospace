@@ -1402,6 +1402,10 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path() },
+    |g| {
+        let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
+        Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
+    },
     |g| Action::WebPopOut { pane: g.pane() },
     |_| Action::WebNew,
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -3175,9 +3179,14 @@ fn check(m: &Model) -> Result<(), String> {
     // A web pane shows a web page, or none known (left for `about:blank`): never a file, a script
     // or another app's link, nor a user before its host.
     for pane in &m.panes {
-        if let Kind::Web { url } = &pane.kind {
+        if let Kind::Web { url, .. } = &pane.kind {
             let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+        // A profile is a name `profile_name` keeps as it is: never a path.
+        if let Kind::Web { profile: Some(name), .. } = &pane.kind {
+            let kept = crate::model::web::profile_name(name);
+            ensure!(kept.as_deref() == Some(name.as_str()), "web pane {} of profile {name:?}", pane.id);
         }
     }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.

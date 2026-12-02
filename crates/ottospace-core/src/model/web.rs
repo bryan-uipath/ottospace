@@ -38,6 +38,15 @@ pub(crate) fn web_url(url: &str) -> Option<String> {
     (web && clean && plain && url.len() <= MAX_ADDRESS).then(|| url.to_string())
 }
 
+/// A profile's name as kept (`Kind::Web::profile`), from what was typed: lower case, letters,
+/// digits, `-` and `_`, at most 32. None: none of them, or `default` (the default profile is none).
+pub fn profile_name(typed: &str) -> Option<String> {
+    let name = typed.trim().to_lowercase();
+    let fits =
+        !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (fits && name != "default").then_some(name)
+}
+
 /// `url` with no user or password before its host: `https://u:p@example.com/x` →
 /// `https://example.com/x`. Only a page's own address is cleaned so: a typed one with them is refused.
 fn without_user(url: &str) -> String {
@@ -90,7 +99,9 @@ impl Model {
         if !self.mark_input_may_start() {
             return;
         }
-        self.open(Kind::Web { url: String::new() }, axis, None, effects);
+        // The focused web pane's profile: a page beside a work page logs in as work.
+        let profile = self.web_profile_here();
+        self.open(Kind::Web { url: String::new(), profile }, axis, None, effects);
         if let Some(id) = web(self) {
             self.web_address_edit(id, effects);
         }
@@ -99,7 +110,7 @@ impl Model {
     /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
     /// after ↵), its URL in a field there, all selected.
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
-        let Some(Kind::Web { url }) = self.pane(pane).map(|p| &p.kind) else { return };
+        let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
         // Only a pane on show has its address to click: none of another tab.
         if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
             return;
@@ -117,7 +128,7 @@ impl Model {
         let Some(url) = address(typed) else { return };
         self.mark_input = None;
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
-            && let Kind::Web { url: was } = &mut found.kind
+            && let Kind::Web { url: was, .. } = &mut found.kind
         {
             *was = url.clone();
             effects.push(Effect::WebLoad { pane, url });
@@ -130,9 +141,35 @@ impl Model {
     pub(crate) fn web_at(&mut self, pane: PaneId, url: &str) {
         let url = web_url(&without_user(url)).unwrap_or_default();
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
-            && let Kind::Web { url: was } = &mut found.kind
+            && let Kind::Web { url: was, .. } = &mut found.kind
         {
             *was = url;
+        }
+    }
+
+    /// The focused web pane's profile: a new page's (⌘B, a link opened beside it).
+    pub(crate) fn web_profile_here(&self) -> Option<String> {
+        match self.focused.and_then(|id| self.pane(id)).map(|p| &p.kind) {
+            Some(Kind::Web { profile, .. }) => profile.clone(),
+            _ => None,
+        }
+    }
+
+    /// The user's choice of web pane `pane`'s profile (none: the default); a name only as
+    /// `profile_name` keeps it. Its page opens again in that profile (the shell's).
+    pub(crate) fn web_profile(&mut self, pane: PaneId, chosen: Option<String>) {
+        let chosen = match chosen {
+            Some(typed) => match profile_name(&typed) {
+                Some(name) => Some(name),
+                None if typed.trim().eq_ignore_ascii_case("default") => None,
+                None => return,
+            },
+            None => None,
+        };
+        if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
+            && let Kind::Web { profile, .. } = &mut found.kind
+        {
+            *profile = chosen;
         }
     }
 
@@ -158,7 +195,7 @@ mod tests {
 
     fn url(m: &Model, pane: PaneId) -> Option<String> {
         match &m.pane(pane)?.kind {
-            Kind::Web { url } => Some(url.clone()),
+            Kind::Web { url, .. } => Some(url.clone()),
             _ => None,
         }
     }
@@ -277,6 +314,40 @@ mod tests {
         // No address yet: nothing to open.
         m.update(Action::WebAt { pane, url: "about:blank".into() }.sent_by(Origin::System));
         assert_eq!(m.update(Action::WebPopOut { pane }), []);
+    }
+
+    #[test]
+    fn a_pane_has_a_profile_of_its_own_and_a_new_page_takes_the_focused_ones() {
+        assert_eq!(profile_name(" Work "), Some("work".into()));
+        assert_eq!(profile_name("client-a_2"), Some("client-a_2".into()));
+        for refused in ["", "default", "has space", "../x", "a/b", &"x".repeat(33)] {
+            assert_eq!(profile_name(refused), None, "{refused}");
+        }
+        let profile = |m: &Model, pane: PaneId| match &m.pane(pane)?.kind {
+            Kind::Web { profile, .. } => Some(profile.clone()),
+            _ => None,
+        };
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        assert_eq!(profile(&m, pane), Some(None));
+        assert_eq!(m.refusal(&Action::WebProfile { pane, profile: None }, Origin::Socket), Some(USERS_ALONE));
+        m.update(Action::WebProfile { pane, profile: Some("Work".into()) });
+        assert_eq!(profile(&m, pane), Some(Some("work".into())));
+        // Not a name: as it was. "default": the default one.
+        m.update(Action::WebProfile { pane, profile: Some("not a name".into()) });
+        assert_eq!(profile(&m, pane), Some(Some("work".into())));
+        // A new page beside it (the picker's Web page, on it): the work profile too.
+        let items = vec![crate::model::PickItem::Web];
+        m.update(Action::OpenPicker { axis: crate::layout::Axis::Right, new_tab: false, items });
+        m.update(Action::PickerChoose { index: Some(0) });
+        m.update(Action::MarkCancel);
+        let other = m.panes.iter().find(|p| p.id != pane && matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
+        assert_eq!(other.and_then(|id| profile(&m, id)), Some(Some("work".into())));
+        m.update(Action::WebProfile { pane, profile: Some("default".into()) });
+        assert_eq!(profile(&m, pane), Some(None));
+        // Never in the state.
+        let state = serde_json::to_string(&m.panes).unwrap_or_default();
+        assert!(!state.contains("work"), "{state}");
     }
 
     #[test]

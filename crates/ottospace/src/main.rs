@@ -6173,7 +6173,7 @@ impl Workspace {
 
     /// A web pane's header: ‹ › ↻ and its address, a field while the user types one (a click on
     /// it). The whole address shows here, never in the state.
-    fn web_header(&self, id: PaneId, url: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn web_header(&self, id: PaneId, url: &str, profile: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         use ottospace_core::model::web::WebStep;
         let (back, forward) = self.web.history(id);
         let button = |name: &'static str, glyph: &'static str, step: WebStep, on: bool| {
@@ -6205,6 +6205,19 @@ impl Workspace {
             button("web-forward", "›", WebStep::Forward, forward),
             button("web-reload", "↻", WebStep::Reload, true),
         ];
+        // Its profile (its own logins and cookies): a click lists them, and New Profile….
+        let chip = div()
+            .id(("web-profile", id))
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .bg(rgb(theme::SELECTED))
+            .text_color(rgb(theme::MUTED))
+            .cursor_pointer()
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .child(profile.unwrap_or("default").to_string())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| this.web_profile_menu(id, window, cx)));
         // ↗: the page in the default browser (the user's logins there), the pane kept.
         let out = !url.is_empty();
         let pop_out = div()
@@ -6257,9 +6270,64 @@ impl Workspace {
             .gap_1()
             .items_center()
             .children(buttons)
+            .child(chip)
             .child(address)
             .child(pop_out)
             .into_any_element()
+    }
+
+    /// Web pane `id`'s profile menu (AppKit's): the default, each profile made, New Profile…
+    /// (a name asked). Shown after this update: AppKit's loops take the events meanwhile.
+    fn web_profile_menu(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        use ottospace_mac::context_menu::{Entry, ask_name, pop_up};
+        // A test run shows none: AppKit's menu would take the keyboard and wait for a hand.
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return;
+        }
+        let at = window.mouse_position();
+        let current = match self.model.pane(id).map(|p| &p.kind) {
+            Some(Kind::Web { profile, .. }) => profile.clone(),
+            _ => return,
+        };
+        let names = self.web.profiles().into_iter().chain(current.clone()).collect::<std::collections::BTreeSet<_>>();
+        let names: Vec<String> = names.into_iter().collect();
+        const NEW: i32 = 100_000;
+        let item =
+            |id: i32, title: &str, checked: bool| Entry::Item { id, title: title.into(), enabled: true, checked };
+        let mut entries = vec![item(0, "default", current.is_none())];
+        entries
+            .extend(names.iter().enumerate().map(|(i, name)| item(i as i32 + 1, name, current.as_ref() == Some(name))));
+        entries.extend([Entry::Separator, item(NEW, "New Profile…", false)]);
+        let by = self.input;
+        cx.spawn_in(window, async move |this, cx| {
+            // The window's view as it is now (it may have closed since the click).
+            let Ok(Some(view)) = cx.update(|window, _| ns_view(window)) else { return };
+            // SAFETY: the window's view, just read live; outside GPUI's updates.
+            let chosen = unsafe { pop_up(view, f32::from(at.x).into(), f32::from(at.y).into(), &entries) };
+            let profile = match chosen {
+                None => return,
+                Some(0) => None,
+                Some(NEW) => {
+                    // Asked again, saying why, until a name it keeps or Cancel.
+                    let mut info = "Its own logins and cookies, by name: letters, digits, - and _.";
+                    loop {
+                        let Some(typed) = ask_name("New Profile", info) else { return };
+                        if let Some(name) = ottospace_core::model::web::profile_name(&typed) {
+                            break Some(name);
+                        }
+                        info = "Not a name it keeps: letters, digits, - and _, at most 32, not \"default\".";
+                    }
+                }
+                Some(at) => match names.get(at as usize - 1) {
+                    Some(name) => Some(name.clone()),
+                    None => return,
+                },
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::WebProfile { pane: id, profile }, by, window, cx);
+            });
+        })
+        .detach();
     }
 
     /// A web pane's page, its pointer and wheel handed to it (`web::Pointer`). A press still
@@ -7478,7 +7546,7 @@ impl Workspace {
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
-            Kind::Web { url } => {
+            Kind::Web { url, .. } => {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
         }
@@ -8489,7 +8557,7 @@ impl Workspace {
                     .items_center()
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
                     .child(match &pane.kind {
-                        Kind::Web { url } => self.web_header(id, url, cx),
+                        Kind::Web { url, profile } => self.web_header(id, url, profile.as_deref(), cx),
                         _ => cut_text(title).into_any_element(),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
@@ -8604,7 +8672,7 @@ impl Workspace {
             self.explorer_body(id, root, cx)
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
-        } else if let Kind::Web { url } = &pane.kind {
+        } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
@@ -10582,7 +10650,9 @@ impl Render for Workspace {
         let shown = self.model.shown_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
-            Kind::Web { url } => Some((p.id, url.as_str(), shown.contains(&p.id), keyboard == Some(p.id))),
+            Kind::Web { url, profile } => {
+                Some((p.id, url.as_str(), profile.as_deref(), shown.contains(&p.id), keyboard == Some(p.id)))
+            }
             _ => None,
         });
         self.web.sync(webs.collect());
