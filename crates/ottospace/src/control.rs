@@ -207,8 +207,11 @@ pub enum Request {
     /// the user's event, not a client's, as on `key`. `"button":"right"`: a `down` or `up` of
     /// the right button (a right click), never a drag. `"button":"middle"`: a `down` or `up` of the
     /// middle button (a mouse's wheel, pressed), and every `move` between them its drag.
+    /// `"tab"`: the window of that tab out instead, `x`, `y` from its top-left.
     Mouse {
         action: MouseAction,
+        #[serde(default)]
+        tab: Option<u32>,
         #[serde(default)]
         button: Button,
         x: f32,

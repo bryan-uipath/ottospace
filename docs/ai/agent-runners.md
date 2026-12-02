@@ -22,6 +22,7 @@ as a tab for what only the TUI does (option c's fallback).**
 | Approvals | `control_request` `can_use_tool` → our `control_response` | server requests `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` → our response |
 | Interrupt | `control_request` `interrupt` | `turn/interrupt` |
 | Side question (btw) | `control_request` `side_question` (undocumented) | none yet |
+| Model mid-flight | `control_request` `set_model` | none yet (`turn/start`'s `model`) |
 | Resume | `--resume <uuid>` | `thread/resume` |
 
 Not `codex exec --json`: it has no approval channel. Its docs offer a read-only sandbox,
@@ -195,7 +196,7 @@ read with `RunnerId::named` where a decision needs it.
   `Chosen { flag }` (we pick the id: `--session-id`) or `Found { how: NewInFolder }` (the CLI
   names it; `agents::find_sessions` finds it). `chooses_session()` asks which.
 - **Structured.** `status` (`Verified | Experimental | None`), `answers` (`AllowOnce`, `Deny`;
-  never a session grant), `interrupt`, `asks`, `side_question` (a btw: see "Side questions").
+  never a session grant), `interrupt`, `asks`, `side_question` (a btw: see "Side questions"), `set_model` (see "Model mid-flight").
 - **Disk.** `held` (the files name the live process) and `cwd` (the files record where it started).
 - **Attach.** `watch`, `take_over_when_idle` (`Yes | No`) and `attach_live`
   (`No | ViaOwnTerminal | ViaDaemon`), stated even where the answer is no.
@@ -217,6 +218,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | interrupt | true | true |
 | asks the user | Some("AskUserQuestion") | None |
 | side question (btw) | true | false |
+| model set mid-flight | true | false |
 | held (live holder on disk) | true | false |
 | cwd on disk | true | true |
 | cwd moves with the agent | true | false |
@@ -652,6 +654,31 @@ reply is drawn), its input. The state has `drawer.native.chats.<key>.btw`: `offe
 
 **Codex: none yet.** Its app server's `thread/fork`, read-only and ephemeral, is the possible
 later route: a fork answers, the main thread never sees it.
+
+## Model mid-flight
+
+The model at the drawer's foot opens a menu (`MenuOf::Model`) of its runner's listed models
+(`Model::talk_models`), the one it runs on checked, while its agent runs in the native view.
+Opt-in per runner: `RunnerSpec::structured.set_model`. A pick is `Action::TalkModel` (the user's
+alone, as the menu is) → `Effect::AgentSetModel` → `Input::SetModel`.
+
+**Claude Code** (probed on 2.1.333, 2026-12-01):
+
+```
+→ {"type":"control_request","request_id":"ottospace-1","request":{"subtype":"set_model","model":"claude-haiku-5-5"}}
+← {"type":"control_response","response":{"subtype":"success","request_id":"ottospace-1","response":{"model":"claude-haiku-5-5"}}}
+```
+
+- Before a turn, between turns and mid-turn: mid-turn, the next model call uses it (that turn's
+  `result` lists both models in `modelUsage`). Each later turn's `system/init` names it.
+- The wire reads the answer to its own request as `Started { model }`: the foot says the new
+  model at once.
+- Kept for its resume: a task's pick rewrites its `@agent` tag (on disk), a session no task owns
+  keeps it in memory (`session_models`). `Start::Resume { model }` passes `--model <id>` (both
+  CLIs take it on a resume; Codex's app server in `thread/resume`). A task's tag that named a
+  model when it was filed resumes on it too.
+
+**Codex**: `turn/start` takes a `model` for its turn; not sent yet.
 
 ## Real-CLI check
 

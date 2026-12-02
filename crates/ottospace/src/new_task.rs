@@ -13,7 +13,7 @@ use ottospace_core::complete::{self, Dropdown, Row};
 use ottospace_core::model::{Pointed, TAG_KEYS, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
-use crate::{Workspace, dialog, ui};
+use crate::{Workspace, dialog, new_task_key, ui};
 
 /// The dropdown's width, and a row's height: the shell knows its room from them.
 const MENU_WIDTH: f32 = 340.;
@@ -796,13 +796,13 @@ impl Workspace {
             .child(self.new_task_body(cx).flex_1().min_h_0())
     }
 
-    /// The box centred over the dimmed panes (`Model::compose_centred`), `width` points wide: the
+    /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide: the
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
-    pub(crate) fn render_new_task_centred(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
         let lifted = ui::lifted(div())
             .id("new-task-centred")
             .relative()
-            .w(px(width))
+            .w_full()
             .occlude()
             .child(self.new_task_body(cx))
             .child(self.controls.mark("new-task-centred"))
@@ -814,7 +814,7 @@ impl Workspace {
             blur_radius: px(120.),
             spread_radius: px(0.),
         };
-        div().rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
+        div().w(width).rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
     }
 
     /// The new-task state's box (or, closed, the line to open it), under the line that says where it goes.
@@ -852,7 +852,7 @@ impl Workspace {
                 .hover(|s| s.border_color(rgb(theme::COMPOSE)))
                 .text_color(rgb(theme::MUTED))
                 .child("What needs doing?")
-                .child(self.controls.mark("drawer:new_task"))
+                .child(self.controls.mark_key("drawer:new_task", new_task_key(cx)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
         });
         div()

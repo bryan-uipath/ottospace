@@ -765,7 +765,8 @@ impl Model {
         if self.talk.as_ref().is_some_and(|talk| talk.task == subject) {
             return;
         }
-        let open = self.drawer_open || self.compose_host() == Some(Host::Drawer);
+        // The box at an empty place's foot is the place's: it opens no drawer.
+        let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
         // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
