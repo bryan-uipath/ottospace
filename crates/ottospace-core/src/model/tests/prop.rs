@@ -3203,10 +3203,11 @@ fn check(m: &Model) -> Result<(), String> {
     // A checkout's dot stands only for a listed checkout: one removed keeps no read or pulse.
     ensure!(m.heads.keys().all(|path| m.repo_listed(path)), "a dot for a checkout that is gone: {:?}", m.heads.keys());
     // A task the user marked done has no agent at work: none runs, or its stop was asked. Nor
-    // is one put away (Done, Later) on the drawer's rail.
+    // is one put away (Done, Later) on the drawer's rail. One still snoozed was put away with
+    // Later, and a report of done waits for its agent's news (`settle_finish` wakes it then).
     for id in m.finish.away.iter().copied() {
         let subject = Subject::Task(id);
-        let done = m.tasks.get(id).is_some_and(|t| t.state == State::Done);
+        let done = !m.snoozed(id) && m.tasks.get(id).is_some_and(|t| t.state == State::Done);
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
@@ -8147,6 +8148,19 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Later on a task whose agent runs, then a report of done: the check took it for the user's
+/// Done with its agent still at work.
+#[test]
+fn seed_1585_a_report_of_done_on_a_later_waits_for_its_agent() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+        Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// Done on a task put away with Later, its agent running: the snooze woke it once the agent
 /// stopped, off the put-away list though done, its Done's Undo offered for a task not put away.
