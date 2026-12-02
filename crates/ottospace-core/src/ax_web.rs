@@ -296,7 +296,7 @@ pub fn agent_address(typed: &str) -> Result<String, &'static str> {
 
 /// Whether `host` (lower case, no port) is this Mac or the local network, read as a browser reads
 /// it: an IPv4 address in any form it takes (`0x7f.1`, `2130706433`, `0177.0.0.1`), IPv6 (also
-/// IPv4 inside it, `::ffff:127.0.0.1`), or a local name. A host it cannot read is local: refused.
+/// IPv4 inside it, `::ffff:127.0.0.1`), or a local name. A host it cannot read, or not ASCII, is local: refused.
 fn local_host(host: &str) -> bool {
     use std::net::{Ipv4Addr, Ipv6Addr};
     let v4 = |ip: Ipv4Addr| {
@@ -308,7 +308,8 @@ fn local_host(host: &str) -> bool {
             || a == 0
             || (a == 100 && (64..128).contains(&b))
     };
-    if host.contains('%') {
+    // Escapes, and what IDNA maps (`１２７．０．０．１` is 127.0.0.1): refused; a name goes as punycode.
+    if host.contains('%') || !host.is_ascii() {
         return true;
     }
     if host.contains(':') {
@@ -443,6 +444,7 @@ mod tests {
         assert_eq!(agent_address("https://8.8.8.8/"), Ok("https://8.8.8.8/".into()));
         assert_eq!(agent_address("https://0x8.0x8.0x8.0x8/").map(|_| ()), Ok(()));
         assert_eq!(agent_address("https://[2606:4700::1111]/").map(|_| ()), Ok(()));
+        assert_eq!(agent_address("https://xn--bcher-kva.example/").map(|_| ()), Ok(()));
         for local in [
             "localhost:3000",
             "http://127.0.0.1:8799/",
@@ -469,6 +471,9 @@ mod tests {
             "http://[fe80::1]/",
             "http://100.64.0.1/",
             "http://127.0.0.1./",
+            "http://１２７．０．０．１/",
+            "http://127。0。0。1/",
+            "http://ｌｏｃａｌｈｏｓｔ/",
         ] {
             assert!(agent_address(local).is_err(), "{local}");
         }
