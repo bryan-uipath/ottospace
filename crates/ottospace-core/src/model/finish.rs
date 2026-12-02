@@ -203,6 +203,9 @@ impl Model {
                 let (before, title) = (task.state, task.title.clone());
                 // The seal plays where it was pressed: the drawer on this task.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
+                // Done ends a Later: else, its agent stopped, the snooze would wake it, off the
+                // put-away list though done.
+                self.finish.snoozed.retain(|snooze| snooze.task != id);
                 self.put_task_away(id, State::Done, effects);
                 // Its workspace first: a terminal of it in the worktree has closed by then.
                 let (hid, book) = self.close_done_space(id, effects).unzip();

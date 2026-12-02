@@ -8108,6 +8108,27 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Done on a task put away with Later, its agent running: the snooze woke it once the agent
+/// stopped, off the put-away list though done, its Done's Undo offered for a task not put away.
+#[test]
+fn seed_34_done_ends_a_later() {
+    let add = |title: &str, priority| {
+        let assign = Assign::default();
+        Action::TaskAdd { title: title.into(), priority, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User)
+    };
+    replay(&[
+        add("a", 2),
+        add("b", 1),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskAwait { id: 2 }.into(),
+        Action::TaskDone { id: 2 }.into(),
+    ])
+    .unwrap();
+}
+
 /// A link a web pane of another tab showed: the user's click brought that tab forward, as #656
 /// means it to, and the check took it for a tab changed by itself.
 #[test]
