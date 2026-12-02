@@ -27,6 +27,7 @@ use ottospace_core::diff::{self, Change, Diff, Sign};
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
@@ -105,7 +106,24 @@ pub struct Look {
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     context: bool,
+    /// The rows drawn last, to measure from (`Rows`).
+    rows: std::cell::RefCell<Rows>,
 }
+
+/// The rows of a transcript as drawn last: each row's id, its child's place in the scroll and what
+/// it showed (`Item::look`, opened); the scroll's size and the sub-agent drilled into then. A
+/// row's height is known again only while all of it is as it was.
+#[derive(Clone, Default, PartialEq)]
+struct Rows {
+    placed: Vec<(u64, usize, RowLook)>,
+    size: (f32, f32),
+    drilled: Option<String>,
+}
+
+type RowLook = ((usize, Option<ottospace_core::transcript::Call>, bool), bool);
+
+/// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
+const LAST_ROWS: usize = 2;
 
 /// A question's context past this many lines folds behind "Show all".
 const FOLD_LINES: usize = 6;
@@ -473,13 +491,13 @@ impl Workspace {
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
             }
-            Start::Resume { runner, session } => {
+            Start::Resume { runner, session, model } => {
                 let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
-                    self.in_checkout(dir)?;
+                    self.resumes_in(subject.task(), dir)?;
                 }
                 let added = crate::talk::resumed(subject.task().is_some(), *runner, self.see_apps(), server.as_ref());
-                (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, None, None, added)
+                (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
@@ -542,6 +560,7 @@ impl Workspace {
         let input = match input {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
+            NativeInput::SetModel(model) => Input::SetModel { model },
             NativeInput::Answer { ticket: n, allow, message } => {
                 let answer = if allow { Answer::Allow } else { Answer::Deny { message } };
                 let Some(ticket) = native.take(n) else { return true };
@@ -812,7 +831,7 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// A click on a link: a web page in the default browser (with `web_panes`, a pane), a file of
+    /// A click on a link: a web page in the default browser (with `web_panes`, a pane; ⌘: the browser), a file of
     /// the repository (or of the viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text
     /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
     /// click, and only what `links::target` gave; a file is checked again with its links
@@ -824,14 +843,19 @@ impl Workspace {
         }
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         match target {
-            // The core decides, as for a terminal's link: with `web_panes` a pane beside, else the browser.
+            // The core decides, as for a terminal's link: with `web_panes` a pane beside, else (or ⌘) the browser.
             Target::Web(url) => {
                 self.drawer.opened.push("web");
                 let pane = match of {
                     Links::File { pane, .. } => Some(*pane),
                     Links::Chat(_) => None,
                 };
-                drop(self.dispatch(Action::LinkOpen { url: url.clone(), pane }, Origin::User, window, cx));
+                drop(self.dispatch(
+                    Action::LinkOpen { url: url.clone(), pane, browser: cmd },
+                    Origin::User,
+                    window,
+                    cx,
+                ));
             }
             Target::File(path) => {
                 let real = std::fs::canonicalize(path).ok();
@@ -974,7 +998,50 @@ impl Workspace {
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
         };
-        let items = t.items().filter(mine).map(|item| self.chat_item(subject, &key, item, cx));
+        let items: Vec<&ottospace_core::transcript::Item> = t.items().filter(mine).collect();
+        // Rows far from the view stand in at their last height: a frame lays out what is seen.
+        let was = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
+        let view = scroll.bounds();
+        let size = (f32::from(view.size.width), f32::from(view.size.height));
+        let opened = |id: u64| look.is_some_and(|look| look.open.contains(&id));
+        let last: HashMap<u64, (usize, RowLook)> = (was.size == size && was.drilled == drilled)
+            .then(|| was.placed.iter().map(|(id, at, row)| (*id, (*at, *row))).collect())
+            .unwrap_or_default();
+        // As it was: the same look, at its place then. Else not measured.
+        let rows: Vec<ottospace_core::shown_rows::Laid> = items
+            .iter()
+            .map(|item| {
+                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == (item.look(), opened(item.id)))?;
+                let b = scroll.bounds_for_item(*at)?;
+                Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
+            })
+            .collect();
+        // Following the latest, the view is the foot (`scroll_to_bottom` moves it at prepaint).
+        let foot = rows.iter().flatten().map(|(at, tall)| at + tall).fold(0., f32::max);
+        let top = if away { f32::from(-scroll.offset().y) } else { (foot - size.1).max(0.) };
+        let shown = ottospace_core::shown_rows::shown(&rows, (top, size.1), LAST_ROWS);
+        self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
+        let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
+        let (mut children, mut placed) = (Vec::new(), Vec::new());
+        for ((item, shown), row) in items.iter().zip(shown).zip(&rows) {
+            // Only a row whose texts are kept stands in: ⌘A and ⌘C still take all of them.
+            let stand = row.filter(|_| !shown && self.drawer.texts.kept(subject, item.id));
+            placed.push((
+                item.id,
+                before + children.len() + usize::from(stand.is_none()),
+                (item.look(), opened(item.id)),
+            ));
+            match stand {
+                Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
+                None => {
+                    children.push(self.drawer.texts.row(subject, item.id));
+                    children.push(self.chat_item(subject, &key, item, cx));
+                }
+            }
+        }
+        if let Some(look) = look {
+            look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
+        }
         let list = div()
             .id(ElementId::Name(format!("chat-scroll:{key}").into()))
             .flex_1()
@@ -989,7 +1056,8 @@ impl Workspace {
             .gap_2()
             .children(dropped)
             .children(context.filter(|_| drilled.is_none()))
-            .children(items)
+            .children(children)
+            .child(self.drawer.texts.rows_end())
             .children(drilled.is_none().then(|| self.done_offer_line(subject, cx)).flatten())
             .children((t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx)))
             .on_scroll_wheel(cx.listener({
@@ -1895,6 +1963,25 @@ impl Workspace {
         let (targets, tips) = (Rc::new(links), ranges.clone());
         let (workspace, of) = (cx.entity().downgrade(), of.clone());
         let clicked = targets.clone();
+        // A right press on a link: its menu at the pointer (Open link, Copy link). Taken before the
+        // text sees it, whose click is any button's: no right click opens a link or an anchor.
+        let (layout, menu_targets, menu_space) = (styled.layout().clone(), targets.clone(), workspace.clone());
+        let pane = match &of {
+            Links::File { pane, .. } => Some(*pane),
+            Links::Chat(_) => None,
+        };
+        let host = host.capture_any_mouse_down(move |e: &MouseDownEvent, window, cx| {
+            let Some(index) = layout.index_for_position(e.position).ok().filter(|_| e.button == MouseButton::Right)
+            else {
+                return;
+            };
+            let Some((_, goes)) = menu_targets.iter().find(|(range, _)| range.contains(&index)) else { return };
+            cx.stop_propagation();
+            if let Goes::Link(link) = goes {
+                let row = MenuOf::Link(link.target.clone(), pane);
+                let _ = menu_space.update(cx, |this, cx| this.open_row_menu_at(row, e.position, window, cx));
+            }
+        });
         let id = ElementId::Name(format!("chat-text:{at}").into());
         let wrap = move |styled: gpui::StyledText| {
             InteractiveText::new(id, styled)
@@ -2746,6 +2833,7 @@ pub enum NativeInput {
     Answer { ticket: u64, allow: bool, message: Option<String> },
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
+    SetModel(String),
 }
 
 impl Native {
