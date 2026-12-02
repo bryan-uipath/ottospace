@@ -417,6 +417,9 @@ pub struct Task {
     /// filed (`colour_for`) and kept, so its badge and tabs look the same after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<u8>,
+    /// The routine it is a run of, by name (`Model::routine_run`). None: no routine's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<String>,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
@@ -794,9 +797,17 @@ impl Tasks {
             made: None,
             work: Vec::new(),
             colour: Some(colour_for(&self.list)),
+            routine: None,
             extra: Default::default(),
         });
         self.next_id
+    }
+
+    /// Makes it a run of the routine `name`.
+    pub fn set_routine(&mut self, id: TaskId, name: &str) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.routine = Some(name.to_string());
+        }
     }
 
     /// The messages queued in its conversation, kept with it.
@@ -886,6 +897,13 @@ impl Tasks {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             (task.agent, task.paths, task.skills) = (agent.filter(fits), paths, kept(skills));
             task.resolved = places.into_iter().flatten().collect();
+        }
+    }
+
+    /// Its `@agent` tag: the model the user picked for it (`claude-haiku-5-5`).
+    pub fn set_agent(&mut self, id: TaskId, agent: String) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
         }
     }
 
@@ -1261,6 +1279,7 @@ mod tests {
             made: None,
             work: Vec::new(),
             colour: None,
+            routine: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

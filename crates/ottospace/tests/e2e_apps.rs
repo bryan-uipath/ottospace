@@ -42,7 +42,21 @@ impl Proc {
         }
         let proc = Self { child, socket, who };
         wait_for(&format!("{name}'s socket"), || UnixStream::connect(&proc.socket).ok().map(|_| ()));
+        if who == "otto" {
+            proc.fold_sidebar();
+        }
         proc
+    }
+
+    /// The sidebar open at start (Repos) folds: it floats over the left pane, where tests click.
+    fn fold_sidebar(&self) {
+        let open = self.call(json!({"cmd": "state"}))["state"]["sidebar"].clone();
+        if let Some(section) = open.as_str() {
+            self.call(json!({"cmd": "section", "section": section}));
+        }
+        wait_for("the sidebar folded", || {
+            self.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+        });
     }
 
     fn call(&self, request: Value) -> Value {
@@ -510,10 +524,12 @@ fn a_canary_window_is_hosted_entered_left_and_restored() {
     if Command::new("cliclick").arg("-V").output().is_ok() {
         // Leave reactivates ottospace only if the canary had the keyboard; ask until it holds.
         bring_forward(otto.child.id(), "ottospace");
-        click_at(global[0] + 100.0, global[1] + crop + 60.0, false);
+        // On screen: the window can start left of the screen's edge (CI's: x -188).
+        let dx = 100f64.max(40.0 - global[0]);
+        click_at(global[0] + dx, global[1] + crop + 60.0, false);
         let clicks = || canary.call(json!({"cmd": "state"}))["windows"][0]["clicks"].as_array().cloned();
         let click = wait_for("the replayed click", || clicks()?.first().and_then(point));
-        assert!(close(click[0], 100.0) && close(click[1], 60.0), "click landed at {click:?}, not (100, 60)");
+        assert!(close(click[0], dx) && close(click[1], 60.0), "click landed at {click:?}, not ({dx}, 60)");
         assert_eq!(state()["mode"], "app");
         otto.call(json!({"cmd": "leave"}));
         wait_for("the window to park after the click", || hosted().filter(at_spot));
@@ -1396,6 +1412,7 @@ fn a_workbook_hosts_its_apps_window_again_beside_its_terminal() {
     // split, the app's window in its pane (no title is kept to find it by) and a new shell.
     let closed = otto.call(json!({"cmd": "close_tab", "index": 0}));
     assert_eq!((kinds(&closed), closed["hosted"].as_object().map(|h| h.len())), (vec![], Some(0)));
+    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
     let row = wait_for("the workbook's row", || rect(&state()["workbooks"][0]["row"]));
     for action in ["down", "up"] {
         let [x, y] = middle(row);
@@ -2850,6 +2867,8 @@ fn a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it() {
             ("FAKE_DIR", &record_s),
             ("FAKE_FIXTURES", &record_s),
             ("FAKE_SAY_PASS", "1"),
+            // No slide: sneak reads Start agent's frame where it is clicked, not mid-slide.
+            ("OTTOSPACE_REDUCE_MOTION", "1"),
         ],
     );
     let state = || otto.call(json!({"cmd": "state"}));

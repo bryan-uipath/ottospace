@@ -11,6 +11,7 @@ default-run = "ottospace"
 workspace = true
 
 [dependencies]
+ottospace-routines = { path = "../ottospace-routines" }
 ottospace-sessions = { path = "../ottospace-sessions" }
 # Drives agent CLIs in their structured modes: the drawer's native conversation.
 ottospace-agents = { path = "../ottospace-agents" }

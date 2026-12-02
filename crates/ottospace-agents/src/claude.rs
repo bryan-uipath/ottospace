@@ -92,6 +92,8 @@ pub struct Claude {
     error: Option<String>,
     /// Side questions sent and not answered yet, by our id: only their lines are read as side events.
     sides: Vec<u64>,
+    /// Model changes sent and not answered yet, by their request id: `ottospace-3`.
+    models: Vec<String>,
 }
 
 impl Claude {
@@ -222,6 +224,7 @@ impl Claude {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
+            Some("control_response") if self.model_set(&record["response"], emit) => {}
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
         }
@@ -232,6 +235,21 @@ impl Claude {
         let named = record["request_id"].as_str()?;
         // The whole id as we wrote it: `btw-01` is not `btw-1`.
         self.sides.iter().copied().find(|id| named == format!("{SIDE}{id}"))
+    }
+
+    /// The answer to a model change of ours: its model, as the next turn's `init` will say it.
+    /// Seen in 2.1.333: `{subtype: success, request_id, response: {model}}`. False: not one.
+    fn model_set(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
+        let Some(at) = self.models.iter().position(|id| response["request_id"] == id.as_str()) else { return false };
+        self.models.remove(at);
+        if response["subtype"] != "success" {
+            // Refused (a model the account lacks): said in the conversation, the old model runs on.
+            let why = response["error"].as_str().unwrap_or("refused");
+            emit.push(Event::Note { text: Untrusted::new(&format!("Model not changed: {why}"), MAX_TEXT) });
+        } else if let Some(model) = model_of(&response["response"]["model"]) {
+            emit.push(Event::Started { session: None, model: Some(model), mode: None });
+        }
+        true
     }
 
     /// The answer to a request of ours: a side question's, else our interrupt's (nothing to read).
@@ -526,6 +544,18 @@ impl Wire for Claude {
                 let id = format!("ottospace-{}", self.next);
                 json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}})
             }
+            Input::SetModel { .. } if !RunnerId::Claude.spec().structured.set_model => {
+                return Err(Refused("no model change"));
+            }
+            Input::SetModel { model } if !ottospace_core::agents::is_name(&model) => {
+                return Err(Refused("not a model's id"));
+            }
+            Input::SetModel { model } => {
+                self.next += 1;
+                let id = format!("ottospace-{}", self.next);
+                self.models.push(id.clone());
+                json!({"type": "control_request", "request_id": id, "request": {"subtype": "set_model", "model": model}})
+            }
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
             }
@@ -762,6 +792,32 @@ mod tests {
         // The CLI's own word for a cut turn, as 2.1.323 sends it after an interrupt (seen in a probe).
         let cut = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}"#;
         assert_eq!(Claude::new().read(cut).events.last(), Some(&Event::TurnFinished { outcome: Outcome::Interrupted }));
+    }
+
+    /// A model change, as 2.1.333 answers it (probe 2026-12-01): its answer names the model, and
+    /// only an answer to one we sent is read as one.
+    #[test]
+    fn a_model_change_is_a_control_request_and_its_answer_the_model() {
+        let mut claude = Claude::new();
+        let line = claude.write(Input::SetModel { model: "claude-haiku-5-5".into() }).unwrap();
+        let sent: Value = serde_json::from_str(&line[0]).unwrap();
+        assert_eq!(sent["request"], json!({"subtype": "set_model", "model": "claude-haiku-5-5"}));
+        let id = sent["request_id"].as_str().unwrap();
+        let answer = |id: &str| {
+            let response = json!({"subtype": "success", "request_id": id, "response": {"model": "claude-haiku-5-5"}});
+            json!({"type": "control_response", "response": response}).to_string()
+        };
+        assert_eq!(claude.read(&answer("ottospace-9")).events, [], "not ours");
+        let model = Some("claude-haiku-5-5".into());
+        assert_eq!(claude.read(&answer(id)).events, [Event::Started { session: None, model, mode: None }]);
+        assert_eq!(claude.read(&answer(id)).events, [], "answered once");
+        // Refused: a note, the model unchanged.
+        let line = claude.write(Input::SetModel { model: "claude-fable-5-2".into() }).unwrap();
+        let id = serde_json::from_str::<Value>(&line[0]).unwrap()["request_id"].as_str().unwrap().to_string();
+        let refused = json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "no access"}});
+        let text = Untrusted::new("Model not changed: no access", MAX_TEXT);
+        assert_eq!(claude.read(&refused.to_string()).events, [Event::Note { text }]);
+        assert_eq!(claude.write(Input::SetModel { model: "--x".into() }), Err(Refused("not a model's id")));
     }
 
     /// A message sent mid-turn, as 2.1.332 answers it (probe 2026-11-25): folded into the turn

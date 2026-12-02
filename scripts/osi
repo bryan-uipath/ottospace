@@ -37,7 +37,7 @@ has_label='([.labels[].name] | index("'"$build_label"'") != null | tostring)'
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=3
+OSI_VERSION=4
 
 tmp=""
 bg=""
@@ -797,10 +797,15 @@ install_web() {
   staged_app=""
   if [ -n "$aside_app" ]; then rm -rf "$aside_app"; fi
   aside_app=""
+  # The web build installed before, to list what is new: of main too.
+  was_commit=""
+  if [ "$channel" = main ] && [ "$(get channel "$state_dir/web")" = main ]; then was_commit="$(get commit "$state_dir/web")"; fi
+  is_sha "$was_commit" 40 || was_commit=""
   write_state "$state_dir/web" "channel=$channel" "ref=$ref" "version=$b_version" "commit=$b_commit" \
     "date=$b_date" "path=$web_app" "command=$web_cmd" "installed=$(now)"
 
   say "Installed ottospace Web $b_version ($(printf '%.7s' "$b_commit")) from $(describe "$channel" "$ref")"
+  if [ "$channel" = main ]; then note_new_commits "$was_commit" "$b_commit"; fi
   say "Start it: ottospace-web (a terminal's permissions), or open -a 'ottospace Web'."
   say "Quit any other ottospace first: they share $(dirname "$state_dir") and the control socket."
   case ":$user_path:" in
