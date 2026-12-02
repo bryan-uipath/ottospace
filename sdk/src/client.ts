@@ -545,7 +545,7 @@ export class Client {
   async appLook(args: { pane: number }): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "app_look", ...args }));
   }
-  /** At See and act on a web pane, for its task: a click on the node `ref` of `appRead`'s tree. */
+  /** At See and act on a web pane, for any task's pass: a click on the node `ref` of `appRead`'s tree. */
   async webClick(args: { pane: number; ref: number }): Promise<WebActReply> {
     return webActReply(await this.send({ cmd: "web_click", ...args }));
   }

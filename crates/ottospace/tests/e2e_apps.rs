@@ -2827,12 +2827,12 @@ fn clicks_reach_hosted_windows_as_the_user_switches_between_their_panes() {
     otto.call(json!({"cmd": "quit"}));
 }
 
-/// Agent mode on a hosted canary: its task's agent (the stand-in `claude`, its pass from a real
-/// start) reads the window's tree and a picture of it only once the user set See; the user's Off
-/// refuses the next read and removes the pictures. A client's `open_app` starts at Off.
+/// Agent mode on a hosted canary: a task's agent (the stand-in `claude`, its pass from a real
+/// start) reads the window's tree and a picture of it at the default, even in a pane a client
+/// opened; the user's Off refuses the next read and removes the pictures.
 #[test]
 #[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
-fn a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it() {
+fn a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off() {
     use std::os::unix::fs::PermissionsExt;
     let root = support::temp(&format!("otto-apps-agent-{}", std::process::id()));
     let (bin, record, home, sessions) =
@@ -2905,21 +2905,14 @@ fn a_task_reads_and_looks_at_the_canary_only_while_the_user_lets_it() {
     let pass = wait_for("its pass", || {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
-    // A client's open_app: Off, refused.
+    // A client's open_app: at the default, See and act, for every task: the tree, labelled
+    // untrusted, and a picture only the user reads.
     let reply = otto.call(json!({"cmd": "open_app", "name": CANARY}));
     let panes = reply["state"]["panes"].as_array().cloned().unwrap_or_default();
     let pane = panes.iter().find(|p| p["kind"]["type"] == "app").and_then(|p| p["id"].as_u64()).expect("its pane");
     let id = pane.to_string();
     wait_for("a frame of its stream", || rect(&state()["shown"][&id]).filter(|shown| shown[2] > 100.0));
-    assert_eq!(state()["state"]["agent_mode"]["panes"][&id], json!({"level": "off", "task": 1}));
-    let off = ask("app_read", pane, &pass);
-    assert!(off["error"].as_str().is_some_and(|e| e.contains("agent mode is off on pane")), "{off}");
-
-    // The user's See (⌘⌃V, ↓, ↵): the tree, labelled untrusted, and a picture only the user reads.
-    user_key("cmd-ctrl-v");
-    user_key("down");
-    user_key("enter");
-    assert_eq!(state()["state"]["agent_mode"]["panes"][&id], json!({"level": "see", "task": 1}));
+    assert_eq!(state()["state"]["agent_mode"]["panes"][&id], json!({"level": "act"}));
     let tree = ask("app_read", pane, &pass);
     assert_eq!((&tree["task"], &tree["captured"]["untrusted"]), (&json!(1), &json!(true)), "{tree}");
     assert_eq!(tree["captured"]["tree"]["role"], "AXWindow", "{tree}");

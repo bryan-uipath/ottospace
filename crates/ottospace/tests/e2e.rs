@@ -15849,15 +15849,15 @@ fn a_live_pass_is_hidden_from_every_client() {
     }
 }
 
-/// Agent mode (flag `agent_mode`): an app pane the user put in a task's workspace starts at the
-/// default (Act) for that task; one a client opened starts at Off. `app_read`, `app_look` and
-/// `ax_tree` answer only that task's agent (its pass) at See or more, each one a row in its
-/// conversation; refused with no pass, a made-up or dead one, another task's, at Off. Only the
-/// user sets a level: the robot's menu by their click or ⌘⌃V; a client's click, key or ⌘⌃V is
-/// refused. Made-up tasks; the pane holds no window (a test run hosts none).
+/// Agent mode (flag `agent_mode`): every app pane is at the default (Act) for every task, whoever
+/// opened it and in whatever workspace. `app_read`, `app_look` and `ax_tree` answer any task's
+/// agent (its pass) at See or more, each one a row in its conversation; refused with no pass, a
+/// made-up or dead one, at Off. Only the user sets a level: the robot's menu by their click or
+/// ⌘⌃V; a client's click, key or ⌘⌃V is refused. Made-up tasks; the pane holds no window (a test
+/// run hosts none).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_sets_it() {
+fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode")];
     let (root, record, env) = native_setup("agent-mode", &[], &extra);
     let otto = launch_env("agent-mode", &env);
@@ -15883,8 +15883,8 @@ fn agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_s
     let mine: u64 = ids(&otto)[0].parse().unwrap();
     otto.call(json!({"cmd": "app_fixture", "name": "Notes"}));
     let theirs: u64 = ids(&otto).iter().map(|id| id.parse().unwrap()).find(|id| *id != mine).unwrap();
-    assert_eq!(panes(&otto)[mine.to_string()], json!({"level": "act", "task": 1}));
-    assert_eq!(panes(&otto)[theirs.to_string()], json!({"level": "off", "task": 1}), "a client's pane: Off");
+    assert_eq!(panes(&otto)[mine.to_string()], json!({"level": "act"}));
+    assert_eq!(panes(&otto)[theirs.to_string()], json!({"level": "act"}), "a client's pane: the default too");
     // Who may read.
     let ask = |cmd: &str, pane: u64, pass: Option<&str>| {
         let mut line = json!({"cmd": cmd, "pane": pane});
@@ -15899,10 +15899,8 @@ fn agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_s
     says(ask("app_read", mine, None), "only a task's agent");
     says(ask("app_read", mine, Some("0123456789abcdef0123456789abcdef")), "no running agent's");
     says(ask("app_read", mine, Some(&"0".repeat(32))), "no running agent's");
-    says(ask("app_read", mine, Some(&second)), "not in task 2's workspace");
-    says(ask("app_read", theirs, Some(&first)), "agent mode is off on pane");
-    says(ask("ax_tree", theirs, Some(&first)), "agent mode is off on pane");
-    // Granted: the read is let through, and finds no window (a test run hosts none).
+    // Task 2's agent, another workspace's, reads it too: let through, and no window (a test run hosts none).
+    says(ask("app_read", theirs, Some(&second)), "no window");
     says(ask("app_read", mine, Some(&first)), "no window");
     says(ask("app_read", mine, Some(&first)), "less than a second");
     says(ask("app_look", mine, Some(&first)), "no picture");
@@ -15912,7 +15910,7 @@ fn agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_s
             o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
         entries.as_array().map_or(0, |e| e.iter().filter(|e| e["notice"] == "app_used").count())
     };
-    assert_eq!(rows(&otto), 5, "the refusals at Off, the reads and the look");
+    assert_eq!(rows(&otto), 3, "task 1's reads and look");
     // A client's key, click or ⌘⌃V toward the level changes nothing.
     let robot = otto.control(&format!("agent:{mine}"));
     otto.click(at(robot, 0.5, 0.5), 1);
@@ -15931,11 +15929,12 @@ fn agent_mode_lets_only_the_workspaces_task_read_an_app_pane_and_only_the_user_s
     otto.user_key("cmd-ctrl-v");
     assert_eq!(menu(&otto), json!({"pane": theirs, "selected": 0}));
     otto.raw(r#"{"cmd":"key","keys":"enter"}"#);
-    assert_eq!(panes(&otto)[theirs.to_string()]["level"], "off", "a client's key is not the menu's");
+    assert_eq!(panes(&otto)[theirs.to_string()]["level"], "act", "a client's key is not the menu's");
     otto.user_key("down");
     otto.user_key("enter");
-    assert_eq!(panes(&otto)[theirs.to_string()], json!({"level": "see", "task": 1}));
-    says(ask("app_read", theirs, Some(&first)), "no window");
+    assert_eq!(panes(&otto)[theirs.to_string()], json!({"level": "see"}));
+    // A look: task 2's read of it may still be under the limit of one a second.
+    says(ask("app_look", theirs, Some(&first)), "no picture");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 
@@ -15965,9 +15964,11 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     let pass = otto.wait_for("its pass", |_| {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
-    // The user's pick (the default, See and act) and a client's (Off), in the task's workspace.
+    // Mail at the default (See and act); Notes, a client's, turned Off by the user (⌘⌃V, ↵ on Off).
     otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
     otto.call(json!({"cmd": "app_fixture", "name": "Notes"}));
+    otto.user_key("cmd-ctrl-v");
+    otto.user_key("enter");
     let grants = otto.call(json!({"cmd": "state"}))["state"]["agent_mode"]["panes"].clone();
     let pane = |level: &str| -> u64 {
         let grants = grants.as_object().unwrap();
@@ -16095,51 +16096,41 @@ fn a_task_agents_wait_ends_when_its_reach_does() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The owner's order: an app pane placed and set to See before any task works in its workspace.
-/// The pick grants nothing and waits; the task the user then starts there is only offered it; a
-/// client's click on the offer gives nothing, the user's gives See to that task.
+/// The owner's order: an app pane placed before any task works in its workspace is at the
+/// default; set to See then, it stays at See once the user starts a task there. Nothing to accept.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn agent_mode_a_level_picked_before_a_task_is_offered_to_it() {
+fn agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes() {
     let (root, _, env) = native_setup("agent-ahead", &[], &[("OTTOSPACE_FEATURES", "agent_mode")]);
     let otto = launch_env("agent-ahead", &env);
     let mode = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["agent_mode"].clone();
     otto.call(json!({"cmd": "app_fixture", "name": "Slack", "user": true}));
     let pane: u64 = mode(&otto)["panes"].as_object().unwrap().keys().next().unwrap().parse().unwrap();
     let key = pane.to_string();
-    // No task here: the user's See (⌘⌃V, ↓, ↵) waits for the next task, and grants nothing.
+    assert_eq!(mode(&otto)["panes"][&key], json!({"level": "act"}), "no task yet: the default");
+    // The user's See (⌘⌃V, ↓, ↵).
     otto.user_key("cmd-ctrl-v");
     otto.user_key("down");
     otto.user_key("enter");
-    let now = mode(&otto);
-    assert_eq!(
-        (&now["panes"][&key], &now["ahead"][&key]),
-        (&json!({"level": "off", "task": null}), &json!({"level": "see"}))
-    );
-    // The user's task in this workspace: Off for it, the pick only offered.
+    assert_eq!(mode(&otto)["panes"][&key], json!({"level": "see"}));
+    // The user's task in this workspace: the pane keeps See.
     otto.user_key("cmd-n");
     otto.user_key("p l a n space t h e space w e e k");
     otto.user_key("enter");
-    let now = otto.wait_for("the task there", |o| Some(mode(o)).filter(|m| m["panes"][&key]["task"] == 1));
-    // Room for the pane's header: the drawer folded (the user's key).
-    otto.user_key("cmd-shift-r");
-    assert_eq!((&now["panes"][&key]["level"], &now["ahead"]), (&json!("off"), &json!({})));
-    let offer = otto.wait_for("the offer drawn", |o| o.control_opt(&format!("agent-offer:{pane}")));
-    otto.click(at(offer, 0.5, 0.5), 1);
-    assert_eq!(mode(&otto)["panes"][&key]["level"], "off", "a client's click on the offer");
-    otto.user_click(at(offer, 0.5, 0.5));
-    assert_eq!(mode(&otto)["panes"][&key], json!({"level": "see", "task": 1}));
-    assert_eq!(otto.control_opt(&format!("agent-offer:{pane}")), None);
+    otto.wait_for("the task there", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["tasks"]["list"].as_array()?.len() == 1).then_some(())
+    });
+    assert_eq!(mode(&otto)["panes"][&key], json!({"level": "see"}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Agent mode on a web page: the user's own page in a task's workspace is that task's at the
-/// default, and only its pass reads it (a test run opens no browser: the read is let through and
-/// finds no page).
+/// Agent mode on a web page: at the default, any task's live pass reads and acts on it (a test run
+/// opens no browser: the read is let through and finds no page); no pass reads nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
+fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode,web_panes")];
     let (root, record, env) = native_setup("agent-web", &[], &extra);
     let otto = launch_env("agent-web", &env);
@@ -16166,7 +16157,7 @@ fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
     otto.user_key("e x a m p l e . c o m enter");
     let panes = otto.call(json!({"cmd": "state"}))["state"]["agent_mode"]["panes"].clone();
     let (page, grant) = panes.as_object().and_then(|p| p.iter().next()).map(|(k, v)| (k.clone(), v.clone())).unwrap();
-    assert_eq!(grant, json!({"level": "act", "task": 1}), "{panes}");
+    assert_eq!(grant, json!({"level": "act"}), "{panes}");
     let page: u64 = page.parse().unwrap();
     let ask = |cmd: &str, pass: Option<&str>| {
         let mut line = json!({"cmd": cmd, "pane": page});
@@ -16179,8 +16170,8 @@ fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
     };
     let says = |error: String, part: &str| assert!(error.contains(part), "{error:?} has no {part:?}");
     says(ask("app_read", None), "only a task's agent");
-    says(ask("app_read", Some(&second)), "not in task 2's workspace");
-    says(ask("app_read", Some(&first)), "no page open");
+    // One read a second per pane, whoever asks: task 2 reads, task 1 looks.
+    says(ask("app_read", Some(&second)), "no page open");
     says(ask("app_look", Some(&first)), "no page open");
     // At See and act its acts are let through too; a bad one is refused before any page is asked.
     let act = |line: Value| {
@@ -16191,21 +16182,17 @@ fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
     says(act(json!({"cmd": "web_click", "pane": page, "ref": 3, "pass": first})), "no page open");
     says(act(json!({"cmd": "web_key", "pane": page, "key": "cmd-q", "pass": first})), "no key");
     says(act(json!({"cmd": "web_go", "pane": page, "url": "file:///etc/passwd", "pass": first})), "not a web address");
-    says(
-        act(json!({"cmd": "web_type", "pane": page, "ref": 3, "text": "x", "pass": second})),
-        "not in task 2's workspace",
-    );
+    says(act(json!({"cmd": "web_type", "pane": page, "ref": 3, "text": "x", "pass": second})), "no page open");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Agent mode over a restart: only a level the user picked is kept in `layout.json`, and read back
-/// it is an offer, never a grant (an agent of the same user can write the file). A level planted
-/// there for a pane the user never picked is offered the same way, and gives nothing by itself; a
-/// client's fill offers nothing; only the user's click on the offer gives the level.
+/// Agent mode over a restart: only a level the user picked is kept in `layout.json`, and read
+/// back it is the pane's again once a window of that app fills it, whoever fills it. An older
+/// record's `task` is ignored. Unpicked panes come back at the default.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes() {
+fn agent_mode_brings_a_kept_level_back_to_its_app() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode")];
     let (root, record, env) = native_setup("agent-kept", &[], &extra);
     let home = PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1);
@@ -16236,7 +16223,7 @@ fn agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes() {
     otto.call(json!({"cmd": "quit"}));
     exits(&mut otto);
 
-    // Kept: the pick, never the default. Then a level planted for Mail, as an agent could write it.
+    // Kept: the pick, never the default. Then Mail turned Off by hand, in an older record's shape.
     fn apps(value: &mut Value, each: &mut dyn FnMut(&mut serde_json::Map<String, Value>)) {
         match value {
             Value::Object(map) if map.get("kind").and_then(|kind| kind.get("type")) == Some(&json!("app")) => each(map),
@@ -16251,14 +16238,13 @@ fn agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes() {
     apps(&mut kept, &mut |pane| {
         found.push((pane["kind"]["name"].clone(), pane.get("agent_mode").cloned()));
         if pane["kind"]["name"] == "Mail" {
-            pane.insert("agent_mode".into(), json!({"level": "act", "task": 1}));
+            pane.insert("agent_mode".into(), json!({"level": "off", "task": 1}));
         }
     });
-    let see = json!({"level": "see", "task": 1});
-    assert_eq!(found, [(json!("Mail"), None), (json!("Notes"), Some(see))]);
+    assert_eq!(found, [(json!("Mail"), None), (json!("Notes"), Some(json!({"level": "see"})))]);
     std::fs::write(&layout, kept.to_string()).unwrap();
 
-    // Read back: both panes wait empty (a test run hosts no window), and grant nothing.
+    // Read back: both panes wait empty (a test run hosts no window), and grant nothing yet.
     let again = launch_env("agent-kept-2", &env);
     let waiting = again.wait_for("the app panes back", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -16270,37 +16256,19 @@ fn agent_mode_brings_a_kept_level_back_only_as_an_offer_the_user_takes() {
     // The sidebar is an overlay: the restart does not reopen Tasks; the user does.
     again.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let pass = pass_of(&again);
-    // Room for the panes' headers: the Tasks section (closed by the row chosen) and the chat closed.
-    if !again.drawn()["state"]["sidebar"].is_null() {
-        again.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    }
-    if again.drawn()["drawer"]["collapsed"] == false {
-        again.user_key("cmd-shift-r");
-    }
-    let offer = |o: &Otto, pane: u64| o.control_opt(&format!("agent-offer:{pane}"));
-    // A client's fill of Notes, the same app: Off, and no offer.
+    // A client's fill of Notes, the same app: its kept See. The user's fill of Mail: Off.
     again.call(json!({"cmd": "focus", "pane": notes}));
     again.call(json!({"cmd": "app_fixture", "name": "Notes"}));
-    assert_eq!(panes(&again)[notes.to_string()], json!({"level": "off", "task": 1}));
-    assert_eq!(offer(&again, notes), None, "a client's fill offers nothing");
-    // The user's fill of Mail: Off, and the planted level only offered.
+    assert_eq!(panes(&again)[notes.to_string()], json!({"level": "see"}));
     again.call(json!({"cmd": "focus", "pane": mail}));
     again.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
-    assert_eq!(panes(&again)[mail.to_string()], json!({"level": "off", "task": 1}));
-    let read = |o: &Otto| {
-        let line = json!({"cmd": "app_read", "pane": mail, "pass": pass});
+    assert_eq!(panes(&again)[mail.to_string()], json!({"level": "off"}));
+    let read = |o: &Otto, pane: u64| {
+        let line = json!({"cmd": "app_read", "pane": pane, "pass": pass});
         o.raw(&line.to_string())["error"].as_str().unwrap_or_default().to_string()
     };
-    assert!(read(&again).contains("agent mode is off on pane"), "{}", read(&again));
-    let button = offer(&again, mail).expect("the offer on the user's fill");
-    // A client's click on it gives nothing; the user's gives the level, and the offer goes.
-    again.click(at(button, 0.5, 0.5), 1);
-    assert_eq!(panes(&again)[mail.to_string()]["level"], "off", "a client's click on the offer");
-    again.user_click(at(button, 0.5, 0.5));
-    assert_eq!(panes(&again)[mail.to_string()], json!({"level": "act", "task": 1}));
-    assert_eq!(offer(&again, mail), None);
-    // Granted now: the read is let through, and finds no window.
-    assert!(read(&again).contains("no window"), "{}", read(&again));
+    assert!(read(&again, mail).contains("agent mode is off on pane"), "{}", read(&again, mail));
+    assert!(read(&again, notes).contains("no window"), "{}", read(&again, notes));
     drop(again);
     let _ = std::fs::remove_dir_all(&root);
 }

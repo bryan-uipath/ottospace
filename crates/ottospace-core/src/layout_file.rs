@@ -1520,21 +1520,17 @@ mod tests {
         assert_eq!(open, [(true, None), (true, Some(2))]);
     }
 
-    /// Over a restart only a level the user picked is kept, for its task, and read back it is
-    /// only an offer: the file is the same user's, so an agent could plant one. Every restored
-    /// pane starts at Off; the same app's window, filled by no client, offers the kept level;
-    /// only the user's click gives it. A planted level is an offer too, and gives nothing alone.
+    /// Over a restart only a level the user picked is kept, and read back it is the pane's again
+    /// once a window of the same app fills it, whoever fills it. Unpicked panes are at the default.
     #[test]
-    fn a_kept_level_comes_back_as_an_offer_only_the_users_click_takes() {
-        use crate::agent_mode::{KEY, Level, USERS_ALONE};
+    fn a_kept_level_comes_back_to_a_window_of_the_same_app() {
+        use crate::agent_mode::{KEY, Level};
         let mut m = Model::default();
-        task(&mut m, "fix zoom");
-        m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         let app = |window, name: &str| Kind::App { window, title: String::new(), bundle: None, name: name.into() };
         m.update(Action::Open { kind: app(1, "Mail"), axis: Right, beside: None });
         m.update(Action::Open { kind: app(2, "Slack"), axis: Right, beside: None });
         let slack = m.focused.unwrap_or_default();
-        m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
+        m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
         assert_eq!(m.agent.level(1), Level::Act, "the default, not picked");
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         let name = |pane: &marks::PaneRecord| match &pane.kind {
@@ -1545,8 +1541,8 @@ mod tests {
             let panes = file.tabs.iter().flat_map(|saved| saved.tab.panes.iter());
             panes.filter_map(|pane| Some((name(pane), pane.extra.get(KEY)?.clone()))).collect()
         };
-        let see = serde_json::json!({ "level": "see", "task": 1 });
-        assert_eq!(kept(&file), [("Slack".to_string(), see.clone())]);
+        let off = serde_json::json!({ "level": "off" });
+        assert_eq!(kept(&file), [("Slack".to_string(), off.clone())]);
         let waiting = |effects: &[Effect], app: &str| {
             let into = effects.iter().find_map(|effect| match effect {
                 Effect::HostWindow { name, into: Some(pane), .. } if name == app => Some(*pane),
@@ -1554,67 +1550,29 @@ mod tests {
             });
             into.unwrap_or_default()
         };
-        let grant = |r: &Model, pane| r.agent.panes.get(&pane).map(|grant| (grant.level, grant.task));
-        // A level planted for Mail (Act), and one for a task that is gone.
-        let mut planted = file.clone();
-        for pane in planted.tabs.iter_mut().flat_map(|saved| saved.tab.panes.iter_mut()) {
-            if name(pane) == "Mail" {
-                pane.extra.insert(KEY.into(), serde_json::json!({ "level": "act", "task": 1 }));
-            }
-        }
-        let (mut r, effects) = restored(&m, planted.clone(), &[], false);
-        let (back, mail) = (waiting(&effects, "Slack"), waiting(&effects, "Mail"));
-        assert_eq!(kept(&r.layout_file(&[], &[], 0)), kept(&planted), "kept while the windows are not there");
-        // Slack's window comes back by itself; the user picks Mail for its pane.
-        for (name, window, origin) in [("Slack", 12, Origin::System), ("Mail", 11, Origin::User)] {
-            r.update(Action::Fill { pane: waiting(&effects, name), kind: app(window, name) }.sent_by(origin));
-        }
-        // Both start at Off (the user's fill too: not the default), each with its offer; written
-        // again, both are kept as offers.
-        assert_eq!((grant(&r, back), grant(&r, mail)), (Some((Level::Off, Some(1))), Some((Level::Off, Some(1)))));
-        assert_eq!(r.agent.offers.keys().copied().collect::<Vec<_>>(), [back.min(mail), back.max(mail)]);
-        assert_eq!(kept(&r.layout_file(&[], &[], 0)), kept(&planted));
-        // A client's click, or the system's, is refused and gives nothing.
-        let accept = Action::AgentOfferAccept { pane: mail };
-        for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(r.refusal(&accept, origin), Some(USERS_ALONE));
-            r.update(accept.clone().sent_by(origin));
-            assert_eq!(grant(&r, mail), Some((Level::Off, Some(1))), "{origin:?}");
-        }
-        // The user's click gives it, once.
-        r.update(Action::AgentOfferAccept { pane: back });
-        assert_eq!(grant(&r, back), Some((Level::See, Some(1))));
-        assert!(!r.agent.offers.contains_key(&back));
-        // The user's own level on Mail ends its offer.
-        r.update(Action::AgentLevel { pane: Some(mail), level: Level::Off });
-        assert!(r.agent.offers.is_empty());
-        assert_eq!(kept(&r.layout_file(&[], &[], 0)), [("Slack".to_string(), see)]);
-        // A task gone, another app's window in the waiting pane, or a client's fill: no offer.
-        let mut gone = file.clone();
-        for pane in gone.tabs.iter_mut().flat_map(|saved| saved.tab.panes.iter_mut()) {
+        // An older record's `task` is read and ignored.
+        let mut older = file.clone();
+        for pane in older.tabs.iter_mut().flat_map(|saved| saved.tab.panes.iter_mut()) {
             if pane.extra.contains_key(KEY) {
-                pane.extra.insert(KEY.into(), serde_json::json!({ "level": "act", "task": 99 }));
+                pane.extra.insert(KEY.into(), serde_json::json!({ "level": "off", "task": 99 }));
             }
         }
-        for (file, kind, origin) in [
-            (gone, app(13, "Slack"), Origin::System),
-            (file.clone(), app(13, "Notes"), Origin::System),
-            (file.clone(), app(14, "Slack"), Origin::Socket),
-        ] {
+        for file in [file.clone(), older] {
             let (mut r, effects) = restored(&m, file, &[], false);
-            let waits = waiting(&effects, "Slack");
-            r.update(Action::Fill { pane: waits, kind }.sent_by(origin));
-            assert_eq!((grant(&r, waits), r.agent.offers.len()), (Some((Level::Off, Some(1))), 0), "{origin:?}");
-            assert_eq!(kept(&r.layout_file(&[], &[], 0)), []);
+            let (back, mail) = (waiting(&effects, "Slack"), waiting(&effects, "Mail"));
+            assert_eq!(kept(&r.layout_file(&[], &[], 0)), [("Slack".to_string(), off.clone())], "kept while waiting");
+            for (name, window, origin) in [("Slack", 12, Origin::Socket), ("Mail", 11, Origin::System)] {
+                r.update(Action::Fill { pane: waiting(&effects, name), kind: app(window, name) }.sent_by(origin));
+            }
+            assert_eq!((r.agent.level(back), r.agent.level(mail)), (Level::Off, Level::Act));
+            assert_eq!(kept(&r.layout_file(&[], &[], 0)), [("Slack".to_string(), off.clone())]);
         }
-        // Moved to another task's workspace, the pick goes with the reset to Off.
-        task(&mut m, "plan");
-        m.update(Action::SpaceOpen { space: Owner::Task { id: 2 } });
-        let to = m.active;
-        m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
-        m.update(Action::MovePane { pane: Some(slack), tab: to });
-        assert_eq!(m.agent.level(slack), Level::Off);
-        assert_eq!(kept(&m.layout_file(&[], &[], 0)), []);
+        // Another app's window in the waiting pane: the default, nothing kept.
+        let (mut r, effects) = restored(&m, file, &[], false);
+        let waits = waiting(&effects, "Slack");
+        r.update(Action::Fill { pane: waits, kind: app(13, "Notes") }.sent_by(Origin::System));
+        assert_eq!(r.agent.level(waits), Level::Act);
+        assert_eq!(kept(&r.layout_file(&[], &[], 0)), []);
     }
 
     #[test]

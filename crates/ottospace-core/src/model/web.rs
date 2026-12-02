@@ -171,11 +171,11 @@ impl Model {
             && *profile != chosen
         {
             *profile = chosen;
-            // Other logins: a task's grant was for the page in the profile before.
+            // Other logins: the grant was for the page in the profile before. Off, as the user's pick.
             if let Some(grant) = self.agent.panes.get_mut(&pane) {
                 grant.level = crate::agent_mode::Level::Off;
             }
-            self.agent.chosen.remove(&pane);
+            self.agent.chosen.insert(pane, crate::agent_mode::Level::Off);
         }
     }
 

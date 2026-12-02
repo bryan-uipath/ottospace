@@ -2549,7 +2549,6 @@ const MAKERS: &[Make] = &[
     |g| Action::AgentMenuMove { delta: g.delta() },
     |g| Action::AgentMenuChoose { index: g.rng.coin().then(|| g.rng.below(4)) },
     |_| Action::AgentMenuClose,
-    |g| Action::AgentOfferAccept { pane: g.app_pane() },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -3304,30 +3303,19 @@ fn check(m: &Model) -> Result<(), String> {
             apps.iter().all(|id| known.contains(id)) && known.len() == apps.len(),
             "grants {known:?} for app panes {apps:?}"
         );
+        // Every app pane is at the user's pick, else the default, for every task; Off with the flag off.
+        let on = m.features.on(Feature::AgentMode);
         for (pane, grant) in &m.agent.panes {
-            let working = m.pane_tasks(*pane);
-            ensure!(
-                grant.task.is_none_or(|task| working.contains(&task)),
-                "pane {pane} granted to {grant:?}, working {working:?}"
-            );
-            ensure!(
-                grant.level == crate::agent_mode::Level::Off || grant.task.is_some(),
-                "pane {pane} above Off with no task"
-            );
+            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default);
+            let want = if on { want } else { crate::agent_mode::Level::Off };
+            ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
         // A pick is kept only for a pane with a grant; a restored one waits only in an empty pane.
-        ensure!(m.agent.chosen.iter().all(|pane| known.contains(pane)), "a pick {:?} of no app pane", m.agent.chosen);
-        let empty = |pane: &PaneId| m.pane(*pane).is_some_and(|pane| pane.kind == Kind::Empty);
-        ensure!(m.agent.restored.keys().all(empty), "a kept level waits on a pane that is not empty");
-        ensure!(m.agent.from_record.iter().all(empty), "a record's app pane waits on a pane that is not empty");
-        let off = |pane: &PaneId| m.agent.level(*pane) == crate::agent_mode::Level::Off && known.contains(pane);
-        ensure!(m.agent.offers.keys().all(off), "an offer on a pane above Off, or on no app pane");
-        // A level picked ahead waits on a pane no task works at, in the tab it was picked in.
-        let waits = |(pane, ahead): (&PaneId, &crate::agent_mode::Ahead)| {
-            m.agent.panes.get(pane).is_some_and(|grant| grant.task.is_none()) && m.tab_of(*pane) == Some(ahead.tab)
-        };
-        ensure!(m.agent.ahead.iter().all(waits), "a level ahead {:?} on a pane with a task", m.agent.ahead);
+        ensure!(m.agent.chosen.keys().all(|pane| known.contains(pane)), "a pick {:?} of no app pane", m.agent.chosen);
+        let waits =
+            |pane: &PaneId| m.pane(*pane).is_some_and(|pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. }));
+        ensure!(m.agent.restored.keys().all(waits), "a kept level waits on a pane that is not empty or a slot");
     }
     if !m.features.on(Feature::AppsSection) {
         ensure!(!shown(Section::Apps), "the Apps section with it off");
@@ -4950,9 +4938,8 @@ impl Run {
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
         let out_filled_before: Vec<u32> = m.out.iter().filter(|o| o.fill).map(|o| o.tab).collect();
-        let (grants_before, ahead_before) = (m.agent.panes.clone(), m.agent.ahead.clone());
-        let offers_before = m.agent.offers.clone();
-        let (default, last_before) = (m.agent.default, m.agent.last.clone());
+        let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
+        let last_before = m.agent.last.clone();
         let slots_before = m.slots.clone();
         let ids_before: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
         // App panes the user put a window in, not slots yet: theirs to keep when it closes.
@@ -5115,43 +5102,15 @@ impl Run {
             m.update(action.clone().sent_by(Origin::System));
             ensure!(m.tabs_out() == out, "the same displays again moved a tab: {out:?}, then {:?}", m.tabs_out());
         }
-        // A level rises only by the user's own choice. A pane kept by its task keeps its level but
-        // for the user's; a pane new to it starts at the default, or Off.
-        let users_level = origin == Origin::User
-            && matches!(
-                action,
-                Action::AgentLevel { .. } | Action::AgentMenuChoose { .. } | Action::AgentOfferAccept { .. }
-            );
-        for (pane, grant) in &m.agent.panes {
-            use crate::agent_mode::Level::Off;
-            match grants_before.get(pane) {
-                Some(was) if was.task == grant.task => ensure!(
-                    users_level || grant.level == was.level,
-                    "{origin:?}'s {action:?} moved pane {pane} from {was:?} to {grant:?}"
-                ),
-                // The user's click on an offer gives its task, which may not be the one in front.
-                Some(was) => ensure!(
-                    grant.level == Off || (users_level && matches!(action, Action::AgentOfferAccept { .. })),
-                    "pane {pane} carried {was:?} to {grant:?}"
-                ),
-                None => ensure!(
-                    grant.level == Off
-                        || (m.agent.by_user.get(pane) == Some(&true)
-                            && (grant.level == default || grant.level == m.agent.default)),
-                    "new pane {pane} at {grant:?}, the default {default:?}: only one the user filled starts above Off"
-                ),
-            }
-        }
-        // A level picked ahead (no task there yet) only by the user's own choice.
-        ensure!(
-            users_level || m.agent.ahead.iter().all(|(pane, ahead)| ahead_before.get(pane) == Some(ahead)),
-            "{origin:?}'s {action:?} picked {:?} ahead",
-            m.agent.ahead
-        );
-        // A pick ahead becomes an offer only in the user's own step: never to a client's task.
-        for (pane, kept) in &m.agent.offers {
-            let new = ahead_before.contains_key(pane) && offers_before.get(pane) != Some(kept);
-            ensure!(!new || origin == Origin::User, "{origin:?}'s {action:?} offered pane {pane}'s pick to {kept:?}");
+        // A pick is the user's own choice, or the one a restore kept for the pane, once its window came.
+        let users_level =
+            origin == Origin::User && matches!(action, Action::AgentLevel { .. } | Action::AgentMenuChoose { .. });
+        for (pane, level) in &m.agent.chosen {
+            let new = chosen_before.get(pane) != Some(level);
+            let kept = restored_before.get(pane).is_some_and(|waiting| waiting.level == *level);
+            // The user's other profile is other logins: Off, as their own pick.
+            let profile = origin == Origin::User && matches!(action, Action::WebProfile { .. }) && *level == Level::Off;
+            ensure!(!new || users_level || kept || profile, "{origin:?}'s {action:?} picked {level:?} for pane {pane}");
         }
         // Only ottospace records a use of an app.
         ensure!(
@@ -8177,6 +8136,38 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A picture zoomed from a fit of 0 (a pane with no size yet) zoomed to 0, under `MIN_ZOOM`.
+#[test]
+fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
+    let app = Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() };
+    let picture = crate::viewer::Read::Picture { width: 640, height: 480, frames: 1, bytes: 1000 };
+    replay(&[
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Right, beside: Some(2), reuse: true, at: None }
+            .sent_by(Origin::User),
+        Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
+        Action::DropPane { source: 4, target: 3, zone: Zone::Center }.sent_by(Origin::User),
+        Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::By { factor: 1.1 }, fit: 0.0 }
+            .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// An agent started at the clock's last millisecond: when its sent mood ends overflowed.
+#[test]
+fn seed_1782_an_agent_started_at_the_last_millisecond_ends_its_mood_in_range() {
+    let known =
+        Known { names: Names { agents: vec!["claude".into()], skills: vec![] }, paths: vec![], entries: vec![] };
+    replay(&[
+        Action::TaskFromLine { line: "fix".into(), known, open: true }.sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 94 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// Later on a task whose agent runs, then a report of done: the check took it for the user's
 /// Done with its agent still at work.

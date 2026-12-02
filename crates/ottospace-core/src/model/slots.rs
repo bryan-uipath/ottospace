@@ -2501,6 +2501,28 @@ mod tests {
         m.update(Action::Open { kind, axis: Right, beside: None });
     }
 
+    /// A level the user picked on a slot waits while its window is away and comes back with the
+    /// next window of its app, after a restore too: never the default in its place.
+    #[test]
+    fn a_slots_agent_level_waits_for_its_next_window() {
+        use crate::agent_mode::Level;
+        let mut m = kept(Matching::Manual);
+        m.update(Action::AgentLevel { pane: Some(2), level: Level::Off });
+        m.update(system(Action::WindowGone { pane: 2, app_running: true, at: 0, was: None }));
+        m.update(system(Action::SlotTick { at: slot::AWAY_MS }));
+        assert!(matches!(m.pane(2).map(|p| &p.kind), Some(Kind::Slot { .. })), "{:?}", m.pane(2));
+        m.update(system(Action::Fill { pane: 2, kind: meetings(3, "Incident two") }));
+        assert_eq!(m.agent.level(2), Level::Off);
+        let file = m.layout_file(&[], &[], 0);
+        let mut r = Model::default();
+        let layout = Box::new(file);
+        r.update(system(Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }));
+        let slot = r.slots.keys().next().copied().unwrap_or_default();
+        assert!(matches!(r.pane(slot).map(|p| &p.kind), Some(Kind::Slot { .. })));
+        r.update(system(Action::Fill { pane: slot, kind: meetings(4, "Incident three") }));
+        assert_eq!(r.agent.level(slot), Level::Off);
+    }
+
     /// "New window" picked into a slot fills it, but the slot owns no window: given back and
     /// another brought in, closing the pane leaves that window open.
     #[test]
