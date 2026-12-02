@@ -5067,12 +5067,11 @@ impl Run {
             };
             ensure!(main == into || m.is_out(into), "left the overview of {was:?} for tab {main}, not {into}");
         }
-        // Only the user's own act opens Decisions.
+        // Only the user's own act opens Decisions: ⌘J, or Done that hid its workspace (#642: what
+        // needs you next shows instead).
         let opened = !decisions_before && m.decisions.is_some();
-        ensure!(
-            !opened || (origin == Origin::User && action == Action::DecisionsOpen),
-            "{action:?} from {origin:?} opened Decisions"
-        );
+        let by_user = matches!(action, Action::DecisionsOpen | Action::TaskDone { .. });
+        ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
             // But over that task's brief: the click leaves the drawer open, the brief kept (#282).
@@ -11375,4 +11374,17 @@ fn seed_1812_a_swap_moves_no_window_another_pane_holds() {
             Action::SlotSwap { pane: 6, with: 2 }.sent_by(Origin::User),
         ])
         .unwrap();
+}
+
+/// Done on the task in front hid its workspace and opened Decisions (#642, what needs you next):
+/// the check took it for Decisions opened by itself.
+#[test]
+fn seed_844_done_that_hides_its_workspace_opens_decisions() {
+    replay(&[
+        restore_tasks("[{\"id\":1000000000,\"title\":\"deploy\",\"state\":\"running\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":\",👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":\"\\tمرحبا../..\",\"made\":{\"repo\":\"مرحبا/\",\"branch\":\"fix\",\"path\":\"/code/app-2\",\"asked\":\"/code/app-2\",\"root\":\"/w\",\"removed\":true},\"agent\":null,\"paths\":[\"ǅ\"],\"resolved\":[\"relative\"],\"skills\":[\"code-review\",\"\"],\"created\":200000000,\"session\":null,\"title_generated\":false,\"materials\":[\"/etc/passwd\",\"/etc/passwd\"],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"\u{7f}\\\\\\\\مرحبا\",\"session\":\"🏳\u{fe0f}\u{200d}🌈 ß\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":1,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":7,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":0}],\"context\":null,\"window\":null}],\"colour\":255},{\"id\":4294967295,\"title\":\"zoom\",\"state\":\"triaged\",\"priority\":200,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"/code/app\",\"worktree\":\"\u{202e}abc~//src/export,\u{feff}\",\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/app-2\",\"/tmp\"],\"skills\":[],\"created\":0,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"finished_at\":200000000,\"colour\":255},{\"id\":1,\"title\":\"x\",\"state\":\"stale\",\"priority\":9,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"app\",\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[\".\\\\ /src/export,@z\"],\"created\":6000,\"session\":null,\"title_generated\":false,\"materials\":[\"\\\"\"],\"refs\":[],\"started_at\":1,\"finished_at\":1,\"work\":[{\"runner\":\"codex\",\"session\":\".\u{7f}\",\"clock\":{\"ms\":0,\"last\":0,\"day\":1,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":30000}],\"context\":60000,\"window\":null}],\"colour\":3,\"tabs\":[1]}]", 0).sent_by(Origin::Socket),
+        Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
+        Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
+        Action::TaskDone { id: 1000000000 }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }
