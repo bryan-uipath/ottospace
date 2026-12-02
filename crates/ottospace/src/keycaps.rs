@@ -3,6 +3,7 @@
 //! rows each shows is the core's (`ottospace_core::empty`).
 
 use gpui::{Context, Div, Keymap, Keystroke, Modifiers, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use ottospace_core::ax::Shortcut;
 use ottospace_core::commands::Command;
 use ottospace_core::empty::{self, Hint};
 use ottospace_core::model::city::At;
@@ -29,7 +30,7 @@ pub fn key_caps(stroke: &Keystroke, held: Modifiers, fired: bool) -> Div {
 }
 
 /// A command's first key in the keymap.
-fn stroke(keymap: &Keymap, command: Command) -> Option<Keystroke> {
+pub(crate) fn stroke(keymap: &Keymap, command: Command) -> Option<Keystroke> {
     key_use::first_stroke(keymap, commands::action(command).as_ref())
 }
 
@@ -83,6 +84,10 @@ impl Workspace {
             && pane.is_none_or(|pane| self.model.focused == Some(pane));
         let row = |hint: Hint| -> Stateful<Div> {
             let stroke = stroke(&keymap, hint.command());
+            // Its caps say its key: sneak mode gives it no letters. Not the explorer row of an empty
+            // pane not focused: its click opens there, ⌘⇧X beside the focused one.
+            let elsewhere = hint == Hint::Explorer && pane.is_some_and(|pane| self.model.focused != Some(pane));
+            let drawn = stroke.as_ref().filter(|_| !elsewhere).map(|_| Shortcut::Drawn);
             let fired = hint == Hint::OpenApp && picking;
             // Room for three caps (⌘⇧X), also with no key, so the labels line up.
             let keys = div().min_w(px(76.)).children(stroke.map(|stroke| key_caps(&stroke, held, fired)));
@@ -100,7 +105,7 @@ impl Workspace {
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .child(keys)
                 .child(hint.label())
-                .child(self.controls.mark(format!("{prefix}:{}", hint.id())));
+                .child(self.controls.mark_key(format!("{prefix}:{}", hint.id()), drawn));
             match hint {
                 Hint::OpenApp => {
                     row.on_click(cx.listener(|this, _, window, cx| this.open_picker(Axis::Right, false, window, cx)))

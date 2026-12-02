@@ -142,8 +142,12 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
 
 /// The first key bound to a command, as the docs write it: "⌘⇧D", "⌘⌥←". None: no key.
 pub fn key_of(keymap: &Keymap, command: Command) -> Option<String> {
-    let action = action(command);
-    let binding = keymap.bindings_for_action(action.as_ref()).next()?;
+    action_key(keymap, action(command).as_ref())
+}
+
+/// The first key bound to `action`, as `key_of` writes it.
+pub fn action_key(keymap: &Keymap, action: &dyn gpui::Action) -> Option<String> {
+    let binding = keymap.bindings_for_action(action).next()?;
     let strokes: Vec<String> = binding.keystrokes().iter().map(|stroke| key_text(stroke.inner())).collect();
     Some(strokes.join(" "))
 }
