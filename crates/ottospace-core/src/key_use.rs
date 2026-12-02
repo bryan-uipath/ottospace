@@ -22,6 +22,9 @@ pub enum Binding {
     PickPane,
     /// ⌘⇧X: a file explorer of the checkout on show.
     FileExplorer,
+    /// ⌘B: a web page beside, its address to type (`web_panes`). ⌘B was Mark Pane's: `mark_pane`'s
+    /// count, of ⌘B and ⌘⇧B, is not read.
+    NewWebPage,
     ClosePane,
     FocusNext,
     /// ⌘⌥ arrows. `focus_dir` was ⌘⌃'s: its count is of the old key, so it is not read.
@@ -57,7 +60,8 @@ pub enum Binding {
     NextSpace,
     NextChat,
     HideSpace,
-    MarkPane,
+    /// ⌘⇧B. `mark_pane` was ⌘B's and ⌘⇧B's: ⌘B is New Web Page's now, its count not read.
+    MarkTab,
     MarkJump,
     MarkNumber,
     Copy,
@@ -85,6 +89,7 @@ pub const ALL: &[Binding] = &[
     Binding::SplitDown,
     Binding::PickPane,
     Binding::FileExplorer,
+    Binding::NewWebPage,
     Binding::ClosePane,
     Binding::FocusNext,
     Binding::FocusWay,
@@ -112,7 +117,7 @@ pub const ALL: &[Binding] = &[
     Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
-    Binding::MarkPane,
+    Binding::MarkTab,
     Binding::MarkJump,
     Binding::MarkNumber,
     Binding::Copy,
@@ -141,6 +146,7 @@ impl Binding {
             Binding::SplitDown => &[C::SplitDown],
             Binding::PickPane => &[C::PickPane, C::PickPaneDown],
             Binding::FileExplorer => &[C::FileExplorer],
+            Binding::NewWebPage => &[C::NewWebPage],
             Binding::ClosePane => &[C::ClosePane],
             Binding::FocusNext => &[C::FocusNext, C::FocusPrev],
             Binding::FocusWay => &[C::FocusLeft, C::FocusRight, C::FocusUp, C::FocusDown],
@@ -165,7 +171,7 @@ impl Binding {
             Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
-            Binding::MarkPane => &[C::MarkPane, C::MarkTab],
+            Binding::MarkTab => &[C::MarkTab],
             Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
@@ -203,6 +209,7 @@ impl Binding {
             | B::SplitDown
             | B::PickPane
             | B::FileExplorer
+            | B::NewWebPage
             | B::ClosePane
             | B::FocusNext
             | B::FocusWay
@@ -223,7 +230,7 @@ impl Binding {
             | B::FoldTab
             | B::ZoomOut
             | B::SaveWorkbook
-            | B::MarkPane
+            | B::MarkTab
             | B::MarkJump
             | B::MarkNumber => Group::Tabs,
             B::NewTask
@@ -252,6 +259,7 @@ impl Binding {
             B::SplitDown => "Terminal below",
             B::PickPane => "New pane, right / below",
             B::FileExplorer => "File explorer of the checkout",
+            B::NewWebPage => "New web page beside",
             B::ClosePane => "Close pane",
             B::FocusNext => "Next / previous pane",
             B::FocusWay => "Focus that way",
@@ -267,7 +275,7 @@ impl Binding {
             B::FoldTab => "Tab out to another display / back in",
             B::ZoomOut => "Every tab at once / back in",
             B::SaveWorkbook => "Save tab as workspace",
-            B::MarkPane => "Mark pane / tab",
+            B::MarkTab => "Mark tab",
             B::MarkJump => "Go to mark by letter",
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
@@ -745,6 +753,7 @@ mod tests {
             [
                 "pick_pane",
                 "file_explorer",
+                "new_web_page",
                 "focus_next",
                 "focus_way",
                 "resize_way",
@@ -846,7 +855,7 @@ mod tests {
             m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         };
         on(&mut m, false);
-        for binding in [Binding::MarkPane, Binding::MarkJump, Binding::MarkNumber] {
+        for binding in [Binding::MarkTab, Binding::MarkJump, Binding::MarkNumber] {
             assert!(!m.binding_on(binding), "{binding:?}");
             m.update(Action::KeyUsed { binding, at: T0 });
         }

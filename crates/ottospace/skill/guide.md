@@ -540,7 +540,7 @@ ottospace ctl '{"cmd":"mark_remove","name":"journal"}'
 - Two ottospaces on one folder each write `marks.json`: before writing, each takes in what the
   other added, changed or removed, mark by mark. A mark made here is not gone because another
   ottospace wrote the file.
-- The user's keys: ⌘B marks or unmarks the focused pane, ⌘⇧B the tab on show; ⌘' and a letter
+- The user's keys: Mark Pane (the Pane menu) marks or unmarks the focused pane, ⌘⇧B the tab on show; ⌘' and a letter
   goes to that mark (`mode` is `mark` in between); ⌘⌥1 to ⌘⌥9 go to the first nine. While
   `mode` is `mark` the wait may be the user's: the pointer requests and every request that
   would take the keyboard (`enter`, `picker`, `compose`, `keys`, `ax_overlay`) fail with "a mark
