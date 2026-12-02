@@ -168,8 +168,14 @@ impl Model {
         };
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { profile, .. } = &mut found.kind
+            && *profile != chosen
         {
             *profile = chosen;
+            // Other logins: a task's grant was for the page in the profile before.
+            if let Some(grant) = self.agent.panes.get_mut(&pane) {
+                grant.level = crate::agent_mode::Level::Off;
+            }
+            self.agent.chosen.remove(&pane);
         }
     }
 

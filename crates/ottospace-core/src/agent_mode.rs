@@ -69,6 +69,11 @@ impl Level {
     }
 }
 
+/// A pane agent mode grants: an app's window, or a web page (`Kind::Web`).
+pub fn grantable(kind: &crate::model::Kind) -> bool {
+    matches!(kind, crate::model::Kind::App { .. } | crate::model::Kind::Web { .. })
+}
+
 /// What a task did, or asked to do, in an app pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

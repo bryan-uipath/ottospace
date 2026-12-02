@@ -79,6 +79,7 @@ rustybuzz = "=0.20.1"
 # C++ wrapper, `CEF_PATH` names its binaries, and it runs from the bundle `scripts/web-bundle`
 # makes. MIT OR Apache-2.0. 156.7: the newest outside the 7-day cooldown.
 cef = { version = "=156.7.0", default-features = false, optional = true }
+base64 = "0.22"
 
 [features]
 web = ["dep:cef"]

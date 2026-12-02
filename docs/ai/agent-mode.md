@@ -207,6 +207,34 @@ A small script printed the variable and tried to connect.
   pass: a client's `open_app` at Off refused; the user's See gives the tree (the canary's button
   in it, `untrusted`) and a 0600 PNG; the user's Off refuses the next read and removes the folder.
 
+## Web panes: See (2026-12-01)
+
+The owner: agents should drive the browser, exposed through MCP, with agent mode's levels and
+default ("keep default the permissions to see + act like we added to agent mode").
+
+- **The grant.** A web pane (`Kind::Web`) is grantable as an app pane is (`agent_mode::grantable`):
+  same `Grant`, robot, menu, default, refusals and property rules. Web panes are opened by the user
+  alone (⌘B, a link's ⌘-click), so one in a task's workspace starts at the default; a restored one
+  at Off. No level is kept over a restart for a web pane (`keep_levels` keeps app panes' only).
+- **See.** `app_read` on a web pane asks Chromium's DevTools (`Accessibility.getFullAXTree`, over
+  `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
+  `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
+  unnamed grouping nodes give way to their children; text runs, line breaks and a text repeating
+  its parent's name go; each node of the tree with a value, whatever its role, is asked of the DOM after the tree (`DOM.describeNode` by its `backendDOMNodeId`,
+  so a shadow root's too); a credential one (`ax_web::secret`: `type=password`, also one the user
+  shows as text, `autocomplete` `current-password`, `new-password`, `one-time-code`), one the DOM
+  cannot describe, and any past the first 200 are an `AXSecureTextField`, so `seen` drops its value
+  and children; so is a value of bullets. Chromium gives a password field no value at all
+  (checked). Not covered: a field in another frame; a look's picture shows what the page shows (a
+  password the user reveals included). The reply adds `captured.url`, the address the page committed (`Page.getNavigationHistory`: not
+  one still loading) without its query or fragment (a
+  sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
+  the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
+  refused while the page is not on show (a hidden page paints nothing). A restored page, from
+  `layout.json`, a tab mark or a workbook, is a record's (`from_record`): Off. Unanswered DevTools
+  asks go with their page.
+- **Act**: next (clicks, typing, going to an address, by a node the last read gave).
+
 ## What exists today
 
 | Piece | Where | What it means here |

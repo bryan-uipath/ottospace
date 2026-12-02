@@ -15333,6 +15333,23 @@ mod tests {
         assert_eq!(m.agent.offers.get(&other), None);
     }
 
+    /// Agent mode on a web page: the user's own page in a task's workspace starts at the default
+    /// for that task, readable by it, as an app pane (a restored one at Off: the property test's rule).
+    #[test]
+    fn agent_mode_grants_a_web_page_as_an_app_pane() {
+        use crate::agent_mode::{AppUse, Level};
+        let mut m = Model::default();
+        let task = add_task(&mut m, "book the flight", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.agent.panes.get(&page).map(|g| (g.level, g.task)), Some((Level::Act, Some(task))));
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));
+        // Another profile is other logins: Off, until the user picks a level again.
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));
+    }
+
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
     /// grant; with no pass, the space of a pane named. A made-up or dead pass gets nothing.
     #[test]
