@@ -79,13 +79,25 @@ impl SessionReader for Codex {
         }
         let mut sessions = Vec::new();
         for path in &rollouts {
-            let Some((head, modified)) = self.heads.get(path, || head(path)) else { continue };
+            let Some((head, modified, len)) = self.heads.get(path, || head(path)) else { continue };
             if dirs.iter().any(|dir| head.cwd.starts_with(dir)) {
                 let (runner, path, last_activity) = (RunnerId::Codex, path.clone(), Some(modified));
                 let Head { id, cwd, started, model, parent } = head;
                 let (pid, busy, holders) = (None, None, Vec::new());
-                let session =
-                    SessionRef { runner, id, cwd, path, started, last_activity, model, pid, busy, holders, parent };
+                let session = SessionRef {
+                    runner,
+                    id,
+                    cwd,
+                    path,
+                    started,
+                    last_activity,
+                    len: Some(len),
+                    model,
+                    pid,
+                    busy,
+                    holders,
+                    parent,
+                };
                 sessions.push(session);
             }
         }
@@ -99,14 +111,14 @@ impl SessionReader for Codex {
     /// The model of the last turn near the end of the rollout, else the first turn's.
     fn model(&self, session: &SessionRef) -> Option<String> {
         let last = self.models.get(&session.path, || Some(last_model(&session.path)));
-        last.and_then(|(model, _)| model).or(session.model.clone())
+        last.and_then(|(model, ..)| model).or(session.model.clone())
     }
 
     /// The thread's name in `<codex home>/session_index.jsonl`, for the sessions that have one.
     /// A rollout itself records no title.
     fn title(&self, session: &SessionRef) -> Option<String> {
         let index = Some(self.home.join("session_index.jsonl")).filter(|_| self.home.is_absolute())?;
-        let (names, _) = self.names.get(&index, || Some(Arc::new(thread_names(&index))))?;
+        let (names, ..) = self.names.get(&index, || Some(Arc::new(thread_names(&index))))?;
         names.get(&session.id).cloned()
     }
 
@@ -119,7 +131,7 @@ impl SessionReader for Codex {
         }
         let mut subs = Vec::new();
         for path in rollouts {
-            let Some((head, modified)) = self.heads.get(&path, || head(&path)) else { continue };
+            let Some((head, modified, len)) = self.heads.get(&path, || head(&path)) else { continue };
             if head.parent.as_deref() == Some(session.id.as_str()) {
                 let Head { id, cwd, started, model, parent } = head;
                 let (runner, last_activity, pid, busy) = (RunnerId::Codex, Some(modified), None, None);
@@ -131,6 +143,7 @@ impl SessionReader for Codex {
                     path,
                     started,
                     last_activity,
+                    len: Some(len),
                     model,
                     pid,
                     busy,

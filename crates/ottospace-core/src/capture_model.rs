@@ -577,7 +577,7 @@ mod tests {
 
     fn controls() -> Vec<Target> {
         let frame = Frame { x: 0.0, y: 0.0, w: 20.0, h: 20.0 };
-        vec![Target { frame, source: Own::Own { id: "rail:apps".into() }, clip: None }]
+        vec![Target { frame, source: Own::Own { id: "rail:apps".into() }, clip: None, key: None }]
     }
 
     #[test]
@@ -717,6 +717,12 @@ mod tests {
         // ⇧↵ too: the row is taken, the draft kept.
         listed.update(Action::ComposeSubmit { open: false });
         assert_eq!((title(&listed), listed.capture.is_some()), (Some("fix >app "), true));
+        // A capture's title in the bar: ⌃G edits no title there, so the line offers none.
+        let mut titled = terminal_and_app();
+        start(&mut titled, None);
+        titled.update(Action::AnnotateLeave { title: true });
+        typed(&mut titled, "fix zoom");
+        assert_eq!(titled.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
         // Esc says no, and so does ×. Typing is no answer: the question goes.
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });
@@ -977,6 +983,10 @@ mod tests {
         // with an empty title. Also when the user typed after it.
         for more in ["", " and mine"] {
             let mut m = terminal_and_app();
+            // A task's conversation the user opened: a client's box goes in that drawer (none opens it).
+            let (state, assign) = (crate::tasks::State::Triaged, Default::default());
+            m.update(Action::TaskAdd { title: "t".into(), priority: 3, state, tab: None, assign });
+            m.update(Action::TaskTalk { id: m.tasks.list[0].id });
             m.update(Action::OpenCompose { text: "run their script".into() }.sent_by(Origin::Socket));
             typed(&mut m, more);
             assert_eq!(title(&m).map(str::to_string), Some(format!("run their script{more}")));
@@ -1036,11 +1046,9 @@ mod tests {
         assert_eq!(m.refusal(&edit, Origin::Socket), None);
     }
 
-    /// The box over a terminal and an app, `overlay_panels` on, with "fix the cart" typed.
+    /// The box over a terminal and an app, with "fix the cart" typed.
     fn boxed() -> Model {
         let mut m = terminal_and_app();
-        let features = crate::features::Features::all().with(crate::features::Feature::OverlayPanels, true);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         m.update(Action::OpenCompose { text: String::new() });
         typed(&mut m, "fix the cart");
         m
@@ -1165,8 +1173,6 @@ mod tests {
         let mut m = terminal_and_app();
         m.update(Action::NewTab);
         m.update(Action::SelectVisibleTab { index: 0 });
-        let features = crate::features::Features::all().with(crate::features::Feature::OverlayPanels, true);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         m.update(Action::OpenCompose { text: String::new() });
         typed(&mut m, "fix the cart");
         pen(&mut m);

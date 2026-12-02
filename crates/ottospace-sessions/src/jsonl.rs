@@ -170,18 +170,18 @@ pub fn time_of(record: &Value) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Cursor;
     use std::io::Write;
     use std::path::{Path, PathBuf};
 
     /// A file path in the temp dir, removed when the test ends, pass or fail.
-    fn temp(name: &str) -> Scratch {
+    pub(crate) fn temp(name: &str) -> Scratch {
         Scratch(std::env::temp_dir().join(format!("ottospace-sessions-{}-{name}", std::process::id())))
     }
 
-    struct Scratch(PathBuf);
+    pub(crate) struct Scratch(PathBuf);
 
     impl Drop for Scratch {
         fn drop(&mut self) {

@@ -2,12 +2,12 @@
 //! What each shows and does is the core's (`ottospace_core::model::finish`); a click is
 //! dispatched as whoever made it.
 
-use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
+use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
 
-use crate::Workspace;
+use crate::{Tooltip, Workspace};
 
 /// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: u32 = 0x34c38f;
@@ -24,8 +24,8 @@ impl Workspace {
             out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));
         }
         if buttons.done {
-            let tip = "I'm done: stop the agent, finish the task (⌘↵)";
-            let done = self.talk_action("talk-done", "✓ Done", tip).text_color(rgb(DONE));
+            let done =
+                self.talk_action_bare("talk-done", "✓ Done").tooltip(Self::done_tip(id, cx)).text_color(rgb(DONE));
             out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
         }
         out
@@ -48,6 +48,7 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
         let done = link("offer-done", "✓ Done", DONE)
+            .tooltip(Self::done_tip(id, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)));
         let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
         let line = line.child("Got what you needed?");
@@ -61,13 +62,28 @@ impl Workspace {
         })
     }
 
+    /// Done's tip, made as it shows: where each terminal is now first, so it never says a
+    /// worktree is kept for a terminal that left it (Done tells them again too).
+    fn done_tip(id: TaskId, cx: &Context<Self>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+        let this = cx.entity().downgrade();
+        move |_, cx| {
+            let tip = this.update(cx, |this, _| {
+                this.tell_terminals();
+                this.model.done_tip(id)
+            });
+            AnyView::from(cx.new(|_| Tooltip(tip.unwrap_or_default().into())))
+        }
+    }
+
     /// Done, as whoever acts: a client's is refused, and told why. The core is told first where
-    /// each terminal is now: one in the task's own worktree keeps it.
+    /// each terminal is now (one in the task's own worktree keeps it) and what each runs: a
+    /// workspace Done closes asks first if one runs something.
     pub(crate) fn done(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         // Its six seconds of Undo count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
         self.tell_terminals();
-        self.dispatch(Action::TaskDone { id }, self.input, window, cx);
+        let running = self.running();
+        self.dispatch(Action::TaskDoneAsked { id, running }, self.input, window, cx);
         cx.notify();
     }
 
@@ -97,6 +113,8 @@ impl Workspace {
             "done": buttons.is_some_and(|b| b.done),
             "snooze": buttons.is_some_and(|b| b.snooze),
             "offered": self.model.done_offered(subject),
+            // Done's tip: what Done does with the task's worktree.
+            "tip": subject.task().map(|id| self.model.done_tip(id)),
             "rects": {
                 "done": rect("talk-done"),
                 "snooze": rect("talk-snooze"),

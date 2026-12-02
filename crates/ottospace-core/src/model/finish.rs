@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use super::{Action, Effect, Envelope, Model, Origin};
+use super::{Action, Effect, Envelope, Model, Origin, Owner};
 use crate::notice::{self, Notice};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
@@ -18,6 +18,31 @@ pub const NEW_TASK_USERS: &str = "only the user takes New task here";
 /// Why Done kept the task's own worktree, when it was not git that said.
 pub const KEPT_TERMINAL: &str = "Kept the worktree: a terminal is in it";
 pub const KEPT_TASK: &str = "Kept the worktree: another task works in it";
+
+/// Why Done keeps the task's own worktree, before git is asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kept {
+    Task,
+    Terminal,
+}
+
+impl Kept {
+    /// The Done line's words, after Done.
+    fn said(self) -> &'static str {
+        match self {
+            Kept::Task => KEPT_TASK,
+            Kept::Terminal => KEPT_TERMINAL,
+        }
+    }
+
+    /// Done's tip's reason, before it: "Keeps worktree fix-login: <reason>".
+    fn reason(self) -> &'static str {
+        match self {
+            Kept::Task => "another task works in it",
+            Kept::Terminal => "a terminal is in it",
+        }
+    }
+}
 /// Why a client's word on the day is refused.
 pub const DAY_SHELLS: &str = "only ottospace says when the day began";
 /// Why a client's report of a worktree removed is refused.
@@ -63,6 +88,10 @@ pub struct DoneOffer {
     pub until: u64,
     /// Why its own worktree was kept: "Kept the worktree: 3 uncommitted changes".
     pub kept: Option<String>,
+    /// Its own workspace left the row with it (`Some`: whether it was on show): Undo brings it back.
+    pub(crate) hid: Option<bool>,
+    /// That workspace's entry in Workspaces, deleted with it (its file too): Undo adds it back.
+    pub(crate) book: Option<crate::workbook::Workbook>,
 }
 
 /// What a task's conversation header offers at its right end, given its agent (`Model::finish`).
@@ -174,13 +203,28 @@ impl Model {
                 let (before, title) = (task.state, task.title.clone());
                 // The seal plays where it was pressed: the drawer on this task.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
+                // Done ends a Later: else, its agent stopped, the snooze would wake it, off the
+                // put-away list though done.
+                self.finish.snoozed.retain(|snooze| snooze.task != id);
                 self.put_task_away(id, State::Done, effects);
+                // Its workspace first: a terminal of it in the worktree has closed by then.
+                let (hid, book) = self.close_done_space(id, effects).unzip();
                 let kept = self.remove_worktree(id, effects);
                 let until = self.now.saturating_add(DONE_MS);
-                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept });
-                if shown {
+                let book = book.flatten();
+                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
+                // Its workspace gone from view: no seal folding into another's rail; what needs
+                // the user next is on show instead, as ⌘J would.
+                if hid == Some(true) {
+                    self.act(self.next_needs_you(), effects);
+                } else if shown {
                     effects.push(Effect::Seal { task: id });
                 }
+            }
+            Action::TaskDoneAsked { id, running } => {
+                // The question is ottospace's own UI: a live window would cover it.
+                self.leave(effects);
+                self.confirm = Some(super::Confirm { running, done: Some(id), ..Default::default() });
             }
             Action::TaskAwait { id } => {
                 let Some(title) = self.tasks.live(id).filter(|t| t.state != State::Done).map(|t| t.title.clone())
@@ -193,6 +237,7 @@ impl Model {
                 let subject = Subject::Task(id);
                 let worked = self.works(&subject);
                 let last = self.chat(&subject).and_then(|chat| chat.transcript.items().last().map(|item| item.id));
+                self.finish.snoozed.retain(|snooze| snooze.task != id);
                 self.finish.snoozed.push(Snooze { task: id, worked, mark: last.map_or(0, |id| id + 1) });
                 self.set_aside(id, effects);
                 effects.push(Effect::Told { text: format!("Snoozed · {title}: back when it needs you") });
@@ -206,7 +251,15 @@ impl Model {
                 let before = if offer.before == State::Running { State::NeedsYou } else { offer.before };
                 self.tasks.set_state(offer.task, before);
                 self.finish.away.retain(|id| *id != offer.task);
+                if let Some(book) = offer.book {
+                    self.workbooks.add(book);
+                }
                 self.readd_worktree(offer.task, effects);
+                match offer.hid {
+                    Some(true) => self.open_space(Owner::Task { id: offer.task }, effects),
+                    Some(false) => self.add_space(&Owner::Task { id: offer.task }),
+                    None => {}
+                }
                 self.set_front(offer.task);
                 // Back where it was: the drawer on it, if its workspace is the one on show.
                 if self.task_space(offer.task) == *self.space() {
@@ -216,10 +269,10 @@ impl Model {
                     self.drawer_open = true;
                 }
             }
-            Action::WorktreeRemoved { task: Some(task), path, kept } => {
-                self.worktree_removed(task, &path, kept, effects)
+            Action::WorktreeRemoved { task: Some(task), path, kept, changes } => {
+                self.worktree_removed(task, &path, kept, changes, effects)
             }
-            Action::WorktreeRemoved { task: None, path, kept } => self.worktree_deleted(&path, kept, effects),
+            Action::WorktreeRemoved { task: None, path, kept, .. } => self.worktree_deleted(&path, kept, effects),
             _ => {}
         }
     }
@@ -251,6 +304,68 @@ impl Model {
         self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
         self.tasks.set_state(id, state);
         self.set_aside(id, effects);
+    }
+
+    /// Done would close the task's workspace: the one made for it (with its own worktree,
+    /// `Task::made`, or one git still makes), no other task there not done.
+    fn done_closes(&self, id: TaskId) -> bool {
+        let of = Owner::Task { id };
+        let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_none_or(|t| !t.undone());
+        let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
+        let making = self.making.iter().any(|making| making.task == id && !making.bug);
+        let made = making || self.tasks.get(id).is_some_and(|t| t.made.is_some());
+        alone && made && self.shown_spaces().iter().any(|space| space.of == of)
+    }
+
+    /// The user's Done: what the workspace it closes runs, if anything (`running` of its panes).
+    pub(super) fn done_asks(&self, id: TaskId, mut running: Vec<super::Running>) -> Option<Vec<super::Running>> {
+        let panes = self.closing_panes(id);
+        running.retain(|r| panes.contains(&r.pane));
+        // An owned window with unsaved changes is asked about too, as its own close would.
+        let edited = |pane: &&super::PaneId| self.edited.contains(pane);
+        let unsaved = panes.iter().filter(edited).map(|pane| {
+            let name = match self.pane(*pane).map(|p| &p.kind) {
+                Some(super::Kind::App { name, .. }) => format!("{name}, unsaved changes"),
+                _ => "unsaved changes".into(),
+            };
+            super::Running { pane: *pane, program: Some(name), background: false }
+        });
+        running.extend(unsaved.collect::<Vec<_>>());
+        let live = self.tasks.live(id).is_some_and(|t| t.state != State::Done);
+        (live && self.done_closes(id) && !running.is_empty()).then_some(running)
+    }
+
+    /// The panes Done closes with the task's workspace: none if it stays.
+    fn closing_panes(&self, id: TaskId) -> Vec<super::PaneId> {
+        if !self.done_closes(id) {
+            return Vec::new();
+        }
+        let of = Owner::Task { id };
+        let tabs = self.tabs.iter().zip(self.tab_panes());
+        tabs.filter(|(tab, _)| tab.space == of).flat_map(|(_, panes)| panes).collect()
+    }
+
+    /// Done closes the task's workspace (`done_closes`): off the row, its tabs and panes closed,
+    /// its workbook off Workspaces (the shell deletes its file). `Some`: whether it was on show, and
+    /// the workbook, for Undo.
+    fn close_done_space(
+        &mut self,
+        id: TaskId,
+        effects: &mut Vec<Effect>,
+    ) -> Option<(bool, Option<crate::workbook::Workbook>)> {
+        if !self.done_closes(id) {
+            return None;
+        }
+        let of = Owner::Task { id };
+        let at = self.shown_spaces().iter().position(|space| space.of == of)?;
+        let shown = *self.shown_space() == of;
+        self.hide_space(Some(at), effects);
+        // What was open in it ends with the task: asked first if a terminal ran something.
+        while let Some(at) = (0..self.tabs.len()).find(|at| self.tabs[*at].space == of && *at != self.active) {
+            self.close_background_tab(at, effects);
+        }
+        let book = self.workbooks.bound_to(id).and_then(|book| self.workbooks.take(book));
+        Some((shown, book))
     }
 
     /// Off the rail, the next task of its workspace in front, the drawer folded. Its agent as it is.
@@ -295,8 +410,8 @@ impl Model {
             });
             snooze.worked |= running || replied;
             let asks = chat.is_some_and(|t| !t.cards.is_empty());
-            let sleeps =
-                self.put_away(snooze.task) && self.agent_runs(&subject) && !asks && (running || !snooze.worked);
+            // Opened since (a preview), still snoozed: only its agent's news wakes it.
+            let sleeps = self.agent_runs(&subject) && !asks && (running || !snooze.worked);
             if !sleeps {
                 woke.push(snooze.task);
             }
@@ -325,6 +440,48 @@ impl Model {
     /// it, which keeps it. The repository's own checkout and a worktree it did not make are never
     /// touched. `Some`: why it was kept.
     fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
+        let (made, kept) = self.done_worktree(id)?;
+        if let Some(why) = kept {
+            return Some(why.said().into());
+        }
+        // The user's delete of it is at git already.
+        if self.deleting.iter().any(|d| d.path == made.path) {
+            return None;
+        }
+        self.finish.removing.push((id, made.path.clone()));
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force: None });
+        None
+    }
+
+    /// "Remove this worktree?" still asks: its task is done, its own worktree still listed.
+    pub(super) fn discardable(&self, id: TaskId) -> bool {
+        self.tasks.get(id).is_some_and(|t| t.state == State::Done) && self.done_worktree(id).is_some()
+    }
+
+    /// Yes to "Remove this worktree?": git removes the done task's own with `--force`, unless a
+    /// terminal went into it since, or another task works there now.
+    pub(super) fn discard_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        if self.tasks.get(id).is_none_or(|t| t.state != State::Done) {
+            return;
+        }
+        let Some((made, kept)) = self.done_worktree(id) else { return };
+        if let Some(why) = kept {
+            return effects.push(Effect::Notice { text: why.said().into() });
+        }
+        if self.deleting.iter().any(|d| d.path == made.path) || self.removing(&made.path).is_some() {
+            return;
+        }
+        if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {
+            offer.kept = None;
+        }
+        self.finish.removing.push((id, made.path.clone()));
+        let force = Some(made.branch);
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force });
+    }
+
+    /// The task's own worktree Done would remove, still listed on its branch, and why Done would
+    /// keep it instead: another task works there, or a terminal is in it. `None`: none to remove.
+    fn done_worktree(&self, id: TaskId) -> Option<(crate::tasks::Made, Option<Kept>)> {
         let made = self.tasks.get(id)?.made.clone().filter(|made| !made.removed)?;
         self.own_worktree(&made)?;
         // Listed, on its own branch: one the user made in its place since, or switched, is not its.
@@ -335,24 +492,51 @@ impl Model {
         let inside = |dir: &str| crate::sessions::below(dir, &made.path);
         let working = |t: &&crate::tasks::Task| t.id != id && !t.dismissed && t.state != State::Done;
         let others = self.tasks.list.iter().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
-        if others {
-            return Some(KEPT_TASK.into());
+        let kept = if others {
+            Some(Kept::Task)
+        } else if self.terminal_in_but(&made.path, &self.closing_panes(id)) {
+            Some(Kept::Terminal)
+        } else {
+            None
+        };
+        Some((made, kept))
+    }
+
+    /// Done's tip: what Done does, and with the task's worktree, before the user presses it.
+    /// e.g. "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes".
+    pub fn done_tip(&self, id: TaskId) -> String {
+        let closes = if self.done_closes(id) { " · Closes its workspace" } else { "" };
+        let tip = format!("I'm done: stop the agent, finish the task (⌘↵){closes}");
+        if let Some((made, kept)) = self.done_worktree(id) {
+            return match kept {
+                Some(why) => format!("{tip} · Keeps worktree {}: {}", made.branch, why.reason()),
+                None => format!("{tip} · Removes worktree {}, unless it has changes", made.branch),
+            };
         }
-        if self.terminal_in(&made.path) {
-            return Some(KEPT_TERMINAL.into());
+        // Git still makes it: Done removes it once made (`late_worktree`).
+        if let Some(making) = self.making.iter().find(|making| making.task == id && !making.bug) {
+            return format!("{tip} · Removes worktree {} once made, unless it has changes", making.branch);
         }
-        // The user's delete of it is at git already.
-        if self.deleting.iter().any(|d| d.path == made.path) {
-            return None;
-        }
-        self.finish.removing.push((id, made.path.clone()));
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path });
-        None
+        // A worktree it works in, never touched: one it made, changed since (its branch switched,
+        // the worktrees folder moved), or one it did not make.
+        let Some((_, tree)) = self.task_worktree(id).and_then(|path| self.linked_worktree(path)) else {
+            return tip;
+        };
+        let made = self.tasks.get(id).and_then(|t| t.made.as_ref()).is_some_and(|m| !m.removed && m.path == tree.path);
+        let why = if made { "no longer as the task made it" } else { "the task did not make it" };
+        format!("{tip} · Keeps worktree {}: {why}", tree.label())
     }
 
     /// What git did with Done's removal: gone (the list is read again; a workspace whose default
     /// it was falls back to its repository), or kept, and why.
-    fn worktree_removed(&mut self, id: TaskId, path: &str, kept: Option<String>, effects: &mut Vec<Effect>) {
+    fn worktree_removed(
+        &mut self,
+        id: TaskId,
+        path: &str,
+        kept: Option<String>,
+        changes: usize,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(at) = self.finish.removing.iter().position(|(task, asked)| *task == id && asked == path) else {
             return;
         };
@@ -363,8 +547,15 @@ impl Model {
         // Kept: the Done line says why. Its line gone (an Undo, its time up): git's answer is no
         // act of the user's, so no notice.
         if let Some(why) = kept {
-            if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {
-                offer.kept = Some(why);
+            let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) else { return };
+            offer.kept = Some(why);
+            // Kept for its changes, the user's Done just now: whether they go too is theirs to say.
+            let done = self.tasks.get(id).is_some_and(|t| t.state == State::Done);
+            if changes > 0 && done && self.confirm.is_none() {
+                // The question is ottospace's own UI: a live window would cover it.
+                self.leave(effects);
+                let discard = super::Discard { task: id, changes, at: self.now };
+                self.confirm = Some(super::Confirm { discard: Some(discard), ..Default::default() });
             }
             return;
         }
@@ -618,6 +809,26 @@ mod tests {
         assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
     }
 
+    /// Snoozed, still Needs you: last under its heading, and ⌘J opens another first.
+    #[test]
+    fn a_snoozed_task_goes_to_the_bottom_of_needs_you() {
+        let mut m = idle();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        let needs = |m: &Model| {
+            let rows = m.task_inbox().into_iter().filter(|(g, _)| *g == crate::tasks::Group::NeedsYou);
+            rows.map(|(_, t)| t.id).collect::<Vec<_>>()
+        };
+        assert_eq!((needs(&m), m.next_task()), (vec![1, 2], Some(1)));
+        m.update(Action::TaskAwait { id: 1 });
+        assert_eq!((needs(&m), m.next_task()), (vec![2, 1], Some(2)));
+        // The user's click previews it: still snoozed, still last, until its agent's news.
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!((m.snoozed(1), needs(&m)), (true, vec![2, 1]));
+        replied(&mut m);
+        assert_eq!((m.snoozed(1), needs(&m)), (false, vec![1, 2]));
+    }
+
     #[test]
     fn a_snoozed_task_that_asks_comes_back() {
         let ask = Event::Permission {
@@ -701,17 +912,18 @@ mod tests {
         assert_eq!(ids, [RailItem::Task { id: 2 }]);
     }
 
-    /// ↵ on a task's row in list mode brings one put away back, as its click does.
+    /// ↵ on a task's row in list mode brings one put away back, as its click does: a snoozed one
+    /// stays snoozed (a preview).
     #[test]
     fn the_keyboard_on_its_row_brings_a_task_put_away_back() {
         let mut m = idle();
         m.update(Action::TaskAwait { id: 1 });
+        // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
-        m.update(Action::FocusList);
         let at = m.list_rows().iter().position(|row| *row == crate::model::ListRow::Task(1));
         m.list = at;
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, false, Some(1)));
+        assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, true, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
     }
 
@@ -725,13 +937,13 @@ mod tests {
     }
 
     const ROOT: &str = "/home/.ottospace/worktrees";
-    const WORKTREE: &str = "/home/.ottospace/worktrees/app/fix-login";
+    const WORKTREE: &str = "/home/.ottospace/worktrees/app/swift-robin";
 
     fn app(worktrees: &[&str]) -> Vec<crate::repos::Repo> {
         let tree = |path: &&str| crate::repos::Worktree {
-            name: "fix-login".into(),
+            name: "swift-robin".into(),
             path: path.to_string(),
-            branch: Some("fix-login".into()),
+            branch: Some("swift-robin".into()),
         };
         let worktrees = worktrees.iter().map(tree).collect();
         vec![crate::repos::Repo {
@@ -768,39 +980,134 @@ mod tests {
         m
     }
 
+    /// A terminal in the repository's workspace, beside the task's: Done closes only its own.
+    fn split_beside(m: &mut Model) {
+        let task = m.space().clone();
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Workbook { id: 1 } });
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        m.update(Action::SpaceOpen { space: task });
+    }
+
     fn removes(effects: &[Effect]) -> bool {
-        effects.contains(&Effect::RemoveWorktree { task: Some(1), repo: "/code/app".into(), path: WORKTREE.into() })
+        effects.contains(&Effect::RemoveWorktree {
+            task: Some(1),
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            force: None,
+        })
     }
 
     fn removed(m: &mut Model, kept: Option<&str>) -> Vec<Effect> {
         let kept = kept.map(String::from);
-        m.update(Action::WorktreeRemoved { task: Some(1), path: WORKTREE.into(), kept }.sent_by(Origin::System))
+        m.update(
+            Action::WorktreeRemoved { task: Some(1), path: WORKTREE.into(), kept, changes: 0 }.sent_by(Origin::System),
+        )
     }
 
     /// Done removes the worktree the task's box made; the branch stays (git's `worktree remove`
-    /// keeps it). The workspace stays, its default back on the repository: ⌘N there starts the
-    /// next task in it, from `app`, with a new worktree offered as ever. Undo adds it back.
+    /// keeps it). Its workspace goes with it.
     #[test]
-    fn done_removes_its_own_clean_worktree_and_a_new_task_there_starts_from_the_repository() {
+    fn done_removes_its_own_clean_worktree_and_its_workspace() {
         let mut m = in_its_worktree();
         let of = m.space().clone();
         assert!(removes(&m.update(Action::TaskDone { id: 1 })));
         assert_eq!(
-            m.refusal(&Action::WorktreeRemoved { task: Some(1), path: WORKTREE.into(), kept: None }, Origin::Socket),
+            m.refusal(
+                &Action::WorktreeRemoved { task: Some(1), path: WORKTREE.into(), kept: None, changes: 0 },
+                Origin::Socket
+            ),
             Some(SHELLS_ALONE)
         );
         assert_eq!(removed(&mut m, None), [Effect::ReadRepos]);
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(true));
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
-        assert_eq!((m.space(), m.space_worktree(&of)), (&of, Some("/code/app")));
-        // ⌘N in the workspace: the box is in it, its folder the repository, a new worktree offered.
+        assert_eq!((m.space() == &of, m.workbooks.bound_to(1)), (false, None), "its workspace gone");
+    }
+
+    /// Done on the one task of the workspace made for it: the workspace leaves the row and
+    /// Workspaces, the neighbour on show. Undo brings it back, on show, the drawer on its task.
+    #[test]
+    fn done_on_the_one_task_of_its_own_workspace_takes_the_workspace_off_the_row() {
+        let mut m = in_its_worktree();
+        let of = m.space().clone();
+        let on_row = |m: &Model| m.shown_spaces().iter().any(|space| space.of == of);
+        let book = m.workbooks.bound_to(1);
+        assert!(book.is_some(), "the box's workspace is bound to it");
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!((on_row(&m), m.space() == &of), (false, false));
+        assert_eq!(m.workbooks.bound_to(1), None, "off Workspaces too");
+        m.update(Action::DoneUndo);
+        assert_eq!((on_row(&m), m.space() == &of, m.front(&of)), (true, true, Some(1)));
+        assert_eq!(m.workbooks.bound_to(1), book, "back in Workspaces");
+        assert!(!m.drawer_collapsed());
+        // Its time up, the task opened again from Tasks: the workspace is back too.
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::Tick { now: m.now + DONE_MS }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!((on_row(&m), m.space() == &of), (true, true));
+    }
+
+    /// Its workspace closed while on show: what needs the user next is on show, as ⌘J would.
+    #[test]
+    fn done_closing_its_workspace_goes_to_what_needs_you_next() {
+        let mut m = in_its_worktree();
+        let assign = crate::tasks::Assign::default();
+        let other = Action::TaskAdd { title: "review".into(), priority: 1, state: State::NeedsYou, tab: None, assign };
+        m.update(other.sent_by(Origin::System));
+        assert_eq!(m.next_task(), Some(2));
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(2)));
+        // Nothing needs you: the neighbour, as a workspace's × leaves it.
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.space(), &crate::model::Owner::Workbook { id: 1 });
+    }
+
+    /// Done closes the workspace with its panes, asked first if a terminal there runs something
+    /// (`TaskDoneAsked`); a workspace with another task not done stays.
+    #[test]
+    fn done_closes_its_workspaces_panes_and_asks_first_if_one_runs_something() {
+        let mut m = in_its_worktree();
+        let of = m.space().clone();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let running = vec![crate::model::Running { pane, program: Some("cargo".into()), background: false }];
+        m.update(Action::TaskDoneAsked { id: 1, running: running.clone() });
+        let asked = m.confirm.clone().unwrap_or_default();
+        assert_eq!((asked.done, asked.running.len(), asked.quits()), (Some(1), 1, false));
+        assert_eq!(state(&m, 1), Some(State::NeedsYou), "not done until the user says so");
+        assert_eq!(m.refusal(&Action::QuitConfirm, Origin::Socket), Some(USERS_ALONE));
+        m.update(Action::QuitCancel);
+        assert_eq!((state(&m, 1), m.space()), (Some(State::NeedsYou), &of));
+        m.update(Action::TaskDoneAsked { id: 1, running });
+        m.update(Action::QuitConfirm);
+        assert_eq!(state(&m, 1), Some(State::Done));
+        assert!(m.pane(pane).is_none() && m.space() != &of, "its pane closed with it");
+        // An owned window with unsaved changes asks too, as its own close would.
+        let mut m = in_its_worktree();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        if let Some(p) = m.panes.iter_mut().find(|p| p.id == pane) {
+            let (bundle, title) = (Some("com.example.notes".into()), "notes".into());
+            (p.kind, p.owned) = (crate::model::Kind::App { window: 7, title, bundle, name: "Notes".into() }, true);
+        }
+        m.update(Action::WindowEdited { pane, edited: true }.sent_by(Origin::System));
+        m.update(Action::TaskDoneAsked { id: 1, running: Vec::new() });
+        let asked = m.confirm.clone().unwrap_or_default();
+        assert_eq!((asked.done, asked.lines()), (Some(1), vec![format!("pane {pane} · Notes, unsaved changes")]));
+        // Nothing running: no question.
+        let mut m = in_its_worktree();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        m.update(Action::TaskDoneAsked { id: 1, running: Vec::new() });
+        assert_eq!((m.confirm.is_none(), state(&m, 1)), (true, Some(State::Done)));
+        let mut m = in_its_worktree();
+        let of = m.space().clone();
         m.update(Action::OpenCompose { text: "write docs".into() });
-        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"), "the repository, by name");
-        assert!(m.compose_worktree().is_some_and(|choice| choice.new && choice.repo == "app"));
         m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
-        assert_eq!((m.task_space(2), m.front(&of)), (of.clone(), Some(2)));
-        assert_eq!(m.tasks.get(2).and_then(|t| t.dir().cloned()).as_deref(), Some("/code/app"));
+        assert_eq!(m.task_space(2), of);
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.space(), &of, "another task in it");
     }
 
     #[test]
@@ -809,11 +1116,11 @@ mod tests {
         m.update(Action::TaskDone { id: 1 });
         removed(&mut m, None);
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
-        let spaces = m.spaces.len();
         let effects = m.update(Action::DoneUndo);
+        let spaces = m.spaces.len();
         let add = Effect::AddWorktree {
             repo: "/code/app".into(),
-            branch: "fix-login".into(),
+            branch: "swift-robin".into(),
             path: WORKTREE.into(),
             root: ROOT.into(),
             fresh: false,
@@ -832,6 +1139,51 @@ mod tests {
         assert_eq!((state(&m, 1), m.task_worktree(1)), (Some(State::NeedsYou), Some(WORKTREE)));
     }
 
+    /// Git kept it for its changes, after the user's Done: "Remove this worktree?". Yes (the
+    /// user's alone) removes it with `--force`; Keep it leaves it, as it was.
+    #[test]
+    fn a_dirty_worktree_asks_whether_its_changes_go_too() {
+        let dirty = |m: &mut Model| {
+            let kept = Some("Kept the worktree: 3 uncommitted changes".to_string());
+            let said = Action::WorktreeRemoved { task: Some(1), path: WORKTREE.into(), kept, changes: 3 };
+            m.update(said.sent_by(Origin::System))
+        };
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        dirty(&mut m);
+        let asked = m.confirm.clone().unwrap_or_default();
+        assert_eq!(asked.discard.as_ref().map(|d| (d.task, d.changes)), Some((1, 3)));
+        assert_eq!((asked.title(), asked.destroys(), asked.quits()), ("Remove this worktree?".into(), true, false));
+        for origin in [Origin::Socket, Origin::System] {
+            assert!(m.refusal(&Action::QuitConfirm, origin).is_some(), "{origin:?}");
+        }
+        // The ⌘↵ of a Done pressed twice: too soon to have been seen, it answers nothing.
+        assert!(m.update(Action::QuitConfirm).is_empty() && m.confirm.is_some());
+        m.update(Action::Tick { now: m.now + crate::copy_ask::GUARD_MS }.sent_by(Origin::System));
+        let effects = m.update(Action::QuitConfirm);
+        let force = Effect::RemoveWorktree {
+            task: Some(1),
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            force: Some("swift-robin".into()),
+        };
+        assert!(effects.contains(&force), "{effects:?}");
+        assert_eq!((m.confirm.is_none(), m.done_notice().map(|n| n.text)), (true, Some("Done · fix login".into())));
+        assert_eq!(removed(&mut m, None), [Effect::ReadRepos]);
+        // Keep it: nothing more asked of git.
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        dirty(&mut m);
+        assert!(!m.update(Action::QuitCancel).iter().any(|e| matches!(e, Effect::RemoveWorktree { .. })));
+        assert!(m.confirm.is_none());
+        // Undone first: no question.
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::DoneUndo);
+        dirty(&mut m);
+        assert_eq!(m.confirm, None);
+    }
+
     #[test]
     fn a_dirty_worktree_or_one_a_terminal_is_in_is_kept_and_the_line_says_why() {
         // Git refused: uncommitted changes.
@@ -841,9 +1193,9 @@ mod tests {
         let said = m.done_notice().map(|n| n.text);
         assert_eq!(said.as_deref(), Some("Done · fix login · Kept the worktree: 3 uncommitted changes"));
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
-        // A terminal of the workspace is in it: kept, not asked of git.
+        // A terminal of another workspace is in it: kept, not asked of git.
         let mut m = in_its_worktree();
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        split_beside(&mut m);
         let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
         let cwd = Some(format!("{WORKTREE}/src"));
         let terminals = vec![crate::model::TerminalInfo { pane, cwd, program: None, shell: None }];
@@ -852,6 +1204,177 @@ mod tests {
         assert_eq!(m.done_notice().map(|n| n.text), Some(format!("Done · fix login · {KEPT_TERMINAL}")));
         // An answer nobody asked for changes nothing.
         assert_eq!(removed(&mut m, None), []);
+    }
+
+    /// Done's tip says what Done will do with the task's worktree: removes its own, keeps it while
+    /// a terminal is in it, and names one it works in and did not make.
+    #[test]
+    fn dones_tip_names_the_worktree_and_what_done_does_with_it() {
+        let mut m = in_its_worktree();
+        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
+        // A terminal of its own workspace in it closes with it: the worktree goes still.
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let own = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let inside = |pane| crate::model::TerminalInfo {
+            pane,
+            cwd: Some(format!("{WORKTREE}/src")),
+            program: None,
+            shell: None,
+        };
+        m.update(Action::SetTerminals { terminals: vec![inside(own)], home: None }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
+        // One of another workspace keeps it.
+        split_beside(&mut m);
+        let beside = m.panes.last().map(|p| p.id).unwrap_or_default();
+        m.update(
+            Action::SetTerminals { terminals: vec![inside(own), inside(beside)], home: None }.sent_by(Origin::System),
+        );
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: a terminal is in it"));
+        // Gone from the list: nothing to say of it.
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), tip);
+        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        // A worktree it works in that it did not make: named, kept.
+        let mut m = idle();
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
+        if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == 1) {
+            task.repo = Some(WORKTREE.into());
+        }
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: the task did not make it"));
+    }
+
+    /// Done's tip while git still makes the worktree says Done removes it once made; once its
+    /// branch is switched, Done keeps it, and the tip says the task made it, changed since.
+    #[test]
+    fn dones_tip_while_git_makes_it_and_after_its_branch_is_switched() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: app(&[]) });
+        let dirs = crate::repos::RepoDirs { worktrees: Some(ROOT.into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        m.update(Action::ComposeEnter);
+        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
+        let made = Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            asked: WORKTREE.into(),
+            fresh: true,
+            repos: app(&[WORKTREE]),
+        };
+        m.update(made.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
+        let mut switched = app(&[WORKTREE]);
+        switched[0].worktrees[0].branch = Some("login-v2".into());
+        m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it"));
+        assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
+    }
+
+    /// A pull request of `swift-robin` from `o/app`, in `state` (`OPEN`, `MERGED`, `CLOSED`), at `oid`.
+    fn pr(state: &str, oid: &str) -> crate::prs::Pr {
+        crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("swift-robin".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            head_ref_oid: Some(oid.into()),
+            state: Some(state.into()),
+            ..Default::default()
+        }
+    }
+
+    /// The worktree's branch read at commit `c1`, with its own pull requests (`None`: unread).
+    fn read_prs(m: &mut Model, prs: Option<Vec<crate::prs::Pr>>) {
+        let branch = crate::prs::Branch {
+            path: WORKTREE.into(),
+            name: "swift-robin".into(),
+            slug: Some("o/app".into()),
+            tracked: false,
+            oid: Some("c1".into()),
+            prs,
+        };
+        let set = Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![branch] };
+        m.update(set.sent_by(Origin::System));
+    }
+
+    /// The box's worktree, kept by Done (changes), its task done and agent stopped.
+    fn done_and_kept() -> Model {
+        let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        removed(&mut m, Some("Kept the worktree: 3 uncommitted changes"));
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m
+    }
+
+    /// Repos marks the box's worktree `done` once its task is done, its agent stopped and its
+    /// branch read with nothing to merge; never while a terminal is in it, nor one of no task.
+    #[test]
+    fn a_worktree_whose_tasks_are_done_is_marked_done_and_one_of_no_task_never() {
+        let mut m = in_its_worktree();
+        read_prs(&mut m, Some(Vec::new()));
+        assert!(!m.worktree_done(WORKTREE), "its task works there");
+        m.update(Action::TaskDone { id: 1 });
+        removed(&mut m, Some("Kept the worktree: 3 uncommitted changes"));
+        assert!(!m.worktree_done(WORKTREE), "its agent still stopping");
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        assert!(m.worktree_done(WORKTREE));
+        assert!(!m.worktree_done("/code/app"), "the repository's own folder");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let terminals =
+            vec![crate::model::TerminalInfo { pane, cwd: Some(WORKTREE.into()), program: None, shell: None }];
+        m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));
+        assert!(!m.worktree_done(WORKTREE), "a terminal in it");
+        let mut m = idle();
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
+        read_prs(&mut m, Some(Vec::new()));
+        assert!(!m.worktree_done(WORKTREE), "no task's");
+    }
+
+    /// Nothing left to merge, by the branch's own read: unread is unknown, never "none"; an open
+    /// pull request (one of two too), or one closed unmerged, keeps it; merged at its commit marks
+    /// it, merged before a local commit does not.
+    #[test]
+    fn a_done_worktree_is_marked_only_once_its_pull_requests_say_nothing_is_left_to_merge() {
+        let mut m = done_and_kept();
+        assert!(!m.worktree_done(WORKTREE), "unread");
+        let cases = [
+            (vec![], true),
+            (vec![pr("OPEN", "c1")], false),
+            (vec![pr("OPEN", "c1"), pr("OPEN", "c1")], false),
+            (vec![pr("CLOSED", "c1")], false),
+            (vec![pr("MERGED", "c1")], true),
+            (vec![pr("MERGED", "c0")], false),
+            (vec![pr("CLOSED", "c0"), pr("MERGED", "c1")], true),
+        ];
+        for (prs, done) in cases {
+            read_prs(&mut m, Some(prs.clone()));
+            assert_eq!(m.worktree_done(WORKTREE), done, "{prs:?}");
+        }
+        read_prs(&mut m, None);
+        assert!(!m.worktree_done(WORKTREE), "the read failed");
+    }
+
+    /// Only the worktree the box made: at its path on its branch, not removed. One recreated on
+    /// another branch, or after Done removed it, is the user's.
+    #[test]
+    fn a_worktree_at_the_same_path_that_the_box_did_not_make_is_never_marked() {
+        let mut m = done_and_kept();
+        read_prs(&mut m, Some(Vec::new()));
+        assert!(m.worktree_done(WORKTREE));
+        let mut other = app(&[WORKTREE]);
+        other[0].worktrees[0].branch = Some("other".into());
+        m.update(Action::SetRepos { repos: other }.sent_by(Origin::System));
+        assert!(!m.worktree_done(WORKTREE), "another branch at its path");
+        m.update(Action::SetRepos { repos: app(&[WORKTREE]) }.sent_by(Origin::System));
+        read_prs(&mut m, Some(Vec::new()));
+        if let Some(made) = m.tasks.list.iter_mut().find(|t| t.id == 1).and_then(|t| t.made.as_mut()) {
+            made.removed = true;
+        }
+        assert!(!m.worktree_done(WORKTREE), "removed, then made again");
     }
 
     /// A task with no worktree of its own (its repository's checkout): Done touches nothing on disk.
@@ -911,6 +1434,8 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert_eq!(state(&m, 1), Some(State::Done));
         assert!(removes(&effects), "removed as its Done would have: {effects:?}");
+        assert_eq!(m.workbooks.bound_to(1), None, "its workspace with it");
+        assert!(!m.shown_spaces().iter().any(|space| space.of == Owner::Task { id: 1 }));
     }
 
     fn adds_back(effects: &[Effect]) -> bool {
@@ -1026,7 +1551,7 @@ mod tests {
         m.update(Action::OpenCompose { text: "write docs".into() });
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
         let mut m = in_its_worktree();
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        split_beside(&mut m);
         let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
         let info = crate::model::TerminalInfo {
             pane,
@@ -1047,7 +1572,7 @@ mod tests {
         m.update(Action::SetRepoDirs { dirs });
         let kept = format!(
             r#"{{"id":1,"title":"x","state":"{state}","priority":3,"repo":"{path}","made":{{"repo":"/code/app",
-                "branch":"fix-login","path":"{path}","asked":"{path}","root":"{root}","removed":{removed}}}}}"#
+                "branch":"swift-robin","path":"{path}","asked":"{path}","root":"{root}","removed":{removed}}}}}"#
         );
         let task: crate::tasks::Task = serde_json::from_str(&kept).expect("a task as kept");
         m.update(Action::RestoreTasks { tasks: vec![task], floor: 1 }.sent_by(Origin::System));
@@ -1057,7 +1582,7 @@ mod tests {
     /// Opened again: no worktree is made outside the worktrees folder the settings name.
     #[test]
     fn a_kept_record_adds_back_no_worktree_outside_the_worktrees_folder() {
-        let mut m = planted("done", true, "/Users/me/Dropbox/app/fix-login", "/Users/me/Dropbox");
+        let mut m = planted("done", true, "/Users/me/Dropbox/app/swift-robin", "/Users/me/Dropbox");
         let effects = m.update(Action::TaskTalk { id: 1 });
         assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
     }
@@ -1073,7 +1598,7 @@ mod tests {
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(!effects.iter().any(|e| matches!(e, Effect::RemoveWorktree { .. })), "{effects:?}");
         // Its `asked` inside, git's `path` elsewhere, ending the same: not the one the box made there.
-        let mut m = planted("needs_you", false, "/code/app/fix-login", ROOT);
+        let mut m = planted("needs_you", false, "/code/app/swift-robin", ROOT);
         if let Some(made) = m.tasks.list[0].made.as_mut() {
             made.asked = WORKTREE.into();
         }
@@ -1081,10 +1606,28 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::RemoveWorktree { .. })), "{effects:?}");
     }
 
-    /// New task here only while the done task's workspace is on show.
+    /// A task started in the repository's own checkout (⌥⌘N): it takes the repository's
+    /// workspace, which stays after its Done.
+    fn in_the_checkout() -> Model {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: app(&[]) });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeEnter);
+        let session = Some("8f14e45f-ceea-467f-a8d3-0242ac130003".into());
+        m.update(Action::AgentStarted { task: ONE, session, at: 1 }.sent_by(Origin::System));
+        replied(&mut m);
+        m
+    }
+
+    /// New task here only while the done task's workspace is on show: none once it left the row.
     #[test]
     fn new_task_here_is_offered_in_the_done_tasks_workspace_only() {
         let mut m = in_its_worktree();
+        m.update(Action::TaskDone { id: 1 });
+        assert!(!m.done_here(), "its workspace left the row");
+        let mut m = in_the_checkout();
         m.update(Action::TaskDone { id: 1 });
         assert!(m.done_here());
         m.update(Action::SpaceSelect { index: 0 });
@@ -1094,7 +1637,7 @@ mod tests {
     /// New task here is the user's alone: a client's or a timer's is refused and opens no box.
     #[test]
     fn only_the_user_takes_new_task_here() {
-        let mut m = in_its_worktree();
+        let mut m = in_the_checkout();
         m.update(Action::TaskDone { id: 1 });
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&Action::DoneNewTask, origin), Some(NEW_TASK_USERS));
@@ -1179,12 +1722,13 @@ mod tests {
         assert!(no.update(Action::QuitCancel).is_empty() && no.confirm.is_none());
         // Yes: git removes the linked worktree, with no `--force` (`RemoveWorktree`); no branch is deleted.
         let effects = m.update(Action::QuitConfirm);
-        let remove = Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: WORKTREE.into() };
+        let remove =
+            Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: WORKTREE.into(), force: None };
         assert_eq!((effects, m.confirm.is_none()), (vec![remove], true));
         // Removed: said, and the list read again. Asked again meanwhile: no second removal.
         assert!(m.update(Action::WorktreeDelete { path: WORKTREE.into() }).is_empty() && m.confirm.is_none());
-        let done = Action::WorktreeRemoved { task: None, path: WORKTREE.into(), kept: None };
-        let told = Effect::Told { text: "Deleted the worktree of fix-login · its branch is kept".into() };
+        let done = Action::WorktreeRemoved { task: None, path: WORKTREE.into(), kept: None, changes: 0 };
+        let told = Effect::Told { text: "Deleted the worktree of swift-robin · its branch is kept".into() };
         assert_eq!(m.update(done.clone().sent_by(Origin::System)), [told, Effect::ReadRepos]);
         // The task's own worktree: removed, as its Done would have.
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(true));
@@ -1198,7 +1742,7 @@ mod tests {
         m.update(Action::RowMenuChoose { index: Some(0) });
         m.update(Action::QuitConfirm);
         let why = "Kept the worktree: 3 uncommitted changes";
-        let kept = Action::WorktreeRemoved { task: None, path: WORKTREE.into(), kept: Some(why.into()) };
+        let kept = Action::WorktreeRemoved { task: None, path: WORKTREE.into(), kept: Some(why.into()), changes: 0 };
         assert_eq!(m.update(kept.sent_by(Origin::System)), [Effect::Notice { text: why.into() }]);
         assert!(m.linked_worktree(WORKTREE).is_some() && m.deleting.is_empty());
     }
@@ -1287,7 +1831,7 @@ mod tests {
         m.update(Action::SetRepos { repos: app(&[WORKTREE, BY_HAND]) }.sent_by(Origin::System));
         m.update(Action::WorktreeDelete { path: BY_HAND.into() });
         assert_eq!(m.confirm.as_ref().and_then(|c| c.delete.as_deref()), Some(BY_HAND));
-        let remove = Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: BY_HAND.into() };
+        let remove = Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: BY_HAND.into(), force: None };
         assert_eq!(m.update(Action::QuitConfirm), [remove]);
     }
 

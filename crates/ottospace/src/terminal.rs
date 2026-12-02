@@ -162,13 +162,25 @@ impl Shared {
     }
 }
 
+/// The PTY reader (only it sends `Wakeup`) writes keys and parses their echo, holding the grid's
+/// lock: above default, a busy CPU (a build) no longer delays either. Once a thread.
+fn raise_reader() {
+    thread_local!(static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !RAISED.replace(true) {
+        ottospace_mac::thread::user_initiated();
+    }
+}
+
 #[derive(Clone)]
 struct Listener(Arc<Shared>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
-            Event::Wakeup => self.0.output(),
+            Event::Wakeup => {
+                raise_reader();
+                self.0.output()
+            }
             // Answers the terminal owes the program, e.g. a cursor position report.
             Event::PtyWrite(text) => {
                 if let Some(input) = self.0.input.get() {
@@ -289,6 +301,8 @@ pub struct Screen {
 }
 
 pub struct Terminal {
+    /// Started as the user's shell (`spawn`): not an agent, an editor or a throwaway `cat`.
+    pub(crate) is_shell: bool,
     term: Arc<FairMutex<Term<Listener>>>,
     shared: Arc<Shared>,
     input: EventLoopSender,
@@ -342,7 +356,10 @@ impl Terminal {
         // `$OTTOSPACE_SHELL` replaces the login shell. Tests use it: a login shell with a heavy
         // profile can take a minute to reach a prompt on a busy machine.
         let shell = std::env::var("OTTOSPACE_SHELL").ok().map(|program| tty::Shell::new(program, Vec::new()));
-        Self::start(shell, vars, cwd, history)
+        Self::start(shell, vars, cwd, history).map(|mut terminal| {
+            terminal.is_shell = true;
+            terminal
+        })
     }
 
     /// Runs an agent through the user's login shell, for its `PATH` and aliases:
@@ -427,6 +444,7 @@ impl Terminal {
         let (typed, offered) = (typed.into(), offered.into());
         let (touched, kept) = (Default::default(), Default::default());
         Ok(Self {
+            is_shell: false,
             term,
             shared,
             input,
@@ -755,6 +773,11 @@ impl Terminal {
         let term = self.term.lock();
         let point = term.vi_mode_cursor.point;
         term.mode().contains(TermMode::VI).then_some((point.line.0, point.column.0))
+    }
+
+    /// Whether the program asked for bracketed pastes (`?2004h`).
+    pub fn bracketed(&self) -> bool {
+        self.term.lock().mode().contains(TermMode::BRACKETED_PASTE)
     }
 
     /// Pastes `text`, bracketed if the program asked for it.

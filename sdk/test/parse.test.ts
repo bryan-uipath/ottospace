@@ -45,6 +45,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       reorder: null,
       clip: null,
       keys: false,
+      quick_look: null,
       visual: null,
       ax_overlay: overlay !== null,
       mark_input: null,
@@ -58,6 +59,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       features: [],
       listen: null,
       dictation: null,
+      dictate_card: null,
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see", task: 2 } }, default: "act", menu: null, ahead: { "4": { level: "see" } } },
       ax_mode: { apps: [{ pid: 501, app: "Slack", by: "ottospace", filled: true, reasons: ["sneak"] }] },
@@ -122,6 +124,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     compose_read: false,
     compose_host: null,
     compose_centred: false,
+    compose_placed: false,
     quick_pills: null,
     compose_plan: null,
     compose_status: null,
@@ -150,6 +153,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     sessions_bar: { count: 0, total: 0, range: "today", collapsed: true, rows: [], enabled: false, reads: 0, slow_reads: 0 },
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
+    routines_bar: { on: false, rows: [] },
     filed: null,
     week_focus: null,
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
@@ -179,6 +183,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     key_reference: null,
     listen_lines: null,
     listen_rects: null,
+    dictate_rects: null,
     offer_rects: null,
     ax_mode_rects: null,
     clip_lights: null,
@@ -206,6 +211,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       place: { text: "~/code/app · main ●", rect: [111, 879, 180, 19] },
       meeting: { rect: [900, 879, 150, 19], join: null },
       agents: { text: "● 2 working · 1 in a terminal · ● 1 needs you", rect: [1200, 879, 180, 19], working: 2, in_terminal: 1, needs_you: 1, terminal: [1290, 879, 90, 19] },
+      usage: null,
       shrink: 0,
     },
     calendar: {
@@ -327,6 +333,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         done: true,
         snooze: true,
         offered: false,
+        tip: "I'm done: stop the agent, finish the task (⌘↵)",
         rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null },
       },
     },
@@ -350,6 +357,19 @@ test("a reply the types do not describe is an error that names the place", () =>
   const overlay = { pane: 4, targets: [flattened], count: 1, truncated: { depth: false, nodes: false, timeout: false }, millis: 1, error: null };
   assert.throws(() => snapshot(replyWith(overlay)), /ax_overlay\.targets\[0\]\.source should be an object/);
   assert.throws(() => snapshot({ ...replyWith(null), mode: "zen" }), /mode should be a mode, got "zen"/);
+});
+
+test("sneak's targets parse: a letter, a key's pill, and a row that draws its key with none", () => {
+  const frame = { x: 0, y: 0, w: 28, h: 22 };
+  const own = (id: string) => ({ type: "own", id });
+  const targets = [
+    { label: "a", frame, source: own("rail:tasks"), pill: frame },
+    { label: "", frame, source: own("top:split_right"), key: "⌘E", pill: frame },
+    { label: "", frame, source: own("home:terminal") },
+  ];
+  const raw = { ...replyWith(null), mode: "sneak", sneak: { targets, typed: "", app: null } };
+  const parsed = snapshot(raw);
+  assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
 test("the field of each owner parses: the Apps section's filter too", () => {

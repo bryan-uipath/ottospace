@@ -8,6 +8,7 @@ import { Socket } from "node:net";
 import {
   appLookReply,
   appReadReply,
+  webActReply,
   calendarReply,
   noteReply,
   decisionFileReply,
@@ -19,6 +20,8 @@ import {
   inboxReply,
   markReply,
   marksReply,
+  settingsReply,
+  settingsProposeReply,
   refusal,
   snapshot,
   taskBriefReply,
@@ -40,6 +43,7 @@ import type {
   AxTreeArgs,
   InspectorFixtureArgs,
   AppLookReply,
+  WebActReply,
   AppReadArgs,
   AppReadReply,
   CalendarArgs,
@@ -69,6 +73,8 @@ import type {
   MarkRenameArgs,
   MarkReply,
   MarksReply,
+  SettingsReply,
+  SettingsProposeReply,
   RecordReply,
   AudioProbeReply,
   TraceReply,
@@ -539,6 +545,26 @@ export class Client {
   async appLook(args: { pane: number }): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "app_look", ...args }));
   }
+  /** At See and act on a web pane, for its task: a click on the node `ref` of `appRead`'s tree. */
+  async webClick(args: { pane: number; ref: number }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_click", ...args }));
+  }
+  /** Text typed into the field `ref` (at most 4000 characters; never a password field). */
+  async webType(args: { pane: number; ref: number; text: string }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_type", ...args }));
+  }
+  /** A named key: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, an arrow, `home`, `end`, `pageup`, `pagedown`. */
+  async webKey(args: { pane: number; key: string }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_key", ...args }));
+  }
+  /** The page scrolled by `dy` points, down positive, at most 5000. */
+  async webScroll(args: { pane: number; dy: number }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_scroll", ...args }));
+  }
+  /** The page sent to `url` (http or https). */
+  async webGo(args: { pane: number; url: string }): Promise<WebActReply> {
+    return webActReply(await this.send({ cmd: "web_go", ...args }));
+  }
   /** `appRead`'s older name (default: the focused pane), on its terms. */
   async axTree(args: AxTreeArgs = {}): Promise<AppReadReply> {
     return appReadReply(await this.send({ cmd: "ax_tree", ...args }));
@@ -679,7 +705,7 @@ export class Client {
    * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
    * (the `dictation` flag). Rejects outside a test run.
    */
-  optionKey(args: { down: boolean; at?: number }): Promise<Snapshot> {
+  optionKey(args: { down: boolean; at?: number; shift?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });
   }
   /**
@@ -750,6 +776,17 @@ export class Client {
    */
   async focusSet(args: FocusSetArgs): Promise<FocusSetReply> {
     return focusSetReply(await this.send({ cmd: "focus_set", ...args }));
+  }
+  /** The user's `settings.json` now, private keys only named. Read-only: only the user changes it. */
+  async settings(): Promise<SettingsReply> {
+    return settingsReply(await this.send({ cmd: "settings" }));
+  }
+  /**
+   * Proposes one setting (`decision_sources`): it writes nothing; a card in Decisions waits for the
+   * user's ↵. `value` is the key's whole new value. Only a key `settings` lists in `proposable`.
+   */
+  async settingsPropose(args: { key: string; value: unknown; why?: string }): Promise<SettingsProposeReply> {
+    return settingsProposeReply(await this.send({ cmd: "settings_propose", ...args }));
   }
   /** The marks, in the user's order. */
   async marks(): Promise<MarksReply> {

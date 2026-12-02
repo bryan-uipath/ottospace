@@ -502,7 +502,7 @@ impl Workbooks {
     }
 
     /// Adds a workbook, with a name no other has. `id` 0: a new id.
-    fn add(&mut self, mut book: Workbook) -> WorkbookId {
+    pub(crate) fn add(&mut self, mut book: Workbook) -> WorkbookId {
         if book.id == 0 {
             self.next += 1;
             book.id = self.next;
@@ -544,6 +544,12 @@ impl Workbooks {
         if let Some(offer) = offer.filter(|offer| offer.tabs.iter().any(|tab| ids.contains(tab))) {
             offer.made = Some(made);
         }
+    }
+
+    /// Takes workbook `id` off the list: its file goes at the next store.
+    pub(crate) fn take(&mut self, id: WorkbookId) -> Option<Workbook> {
+        let at = self.list.iter().position(|book| book.id == id)?;
+        Some(self.list.remove(at))
     }
 
     /// The workbook bound to task `task`.
@@ -730,6 +736,7 @@ fn row_pane(pane: &PaneRecord) -> RowPane {
     match &pane.kind {
         RecordKind::Terminal => RowPane { kind: "terminal", app: None, lines, has_command },
         RecordKind::App { name, .. } => RowPane { kind: "app", app: Some(name.clone()), lines: 0, has_command: false },
+        RecordKind::Empty if pane.web().is_some() => RowPane { kind: "web", app: None, lines: 0, has_command: false },
         RecordKind::Empty => RowPane { kind: "empty", app: None, lines: 0, has_command: false },
         RecordKind::File { .. } => RowPane { kind: "file", app: None, lines: 0, has_command: false },
         RecordKind::Explorer { .. } => RowPane { kind: "explorer", app: None, lines: 0, has_command: false },
@@ -845,9 +852,20 @@ impl Model {
             None => self.record(pane, cwds),
         };
         let mut panes: Vec<PaneRecord> = leaves.iter().filter_map(|id| self.pane(*id)).map(record).collect();
-        // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say).
+        // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say). A
+        // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
+            let (web, profile) = match self.pane(pane.id).map(|open| &open.kind) {
+                Some(crate::model::Kind::Web { url, profile }) => (crate::model::web::web_url(url), profile.clone()),
+                _ => (pane.web(), pane.web_profile()),
+            };
             pane.extra.clear();
+            if let Some(url) = web.filter(|_| pane.kind == RecordKind::Empty) {
+                pane.extra.insert("web".into(), serde_json::json!(url));
+                if let Some(profile) = profile {
+                    pane.extra.insert("web_profile".into(), serde_json::json!(profile));
+                }
+            }
             if let RecordKind::App { title, extra, .. } = &mut pane.kind {
                 title.clear();
                 extra.clear();
@@ -1658,7 +1676,7 @@ mod tests {
         let mut m = saved();
         m.update(Action::FieldEdit { edit: Edit::Insert("Maestro DRI".into()) });
         m.update(Action::MarkSubmit);
-        assert_eq!((names(&m), m.tabs[0].title.as_str(), m.mode()), (vec!["Maestro DRI"], "Maestro DRI", Mode::Normal));
+        assert_eq!((names(&m), m.tabs[0].title.as_str(), m.mode()), (vec!["Maestro DRI"], "Maestro DRI", Mode::List));
         // A second workspace given the same name is numbered.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::WorkbookEdit { workbook: 2, tab: None });
@@ -1685,7 +1703,7 @@ mod tests {
         save(&mut m, UID_2, &[(1, "/code/other")]);
         let book = &m.workbooks.list[0];
         assert_eq!((names(&m), book.uid.as_str(), book.tabs[0].panes.len()), (vec!["Workspace 2"], MADE, 2));
-        assert_eq!((book.tabs[0].panes[0].cwd.as_deref(), m.mode()), (Some("/code/other"), Mode::Normal));
+        assert_eq!((book.tabs[0].panes[0].cwd.as_deref(), m.mode()), (Some("/code/other"), Mode::List));
         assert_eq!((m.workbooks.offered(), m.due(1_000 + NOTICE_MS)), (Some(Change::Updated), true));
         m.update(Action::WorkbookUndo);
         assert_eq!((&m.workbooks.list[0].tabs, m.workbooks.offered()), (&before, None));
@@ -2020,7 +2038,8 @@ mod tests {
         let mut m = saved();
         m.update(Action::MarkCancel);
         m.update(Action::CloseTab { index: None });
-        m.update(Action::FocusList);
+        // The tab closed under it closed the sidebar: the user opens it again, on its list.
+        m.update(Action::ToggleSection { section: Section::Workbook });
         assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Workbook), vec![crate::list::ListRow::Workbook(1)]));
         m.update(Action::ListMarkEdit { field: marks::Field::Name });
         assert_eq!(m.field().map(|(of, _)| of), Some("workbook"));
@@ -2030,8 +2049,8 @@ mod tests {
         assert_eq!(names(&m), ["Workspace 2"]);
         assert_eq!((m.update(Action::ListChoose { axis: Right }), m.mode()), (opened(4, 5), Mode::Normal));
         // Tab reaches the section between Apps and Tasks.
+        // The user's opening gives the list the keyboard.
         m.update(Action::ToggleSection { section: Section::Apps });
-        m.update(Action::FocusList);
         m.update(Action::ListSection { delta: 1 });
         assert_eq!(m.sidebar, Some(Section::Workbook));
     }
@@ -2071,8 +2090,8 @@ mod tests {
             for action in typed {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
             }
+            // The keys back on the list.
             m.update(Action::MarkCancel);
-            m.update(Action::FocusList);
             let own = [
                 Action::WorkbookSave { uid: UID_2.into(), cwds: vec![], histories: Vec::new() },
                 Action::WorkbookOpen { workbook: 1, tab: None, home: None },
@@ -2088,7 +2107,7 @@ mod tests {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
                 assert_eq!(m.update(action.clone().sent_by(origin)), vec![], "{action:?}");
             }
-            m.update(Action::LeaveList);
+            // Esc would close the sidebar: the name is typed again from its list.
             m.update(Action::WorkbookEdit { workbook: 1, tab: None });
             assert_eq!(format!("{m:?}"), before);
         }
@@ -2138,7 +2157,8 @@ mod tests {
         m.update(Action::RestoreWorkbooks { workbooks: vec![] }.sent_by(Origin::System));
         let made: Vec<(&str, usize)> =
             m.workbooks.list.iter().map(|book| (book.name.as_str(), book.tabs.len())).collect();
-        assert_eq!((m.mode(), made, m.panes.len()), (Mode::Normal, vec![("Workspace 2", 0)], 3));
+        // The typing ends: the keys back on the open sidebar's list.
+        assert_eq!((m.mode(), made, m.panes.len()), (Mode::List, vec![("Workspace 2", 0)], 3));
     }
 
     /// Two tabs of a workspace, the first a terminal beside Slack, the second a terminal, not
@@ -2256,7 +2276,7 @@ mod tests {
         assert_eq!((book.tabs.len(), book.tabs[1].panes[0].cwd.as_deref(), book.live(1)), (2, Some("/logs"), Some(2)));
         assert_eq!(
             (m.workbooks.offered(), m.sidebar, m.mode()),
-            (Some(Change::Updated), Some(Section::Workbook), Mode::Normal)
+            (Some(Change::Updated), Some(Section::Workbook), Mode::List)
         );
         // Undo takes the tab out again, and the open tab stands for nothing.
         m.update(Action::WorkbookUndo);
@@ -2281,7 +2301,7 @@ mod tests {
     #[test]
     fn an_unfolded_workbook_lists_its_tabs_each_opened_renamed_or_removed_alone() {
         let mut m = two_tabs();
-        m.update(Action::FocusList);
+        m.update(Action::ToggleSection { section: Section::Workbook });
         assert_eq!(m.list_rows(), [crate::list::ListRow::Workbook(1)]);
         m.update(Action::WorkbookFold { workbook: 1 });
         use crate::list::ListRow::{Workbook as Book, WorkbookTab};

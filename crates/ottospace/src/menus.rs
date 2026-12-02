@@ -11,6 +11,7 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
 /// The menu bar. A feature that is off has no item: Marks' go with `marks`.
 pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let marks = features.on(ottospace_core::features::Feature::Marks);
+    let web = features.on(ottospace_core::features::Feature::WebPanes);
     let transcripts = features.on(ottospace_core::features::Feature::Transcripts);
     let transcribe = [
         MenuItem::separator(),
@@ -29,7 +30,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let displays = features.on(ottospace_core::features::Feature::MultiMonitor);
     let decisions = features.on(ottospace_core::features::Feature::Decisions);
     let sources = features.on(ottospace_core::features::Feature::DecisionSources);
-    let quick = features.on(ottospace_core::features::Feature::OverlayPanels);
     let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
@@ -128,6 +128,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("New Pane Below…", PickPaneDown),
             ]
             .into_iter()
+            .chain(web.then(|| item("New Web Page", crate::commands::NewWebPage)))
             .chain(marks.then(|| item("Mark Pane", MarkPane)))
             .chain([
                 MenuItem::separator(),
@@ -156,7 +157,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             name: "Tasks".into(),
             items: [item("New Task", NewTask), item("Next Task", NextTask)]
                 .into_iter()
-                .chain(quick.then(|| item("Quick Note", QuickNote)))
+                .chain([item("Quick Note", QuickNote)])
                 .chain(decisions.then(|| item("Decisions", OpenDecisions)))
                 .chain(sources.then(|| item("This Week's Focus…", crate::week_focus::WeekFocus)))
                 .chain([
@@ -167,7 +168,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                     item("Edit Message in Editor", EditMessage),
                     item("Open or Collapse the Drawer", TalkToggle),
                 ])
-                .chain(quick.then(|| item("Pull the Drawer Out or Back", TalkWide)))
+                .chain([item("Pull the Drawer Out or Back", TalkWide)])
                 .chain([item("Stop the Agent", StopAgent), item("Toggle Agent Dial", DialToggle)])
                 .collect(),
         },

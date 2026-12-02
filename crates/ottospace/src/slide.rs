@@ -41,15 +41,14 @@ impl Workspace {
     }
 
     /// The drawer's |←, beside its →|: pulled out over the panes, an edge of them left showing; or
-    /// back. Only as an overlay (`overlay_panels`). None without.
-    pub(crate) fn drawer_pull_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// back.
+    pub(crate) fn drawer_pull_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (icon, tip) = match self.model.talk_pulled() {
             true => (PULL_BACK, "Back to its width"),
             false => (PULL, "Pull out over the panes"),
         };
         let button = self.slide_button("talk:talk-wide", (icon, PULL_KEY), tip);
-        let button = button.on_click(cx.listener(|this, _, window, cx| this.drawer_pull(window, cx)));
-        self.model.overlays().then_some(button)
+        button.on_click(cx.listener(|this, _, window, cx| this.drawer_pull(window, cx)))
     }
 
     /// ⌘⌥R or the drawer's |←, as whoever acts: a client's is refused.

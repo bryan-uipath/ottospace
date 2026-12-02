@@ -33,7 +33,16 @@ pub(crate) struct Making {
     pub(crate) branch: String,
     /// A bug report's (`bug_send`): its repository need not be listed.
     pub(crate) bug: bool,
+    /// What a refused branch's retry needs: the repository, `worktrees_dir`, the pair's seed,
+    /// and the branches git refused so far (`retry_worktree`).
+    pub(crate) repo: String,
+    pub(crate) root: String,
+    pub(crate) seed: u64,
+    pub(crate) refused: Vec<String>,
 }
+
+/// How many branches git may refuse for one new task before it waits in its checkout.
+pub(crate) const RETRIES: usize = 8;
 
 /// The new-task box's choice, while it offers one: the task works in its checkout, or (`new`)
 /// in a new worktree of `repo` (its name) on `branch`.
@@ -50,6 +59,8 @@ pub(crate) struct NewWorktree {
     repo: String,
     branch: String,
     root: String,
+    /// Picked `branch` (`branch_pair`); the next pairs if git refuses it.
+    seed: u64,
 }
 
 /// The user's delete of a linked worktree that git is at.
@@ -86,8 +97,7 @@ impl Model {
         let checkout = self.checkout_at(dir);
         let repo = self.repos.iter().find(|repo| checkout.is_some_and(|at| paths(repo).any(|path| path == at)));
         let tree = repo.and_then(|repo| repo.worktrees.iter().find(|tree| Some(tree.path.as_str()) == checkout));
-        let worktree =
-            tree.map(|tree| Checkout { name: tree.branch.as_deref().unwrap_or(&tree.name), path: &tree.path });
+        let worktree = tree.map(|tree| Checkout { name: tree.label(), path: &tree.path });
         let repo = repo.map(|repo| Checkout { name: &repo.name, path: &repo.path });
         crate::talk::where_of(dir, home, repo, worktree)
     }
@@ -214,15 +224,48 @@ impl Model {
             },
         };
         let repo = self.repos.iter().find(|repo| paths(repo).any(|path| path == place)).filter(|_| starts)?;
+        let branch = self.free_pair(&repo.path, &root, self.compose_seed, &[]);
+        Some(NewWorktree { repo: repo.path.clone(), branch, root, seed: self.compose_seed })
+    }
+
+    /// The pair of `seed` (`branch_pair`) for a new worktree of `repo` that no checkout, folder,
+    /// worktree being made, nor `refused` (branches git has) takes.
+    fn free_pair(&self, repo: &str, root: &str, seed: u64, refused: &[String]) -> String {
+        let listed = self.repos.iter().find(|r| r.path == repo);
         let taken = |branch: &str| {
-            let dir = crate::repos::worktree_dir(&root, &repo.path, &self.repos, branch);
-            let branches = repo.checkouts().into_iter().map(|checkout| checkout.branch);
-            branches.into_iter().any(|b| b == branch)
+            let dir = crate::repos::worktree_dir(root, repo, &self.repos, branch);
+            listed.is_some_and(|r| r.checkouts().into_iter().any(|checkout| checkout.branch == branch))
                 || self.repos.iter().any(|r| paths(r).any(|path| path == dir))
                 || self.making.iter().any(|making| making.asked == dir)
+                || refused.iter().any(|b| b == branch)
         };
-        let branch = crate::repos::branch_for(&draft.title, taken);
-        Some(NewWorktree { repo: repo.path.clone(), branch, root })
+        crate::repos::branch_pair(seed, taken)
+    }
+
+    /// A refused branch for the worktree at `asked` is asked again on another (`retry_worktree`):
+    /// the shell says nothing of it.
+    pub fn retries_worktree(&self, asked: &str) -> bool {
+        self.making.iter().any(|m| Self::retries(m, asked))
+    }
+
+    fn retries(making: &Making, asked: &str) -> bool {
+        making.asked == asked && !making.bug && making.refused.len() < RETRIES
+    }
+
+    /// Git refused a new task's worktree at `asked` for a branch it has (one Done kept, a
+    /// remote's): the next free pair is asked for. False: not
+    /// the box's, or refused `RETRIES` times; the task waits in its checkout.
+    pub(crate) fn retry_worktree(&mut self, asked: &str, effects: &mut Vec<Effect>) -> bool {
+        let Some(at) = self.making.iter().position(|m| Self::retries(m, asked)) else { return false };
+        let mut making = self.making.remove(at);
+        making.refused.push(making.branch.clone());
+        let branch = self.free_pair(&making.repo, &making.root, making.seed, &making.refused);
+        let path = crate::repos::worktree_dir(&making.root, &making.repo, &self.repos, &branch);
+        let (repo, root) = (making.repo.clone(), making.root.clone());
+        effects.push(Effect::AddWorktree { repo, branch: branch.clone(), path: path.clone(), root, fresh: true });
+        (making.asked, making.branch) = (path, branch);
+        self.making.push(making);
+        true
     }
 
     /// The box's choice of where the task works, while it offers one (`box_worktree`).
@@ -244,8 +287,10 @@ impl Model {
         }
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
-        let NewWorktree { repo, branch, root } = new;
-        if let Owner::Workbook { id: book } = self.stray_workspace(Some(branch.clone())) {
+        let NewWorktree { repo, branch, root, seed } = new;
+        // Named for the task, not its branch (`brisk-otter`).
+        let title = self.tasks.get(id).map(|task| task.title.clone());
+        if let Owner::Workbook { id: book } = self.stray_workspace(title) {
             let checkout = self.tasks.get(id).and_then(|task| task.dir()).and_then(|dir| self.checkout_at(dir));
             self.workbooks.set_worktree(book, checkout.map(String::from));
             self.workbooks.bind(book, Some(id));
@@ -253,7 +298,18 @@ impl Model {
             self.spaces.push(Space::new(Owner::Task { id }));
         }
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
-        self.making.push(Making { task: id, asked: path.clone(), branch: branch.clone(), bug: false });
+        let (asked, refused) = (path.clone(), Vec::new());
+        let making = Making {
+            task: id,
+            asked,
+            branch: branch.clone(),
+            bug: false,
+            repo: repo.clone(),
+            root: root.clone(),
+            seed,
+            refused,
+        };
+        self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
         self.talk_to(subject, true, effects);
     }
@@ -328,7 +384,7 @@ impl Model {
     fn checkout_title(&self, path: &str) -> Option<String> {
         self.repos.iter().find_map(|repo| {
             let worktree = repo.worktrees.iter().find(|worktree| worktree.path == path);
-            let named = worktree.map(|worktree| worktree.branch.clone().unwrap_or_else(|| worktree.name.clone()));
+            let named = worktree.map(|worktree| worktree.label().to_string());
             named.or((repo.path == path).then(|| repo.name.clone()))
         })
     }
@@ -424,7 +480,12 @@ impl Model {
     /// True if a terminal is in `path` or below: its shell, the program in front of it, or the
     /// folder it started in.
     pub(crate) fn terminal_in(&self, path: &str) -> bool {
-        let terminal = |pane: &&super::Pane| pane.kind == super::Kind::Terminal;
+        self.terminal_in_but(path, &[])
+    }
+
+    /// `terminal_in`, but for the panes `but` (those about to close).
+    pub(crate) fn terminal_in_but(&self, path: &str, but: &[super::PaneId]) -> bool {
+        let terminal = |pane: &&super::Pane| pane.kind == super::Kind::Terminal && !but.contains(&pane.id);
         let mut cwds = self.panes.iter().filter(terminal).flat_map(|pane| {
             let live = self.terminals.iter().filter(|t| t.pane == pane.id);
             let live: Vec<&str> = live.flat_map(|t| [t.cwd.as_deref(), t.shell.as_deref()]).flatten().collect();
@@ -445,6 +506,34 @@ impl Model {
         };
         let inside = |t: &crate::tasks::Task| self.task_worktree(t.id).is_some_and(|w| sessions::below(w, path));
         self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
+    }
+
+    /// A worktree the new-task box made for a task, ready to delete: listed on the branch it was
+    /// made on; each task it was made for done or dismissed, its agent stopped; nothing left to
+    /// merge by its branch's own read (`prs::nothing_to_merge`: unread is never "none"); no
+    /// session working there; deletable. Repos draws × in its dot's place. One the box did not
+    /// make (the user's own, an outside session's) is never marked.
+    pub fn worktree_done(&self, path: &str) -> bool {
+        let Some((repo, tree)) = self.linked_worktree(path) else { return false };
+        let made = |t: &&crate::tasks::Task| {
+            t.made.as_ref().is_some_and(|m| {
+                !m.removed && m.path == path && m.repo == repo.path && tree.branch.as_deref() == Some(m.branch.as_str())
+            })
+        };
+        let mut owners = self.tasks.list.iter().filter(made).peekable();
+        if owners.peek().is_none() {
+            return false;
+        }
+        let finished = |t: &crate::tasks::Task| {
+            (t.state == crate::tasks::State::Done || t.dismissed) && !self.agent_runs(&crate::talk::Subject::Task(t.id))
+        };
+        // Any session at work there, adopted or not: a dismissed task's goes on.
+        let session = self.at_work.iter().any(|s| s.repo == path);
+        owners.all(finished)
+            && !session
+            && self.checkout_branch(path).is_some_and(crate::prs::nothing_to_merge)
+            && self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle
+            && self.deletable(path)
     }
 
     /// The user may be asked to delete it: a listed linked worktree, nothing in it, not being
@@ -475,7 +564,7 @@ impl Model {
         let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
         let (repo, branch) = (repo.path.clone(), worktree.branch.clone().unwrap_or_else(|| "(no branch)".into()));
         self.deleting.push(Deleting { path: path.clone(), repo: repo.clone(), branch });
-        effects.push(Effect::RemoveWorktree { task: None, repo, path });
+        effects.push(Effect::RemoveWorktree { task: None, repo, path, force: None });
     }
 
     /// What git did with the user's delete: gone (the list is read again; a workspace whose

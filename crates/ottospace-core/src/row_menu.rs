@@ -6,13 +6,15 @@
 //! row (Keep), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
-//! slot…, Offer again, Give back the window and Clear slot); another row gets one by naming its
+//! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
+//! runner's models, `Model::talk_models`); another row gets one by naming its
 //! items in `row_items`.
 
 use serde::Serialize;
 
 use crate::features::Feature;
 use crate::layout::Rect;
+use crate::links::Target;
 use crate::list::ListRow;
 use crate::marks::MarkInput;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner};
@@ -66,6 +68,11 @@ pub enum Item {
     Reveal,
     CopyPath,
     TerminalHere,
+    /// A link in a reply: opened as its click does, or its address copied.
+    OpenLink,
+    CopyLink,
+    /// The shown conversation's agent on another model: the runner's listed model at this place.
+    Model(u8),
 }
 
 impl Serialize for Item {
@@ -104,6 +111,9 @@ impl Item {
             Item::Reveal => "reveal",
             Item::CopyPath => "copy_path",
             Item::TerminalHere => "terminal_here",
+            Item::OpenLink => "open_link",
+            Item::CopyLink => "copy_link",
+            Item::Model(_) => "model",
         }
     }
 
@@ -136,6 +146,9 @@ impl Item {
             Item::Reveal => "Reveal in Finder",
             Item::CopyPath => "Copy path",
             Item::TerminalHere => "Open terminal here",
+            Item::OpenLink => "Open link",
+            Item::CopyLink => "Copy link",
+            Item::Model(_) => "Model",
         }
     }
 }
@@ -155,6 +168,10 @@ pub enum MenuOf {
     Tab(u32),
     /// A row of explorer `pane`, by its path from the root: a right click on it.
     Explorer(crate::model::PaneId, String),
+    /// A link in a reply or a viewer (its pane): a right click on it.
+    Link(Target, Option<crate::model::PaneId>),
+    /// A conversation's model, at the drawer's foot: open only while that conversation shows.
+    Model(crate::talk::Subject),
 }
 
 impl From<ListRow> for MenuOf {
@@ -232,6 +249,9 @@ impl Model {
                     None => &[],
                 }
             }
+            // A web page: open or copy; a file: its path copied (its click reveals it).
+            MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
+            MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
             MenuOf::Row(row) => row_items(row),
             // On the top row: Rename, and Keep while it is temporary.
             MenuOf::Space(id) if !self.workbooks.is_kept(*id) => &[Item::Rename, Item::Keep],
@@ -242,6 +262,11 @@ impl Model {
             }
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            MenuOf::Model(subject) => {
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
+                return (0..count as u8).map(Item::Model).collect();
+            }
             MenuOf::Pane(_) if !self.features.on(Feature::Slots) => &[],
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -292,6 +317,14 @@ impl Model {
                 _ => "Swap with the empty slot".into(),
             },
             Item::SlotResort => format!("Re-sort {app} windows by size"),
+            // Its short name; the one it runs on checked: `✓ opus-5.5`.
+            Item::Model(at) => {
+                let MenuOf::Model(subject) = &menu.row else { return String::new() };
+                let Some(id) = self.talk_models(subject).get(usize::from(at)) else { return String::new() };
+                let on = self.talk_on(subject, id);
+                let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
+                if on { format!("✓ {short}") } else { short }
+            }
             item => item.label().into(),
         }
     }
@@ -301,13 +334,15 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript => true,
+            MenuOf::Transcript | MenuOf::Model(_) => true,
+            // A link is not the model's: it may be open over whatever drew it.
+            MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
-            // A row of an explorer on show.
-            MenuOf::Explorer(pane, _) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(pane)),
+            // A row of an explorer on show, in the main window or a tab out's.
+            MenuOf::Explorer(pane, _) => self.shown_panes().contains(pane),
             // On the row of the space on show; never Home's own, nor Decisions'.
             MenuOf::Tab(id) => self.space_tabs(self.shown_space()).iter().any(|at| {
                 self.tabs
@@ -365,6 +400,10 @@ impl Model {
             (_, Item::Pause) => return Some(Action::ListenPause { at }),
             (_, Item::Resume) => return Some(Action::ListenResume { at }),
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
+            (MenuOf::Model(subject), Item::Model(at)) => {
+                let model = self.talk_models(subject).get(usize::from(*at))?.clone();
+                return Some(Action::TalkModel { model });
+            }
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
                 return Some(Action::ExplorerOpen { root: Some(path.clone()), axis: crate::layout::Axis::Right });
@@ -374,6 +413,10 @@ impl Model {
             }
             // The explorer's acts: done as the menu closes (`explorer_act`), none to wait for.
             (MenuOf::Explorer(..), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Link(Target::Web(url), pane), Item::OpenLink) => {
+                return Some(Action::LinkOpen { url: url.clone(), pane: *pane, browser: false });
+            }
+            (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -421,7 +464,17 @@ impl Model {
             }
             return;
         }
+        if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
+            && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            let text = match target {
+                Target::Web(url) => url.clone(),
+                Target::File(path) => path.clone(),
+            };
+            effects.push(crate::model::Effect::CopyText { text });
+        }
         match action {
+            Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook, tab } => {
@@ -441,6 +494,7 @@ impl Model {
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
+            action @ Action::TalkModel { .. } => self.chat_act(action, effects),
             // The shell opens the dialog with its look; the core only closed the menu.
             Action::SlotDialogOpen { .. } => {}
             action @ (Action::SlotClear { .. }
@@ -551,7 +605,10 @@ mod tests {
         assert_eq!((m.row_menu(), names(&m), m.workbooks.offered()), (None, vec![], Some(Change::Deleted)));
         m.update(Action::WorkbookUndo);
         assert_eq!(names(&m), ["dri"]);
-        // A click on an item takes it by its place; a place there is not closes the menu.
+        // A click on an item takes it by its place; a place there is not closes the menu. The
+        // sidebar, closed as the keys left it for the name, opened again.
+        assert_eq!(m.sidebar, None);
+        m.update(Action::ToggleSection { section: Section::Workbook });
         m.update(open(row.clone(), false));
         m.update(Action::RowMenuChoose { index: Some(7) });
         assert_eq!((m.row_menu(), names(&m)), (None, vec!["dri"]));
@@ -745,6 +802,9 @@ mod tests {
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::WorkbookKeep { workbook: 2 });
         m.update(Action::WorkbookFold { workbook: 1 });
+        // The new workspace on show closed the sidebar: the user opens it again.
+        assert_eq!(m.sidebar, None);
+        m.update(Action::ToggleSection { section: Section::Workbook });
         m.update(open(ListRow::Workbook(2), true));
         assert_eq!(m.row_menu_action(None), Some(Action::WorkbookEdit { workbook: 2, tab: None }));
         assert_eq!(m.row_menu_action(Some(1)), Some(Action::WorkbookRemove { workbook: 2, tab: None }));
@@ -758,8 +818,9 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::WorkbookNew { uid: UID.into() });
         m.update(Action::SpaceSelect { index: 1 });
-        m.update(Action::ToggleSection { section: Section::Workbook });
         m.update(Action::ToggleVisual);
+        // The sidebar open beside it, as before overlays (a toggle now closes it or takes no keys).
+        m.sidebar = Some(Section::Workbook);
         assert!(m.visual.is_some());
         m.update(open(ListRow::Workbook(1), true));
         let rename = m.row_menu_action(None);
@@ -815,5 +876,38 @@ mod tests {
         let app = Kind::App { window: 2, title: String::new(), bundle: None, name: "Zoom".into() };
         off.update(Action::Open { kind: app, axis: Right, beside: None });
         assert!(menu(&mut off, Origin::User).is_empty());
+    }
+
+    #[test]
+    fn a_links_menu_opens_it_or_copies_its_address_and_only_the_users() {
+        let url = "https://example.com/a";
+        let web = || MenuOf::Link(crate::links::Target::Web(url.into()), None);
+        let mut m = Model::default();
+        let open = |m: &mut Model, row: MenuOf| m.update(Action::RowMenu { row, dots: DOTS, keys: false });
+        // A client opens none.
+        let socket = Action::RowMenu { row: web(), dots: DOTS, keys: false };
+        assert!(m.refusal(&socket, Origin::Socket).is_some());
+        open(&mut m, web());
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::OpenLink, Item::CopyLink]));
+        // Copy link: its address on the clipboard, the menu closed.
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) });
+        assert!(effects.contains(&crate::model::Effect::CopyText { text: url.into() }));
+        assert!(m.row_menu.is_none());
+        // Open link: as its click (`web_panes` on: a pane).
+        open(&mut m, web());
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Web { url: url.into(), profile: None }));
+        // A viewer's: opened beside it, as its click is.
+        open(&mut m, MenuOf::Link(crate::links::Target::Web(url.into()), Some(1)));
+        assert_eq!(
+            m.row_menu_action(Some(0)),
+            Some(Action::LinkOpen { url: url.into(), pane: Some(1), browser: false })
+        );
+        m.update(Action::RowMenuClose);
+        // A file's: its path copied.
+        open(&mut m, MenuOf::Link(crate::links::Target::File("/code/app/a.rs".into()), None));
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath]));
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(effects.contains(&crate::model::Effect::CopyText { text: "/code/app/a.rs".into() }));
     }
 }

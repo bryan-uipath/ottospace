@@ -10,10 +10,12 @@ gone: it did not say how long, or whether it comes back.
   the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked
   since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
   background review), it waits for the next turn. Not kept in `layout.json`: after a restart it is
-  on the rail. Its row in Tasks brings it back sooner.
+  on the rail. Snoozed, it is last under Needs you, and ⌘J picks another first. Its row in Tasks
+  opens it (on the rail, in front) still snoozed: a preview; its agent's news ends the snooze.
 - **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn), the offer under the last reply): the task is
   `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
-  folds into its rail, the task leaves the rail. Its workspace stays on the top row. The notice
+  folds into its rail, the task leaves the rail. Its workspace stays on the top row, unless it is the
+  workspace made for it (below). The notice
   bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
   its state back and puts it in front.
 - **The offer**: "Got what you needed? Snooze · ✓ Done" under the last reply, while the agent is
@@ -25,7 +27,17 @@ gone: it did not say how long, or whether it comes back.
 
 The owner (2026-11-18): Done "deletes the task's own worktree if the task made one, without
 asking"; the workspace stays, "we might want to start a new task in that workspace".
+The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, task and workspace.
 
+- The workspace made for the task (it has `Task::made`, or git still makes it), with no other
+  task there not done, closes on Done (`close_done_space`): off the top row, its tabs and panes
+  closed, its workbook off Workspaces (the shell deletes its file). A terminal of it running
+  something asks first (`TaskDoneAsked`, `Confirm::done`: "Done, and close <task>'s workspace?";
+  Cancel leaves the task as it was). Closed while on show, what needs the user next is on show,
+  as ⌘J would (`next_needs_you`), else its neighbour; Done's seal does not play then. Undo puts
+  the workspace and its workbook back, on show if it was, with an empty tab (its panes are gone).
+  New task here is offered only while the done task's workspace is on show: a task in another
+  workspace (the repository's, ⌥⌘N).
 - `Task::made`: the worktree the new-task box made for it (`WorktreeAdded` of its `making`).
   Done asks `Effect::RemoveWorktree` while it is listed, unless another live task works there
   (`KEPT_TASK`) or a terminal is in it (`KEPT_TERMINAL`: decided in the core from the terminals'
@@ -35,6 +47,14 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   the core asked for, else nothing): kept → the Done line says why; removed → `made.removed`,
   `ReadRepos`, and a workspace whose default it was falls back to its repository
   (`Workbooks::default_gone`).
+- Kept for its changes (`WorktreeRemoved::changes`), while that Done's Undo shows: "Remove the
+  <branch> worktree?" (`Confirm::discard`, the owner 2026-11-30). ⌘↵, the user's alone, removes it
+  with `--force` (`RemoveWorktree::force`; never a locked one, never outside the worktrees folder):
+  the changes go for good, the branch stays. Esc keeps it, as before. A terminal gone into it since
+  keeps it still. Its yes acts only once it has shown `copy_ask::GUARD_MS` (a Done's ⌘↵ pressed
+  twice answers nothing), and the shell forces only while the worktree is on the task's branch
+  still (`RemoveWorktree::force` names it). Asked only when git refused for its changes
+  ("contains modified or untracked files"), never for a lock or submodules.
 - Only its own: listed at its path *on its branch* (one made there since, or switched, stays).
   A terminal counts by its shell's folder, its front program's and the folder it started in.
 - Undo: `AddWorktree { fresh: false }` on its branch at the folder first asked for, in the
@@ -43,6 +63,11 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
   once the removal is answered. A done task opened again (Done today) gets it back the same way,
   and its session goes on once it is (`Finishing::resume`).
 - Done while git still makes it: removed once made (`late_worktree`).
+- Done's tip (`done_tip`, the header's ✓ Done and the offer's) says it first, from the same
+  check (`done_worktree`): removes it unless it has changes (git's answer is not known before),
+  keeps it and why, "once made" while git still makes it, or names a worktree it works in and
+  Done never touches: one it made and changed since (branch switched), or one it did not make.
+  Made as it shows, after the shell tells where each terminal is now, as Done does.
 - A new task in that workspace: with no task in front, it shares the newest put-away task's
   place, and a removed worktree's repository in its place (`shared_place`); so while one is
   being removed.
@@ -70,5 +95,5 @@ asking"; the workspace stays, "we might want to start a new task in that workspa
 - Who: the user alone. `TaskDone`, `TaskAwait` and `DoneUndo` from any other origin are refused
   (`finish::USERS_ALONE`).
 - Property rules: a task the user marked done has no running agent, or its stop was asked; one put
-  away is not on the rail nor in front; a snoozed one is away with its agent running, and once it
+  away is not on the rail nor in front; a snoozed one has its agent running, and once it
   has worked, only while it works; the seal plays only for the user's Done.

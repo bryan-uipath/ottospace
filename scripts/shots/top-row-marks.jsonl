@@ -30,8 +30,11 @@
 {"shot":"titled"}
 {"cmd":"key","keys":"cmd-shift-l","as":"user"}
 {"click":"task:3","at":[0.3,0.3]}
+{"section":"tasks"}
 {"click":"task:4","at":[0.3,0.3]}
+{"section":"tasks"}
 {"click":"task:5","at":[0.3,0.3]}
+{"section":"tasks"}
 {"click":"task:6","at":[0.3,0.3]}
 {"click":"space:0"}
 {"settle":800}

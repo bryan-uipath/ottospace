@@ -122,7 +122,7 @@ impl Poller {
             // listing did not find is not looked for again until the Tasks section is opened.
             let mut sought: HashSet<Key> = HashSet::new();
             // When each adopted session's file had last changed, at the last slow round.
-            let mut last: HashMap<Key, u64> = HashMap::new();
+            let mut last: HashMap<Key, (u64, u64)> = HashMap::new();
             // How far each task's session was read for its work, and what it added up to.
             let mut tallies: HashMap<Key, (tally::Reader, Clock, Vec<u64>)> = HashMap::new();
             // Ends when the window is gone.
@@ -265,16 +265,18 @@ impl Poller {
     }
 }
 
-/// When the file of each of `keys` last changed, for those whose file is known and still there.
+/// When the file of each of `keys` last grew, for those whose file is known and still there.
 /// One `stat` each: no directory is listed and no file is opened. A session is at work if its
-/// file changed lately, or changed since the round before (`last`): a write just after one
-/// round, then a long silent command, is still work at the next.
-fn seen(keys: &[Key], files: &HashMap<Key, PathBuf>, last: &mut HashMap<Key, u64>, now: u64) -> Vec<Seen> {
+/// file grew lately, or since the round before (`last`: length, when it grew): a write just after
+/// one round, then a long silent command, is still work at the next. A touch is no work.
+fn seen(keys: &[Key], files: &HashMap<Key, PathBuf>, last: &mut HashMap<Key, (u64, u64)>, now: u64) -> Vec<Seen> {
     last.retain(|key, _| keys.contains(key));
     let mut changed = |key: &Key| {
-        let modified = std::fs::metadata(files.get(key)?).ok()?.modified().ok()?;
-        let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
-        let advanced = last.insert(key.clone(), at).is_some_and(|before| at > before);
+        let meta = std::fs::metadata(files.get(key)?).ok()?;
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        let before = last.get(key).copied();
+        let at = before.filter(|(len, _)| *len == meta.len()).map_or(modified, |(_, grew)| grew);
+        let advanced = last.insert(key.clone(), (meta.len(), at)).is_some_and(|(_, grew)| at > grew);
         let (runner, id) = key.clone();
         Some(Seen { runner, id, last_activity: at, active: recent(at, now) || advanced })
     };
@@ -398,6 +400,7 @@ fn as_found(session: &SessionRef, repo: &std::path::Path, now: u64) -> Found {
         repo: repo.to_string_lossy().into_owned(),
         started: session.started,
         last_activity: session.last_activity,
+        len: session.len,
         // Or its runner's live record says it is at work (a sub-agent writes its own file).
         active: session.last_activity.is_some_and(|at| recent(at, now)) || busy(session),
         station: None,
@@ -443,7 +446,7 @@ fn in_panes(runners: &[&dyn SessionReader], panes: &[PaneProc]) -> Vec<InPane> {
         let waits_for = process.and_then(|p| p.waits_for).filter(|_| disk.waits);
         let (runner, id, last_activity) = (id.name().to_string(), session.id.clone(), session.last_activity);
         let cwd = Some(cwd.to_string_lossy().into_owned());
-        out.push(InPane { pane: *pane, runner, id, last_activity, waits_for, cwd, busy });
+        out.push(InPane { pane: *pane, runner, id, last_activity, len: session.len, waits_for, cwd, busy });
     }
     out
 }
@@ -478,15 +481,32 @@ pub fn hidden_write(hidden: &[ottospace_core::sessions::Hidden]) {
 
 /// One session, read for a resume the user asked for: where it started, if it is at work or a
 /// process holds it, its title. One listing of the listed checkouts' session folders, as a round
-/// makes; no transcript is followed. Called off the window's thread. `None`: no checkout has it.
-pub fn read_one(runner: &str, id: &str, now: u64) -> Option<Found> {
-    let dirs = config::session_dirs()?;
+/// makes. Called off the window's thread. `None`: no checkout has it. With `past`, its file's
+/// events too (`conversation::past_of`): its earlier turns, for a chat that shows none.
+pub fn read_one(
+    runner: &str,
+    id: &str,
+    now: u64,
+    past: bool,
+) -> (Option<Found>, Vec<ottospace_core::transcript::Event>) {
+    let Some(dirs) = config::session_dirs() else { return (None, Vec::new()) };
     // Only that runner's folders.
-    let only = reader(RunnerId::named(runner)?, &dirs)?;
-    let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
-    let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
-    let repo = repo_of(&checkouts, session)?;
-    Some(Found { title: reader.title(session), ..as_found(session, repo, now) })
+    let Some(only) = RunnerId::named(runner).and_then(|runner| reader(runner, &dirs)) else {
+        return (None, Vec::new());
+    };
+    let read = || {
+        let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
+        let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
+        let repo = repo_of(&checkouts, session)?;
+        Some((Found { title: reader.title(session), ..as_found(session, repo, now) }, *reader, session.clone()))
+    };
+    let Some((found, reader, session)) = read() else { return (None, Vec::new()) };
+    if !past {
+        return (Some(found), Vec::new());
+    }
+    let events = crate::conversation::past_of(reader, &session);
+    // Listed again after a long read: another terminal may have taken it meanwhile.
+    (read().map(|(found, ..)| found), events)
 }
 
 /// What each task's session did, read on from where the last round stopped: tokens by model
@@ -516,6 +536,7 @@ fn works(
             path,
             started: None,
             last_activity: None,
+            len: None,
             model: None,
             pid: None,
             busy: None,
@@ -573,6 +594,7 @@ fn advance(runner: &dyn SessionReader, session: &SessionRef, follow: &mut Follow
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::*;
@@ -597,8 +619,10 @@ mod tests {
         let ms = |time: SystemTime| time.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
         let (now_time, minute) = (SystemTime::now(), Duration::from_secs(60));
         let now = ms(now_time);
+        // A write: one more byte, its time `ago`.
         let changed = |ago: Duration| {
-            let handle = std::fs::File::options().write(true).open(&file).unwrap();
+            let mut handle = std::fs::File::options().append(true).open(&file).unwrap();
+            handle.write_all(b"\n").unwrap();
             handle.set_modified(now_time - ago).unwrap();
         };
         let key: Key = ("claude".into(), "s1".into());
@@ -621,6 +645,10 @@ mod tests {
         let after = look(&all);
         assert_eq!((after[0].active, now - after[0].last_activity), (true, 120_000));
         assert!(!look(&all)[0].active, "and not again at the next look");
+        // Touched with nothing written (Claude Code does, to an idle session): no work.
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(now_time).unwrap();
+        let touched = look(&all);
+        assert_eq!((touched[0].active, now - touched[0].last_activity), (false, 120_000));
     }
 
     /// The owner's case: a `claude` in another terminal, its own file quiet for minutes while its

@@ -21,8 +21,8 @@ const LEFT_DOWN: usize = 0x20;
 /// What Right Option did, at `at` (ms, the event's clock).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// Down, with no other modifier held.
-    Down { at: u64 },
+    /// Down, with no other modifier held but ⇧ (`shift`: as said, never translated).
+    Down { at: u64, shift: bool },
     /// Up, after a `Down` that no chord spoiled.
     Up { at: u64 },
     /// A key or another modifier went down while it was: not dictation after all.
@@ -53,10 +53,13 @@ fn change(event: &NSEvent) -> Option<Change> {
     if flags.bits() & RIGHT_DOWN == 0 {
         return HELD.swap(false, Relaxed).then_some(Change::Up { at });
     }
-    // Pressed with another modifier already down: a chord from the start.
-    let alone = !others;
+    // Pressed with another modifier already down: a chord from the start. ⇧ alone is dictation's
+    // own: as said.
+    let shift = flags.contains(NSEventModifierFlags::Shift);
+    let others = NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Function;
+    let alone = !flags.intersects(others) && flags.bits() & LEFT_DOWN == 0;
     HELD.store(alone, Relaxed);
-    alone.then_some(Change::Down { at })
+    alone.then_some(Change::Down { at, shift })
 }
 
 /// Starts listening. Call once, on the main thread. Errors when AppKit gives no monitor.

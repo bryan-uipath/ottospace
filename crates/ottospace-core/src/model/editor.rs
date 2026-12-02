@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(m.editing.as_ref().map(|e| e.target.clone()), Some(Target::Chat(one)));
     }
 
-    /// The new-task box: its line in the editor, back as one line (breaks become spaces, as its paste does).
+    /// The new-task box: its line in the editor, back with its lines, the last break dropped.
     #[test]
     fn the_new_task_box_edits_its_line_in_the_editor() {
         let mut m = Model::default();

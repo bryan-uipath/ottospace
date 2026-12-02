@@ -839,7 +839,8 @@ impl Workspace {
         // before) or its day changes, at the top on another day; never another section's. Before
         // the scroll was ever laid out its height is not known: the frame after, then.
         let (frame, day) = self.calendar_shown.get();
-        if frame + 1 != self.renders || day != calendar.day {
+        let new_day = day != calendar.day;
+        if frame + 1 != self.renders || new_day {
             self.calendar_opening.set(true);
         }
         self.calendar_shown.set((self.renders, calendar.day));
@@ -854,8 +855,9 @@ impl Workspace {
             }
         }
         // A new selection, by a key or ⌘⌃E's first row, is brought into view: ↵ never joins one unseen.
+        // Not the one a new day carries: now in view wins.
         let selected = self.selected_meeting();
-        if self.calendar_revealed.replace(selected) != selected {
+        if self.calendar_revealed.replace(selected) != selected && !new_day {
             self.reveal_meeting();
         }
         let list = div().id("calendar").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();

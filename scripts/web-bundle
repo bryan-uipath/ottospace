@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds ottospace with web panes (`--features web`) and lays out <target dir>/web/ottospace.app:
-# the app, Chromium's framework and its five helper apps, as CEF needs them. A dev bundle.
+# the app, Chromium's framework and its five helper apps, as CEF needs them, signed ad hoc.
+# A dev build; `--release` a release one (`scripts/package.sh --web`).
 # Needs CMake and Ninja (`brew install cmake ninja`). CEF 156's binaries: CEF_PATH, or downloaded
 # once (~135 MB, checked) into ~/.cache/ottospace/cef-156.
 set -euo pipefail
@@ -29,7 +30,10 @@ if [ -z "${CEF_PATH:-}" ]; then
 fi
 export CEF_PATH
 
-cargo build -p ottospace --features web --bin ottospace --bin ottospace-web-helper
+profile=debug
+[ "${1:-}" = --release ] && profile=release
+cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --features web --bin ottospace \
+  --bin ottospace-web-helper
 # Where cargo built: CARGO_TARGET_DIR or cargo config can move it out of ./target.
 target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)"
 app="$target/web/ottospace.app"
@@ -54,13 +58,18 @@ plist() {
 PLIST
 }
 
-cp "$target/debug/ottospace" "$app/Contents/MacOS/"
+cp "$target/$profile/ottospace" "$app/Contents/MacOS/"
 plist ottospace 0 >"$app/Contents/Info.plist"
 cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
 for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   helper="$app/Contents/Frameworks/ottospace Helper$kind.app"
   mkdir -p "$helper/Contents/MacOS"
-  cp "$target/debug/ottospace-web-helper" "$helper/Contents/MacOS/ottospace Helper$kind"
+  cp "$target/$profile/ottospace-web-helper" "$helper/Contents/MacOS/ottospace Helper$kind"
   plist "ottospace Helper$kind" 1 >"$helper/Contents/Info.plist"
+  codesign --force --sign - "$helper"
 done
+# Ad hoc, inside out: a copied or downloaded bundle then verifies (osi checks it).
+codesign --force --sign - "$app/Contents/Frameworks/Chromium Embedded Framework.framework"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
 echo "$app"

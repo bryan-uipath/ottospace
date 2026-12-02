@@ -1,0 +1,31 @@
+# The top row with many workspaces open, as Chrome's tabs: a few, then 22 sharing the row.
+{"cmd":"section","section":"workbook"}
+{"until":"workbooks","len":22}
+{"click": "workbook:1", "at": [0.3, 0.5]}
+{"click": "workbook:2", "at": [0.3, 0.5]}
+{"click": "workbook:3", "at": [0.3, 0.5]}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"few"}
+{"click": "workbook:4", "at": [0.3, 0.5]}
+{"click": "workbook:5", "at": [0.3, 0.5]}
+{"click": "workbook:6", "at": [0.3, 0.5]}
+{"click": "workbook:7", "at": [0.3, 0.5]}
+{"click": "workbook:8", "at": [0.3, 0.5]}
+{"click": "workbook:9", "at": [0.3, 0.5]}
+{"click": "workbook:10", "at": [0.3, 0.5]}
+{"click": "workbook:11", "at": [0.3, 0.5]}
+{"click": "workbook:12", "at": [0.3, 0.5]}
+{"click": "workbook:13", "at": [0.3, 0.5]}
+{"click": "workbook:14", "at": [0.3, 0.5]}
+{"click": "workbook:15", "at": [0.3, 0.5]}
+{"click": "workbook:16", "at": [0.3, 0.5]}
+{"click": "workbook:17", "at": [0.3, 0.5]}
+{"click": "workbook:18", "at": [0.3, 0.5]}
+{"click": "workbook:19", "at": [0.3, 0.5]}
+{"click": "workbook:20", "at": [0.3, 0.5]}
+{"click": "workbook:21", "at": [0.3, 0.5]}
+{"click": "workbook:22", "at": [0.3, 0.5]}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"many"}
+{"cmd":"section","section":"workbook"}
+{"shot":"many-no-section"}

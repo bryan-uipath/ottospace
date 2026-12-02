@@ -90,9 +90,12 @@ pub enum Request {
         pane: PaneId,
     },
     Leave,
-    /// Toggles a rail section: `{"cmd":"section","section":"apps"}`.
+    /// Toggles a rail section: `{"cmd":"section","section":"apps"}`. `"as":"user"` (tests only):
+    /// the user's own toggle, which opens the sidebar overlay a client's may not.
     Section {
         section: Section,
+        #[serde(default, rename = "as")]
+        by: Option<By>,
     },
     /// Opens the pane picker: `{"cmd":"picker","axis":"down"}`.
     Picker {
@@ -204,8 +207,11 @@ pub enum Request {
     /// the user's event, not a client's, as on `key`. `"button":"right"`: a `down` or `up` of
     /// the right button (a right click), never a drag. `"button":"middle"`: a `down` or `up` of the
     /// middle button (a mouse's wheel, pressed), and every `move` between them its drag.
+    /// `"tab"`: the window of that tab out instead, `x`, `y` from its top-left.
     Mouse {
         action: MouseAction,
+        #[serde(default)]
+        tab: Option<u32>,
         #[serde(default)]
         button: Button,
         x: f32,
@@ -464,6 +470,37 @@ pub enum Request {
     AppLook {
         pane: PaneId,
     },
+    /// At See and act, on a web pane, for its task (as `app_read`): a click in the middle of the
+    /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
+    /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state.
+    WebClick {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+    },
+    /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
+    WebType {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+        text: String,
+    },
+    /// A key pressed in the page: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `up`,
+    /// `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
+    WebKey {
+        pane: PaneId,
+        key: String,
+    },
+    /// The page scrolled by `dy` points (down positive), at most 5000 either way.
+    WebScroll {
+        pane: PaneId,
+        dy: i32,
+    },
+    /// The page sent to `url` (`http`, `https`, or a host as the address bar takes it).
+    WebGo {
+        pane: PaneId,
+        url: String,
+    },
     /// `app_read`'s older name (default: the focused pane), on its terms. The reply is `app_read`'s.
     AxTree {
         #[serde(default)]
@@ -605,12 +642,14 @@ pub enum Request {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
     /// For tests (`test_refusal`): Right Option alone, down or up, as the user's (dictation's
-    /// key), at `at` ms (default now: a tap's two are given theirs). Refused outside a test run:
-    /// only the user opens their microphone.
+    /// key), at `at` ms (default now: a tap's two are given theirs), `shift` held as it went
+    /// down (as said). Refused outside a test run: only the user opens their microphone.
     OptionKey {
         down: bool,
         #[serde(default)]
         at: Option<u64>,
+        #[serde(default)]
+        shift: bool,
     },
     /// For tests (`test_refusal`): the displays changed, as macOS says when one is plugged in or
     /// taken away (a test cannot unplug one). The shell kicks GPUI to draw again, as it then
@@ -643,6 +682,22 @@ pub enum Request {
         day: Option<String>,
         #[serde(default)]
         days: Option<u32>,
+    },
+    /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
+    /// "wrong":[..],"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
+    /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
+    /// that cannot be read: an error. Only the user changes them.
+    Settings,
+    /// Proposes one setting (`decision_sources`): `{"cmd":"settings_propose","key":"opacity",
+    /// "value":0.8,"why":".."}`. It writes nothing: a card in Decisions waits for the user's ↵. The
+    /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
+    /// Refused: a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
+    /// the file would not take, six an hour; with `decisions` off, every one (no card to reach).
+    SettingsPropose {
+        key: String,
+        value: serde_json::Value,
+        #[serde(default)]
+        why: String,
     },
     /// What a quick note (⌘⇧N) was filed with, task `task`'s: `{"ok":true,"task":7,"note":{"untrusted":true,
     /// "warning":"..","filed":..,"meeting":{"title":"..","start":..,"end":..},"transcript":{"file":"..",
@@ -857,6 +912,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::Key { by, repeat, .. } if by.is_some() || *repeat => {
             Some("`as` and `repeat` are for tests (OTTOSPACE_E2E): a client's key is never the user's")
         }
+        Request::Section { by: Some(_), .. } => {
+            Some("`as` is for tests (OTTOSPACE_E2E): a client's section is never the user's")
+        }
         Request::RepoAdd { .. } => Some(
             "repo_add is for tests (OTTOSPACE_E2E): only the user adds a directory to their settings, with the Repos section's +",
         ),
@@ -942,10 +1000,17 @@ pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'stati
         | Request::DecisionWithdraw { .. }
         | Request::Decision { .. }
         | Request::WeekFocus
-        | Request::FocusSet { .. } => Feature::DecisionSources,
+        | Request::FocusSet { .. }
+        | Request::SettingsPropose { .. } => Feature::DecisionSources,
         // `ax_tree` says so itself: an app-window test run reads it with the flag off.
-        Request::AppRead { .. } | Request::AppLook { .. } => Feature::AgentMode,
-        Request::Section { section } => section.feature()?,
+        Request::AppRead { .. }
+        | Request::AppLook { .. }
+        | Request::WebClick { .. }
+        | Request::WebType { .. }
+        | Request::WebKey { .. }
+        | Request::WebScroll { .. }
+        | Request::WebGo { .. } => Feature::AgentMode,
+        Request::Section { section, .. } => section.feature()?,
         _ => return None,
     };
     (!features.on(feature)).then(|| feature.off())
@@ -1173,6 +1238,7 @@ mod tests {
             r#"{"cmd":"key","keys":"cmd-q","as":"user"}"#,
             r#"{"cmd":"key","keys":"q","repeat":true}"#,
             r#"{"cmd":"key","keys":"enter","as":"user","repeat":true}"#,
+            r#"{"cmd":"section","section":"tasks","as":"user"}"#,
         ];
         for line in user {
             assert!(test_refusal(&parse(line), false).expect(line).contains("never the user's"));

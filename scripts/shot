@@ -14,8 +14,9 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"shot":"name"}             settle, then take the window: <out>/<scenario>/<name>.png
                               "window":1: a tab out's window instead (`windows`, by place)
   {"settle":true}             wait for the frame that draws the last request (`settle`:500: and 500 ms)
+  {"section":"tasks"}         that sidebar section open, as the user's: toggled only if it is not (a row chosen closes it)
   {"click":"task:1"}          the user's click on a named control (ids: {"controls":true}); "at":[x,y]
-                              "button":"right": a right click
+                              "button":"right": a right click; "modifiers":["cmd"]: with those keys held
   {"hover":"task:1"}          the pointer over a named control, or {"hover":{"rect":"calendar.band.blocks.0.rect"}}
                               (a point the state gives, [x, y], is taken as it is: {"rect":"city.lit_tops.0"})
                               "modifiers":["cmd"]: with those keys held
@@ -25,10 +26,13 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"hold":"workbook:3","by":[0,-40]}   the same, the button still down (mid-drag); {"cmd":"key","keys":"escape","as":"user"} or a click ends it
   {"until":"drawer.native.chats.1.transcript.cards","len":1}   wait on the state ("is", "exists")
   {"sleep_ms":700}            wait (motion while recording)
+  {"keep":"compose_worktree.branch","as":"BRANCH"}   that text of the state as `{BRANCH}` in later steps
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
+                              "repeat":30000: its text that many times (a big file)
   {"tree":"repos/big","files":2000}   a made-up git repository there: nested folders, most files small
   {"commit":"repos/app"}      a git repository there (made if none), all of it committed: what a diff is from
                               "branch":"feature": on a new branch from there (a change from its base)
+                              "remote":"git@github.com:o/app.git": its `origin` (pull requests are read for it)
   {"record":"start"}          with --record: what the recording covers (default: all of it)
   {"controls":true}           print the named controls on screen (for writing scenarios)
   {"print":"repos_bar"}       print a part of the state (for writing scenarios)
@@ -139,7 +143,7 @@ def made_up_tree(at, count):
         subprocess.run([*git, "commit", "-qam", f"change {c}"], check=True)
 
 
-def commit_all(root, rel, branch=None):
+def commit_all(root, rel, branch=None, remote=None):
     """Everything in the repository at `root`/`rel` committed (`git init` first if it is none), as a
     made-up author, reading no config of the user's."""
     at = os.path.join(root, rel)
@@ -151,6 +155,8 @@ def commit_all(root, rel, branch=None):
     git = lambda *args: subprocess.run(["git", "-C", at, *args], check=True, env=env, capture_output=True)
     if not os.path.isdir(os.path.join(at, ".git")):
         git("init", "-q", "-b", "main")
+    if remote:
+        git("remote", "add", "origin", remote)
     if branch:
         git("checkout", "-q", "-b", branch)
     git("add", "-A")
@@ -360,7 +366,14 @@ class Instance:
             if not (isinstance(r, list) and len(r) == 4):
                 raise Failed(f"no rect at {ident['rect']}: {r}")
             return r[0] + r[2] * at[0], r[1] + r[3] * at[1]
-        found = self.controls()
+        # The same rect twice: an overlay sliding in (140 ms) moves what it holds.
+        found, last = self.controls(), None
+        for _ in range(10):
+            if ident in found and found[ident] == last:
+                break
+            last = found.get(ident)
+            time.sleep(0.05)
+            found = self.controls()
         if ident not in found:
             raise Failed(f"no control {ident} on screen: {sorted(found)}")
         x, y, w, h = found[ident]
@@ -513,21 +526,33 @@ def run_scenario(binary, scenario, out, record=False):
     try:
         if record and not marked:
             recording = start_recording()
+        kept = {}
         for step in inst.steps:
-            if "cmd" in step:
+            # {NAME}: a value a `keep` step read from the state before (a branch the app picked).
+            for name, value in kept.items():
+                step = json.loads(json.dumps(step).replace("{" + name + "}", json.dumps(value)[1:-1]))
+            if "keep" in step:
+                value = path_get(inst.state(), step["keep"])
+                if not isinstance(value, str):
+                    raise SystemExit(f"{scenario}: no text at {step['keep']}: {value!r}")
+                kept[step["as"]] = value
+            elif "cmd" in step:
                 inst.ok(step)
             elif "shot" in step:
                 path = os.path.join(folder, step["shot"] + ".png")
                 stats = inst.shot(path, step.get("window", 0))
                 shots.append(step["shot"])
                 say(f"  {scenario}/{step['shot']}.png  {stats['w']}x{stats['h']}, {stats['colors']} colours")
+            elif "section" in step:
+                if path_get(inst.state(), "state.sidebar") != step["section"]:
+                    inst.ok({"cmd": "section", "section": step["section"], "as": "user"})
             elif "settle" in step:
                 inst.settle(step["settle"] if isinstance(step["settle"], (int, float)) and step["settle"] is not True else 0)
             elif "click" in step:
                 x, y = inst.control(step["click"], step.get("at", [0.5, 0.5]))
                 button = {"button": step["button"]} if "button" in step else {}
                 for action in ["down", "up"]:
-                    inst.ok({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": step.get("clicks", 1), "as": "user", **button})
+                    inst.ok({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": step.get("clicks", 1), "modifiers": step.get("modifiers", []), "as": "user", **button})
             elif "hover" in step:
                 x, y = inst.control(step["hover"], step.get("at", [0.5, 0.5]))
                 inst.ok({"cmd": "mouse", "action": "move", "x": x, "y": y, "modifiers": step.get("modifiers", []), "as": "user"})
@@ -572,12 +597,12 @@ def run_scenario(binary, scenario, out, record=False):
                     raise Failed(f"write outside the instance: {step['write']}")
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path + ".new", "w") as f:
-                    f.write(step["text"])
+                    f.write(step["text"] * step.get("repeat", 1))
                 os.replace(path + ".new", path)
             elif "tree" in step:
                 made_up_tree(os.path.join(inst.root, step["tree"]), step["files"])
             elif "commit" in step:
-                commit_all(inst.root, step["commit"], step.get("branch"))
+                commit_all(inst.root, step["commit"], step.get("branch"), step.get("remote"))
             elif "record" in step:
                 if record and step["record"] == "start" and not recording:
                     recording = start_recording()

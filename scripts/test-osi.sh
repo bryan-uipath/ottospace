@@ -118,6 +118,8 @@ case "$1 $2" in
   "run list")
     while [ $# -gt 0 ]; do
       if [ "$1" = --commit ]; then sha="$2"; fi
+      # main's push runs (osi install main --web): answered as the commit "main".
+      if [ "$1" = --branch ]; then sha="$2"; fi
       if [ "$1" = --status ]; then only="$2"; fi
       shift
     done
@@ -159,6 +161,22 @@ publish_pr() {
 }
 
 main_dir="$work/releases/download/main-latest"
+
+# publish_web <head commit, or main> <id> [<built commit>]: build-web.yml's artifact of that run:
+# an ad hoc signed fake web app (its id in Resources), zipped, BUILD and SHA256SUMS.
+publish_web() {
+  local dir="$FAKE_GH_DIR/build-$1" stage="$work/stage-web"
+  rm -rf "$stage" "$dir"
+  mkdir -p "$stage/ottospace.app/Contents/MacOS" "$stage/ottospace.app/Contents/Resources" "$dir"
+  cp /usr/bin/true "$stage/ottospace.app/Contents/MacOS/ottospace"
+  printf '%s' "$2" >"$stage/ottospace.app/Contents/Resources/id"
+  codesign --force --sign - "$stage/ottospace.app" 2>/dev/null
+  ditto -c -k --keepParent "$stage/ottospace.app" "$dir/ottospace-$target-web.app.zip"
+  printf 'version=0.1.0\ncommit=%s\ndate=2026-11-30T08:09:00Z\ntarget=%s\n' "${3:-$(commit 1)}" "$target" >"$dir/BUILD"
+  (cd "$dir" && shasum -a 256 "ottospace-$target-web.app.zip" BUILD >SHA256SUMS)
+  rm -f "$FAKE_GH_DIR/build-current"
+  ln -s "$dir" "$FAKE_GH_DIR/build-current"
+}
 
 if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck" shellcheck "$root/install.sh" "$osi" "$root/scripts/package.sh" "$root/scripts/test-osi.sh"
@@ -510,6 +528,68 @@ run env OSI_SELF_URL="file://$work/not-osi" "$osi" self-update
 check "self-update refuses a file that is not osi" [ "$status" != 0 ]
 check "osi still works" "$osi" current
 
+echo "# --web"
+web_app="$HOME/Applications/ottospace Web.app"
+web_is() { [ "$(cat "$web_app/Contents/Resources/id")" = "$1" ]; }
+before="$("$bin/ottospace")"
+run "$osi" install stable --web
+check "--web: only main and pull requests" says "only main and pull requests have a web build"
+run "$osi" install main --web --app
+check "--web takes no --app" says "no --app with it"
+run "$osi" install main --web
+check "no web build of main yet: says so" says "no web build of main yet"
+mkdir -p "$web_app"
+publish_web main W1
+run "$osi" install main --web
+check "an ottospace Web.app osi did not install: not replaced" says "osi did not install it"
+rm -rf "$web_app"
+: >"$FAKE_GH_DIR/log"
+run "$osi" install main --web
+check "main --web installs ottospace Web.app" web_is W1
+check "and the command ottospace-web" [ -x "$bin/ottospace-web" ]
+check "which runs the app's binary in place" grep -qF "exec '$web_app/Contents/MacOS/ottospace' \"\$@\"" "$bin/ottospace-web"
+check "ottospace-web runs" "$bin/ottospace-web"
+check "says how to start it" says "Start it: ottospace-web"
+check "from build-web.yml's runs of main" grep -qE -- "--workflow build-web.yml .*--branch main --event push" "$FAKE_GH_DIR/log"
+check "its own artifact" grep -qF -- "-n ottospace-$target-web" "$FAKE_GH_DIR/log"
+check "the ottospace command is left alone" [ "$("$bin/ottospace")" = "$before" ]
+check "recorded as web" grep -qxF "commit=$(commit 1)" "$state/web"
+check "the main record is left alone" [ "$(grep '^commit=' "$state/current")" != "commit=$(commit 1)" ]
+run "$osi" current
+check "current names the web build" says "ottospace Web main"
+publish_web main W2
+run "$osi" install main --web
+check "again: replaced, as osi's" web_is W2
+check "the same commit as the web build before: says so" says "no new commits"
+make_compare "$(commit 1)" "$(commit 2)" ahead 1 "A web change"
+publish_web main W3 "$(commit 2)"
+run "$osi" install main --web
+check "a newer one: lists main's new commits since the web build before" says "A web change"
+make_pr 77 "$(commit 7)" bryan-uipath/ottospace false bryan-uipath
+: >"$FAKE_GH_DIR/edits"
+run "$osi" install pr 77 --web --no-wait
+check "pr --web with no build: asked for with the label pr-build-web" grep -qxF "77 pr-build-web" "$FAKE_GH_DIR/edits"
+publish_web "$(commit 7)" W7 "$(commit 7)"
+run "$osi" install pr 77 --web
+check "pr --web installs the pull request's web build" web_is W7
+check "from build-web.yml" grep -qE -- "--workflow build-web.yml .*--commit $(commit 7)" "$FAKE_GH_DIR/log"
+publish_web "$(commit 8)" W8 "$(commit 9)"
+make_pr 78 "$(commit 8)" bryan-uipath/ottospace false bryan-uipath
+touch "$FAKE_GH_DIR/label-78"
+run "$osi" install pr 78 --web
+check "a web build of another commit: refused" says "not the pull request's head"
+check "and the app is left as it was" web_is W7
+make_pr 79 "$(commit 6)" someone/fork true someone
+run "$osi" install pr 79 --web
+check "a fork's web build: the retry it names keeps --web" says "osi install pr 79 --web --allow-fork"
+run env OSI_APP_DIR="$work/other-apps" "$osi" install main --web
+check "the record names other places: not osi's here" says "osi did not install it"
+mkdir -p "$work/other-apps/ottospace Web.app"
+run env OSI_APP_DIR="$work/other-apps" "$osi" install main --web
+check "an ottospace Web.app elsewhere is not replaced" [ ! -e "$work/other-apps/ottospace Web.app/Contents" ]
+rm -rf "$work/other-apps"
+rm -f "$FAKE_GH_DIR/edits"
+
 echo "# uninstall"
 echo '{}' >"$HOME/.ottospace/settings.json"
 mkdir -p "$HOME/.ottospace/tasks"
@@ -518,6 +598,8 @@ check "removes the command" [ ! -e "$bin/ottospace" ]
 check "removes osi" [ ! -e "$bin/osi" ]
 check "removes the app it installed, though the last install had no --app" [ ! -e "$app" ]
 check "removes its state" [ ! -e "$state" ]
+check "removes ottospace Web.app" [ ! -e "$web_app" ]
+check "removes ottospace-web" [ ! -e "$bin/ottospace-web" ]
 check "keeps settings.json" [ -f "$HOME/.ottospace/settings.json" ]
 check "keeps tasks" [ -d "$HOME/.ottospace/tasks" ]
 
@@ -680,6 +762,17 @@ running_line="ottospace is running the old build: quit it and start it again."
 rm -f "$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install main --force
 check "no file (nothing running, or only \`ottospace ctl\`): not said" not_says "is running"
+printf '%s\n%s\n' "$alive" "$ours" >"$HOME/.ottospace/running"
+publish_web main W3
+run env OSI_PS="$work/ps-ours" "$osi" install main --web
+check "the normal command running: a web install does not say it is" eval 'says "Installed ottospace Web" && not_says "is running"'
+web_exe="$(cd -P "$HOME/Applications" && pwd)/ottospace Web.app/Contents/MacOS/ottospace"
+printf '%s\n%s\n' "$alive" "$web_exe" >"$HOME/.ottospace/running"
+printf '#!/bin/sh\necho "%s"\n' "$web_exe" >"$work/ps-web"
+chmod 755 "$work/ps-web"
+run env OSI_PS="$work/ps-web" "$osi" install main --web
+check "the web app running: a web install says so" says "$running_line"
+rm -f "$HOME/.ottospace/running"
 printf '%s\n%s\n' "$alive" "$ours" >"$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install main --force
 check "the installed app running: said in one line" says "$running_line"

@@ -1026,7 +1026,7 @@ fn list_mode_starts_on_the_meeting_that_runs_else_the_next_else_the_last() {
     assert_eq!(both.first_row(NINE + 20 * M), 0);
     // No meetings: row 0.
     assert_eq!(calendar(Vec::new()).first_row(NINE), 0);
-    // ⌘⌃E in the open section, the time passed in a tick first.
+    // The user's opening: its list takes the keyboard, on the time passed in a tick first.
     let mut m = Model::default();
     m.update(
         Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() }
@@ -1034,9 +1034,8 @@ fn list_mode_starts_on_the_meeting_that_runs_else_the_next_else_the_last() {
     );
     let events = Some(vec![event(1, NINE, 30), event(2, NINE + H, 30), event(3, NINE + 2 * H, 30)]);
     m.update(Action::CalendarRead { events, days: days_of(NINE), at: NINE, held_from: 0 }.sent_by(Origin::System));
-    m.update(Action::ToggleSection { section: Section::Calendar });
     m.update(Action::Tick { now: NINE + H + 5 * M }.sent_by(Origin::System));
-    m.update(Action::FocusList);
+    m.update(Action::ToggleSection { section: Section::Calendar });
     assert_eq!(m.list, Some(1));
 }
 
@@ -1092,7 +1091,6 @@ fn enter_on_a_meeting_joins_it_for_the_user_only() {
     let read = Action::CalendarRead { events: Some(vec![event(7, NINE, 30)]), days, at: NINE, held_from: 0 };
     m.update(read.sent_by(Origin::System));
     m.update(Action::ToggleSection { section: Section::Calendar });
-    m.update(Action::FocusList);
     assert_eq!(m.list, Some(0));
     let client = m.update(Action::ListChoose { axis: crate::Axis::Right }.sent_by(Origin::Socket));
     assert!(client.is_empty(), "a client's ↵ opens nothing");
@@ -1118,8 +1116,8 @@ fn the_sections_day_moves_by_key_or_click_from_anyone_and_opens_the_section() {
     // From the palette, with the section closed: it opens on the day before.
     m.update(step(DayStep::Back));
     assert_eq!((m.calendar.day, m.sidebar), (-1, Some(Section::Calendar)));
-    // In list mode the first row of the day shown is selected; a client's key moves as the user's.
-    m.update(Action::FocusList);
+    // In list mode (the user's opening's) the first row of the day shown is selected; a client's
+    // key moves as the user's.
     m.update(step(DayStep::Today).sent_by(Origin::Socket));
     assert_eq!((m.calendar.day, m.list), (0, Some(0)));
     m.update(Action::ListMove { delta: 1 });

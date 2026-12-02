@@ -236,7 +236,7 @@ impl Workspace {
         self.model.mark_rows().into_iter().map(row).collect()
     }
 
-    /// ⌘B, ⌘⇧B and the menu: marks the focused pane or the tab on show, or takes its mark off.
+    /// Mark Pane (the menu, the palette) and ⌘⇧B: marks the focused pane or the tab on show, or takes its mark off.
     pub(crate) fn toggle_mark(&mut self, of: MarkOf, window: &Window, cx: &mut Context<Self>) {
         self.error = self.model.mark_refusal(of).filter(|_| self.model.mark_of(of).is_none());
         self.sync_titles();
@@ -470,7 +470,7 @@ impl Workspace {
         let input = self.model.mark_input.as_ref();
         let rows = self.model.mark_rows();
         let empty = rows.is_empty().then(|| {
-            let hint = "No marks. ⌘B marks the focused pane, ⌘⇧B the tab on show.";
+            let hint = "No marks. Mark Pane (Pane menu) marks the focused pane, ⌘⇧B the tab on show.";
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let hint = (!rows.is_empty()).then(|| {

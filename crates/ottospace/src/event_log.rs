@@ -157,6 +157,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
     match event {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
         "quit" => &["hosted"],
+        "overlay_opened" => &["side", "by"],
+        // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
+        "key" => &["keys", "mode", "focus", "by", "taken"],
         "displays" => &["count", "sizes"],
         "window_display" => &["display", "size"],
         "stall" => &["stalled_ms", "n"],
@@ -173,7 +176,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_audio_filter" => &["bundle", "pids"],
         "listen_quiet" => &["bundle", "pids", "buffers"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
-        "listen_failed" => &["why"],
+        "listen_failed" => &["why", "up_min", "ports"],
+        // Asked at a transcript's or dictation's start.
+        "speech_ready" => &["status", "up_min", "ports"],
         // The picker's list of an app's windows: how many, and why each other was left out.
         "pick_list" => &["bundle", "listed", "skipped"],
         // The developer's timed spin of a code city: frame times and counts only.
@@ -417,6 +422,11 @@ mod tests {
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
             ("quit", json!({ "hosted": 1 })),
+            ("overlay_opened", json!({ "side": "sidebar", "by": "Socket" })),
+            (
+                "key",
+                json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
+            ),
             ("calendar_fetch", json!({ "try": 1 })),
             ("calendar_read", json!({ "bytes": 1_557_023, "vevents": 1858, "held": 150, "ms": 4137, "parse_ms": 5 })),
             (
@@ -427,7 +437,8 @@ mod tests {
             ("listen_audio_filter", json!({ "bundle": "us.zoom.xos", "pids": 3 })),
             ("listen_quiet", json!({ "bundle": "us.zoom.xos", "pids": 1, "buffers": 0 })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
-            ("listen_failed", json!({ "why": "no_format" })),
+            ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
+            ("speech_ready", json!({ "status": "Installed", "up_min": 130, "ports": 1504 })),
             (
                 "place",
                 json!({ "bundle": "us.zoom.xos", "subrole": "AXStandardWindow", "modal": false, "sheet": false,
@@ -477,7 +488,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 26, "{text}");
+        assert_eq!(text.lines().count(), 29, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

@@ -3,21 +3,34 @@
 //! `Model::refusal`.
 
 use super::{Action, Effect, Model};
-use crate::dictation::{self, On, Press, Target};
+use crate::dictation::{self, Card, On, Press, Proposal, Stage, Target};
 use crate::edit::{Edit, Field};
 use crate::features::Feature;
 
 impl Model {
     /// The box that would take the words now: the one with the keyboard. A question card's
     /// "Other…" is not a reply.
-    fn dictate_target(&self) -> Option<Target> {
-        match self.field()?.0 {
-            "compose" => Some(Target::Compose),
-            "talk" => self
+    pub fn dictate_target(&self) -> Option<Target> {
+        match self.field().map(|(of, _)| of) {
+            Some("compose") => Some(Target::Compose),
+            Some("talk") => self
                 .shown_draft_chat()
                 .filter(|chat| !chat.answers_other())
                 .map(|chat| Target::Reply(chat.subject.clone())),
-            _ => None,
+            Some(_) => None,
+            None => self.keyboard_terminal().map(Target::Terminal),
+        }
+    }
+
+    /// Whether `target` can still take the words: its box open, its terminal pane there and on
+    /// show (another tab chosen ends it, as another conversation shown ends a reply's).
+    pub(super) fn dictate_open(&self, target: &Target) -> bool {
+        match target {
+            Target::Terminal(pane) => {
+                let shown = self.tab_panes().get(self.active).is_some_and(|panes| panes.contains(pane));
+                shown && self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal)
+            }
+            field => self.dictate_field(field).is_some(),
         }
     }
 
@@ -29,6 +42,7 @@ impl Model {
             Target::Reply(subject) => (self.shown_draft_chat())
                 .filter(|chat| chat.subject == *subject && !self.edits(subject))
                 .map(|chat| &chat.draft),
+            Target::Terminal(_) => None,
         }
     }
 
@@ -36,9 +50,14 @@ impl Model {
         let press = self.dictation.as_ref().map(|on| on.press);
         match action {
             // With no box to take the words, nothing: the key may be ⌥ of a chord (⌥B in a terminal).
-            Action::DictateKey { down: true, id, at } => match press {
+            Action::DictateKey { down: true, id, at, shift } => match press {
                 None if self.dictate_target().is_none() => {}
-                None => self.dictate_start(id, Press::Held { since: at }, at, effects),
+                None => {
+                    self.dictate_start(id, Press::Held { since: at }, at, effects);
+                    if let Some(on) = &mut self.dictation {
+                        on.as_said = shift;
+                    }
+                }
                 Some(Press::HandsFree) => self.dictate_stop(true, effects),
                 Some(_) => {}
             },
@@ -72,7 +91,34 @@ impl Model {
             Action::DictateClosed { id } => {
                 let closed = self.dictation.take_if(|on| on.id == id && on.press == Press::Closing);
                 if let Some(on) = closed.filter(|on| on.keep) {
-                    self.dictate_insert(&on.target, &on.words());
+                    self.dictate_insert(&on, effects);
+                }
+            }
+            // A card over a terminal still there; one before it gives way.
+            Action::DictateCard { pane, words, ask } => {
+                if self.dictate_open(&Target::Terminal(pane)) {
+                    let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
+                    self.dictate_cards += 1;
+                    if !ask {
+                        effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                    }
+                    self.dictate_card = Some(Card { id, pane, words, stage });
+                }
+            }
+            Action::DictateCardKey { enter } => self.dictate_card_key(enter, effects),
+            Action::DictateCardDrop => self.dictate_card = None,
+            // Only for the card it was asked for: one dropped and another made since takes none.
+            Action::DictateTranslated { pane, card: id, answer } => {
+                if let Some(card) = self.dictate_card.as_mut().filter(|card| card.pane == pane && card.id == id) {
+                    if card.stage == Stage::Translating {
+                        card.stage = match answer.and_then(|answer| Proposal::parse(&answer)) {
+                            Ok(proposal) if proposal.command.is_empty() => {
+                                Stage::Failed("no single command fits".into())
+                            }
+                            Ok(proposal) => Stage::Proposed(proposal),
+                            Err(why) => Stage::Failed(why),
+                        };
+                    }
                 }
             }
             _ => {}
@@ -104,7 +150,16 @@ impl Model {
 
     /// The words at the cursor of `target`'s field, replacing its selection, a space before them
     /// unless one is there. A field closed meanwhile takes none.
-    fn dictate_insert(&mut self, target: &Target, words: &str) {
+    fn dictate_insert(&mut self, on: &On, effects: &mut Vec<Effect>) {
+        let (target, words) = (&on.target, on.words());
+        if let Target::Terminal(pane) = target {
+            let words = words.trim();
+            if self.dictate_open(target) && !words.is_empty() {
+                effects.push(Effect::DictateType { pane: *pane, words: words.into(), as_said: on.as_said });
+            }
+            return;
+        }
+        let words = words.as_str();
         let Some(field) = self.dictate_field(target) else { return };
         let before = field.text()[..field.selection().start].chars().last();
         let text = dictation::joined(before, words, "");
@@ -118,20 +173,56 @@ impl Model {
             }
             // Its draft, not the "Other…" of a card asked meanwhile.
             Target::Reply(subject) => self.chat_mut(subject).map(|chat| &mut chat.draft),
+            Target::Terminal(_) => None,
         };
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
         }
     }
 
+    /// The user's ↵ or Esc on the card. The question: yes translates, and is kept; no types as
+    /// said, and is kept too. A command: ↵ inserts it, a red one on a second ↵, never with a ↵ of
+    /// its own. After a failure ↵ types as said. Esc drops the card.
+    fn dictate_card_key(&mut self, enter: bool, effects: &mut Vec<Effect>) {
+        let Some(card) = self.dictate_card.take() else { return };
+        let (id, pane, words) = (card.id, card.pane, card.words.clone());
+        match (card.stage, enter) {
+            (Stage::Ask, true) => {
+                effects.push(Effect::SaveTranslate { on: true });
+                effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Translating });
+            }
+            (Stage::Ask, false) => {
+                effects.push(Effect::SaveTranslate { on: false });
+                effects.push(Effect::DictateType { pane, words, as_said: true });
+            }
+            // A red one asks again: a stray ↵ inserts nothing that deletes.
+            (Stage::Proposed(proposal), true) if proposal.risk == dictation::Risk::Delete => {
+                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Confirm(proposal) })
+            }
+            (Stage::Proposed(proposal) | Stage::Confirm(proposal), true) => {
+                effects.push(Effect::TypeCommand { pane, text: proposal.command })
+            }
+            (Stage::Failed(_), true) => effects.push(Effect::DictateType { pane, words, as_said: true }),
+            // Still translating: ↵ waits for it.
+            (stage @ Stage::Translating, true) => self.dictate_card = Some(Card { id, pane, words, stage }),
+            (_, false) => {}
+        }
+    }
+
     /// After each step: one whose box closed ends, keeping nothing. With the flag off it is gone
     /// at once: its `DictateClosed` would be of a flag that is off.
     pub(super) fn settle_dictation(&mut self, effects: &mut Vec<Effect>) {
+        // A card goes with its terminal, and with the flag.
+        let card_open = self.dictate_card.as_ref().map(|card| Target::Terminal(card.pane));
+        if card_open.is_some_and(|target| !self.dictate_open(&target) || !self.features.on(Feature::Dictation)) {
+            self.dictate_card = None;
+        }
         let Some(on) = &self.dictation else { return };
         if !self.features.on(Feature::Dictation) {
             self.dictate_stop(false, effects);
             self.dictation = None;
-        } else if on.keep && self.dictate_field(&on.target).is_none() {
+        } else if on.keep && !self.dictate_open(&on.target) {
             self.dictate_stop(false, effects);
         }
     }
@@ -142,11 +233,12 @@ mod tests {
     use super::super::chat::tests::two_live;
     use super::*;
     use crate::dictation::Ended;
+    use crate::model::Kind;
     use crate::model::Origin;
     use crate::talk::Subject;
 
     fn key(down: bool, at: u64) -> Action {
-        Action::DictateKey { down, id: "d1".into(), at }
+        Action::DictateKey { down, id: "d1".into(), at, shift: false }
     }
 
     fn heard(settled: &str, volatile: &str) -> Action {
@@ -260,6 +352,87 @@ mod tests {
         let toggle = Action::DictateToggle { id: "d1".into(), at: 0 };
         assert_eq!(m.update(toggle), [Effect::Notice { text: dictation::NO_TARGET.into() }]);
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn a_focused_terminal_takes_the_kept_words_as_a_paste_and_its_closing_keeps_none() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        assert_eq!(m.update(key(true, 0)), [open()]);
+        assert_eq!(m.dictation.as_ref().map(|on| on.target.clone()), Some(Target::Terminal(1)));
+        system(&mut m, heard("git status", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        let typed = Effect::DictateType { pane: 1, words: "git status".into(), as_said: false };
+        assert_eq!(system(&mut m, closed()), [typed]);
+
+        // Closed while it listens: nothing typed anywhere.
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        m.update(key(true, 0));
+        system(&mut m, heard("rm", ""));
+        let effects = m.update(Action::Close { pane: Some(1) });
+        assert!(effects.contains(&close()), "{effects:?}");
+        assert!(!system(&mut m, closed()).iter().any(|e| matches!(e, Effect::DictateType { .. })));
+    }
+
+    #[test]
+    fn the_card_asks_once_then_its_enter_inserts_a_command_and_a_red_one_on_a_second_enter() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        let card = |ask| Action::DictateCard { pane: 1, words: "show the log".into(), ask };
+        let enter = Action::DictateCardKey { enter: true };
+        let stage = |m: &Model| m.dictate_card.as_ref().map(|card| card.stage.clone());
+        // Never asked: the question, nothing sent until yes.
+        assert_eq!(system(&mut m, card(true)), []);
+        assert_eq!(stage(&m), Some(Stage::Ask));
+        let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into() };
+        assert_eq!(m.update(enter.clone()), [Effect::SaveTranslate { on: true }, translate(0)]);
+        // A client's answer is refused; the shell's is the card's.
+        let answer = |card, command: &str, risk: &str| Action::DictateTranslated {
+            pane: 1,
+            card,
+            answer: Ok(format!(r#"{{"command": "{command}", "risk": "{risk}"}}"#)),
+        };
+        assert!(m.update(answer(0, "ls", "read").sent_by(Origin::Socket)).is_empty());
+        assert_eq!(stage(&m), Some(Stage::Translating));
+        system(&mut m, answer(0, "git log --oneline", "read"));
+        assert_eq!(m.update(enter.clone()), [Effect::TypeCommand { pane: 1, text: "git log --oneline".into() }]);
+        assert!(m.dictate_card.is_none());
+
+        // Asked already: straight to the translator; a red command (here by its own words, the
+        // translator said it reads) goes in on a second ↵ only.
+        assert_eq!(system(&mut m, card(false)), [translate(1)]);
+        // The first card's answer, late: not this one's.
+        system(&mut m, answer(0, "ls", "read"));
+        assert_eq!(stage(&m), Some(Stage::Translating));
+        system(&mut m, answer(1, "git push --force", "read"));
+        assert_eq!(m.update(enter.clone()), []);
+        assert!(matches!(stage(&m), Some(Stage::Confirm(_))));
+        assert_eq!(m.update(enter.clone()), [Effect::TypeCommand { pane: 1, text: "git push --force".into() }]);
+
+        // A failure: ↵ types as said; Esc drops; no to the question types as said and is kept.
+        system(&mut m, card(false));
+        system(&mut m, Action::DictateTranslated { pane: 1, card: 2, answer: Err("timed out".into()) });
+        let as_said = Effect::DictateType { pane: 1, words: "show the log".into(), as_said: true };
+        assert_eq!(m.update(enter.clone()), [as_said.clone()]);
+        system(&mut m, card(true));
+        assert_eq!(m.update(Action::DictateCardKey { enter: false }), [Effect::SaveTranslate { on: false }, as_said]);
+        // Only the user's keys work the card; its terminal closing takes it away.
+        system(&mut m, card(true));
+        assert!(m.update(enter.clone().sent_by(Origin::Socket)).is_empty());
+        m.update(Action::Close { pane: Some(1) });
+        assert!(m.dictate_card.is_none());
+    }
+
+    #[test]
+    fn shift_held_at_the_start_types_as_said() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        m.update(Action::DictateKey { down: true, id: "d1".into(), at: 0, shift: true });
+        system(&mut m, heard("ls dash la", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        let typed = Effect::DictateType { pane: 1, words: "ls dash la".into(), as_said: true };
+        assert_eq!(system(&mut m, closed()), [typed]);
     }
 
     #[test]
