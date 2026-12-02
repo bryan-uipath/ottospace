@@ -21,7 +21,16 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ottospace_listen_feed(handle: *mut c_void, samples: *const f32, n: isize);
     fn ottospace_listen_finish(handle: *mut c_void);
+    fn ottospace_listen_ports() -> i32;
 }
+
+/// Mach port names this process holds, for the event log; None if unread.
+pub fn ports() -> Option<u32> {
+    u32::try_from(unsafe { ottospace_listen_ports() }).ok()
+}
+
+/// What the user is told when the speech service cannot be reached: a restart has fixed it.
+pub const UNREACHABLE: &str = "ottospace cannot reach macOS's speech service: quit and reopen ottospace";
 
 /// Whether the recogniser can hear `locale` here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +137,8 @@ pub enum NotStarted {
     Unavailable,
     /// Its language could not be reserved: the system's most per app.
     NotReserved,
+    /// The speech service cannot be reached from this process.
+    Unreachable,
     /// A code this side does not know.
     Other(i32),
 }
@@ -144,6 +155,7 @@ impl NotStarted {
             7 => Self::BadRate,
             8 => Self::Unavailable,
             9 => Self::NotReserved,
+            10 => Self::Unreachable,
             other => Self::Other(other),
         }
     }
@@ -160,6 +172,7 @@ impl NotStarted {
             Self::BadRate => "bad_rate".into(),
             Self::Unavailable => "unavailable".into(),
             Self::NotReserved => "not_reserved".into(),
+            Self::Unreachable => "unreachable".into(),
             Self::Other(code) => format!("code_{code}"),
         }
     }
@@ -177,6 +190,7 @@ impl std::fmt::Display for NotStarted {
             Self::BadRate => write!(f, "the sound's rate is no audio format"),
             Self::Unavailable => write!(f, "this Mac cannot run Apple's speech recogniser"),
             Self::NotReserved => write!(f, "the speech language could not be reserved"),
+            Self::Unreachable => write!(f, "{UNREACHABLE}"),
             Self::Other(code) => write!(f, "step {code}"),
         }
     }

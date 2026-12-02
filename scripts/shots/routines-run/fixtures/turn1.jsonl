@@ -1,0 +1,2 @@
+{"type":"assistant","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"Made-up: I'll list the failed runs first."}]}}
+{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh run list --status failure","description":"List failed runs"},"tool_use_id":"toolu_r1"}}

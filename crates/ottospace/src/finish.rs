@@ -76,12 +76,14 @@ impl Workspace {
     }
 
     /// Done, as whoever acts: a client's is refused, and told why. The core is told first where
-    /// each terminal is now: one in the task's own worktree keeps it.
+    /// each terminal is now (one in the task's own worktree keeps it) and what each runs: a
+    /// workspace Done closes asks first if one runs something.
     pub(crate) fn done(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         // Its six seconds of Undo count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
         self.tell_terminals();
-        self.dispatch(Action::TaskDone { id }, self.input, window, cx);
+        let running = self.running();
+        self.dispatch(Action::TaskDoneAsked { id, running }, self.input, window, cx);
         cx.notify();
     }
 
