@@ -223,10 +223,12 @@ mod cef_pages {
                 if let Some(line) = command_line {
                     line.append_switch(Some(&"use-mock-keychain".into()));
                     // No copy of the app per launch (`X/<bundle id>.code_sign_clone`): a killed run leaks ~400 MB.
-                    line.append_switch_with_value(
-                        Some(&"disable-features".into()),
-                        Some(&"MacAppCodeSignClone".into()),
-                    );
+                    // Added to CEF's own list (`LensOverlay`, ..): a second switch would replace it.
+                    let name: CefString = "disable-features".into();
+                    let had = CefString::from(&line.switch_value(Some(&name))).to_string();
+                    let value = if had.is_empty() { "MacAppCodeSignClone".to_string() } else { format!("{had},MacAppCodeSignClone") };
+                    line.remove_switch(Some(&name));
+                    line.append_switch_with_value(Some(&name), Some(&value.as_str().into()));
                 }
             }
         }
