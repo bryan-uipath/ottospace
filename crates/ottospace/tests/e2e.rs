@@ -16160,7 +16160,8 @@ fn agent_mode_lets_only_the_workspaces_task_read_its_web_page() {
     // Task 1's workspace is on show, no pane in it: an empty one there, the user's click on it (the
     // chat had the keys), ⌘B, an address, ↵.
     let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
-    otto.user_click(at(otto.bounds(&[empty])[0], 0.5, 0.5));
+    // Its left edge: the drawer floats over the rest.
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
     otto.user_key("cmd-b");
     otto.user_key("e x a m p l e . c o m enter");
     let panes = otto.call(json!({"cmd": "state"}))["state"]["agent_mode"]["panes"].clone();
