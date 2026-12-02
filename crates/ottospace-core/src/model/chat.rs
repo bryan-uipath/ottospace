@@ -356,6 +356,36 @@ impl Model {
         }
     }
 
+    /// The models `subject`'s running native agent can go on with (`structured.set_model`): its
+    /// runner's listed ones. None: it runs in no native view, or its runner cannot change.
+    pub fn talk_models(&self, subject: &Subject) -> &[String] {
+        let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
+        match self.runner_of(subject).filter(|runner| live && runner.spec().structured.set_model) {
+            Some(runner) => self.models.of(runner),
+            None => &[],
+        }
+    }
+
+    /// The model `subject`'s resume runs on: the one the user last picked (`TalkModel`), a task's
+    /// in its `@agent` tag (also one it was filed with). None: the CLI's own default.
+    pub(super) fn picked_model(&self, subject: &Subject) -> Option<String> {
+        match subject {
+            Subject::Session { .. } => self.session_models.iter().find(|(of, _)| of == subject).map(|(_, m)| m.clone()),
+            Subject::Task(id) => {
+                let task = self.tasks.get(*id)?;
+                let runner = RunnerId::named(&task.session.as_ref()?.runner)?;
+                let tagged = agents::read(task.agent.as_deref()?, &self.models);
+                tagged.model.filter(|_| tagged.runner == Some(runner))
+            }
+        }
+    }
+
+    /// True if `subject`'s agent runs on `model`, its 1M window or not: `claude-opus-5-5[1m]`.
+    pub fn talk_on(&self, subject: &Subject, model: &str) -> bool {
+        let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
+        on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == model)
+    }
+
     /// True if the conversation can be drawn natively: its runner's structured mode is verified
     /// (Claude Code's; Codex's app server is experimental and stays in a terminal).
     pub fn drawable(&self, subject: &Subject) -> bool {
@@ -856,7 +886,7 @@ impl Model {
         self.switching.retain(|subject| !gone(subject));
     }
 
-    pub(super) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
@@ -1138,6 +1168,22 @@ impl Model {
                     (chat.armed, chat.held) = (false, true);
                     effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
                 }
+            }
+            Action::TalkModel { model } => {
+                // The one it runs on asks nothing: `claude-opus-5-5` would drop its `[1m]` window.
+                let switch =
+                    |subject: &Subject| self.talk_models(subject).contains(&model) && !self.talk_on(subject, &model);
+                let Some(subject) = shown.filter(switch) else { return };
+                // Kept for its resume: a task's `@agent` tag (on disk), a session's here.
+                match (&subject, self.runner_of(&subject)) {
+                    (Subject::Task(id), Some(runner)) => self.tasks.set_agent(*id, agents::tag(runner, &model)),
+                    (Subject::Session { .. }, _) => {
+                        self.session_models.retain(|(of, _)| *of != subject);
+                        self.session_models.push((subject.clone(), model.clone()));
+                    }
+                    _ => {}
+                }
+                effects.push(Effect::AgentSetModel { task: subject, model });
             }
             Action::TalkView { shows } => {
                 let Some(subject) = shown.filter(|subject| self.talk_view(subject) != shows) else { return };
@@ -2269,6 +2315,58 @@ pub(in crate::model) mod tests {
         // A permission card is not declined by it.
         events(&mut m, &one, vec![card(3, false)]);
         assert_eq!(m.update(Action::TalkAsk { ticket: 3, act: Act::Decline }), []);
+    }
+
+    /// The foot's model menu lists the runner's models, its current one checked; a pick asks
+    /// the agent to go on with it. A client's pick, or a model not listed, asks nothing.
+    #[test]
+    fn the_model_menu_switches_a_running_agents_model() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = two_live();
+        let one = first(&m);
+        let model = Some("claude-opus-5-5".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, (0..4).map(Item::Model).collect::<Vec<_>>());
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["fable-5.2", "✓ opus-5.5", "sonnet-5.5", "haiku-5.5"]);
+        let task = one.clone();
+        let haiku = Effect::AgentSetModel { task, model: "claude-haiku-5-5".into() };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(3) }), [haiku.clone()]);
+        assert_eq!(m.row_menu(), None);
+        // The client's own: refused, menu or not.
+        let pick = Action::TalkModel { model: "claude-haiku-5-5".into() };
+        assert_eq!(m.update(pick.clone().sent_by(Origin::Socket)), []);
+        let open = Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true };
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), []);
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(m.update(Action::TalkModel { model: "gpt-6-astra".into() }), [], "not Claude's");
+        // The one it runs on, its 1M window too: nothing asked, the window kept.
+        let model = Some("claude-opus-5-5[1m]".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        assert_eq!(m.update(Action::TalkModel { model: "claude-opus-5-5".into() }), []);
+        // Another conversation's menu does not open over this one.
+        let two = Subject::Task(m.tasks.list[1].id);
+        m.update(Action::RowMenu { row: MenuOf::Model(two), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(m.update(pick.clone()), [haiku]);
+        // Its agent ended: nothing to switch, no menu.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!(m.update(pick), []);
+        // Its resume runs on the last pick, kept in its tag.
+        let id = m.tasks.list[0].id;
+        assert_eq!(m.tasks.get(id).and_then(|task| task.agent.as_deref()), Some("claude-haiku-5-5"));
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session.clone(), state: None });
+        let resume = crate::agents::Start::Resume {
+            runner: crate::runner::RunnerId::Claude,
+            session,
+            model: Some("claude-haiku-5-5".into()),
+        };
+        assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
     }
 
     #[test]

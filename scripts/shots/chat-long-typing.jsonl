@@ -1,0 +1,10 @@
+# A long native chat (120 steps, each a paragraph, a code block and a tool row), at its latest:
+# the rows far above stand in (`shown_rows`), so this picture is the same as with all drawn.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the login loop >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"sleep_ms":4000}
+{"shot":"long"}
