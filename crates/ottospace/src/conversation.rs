@@ -27,6 +27,7 @@ use ottospace_core::diff::{self, Change, Diff, Sign};
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
@@ -105,7 +106,24 @@ pub struct Look {
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     context: bool,
+    /// The rows drawn last, to measure from (`Rows`).
+    rows: std::cell::RefCell<Rows>,
 }
+
+/// The rows of a transcript as drawn last: each row's id, its child's place in the scroll and what
+/// it showed (`Item::look`, opened); the scroll's size and the sub-agent drilled into then. A
+/// row's height is known again only while all of it is as it was.
+#[derive(Clone, Default, PartialEq)]
+struct Rows {
+    placed: Vec<(u64, usize, RowLook)>,
+    size: (f32, f32),
+    drilled: Option<String>,
+}
+
+type RowLook = ((usize, Option<ottospace_core::transcript::Call>, bool), bool);
+
+/// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
+const LAST_ROWS: usize = 2;
 
 /// A question's context past this many lines folds behind "Show all".
 const FOLD_LINES: usize = 6;
@@ -251,6 +269,28 @@ impl Follow {
         }
         Ok((events, batch.more))
     }
+}
+
+/// A session's whole file as a watched one's events, read once: its past, before a resume.
+/// A read that fails keeps what came before it.
+pub(crate) fn past_of(
+    reader: &dyn ottospace_sessions::SessionReader,
+    session: &ottospace_sessions::SessionRef,
+) -> Vec<Event> {
+    let (mut events, mut cursor) = (vec![Event::WatchFromStart], ottospace_sessions::Cursor::with_words());
+    while let Ok(batch) = reader.read(session, cursor, WATCH_BUDGET) {
+        // Replaced or cut short since the last batch: read again from its start.
+        if batch.restarted {
+            events.truncate(1);
+        }
+        events.extend(batch.events.iter().flat_map(watched));
+        cursor = batch.cursor;
+        if !batch.more {
+            break;
+        }
+    }
+    events.push(Event::CaughtUp);
+    events
 }
 
 impl Watch {
@@ -451,13 +491,13 @@ impl Workspace {
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
             }
-            Start::Resume { runner, session } => {
+            Start::Resume { runner, session, model } => {
                 let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
-                    self.in_checkout(dir)?;
+                    self.resumes_in(subject.task(), dir)?;
                 }
                 let added = crate::talk::resumed(subject.task().is_some(), *runner, self.see_apps(), server.as_ref());
-                (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, None, None, added)
+                (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
@@ -520,6 +560,7 @@ impl Workspace {
         let input = match input {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
+            NativeInput::SetModel(model) => Input::SetModel { model },
             NativeInput::Answer { ticket: n, allow, message } => {
                 let answer = if allow { Answer::Allow } else { Answer::Deny { message } };
                 let Some(ticket) = native.take(n) else { return true };
@@ -642,6 +683,7 @@ impl Workspace {
     /// picture was read, or a reply's fences gained their grammar's colours: drawn now.
     fn lay_out(&mut self) -> bool {
         let mut wanted: Vec<(String, Option<String>)> = Vec::new();
+        let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
         let mut recoloured = false;
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
         for subject in subjects.iter().chain(self.model.talk.as_ref().map(|talk| &talk.task)) {
@@ -657,7 +699,7 @@ impl Workspace {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((len, _), _)| *len == text.len());
-                let blocks = markdown::parse(text.text(), repo.as_deref());
+                let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
@@ -789,11 +831,11 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// A click on a link: a web page in the default browser, a file of the repository (or of the
-    /// viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text or markdown file opens in
-    /// the viewer instead (`viewer::opens_on_click`). Only the user's click, and only what
-    /// `links::target` gave; a file is checked again with its links resolved, so a symlink cannot
-    /// lead out of the folder.
+    /// A click on a link: a web page in the default browser (with `web_panes`, a pane; ⌘: the browser), a file of
+    /// the repository (or of the viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text
+    /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
+    /// click, and only what `links::target` gave; a file is checked again with its links
+    /// resolved, so a symlink cannot lead out of the folder.
     fn open_link(&mut self, of: &Links, target: &Target, cmd: bool, window: &Window, cx: &mut Context<Self>) {
         if self.input != Origin::User {
             self.error = Some("only the user's click opens a link".into());
@@ -801,11 +843,19 @@ impl Workspace {
         }
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         match target {
+            // The core decides, as for a terminal's link: with `web_panes` a pane beside, else (or ⌘) the browser.
             Target::Web(url) => {
                 self.drawer.opened.push("web");
-                if !test {
-                    cx.open_url(url);
-                }
+                let pane = match of {
+                    Links::File { pane, .. } => Some(*pane),
+                    Links::Chat(_) => None,
+                };
+                drop(self.dispatch(
+                    Action::LinkOpen { url: url.clone(), pane, browser: cmd },
+                    Origin::User,
+                    window,
+                    cx,
+                ));
             }
             Target::File(path) => {
                 let real = std::fs::canonicalize(path).ok();
@@ -948,7 +998,50 @@ impl Workspace {
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
         };
-        let items = t.items().filter(mine).map(|item| self.chat_item(subject, &key, item, cx));
+        let items: Vec<&ottospace_core::transcript::Item> = t.items().filter(mine).collect();
+        // Rows far from the view stand in at their last height: a frame lays out what is seen.
+        let was = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
+        let view = scroll.bounds();
+        let size = (f32::from(view.size.width), f32::from(view.size.height));
+        let opened = |id: u64| look.is_some_and(|look| look.open.contains(&id));
+        let last: HashMap<u64, (usize, RowLook)> = (was.size == size && was.drilled == drilled)
+            .then(|| was.placed.iter().map(|(id, at, row)| (*id, (*at, *row))).collect())
+            .unwrap_or_default();
+        // As it was: the same look, at its place then. Else not measured.
+        let rows: Vec<ottospace_core::shown_rows::Laid> = items
+            .iter()
+            .map(|item| {
+                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == (item.look(), opened(item.id)))?;
+                let b = scroll.bounds_for_item(*at)?;
+                Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
+            })
+            .collect();
+        // Following the latest, the view is the foot (`scroll_to_bottom` moves it at prepaint).
+        let foot = rows.iter().flatten().map(|(at, tall)| at + tall).fold(0., f32::max);
+        let top = if away { f32::from(-scroll.offset().y) } else { (foot - size.1).max(0.) };
+        let shown = ottospace_core::shown_rows::shown(&rows, (top, size.1), LAST_ROWS);
+        self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
+        let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
+        let (mut children, mut placed) = (Vec::new(), Vec::new());
+        for ((item, shown), row) in items.iter().zip(shown).zip(&rows) {
+            // Only a row whose texts are kept stands in: ⌘A and ⌘C still take all of them.
+            let stand = row.filter(|_| !shown && self.drawer.texts.kept(subject, item.id));
+            placed.push((
+                item.id,
+                before + children.len() + usize::from(stand.is_none()),
+                (item.look(), opened(item.id)),
+            ));
+            match stand {
+                Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
+                None => {
+                    children.push(self.drawer.texts.row(subject, item.id));
+                    children.push(self.chat_item(subject, &key, item, cx));
+                }
+            }
+        }
+        if let Some(look) = look {
+            look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
+        }
         let list = div()
             .id(ElementId::Name(format!("chat-scroll:{key}").into()))
             .flex_1()
@@ -963,7 +1056,8 @@ impl Workspace {
             .gap_2()
             .children(dropped)
             .children(context.filter(|_| drilled.is_none()))
-            .children(items)
+            .children(children)
+            .child(self.drawer.texts.rows_end())
             .children(drilled.is_none().then(|| self.done_offer_line(subject, cx)).flatten())
             .children((t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx)))
             .on_scroll_wheel(cx.listener({
@@ -1109,10 +1203,22 @@ impl Workspace {
     /// once it is idle (the user's click: the same as on its row).
     fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
         let ready = self.model.take_over_ready(subject);
-        let tip = if ready {
-            "Track it as a task and go on with it here"
-        } else {
-            "Possible once it is idle in the other terminal"
+        // Not ready: the line says how, by the runner's spec. One that records its holder
+        // (Claude Code) is ready once quit there; one that doesn't (Codex), once idle.
+        let held = self.model.runner_of(subject).is_some_and(|r| r.spec().disk.held);
+        let (line, tip) = match (ready, held) {
+            (true, _) => (
+                "Read-only: from another terminal. Take over to go on here.",
+                "Track it as a task and go on with it here",
+            ),
+            (false, true) => (
+                "Read-only: another terminal runs it. Quit it there to take over here.",
+                "Possible once it has quit in the other terminal",
+            ),
+            (false, false) => (
+                "Read-only: another terminal runs it. Take over once it is idle there.",
+                "Possible once it is idle in the other terminal",
+            ),
         };
         let subject = subject.clone();
         let take = self.talk_button("chat-take-over", "Take over", tip).when(!ready, |b| b.opacity(0.4)).on_click(
@@ -1140,7 +1246,7 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .child(div().flex_1().child("Read-only: another terminal runs it. Nothing is sent from here."))
+            .child(div().flex_1().min_w_0().child(line))
             .child(take)
     }
 
@@ -1222,12 +1328,13 @@ impl Workspace {
                 let blocks = blocks.unwrap_or_else(|| Rc::new(markdown::parse(text.text(), None)));
                 let plain = markdown::plain(&blocks);
                 let (at, of) = (format!("{key}:{id}"), Links::Chat(subject.clone()));
+                let pictures = self.shown_pictures(&blocks);
                 let body = div()
                     .flex()
                     .flex_col()
                     .gap_1p5()
                     .text_sm()
-                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, cx)))
+                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, &pictures, cx)))
                     .children(streaming.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("…")));
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
@@ -1579,12 +1686,21 @@ impl Workspace {
         div().group("chat-msg").relative().child(body).child(words).into_any_element()
     }
 
-    /// One block of a reply, or of a viewed markdown file.
-    pub(crate) fn block(&self, of: &Links, at: &str, n: usize, block: &Block, cx: &mut Context<Self>) -> AnyElement {
+    /// One block of a reply, or of a viewed markdown file. `pictures`: its message's, drawn
+    /// (`shown_pictures`); a click on one shows them over the window (Quick Look).
+    pub(crate) fn block(
+        &self,
+        of: &Links,
+        at: &str,
+        n: usize,
+        block: &Block,
+        pictures: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let at = format!("{at}.{n}");
         let blocks = |blocks: &[Block], at: &str, cx: &mut Context<Self>| {
             let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, block)| self.block(of, at, i, block, cx)).collect();
+                blocks.iter().enumerate().map(|(i, block)| self.block(of, at, i, block, pictures, cx)).collect();
             div().flex_1().min_w_0().flex().flex_col().gap_1().children(drawn)
         };
         match block {
@@ -1762,7 +1878,11 @@ impl Workspace {
                 Some(Thumb::Ready(image)) => {
                     let (w, h) = crate::picture::size(&image.bytes)
                         .map_or(crate::picture::MAX, |(w, h)| crate::picture::shown(w, h));
-                    img(ImageSource::Image(image.clone())).w(px(w)).h(px(h)).rounded_md().into_any_element()
+                    let picture = img(ImageSource::Image(image.clone())).w(px(w)).h(px(h)).rounded_md();
+                    match pictures.iter().position(|shown| shown == path) {
+                        Some(_) => self.picture_button(of, &at, path, pictures, picture, cx),
+                        None => picture.into_any_element(),
+                    }
                 }
                 _ => muted(format!("[image: {alt}]")).into_any_element(),
             },
@@ -1843,6 +1963,25 @@ impl Workspace {
         let (targets, tips) = (Rc::new(links), ranges.clone());
         let (workspace, of) = (cx.entity().downgrade(), of.clone());
         let clicked = targets.clone();
+        // A right press on a link: its menu at the pointer (Open link, Copy link). Taken before the
+        // text sees it, whose click is any button's: no right click opens a link or an anchor.
+        let (layout, menu_targets, menu_space) = (styled.layout().clone(), targets.clone(), workspace.clone());
+        let pane = match &of {
+            Links::File { pane, .. } => Some(*pane),
+            Links::Chat(_) => None,
+        };
+        let host = host.capture_any_mouse_down(move |e: &MouseDownEvent, window, cx| {
+            let Some(index) = layout.index_for_position(e.position).ok().filter(|_| e.button == MouseButton::Right)
+            else {
+                return;
+            };
+            let Some((_, goes)) = menu_targets.iter().find(|(range, _)| range.contains(&index)) else { return };
+            cx.stop_propagation();
+            if let Goes::Link(link) = goes {
+                let row = MenuOf::Link(link.target.clone(), pane);
+                let _ = menu_space.update(cx, |this, cx| this.open_row_menu_at(row, e.position, window, cx));
+            }
+        });
         let id = ElementId::Name(format!("chat-text:{at}").into());
         let wrap = move |styled: gpui::StyledText| {
             InteractiveText::new(id, styled)
@@ -2208,9 +2347,10 @@ impl Workspace {
         let at = format!("ask:{ticket}:{q}");
         let text = question.question.text();
         let (blocks, asked) = question_blocks(text);
+        // Parsed with no repository: no local picture to show big.
         let draw = |blocks: &[Block], from: usize, cx: &mut Context<Self>| {
             let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, cx)).collect();
+                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], cx)).collect();
             div().flex().flex_col().gap_1p5().children(drawn)
         };
         let header = (form.tabs() == 0 && !question.header.is_empty()).then(|| {
@@ -2451,8 +2591,8 @@ impl Workspace {
                 if chat.armed { "esc again stops" } else { "↵ queues · ⌘↵ sends now · esc esc stops" },
             ),
             _ if chat.queued.is_some() => ("Starting the agent…", "your message goes once it runs"),
-            // Another terminal writes it: nothing is typed here.
-            _ if chat.transcript.watched && !chat.transcript.live => ("", "Read-only: another terminal runs it"),
+            // Another terminal writes it: nothing is typed here, and the banner above says so.
+            _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.shown_draft_chat().is_some() => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
@@ -2693,6 +2833,7 @@ pub enum NativeInput {
     Answer { ticket: u64, allow: bool, message: Option<String> },
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
+    SetModel(String),
 }
 
 impl Native {
@@ -2818,6 +2959,16 @@ pub(crate) fn clean_images(tasks: &[ottospace_core::tasks::Task]) {
     }
 }
 
+/// A picture's file, links resolved (`real`), may be shown: inside `root` (the task's checkout),
+/// or in ottospace's shared folder, where an agent puts a picture to show. The folder only while
+/// it is a folder of its own: a link put in its place would make another folder's pictures drawn.
+fn may_show(real: &std::path::Path, root: Option<&std::path::Path>) -> bool {
+    let shared = crate::config::shared_dir()
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()))
+        .and_then(|dir| std::fs::canonicalize(dir).ok());
+    root.is_some_and(|root| real.starts_with(root)) || shared.is_some_and(|shared| real.starts_with(shared))
+}
+
 /// Reads a local image for a thumbnail, off the main thread: inside the repository once its
 /// links are resolved, a regular file of at most `MAX_THUMB`, a PNG, JPEG, GIF or WebP by its
 /// first bytes. Never a URL: nothing is fetched.
@@ -2826,8 +2977,8 @@ pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
     std::thread::spawn(move || {
         let image = (|| {
             let real = std::fs::canonicalize(&path).ok()?;
-            let root = std::fs::canonicalize(repo?).ok()?;
-            if !real.starts_with(&root) || std::fs::metadata(&real).ok()?.len() > MAX_THUMB {
+            let root = repo.and_then(|repo| std::fs::canonicalize(repo).ok());
+            if !may_show(&real, root.as_deref()) || std::fs::metadata(&real).ok()?.len() > MAX_THUMB {
                 return None;
             }
             let image = ottospace_agents::Image::load(&real).ok()?;
@@ -2843,6 +2994,142 @@ pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
         ottospace_mac::wake::post();
     });
     Thumb::Reading(read)
+}
+
+impl Workspace {
+    /// A message's pictures that are drawn (read, and in its checkout): what Quick Look steps through.
+    pub(crate) fn shown_pictures(&self, blocks: &[Block]) -> Vec<String> {
+        let mut shown: Vec<String> = Vec::new();
+        images(blocks, &mut |path| {
+            if matches!(self.drawer.thumbs.get(path), Some(Thumb::Ready(_))) && !shown.iter().any(|p| p == path) {
+                shown.push(path.to_string());
+            }
+        });
+        shown
+    }
+
+    /// A drawn picture, clickable: the user's click shows its message's pictures over the window
+    /// from this one (`QuickLookOpen`); with ⌘, it opens in a viewer beside instead. Each is
+    /// checked again at the click, its links resolved, inside this chat's checkout (as a link is):
+    /// a thumbnail read for another task, or a file swapped for a link since, opens nothing.
+    fn picture_button(
+        &self,
+        of: &Links,
+        at: &str,
+        path: &str,
+        pictures: &[String],
+        picture: gpui::Img,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let control = format!("chat-picture:{at}");
+        let (path, pictures, of) = (path.to_string(), pictures.to_vec(), of.clone());
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .flex_none()
+            .cursor_pointer()
+            .rounded_md()
+            .hover(|s| s.opacity(0.85))
+            .child(picture)
+            .child(self.controls.mark(control))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Show it big · ⌘-click: open beside".into()))))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                let root = match &of {
+                    Links::Chat(subject) => this.repo_of(subject).and_then(|root| std::fs::canonicalize(root).ok()),
+                    Links::File { .. } => None,
+                };
+                let inside = |shown: &String| {
+                    let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
+                    Some((shown.clone(), real.to_string_lossy().into_owned()))
+                };
+                let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
+                let Some(place) = checked.iter().position(|(shown, _)| *shown == path) else {
+                    this.error =
+                        Some("that picture is not in the task's repository or ottospace's shared folder".into());
+                    return cx.notify();
+                };
+                // Each drawn under its checked path too: what Quick Look draws.
+                for (shown, real) in &checked {
+                    if let Some(Thumb::Ready(image)) = this.drawer.thumbs.get(shown) {
+                        let image = image.clone();
+                        this.drawer.thumbs.insert(real.clone(), Thumb::Ready(image));
+                    }
+                }
+                let action = if e.modifiers().platform {
+                    let path = checked[place].1.clone();
+                    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+                } else {
+                    Action::QuickLookOpen { pictures: checked.into_iter().map(|(_, real)| real).collect(), at: place }
+                };
+                this.dispatch(action, this.input, window, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+impl Workspace {
+    /// Quick Look: the picture on show over the window, fitted inside a margin, dimmed behind;
+    /// its place among its message's, and Open in Pane. A click outside closes it.
+    pub(crate) fn render_quick_look(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let look = self.model.quick_look.as_ref()?;
+        let path = look.shown()?;
+        // The window less a margin and the foot's row; never larger than the picture itself.
+        let room = window.viewport_size();
+        let (most_w, most_h) = ((f32::from(room.width) - 96.).max(1.), (f32::from(room.height) - 140.).max(1.));
+        let image = match self.drawer.thumbs.get(path) {
+            Some(Thumb::Ready(image)) => {
+                let (w, h) = crate::picture::size(&image.bytes).map_or((most_w, most_h), |(w, h)| {
+                    let scale = crate::viewer_picture::fit((most_w, most_h), w, h);
+                    (w as f32 * scale, h as f32 * scale)
+                });
+                img(ImageSource::Image(image.clone())).w(px(w)).h(px(h)).into_any_element()
+            }
+            // Being read again (a viewer of it reloaded): the overlay stays, and says so.
+            _ => muted("Reading the picture…".to_string()).p_6().into_any_element(),
+        };
+        let picture = div()
+            .relative()
+            .rounded_md()
+            .overflow_hidden()
+            .shadow_lg()
+            // A click on the picture is not one outside it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(image)
+            .child(self.controls.mark("quick-look:picture"));
+        let button = |id: &'static str, label: &'static str, tip: &'static str, action: Action| {
+            crate::ui::button(id, crate::ui::Button::Secondary(label.into()), crate::ui::State::Rest)
+                .child(self.controls.mark(format!("quick-look:{id}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(
+                    cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
+                )
+        };
+        let (at, of) = (look.at, look.pictures.len());
+        let foot = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .when(of > 1, |d| {
+                d.child(button("prev", "←", "Previous picture (←)", Action::QuickLookStep { delta: -1 }))
+                    .child(format!("{} of {of}", at + 1))
+                    .child(button("next", "→", "Next picture (→)", Action::QuickLookStep { delta: 1 }))
+            })
+            .child(button("pane", "Open in Pane", "In a viewer beside, to zoom and keep (↵)", Action::QuickLookPane))
+            .child("esc closes");
+        Some(
+            crate::dialog::backdrop("quick-look", crate::ui::dialog::DIM, Action::QuickLookClose, cx)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .child(picture)
+                .child(foot),
+        )
+    }
 }
 
 /// The local images among `blocks`.

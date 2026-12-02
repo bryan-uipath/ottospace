@@ -1,0 +1,15 @@
+# The agent chip on the top row at CI's window (1024 wide), beside three spaces: the conversation closed while its agent
+# waits on you, beside the spaces, its line readable. The stand-in `claude` replays dial/fixtures (this
+# scenario's folder is dial's).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WINDOW":"1024x674"}}
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the login loop >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.dial.level","is":"amber"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":500}
+{"shot":"closed"}

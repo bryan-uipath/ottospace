@@ -310,6 +310,8 @@ impl Model {
             Some(("clone", _)) => true,
             // A slot's title words are a window's title: drawn, never in the state.
             Some(("slot", _)) => true,
+            // A web address may carry a token: drawn, never in the state.
+            Some(("address", _)) => true,
             // Its draft's chat: also an ended one the composer goes on with.
             Some(("talk", _)) => self.shown_draft_chat().is_some_and(|chat| chat.answers_other() || chat.untrusted),
             _ => false,
@@ -352,6 +354,36 @@ impl Model {
                 }
             }
         }
+    }
+
+    /// The models `subject`'s running native agent can go on with (`structured.set_model`): its
+    /// runner's listed ones. None: it runs in no native view, or its runner cannot change.
+    pub fn talk_models(&self, subject: &Subject) -> &[String] {
+        let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
+        match self.runner_of(subject).filter(|runner| live && runner.spec().structured.set_model) {
+            Some(runner) => self.models.of(runner),
+            None => &[],
+        }
+    }
+
+    /// The model `subject`'s resume runs on: the one the user last picked (`TalkModel`), a task's
+    /// in its `@agent` tag (also one it was filed with). None: the CLI's own default.
+    pub(super) fn picked_model(&self, subject: &Subject) -> Option<String> {
+        match subject {
+            Subject::Session { .. } => self.session_models.iter().find(|(of, _)| of == subject).map(|(_, m)| m.clone()),
+            Subject::Task(id) => {
+                let task = self.tasks.get(*id)?;
+                let runner = RunnerId::named(&task.session.as_ref()?.runner)?;
+                let tagged = agents::read(task.agent.as_deref()?, &self.models);
+                tagged.model.filter(|_| tagged.runner == Some(runner))
+            }
+        }
+    }
+
+    /// True if `subject`'s agent runs on `model`, its 1M window or not: `claude-opus-5-5[1m]`.
+    pub fn talk_on(&self, subject: &Subject, model: &str) -> bool {
+        let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
+        on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == model)
     }
 
     /// True if the conversation can be drawn natively: its runner's structured mode is verified
@@ -437,6 +469,49 @@ impl Model {
         }
         effects.push(sent(subject, next.text, next.images));
         self.chat_state(subject);
+    }
+
+    /// A chat for `subject`, made if it has none: the oldest with no agent gives way past `KEPT`.
+    fn keep_chat(&mut self, subject: &Subject) {
+        if self.chat(subject).is_some() {
+            return;
+        }
+        if self.chats.len() >= KEPT
+            && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live)
+        {
+            self.chats.remove(at);
+        }
+        let chat = self.new_chat(subject);
+        self.chats.push(chat);
+    }
+
+    /// True if a resume reads the conversation's turns from its file first (`ReadSession::past`):
+    /// a task's, drawn natively, that shows none of them (none here since a restart).
+    pub(super) fn past_wanted(&self, subject: &Subject) -> bool {
+        subject.task().is_some() && self.talk_view(subject) == View::Native && self.chat_unread(subject)
+    }
+
+    /// True if the conversation shows none of its turns.
+    pub(crate) fn chat_unread(&self, subject: &Subject) -> bool {
+        self.chat(subject).is_none_or(|chat| {
+            let t = &chat.transcript;
+            !t.live && t.items().all(|item| matches!(item.entry, crate::transcript::Entry::Notice(_)))
+        })
+    }
+
+    /// A session's file read before its resume (`SessionRead::past`): its earlier turns, folded as
+    /// a watched file's, the user's to go on with. Only into a conversation that shows none.
+    pub(super) fn chat_past(&mut self, subject: &Subject, past: &[Event]) {
+        if past.is_empty() || subject.task().is_none() || !self.chat_unread(subject) {
+            return;
+        }
+        self.keep_chat(subject);
+        let at = self.now;
+        let Some(chat) = self.chat_mut(subject) else { return };
+        (chat.transcript.watched, chat.transcript.past) = (false, true);
+        for event in past.iter().filter(|event| event.shows_when_watched()) {
+            chat.transcript.fold(event.clone(), at);
+        }
     }
 
     /// A conversation as it is first made: a task's queue read back (a restart) waits for the
@@ -652,12 +727,11 @@ impl Model {
         self.facts(runner, id).flatten().map(|found| found.cwd.clone())
     }
 
-    /// The space on show is a session's (no task's) that no agent of ours runs: the sessions are
-    /// read while it shows, whatever section is open (an overlay sidebar closes as its row opens),
-    /// so its watch, its city and the counts hold.
+    /// The conversation shown is a session's (no task's), ours resumed or not: the sessions are
+    /// read while it shows, whatever section is open (the sidebar closes as its row opens), so its
+    /// watch, its city, the counts and its Track and Hide hold.
     pub fn shows_session(&self) -> bool {
-        let subject = self.talk.as_ref().map(|talk| &talk.task);
-        subject.is_some_and(|subject| matches!(subject, Subject::Session { .. }) && !self.agent_runs(subject))
+        self.talk.as_ref().is_some_and(|talk| matches!(talk.task, Subject::Session { .. }))
     }
 
     /// The conversation's transcript is followed from its session's file now (`watch_target`):
@@ -812,7 +886,7 @@ impl Model {
         self.switching.retain(|subject| !gone(subject));
     }
 
-    pub(super) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
@@ -825,16 +899,7 @@ impl Model {
                 if !self.watching(&subject) {
                     return;
                 }
-                if self.chat(&subject).is_none() {
-                    self.chats.retain(|chat| chat.transcript.live || chat.subject != subject);
-                    if self.chats.len() >= KEPT
-                        && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live)
-                    {
-                        self.chats.remove(at);
-                    }
-                    let chat = self.new_chat(&subject);
-                    self.chats.push(chat);
-                }
+                self.keep_chat(&subject);
                 let elsewhere = self.watched_elsewhere(&subject);
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 (chat.transcript.watched, chat.transcript.past) = (elsewhere, !elsewhere);
@@ -1104,6 +1169,22 @@ impl Model {
                     effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
                 }
             }
+            Action::TalkModel { model } => {
+                // The one it runs on asks nothing: `claude-opus-5-5` would drop its `[1m]` window.
+                let switch =
+                    |subject: &Subject| self.talk_models(subject).contains(&model) && !self.talk_on(subject, &model);
+                let Some(subject) = shown.filter(switch) else { return };
+                // Kept for its resume: a task's `@agent` tag (on disk), a session's here.
+                match (&subject, self.runner_of(&subject)) {
+                    (Subject::Task(id), Some(runner)) => self.tasks.set_agent(*id, agents::tag(runner, &model)),
+                    (Subject::Session { .. }, _) => {
+                        self.session_models.retain(|(of, _)| *of != subject);
+                        self.session_models.push((subject.clone(), model.clone()));
+                    }
+                    _ => {}
+                }
+                effects.push(Effect::AgentSetModel { task: subject, model });
+            }
             Action::TalkView { shows } => {
                 let Some(subject) = shown.filter(|subject| self.talk_view(subject) != shows) else { return };
                 if !self.talk_switchable() {
@@ -1269,6 +1350,27 @@ fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
 
 #[cfg(test)]
 pub(in crate::model) mod tests {
+    /// A past read from a file is a task's alone: a session's conversation reads its file as
+    /// a watched one, never as a task's past.
+    #[test]
+    fn only_a_task_takes_a_past_from_its_file() {
+        use crate::transcript::{Event, Text};
+        let mut m = Model::default();
+        let session = crate::talk::Subject::Session { runner: "claude".into(), id: "s".into() };
+        let past = [Event::WatchFromStart, Event::UserText { text: Text::new("made-up") }];
+        assert!(!m.past_wanted(&session));
+        m.chat_past(&session, &past);
+        assert!(m.chat(&session).is_none());
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "made-up".into(), priority: 2, state, tab: None, assign });
+        let task = crate::talk::Subject::Task(1);
+        assert!(m.past_wanted(&task));
+        m.chat_past(&task, &past);
+        assert!(m.chat(&task).is_some_and(|chat| chat.transcript.past && chat.transcript.items().len() == 1));
+        assert!(!m.past_wanted(&task), "shown once, not read again");
+    }
+
     use crate::model::chat::Key;
     use crate::model::tests::started;
     use crate::model::{Action, Effect, Model, Origin};
@@ -1730,7 +1832,7 @@ pub(in crate::model) mod tests {
         assert_eq!(starts(&exited), 1, "gone on with once: {exited:?}");
         assert_eq!(m.talk_note(), None);
         // Not listed: where it started is read first; then it starts, and gets the message once.
-        let read = Action::SessionRead { runner: "claude".into(), id: id.into(), found: None };
+        let read = Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: Vec::new() };
         let read = m.update(read.sent_by(Origin::System));
         let resumed = matches!(&exited[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }])
             || matches!(&read[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }]);
@@ -2215,6 +2317,58 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkAsk { ticket: 3, act: Act::Decline }), []);
     }
 
+    /// The foot's model menu lists the runner's models, its current one checked; a pick asks
+    /// the agent to go on with it. A client's pick, or a model not listed, asks nothing.
+    #[test]
+    fn the_model_menu_switches_a_running_agents_model() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = two_live();
+        let one = first(&m);
+        let model = Some("claude-opus-5-5".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, (0..4).map(Item::Model).collect::<Vec<_>>());
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["fable-5.2", "✓ opus-5.5", "sonnet-5.5", "haiku-5.5"]);
+        let task = one.clone();
+        let haiku = Effect::AgentSetModel { task, model: "claude-haiku-5-5".into() };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(3) }), [haiku.clone()]);
+        assert_eq!(m.row_menu(), None);
+        // The client's own: refused, menu or not.
+        let pick = Action::TalkModel { model: "claude-haiku-5-5".into() };
+        assert_eq!(m.update(pick.clone().sent_by(Origin::Socket)), []);
+        let open = Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true };
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), []);
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(m.update(Action::TalkModel { model: "gpt-6-astra".into() }), [], "not Claude's");
+        // The one it runs on, its 1M window too: nothing asked, the window kept.
+        let model = Some("claude-opus-5-5[1m]".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        assert_eq!(m.update(Action::TalkModel { model: "claude-opus-5-5".into() }), []);
+        // Another conversation's menu does not open over this one.
+        let two = Subject::Task(m.tasks.list[1].id);
+        m.update(Action::RowMenu { row: MenuOf::Model(two), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(m.update(pick.clone()), [haiku]);
+        // Its agent ended: nothing to switch, no menu.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!(m.update(pick), []);
+        // Its resume runs on the last pick, kept in its tag.
+        let id = m.tasks.list[0].id;
+        assert_eq!(m.tasks.get(id).and_then(|task| task.agent.as_deref()), Some("claude-haiku-5-5"));
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session.clone(), state: None });
+        let resume = crate::agents::Start::Resume {
+            runner: crate::runner::RunnerId::Claude,
+            session,
+            model: Some("claude-haiku-5-5".into()),
+        };
+        assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
+    }
+
     #[test]
     fn a_new_session_shows_its_first_prompt() {
         let m = two_live();
@@ -2319,7 +2473,10 @@ pub(in crate::model) mod tests {
         });
         assert_eq!(asked.as_deref(), Some("plan my week ~/notes folder"), "the user's own words");
         let added = m.chat(&Subject::Task(task)).and_then(|chat| chat.added.clone()).expect("what ottospace added");
-        assert_eq!((added.via, added.tools.len(), added.briefed), (crate::agents::Via::Server, 7, false));
+        assert_eq!(
+            (added.via, added.tools.len(), added.briefed),
+            (crate::agents::Via::Server, crate::agents::MCP_TOOLS.len(), false)
+        );
         assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside ottospace")));
     }
 
@@ -2365,7 +2522,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.talk_resumes(), Some(true));
         // Not listed: where it started is read first, then it is gone on with.
         assert!(matches!(&m.update(Action::TalkStart)[..], [Effect::ReadSession { .. }]));
-        let read = Action::SessionRead { runner: "claude".into(), id: link_id.clone(), found: None };
+        let read = Action::SessionRead { runner: "claude".into(), id: link_id.clone(), found: None, past: Vec::new() };
         let effects = m.update(read.sent_by(Origin::System));
         assert!(matches!(&effects[..], [Effect::StartAgent { start: crate::agents::Start::Resume { .. }, .. }]));
         let shown = entries(&m);
@@ -2407,6 +2564,7 @@ pub(in crate::model) mod tests {
             runner: "claude".into(),
             id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
             found: None,
+            past: Vec::new(),
         };
         assert!(matches!(&m.update(read.sent_by(Origin::System))[..], [Effect::StartAgent { .. }]));
         // A start that failed: the words come back.
@@ -2422,6 +2580,7 @@ pub(in crate::model) mod tests {
             runner: "claude".into(),
             id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
             found: None,
+            past: Vec::new(),
         };
         m.update(read.sent_by(Origin::System));
         let sent = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));

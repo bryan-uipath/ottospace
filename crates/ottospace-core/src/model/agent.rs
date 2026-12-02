@@ -16,7 +16,7 @@ impl Model {
             .tab_panes()
             .into_iter()
             .flatten()
-            .filter(|id| matches!(self.pane(*id).map(|pane| &pane.kind), Some(Kind::App { .. })))
+            .filter(|id| self.pane(*id).is_some_and(|pane| agent_mode::grantable(&pane.kind)))
             .collect();
         // A restored pane's level, once its window is there: only a window of the same app.
         for pane in &apps {
@@ -131,15 +131,24 @@ impl Model {
             Caller::Unknown => return Err(STALE_PASS.into()),
             Caller::Task(task) => task,
         };
-        let Some(grant) = self.agent.panes.get(&pane) else { return Err(format!("pane {pane} is not an app pane")) };
+        let Some(grant) = self.agent.panes.get(&pane) else {
+            return Err(format!("pane {pane} is not an app or web pane"));
+        };
         if grant.level < Level::See {
             return Err(format!(
                 "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
             ));
         }
+        if what.acts() && grant.level < Level::Act {
+            return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));
+        }
+        if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
+            return Err(agent_mode::APPS_SEEN_ONLY.into());
+        }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
-        if last.is_some_and(|at| now.saturating_sub(*at) < agent_mode::EVERY_MS) {
-            return Err(format!("pane {pane} was {} less than a second ago: try again in a moment", what.verb()));
+        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
+            let when = if what.acts() { "a moment" } else { "less than a second" };
+            return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
     }
@@ -250,6 +259,8 @@ impl Model {
         }
         let app = match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { name, .. }) if !name.is_empty() => crate::capture::plain(name, 60),
+            // Its address is never in a transcript: it may carry a token.
+            Some(Kind::Web { .. }) => "a web page".to_string(),
             _ => "an app".to_string(),
         };
         let failed = refused.is_some();

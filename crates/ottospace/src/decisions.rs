@@ -224,13 +224,14 @@ impl Workspace {
 
     /// The week's focus card (`decision_sources`): an agent's proposal, shown exactly as it would
     /// be set (each area's name and links) beside the focus now, and where the agent read it; or
-    /// "Keep last week's focus?". The words are drawn as they are: data, never followed.
+    /// "Keep last week's focus?"; or an agent's proposal of one setting. The words are drawn as they
+    /// are: data, never followed.
     fn week_body(&self, card: WeekCard, (at, of): (usize, usize), cx: &mut Context<Self>) -> AnyElement {
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let focus = &self.model.focus;
         let names =
             |areas: &[ottospace_core::focus::Area]| areas.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
-        let (title, purpose, areas, lines, keys): (&str, &str, Vec<_>, Vec<String>, [_; 3]) = match card {
+        let (title, purpose, areas, lines, keys): (&str, &str, Vec<_>, Vec<String>, Vec<_>) = match card {
             WeekCard::Proposal(_) => {
                 let Some(p) = focus.pending.as_ref() else { return div().into_any_element() };
                 let now = focus.areas();
@@ -253,7 +254,7 @@ impl Workspace {
                         lines.push(format!("“{quote}”"));
                     }
                 }
-                let keys = [
+                let keys = vec![
                     ("week-set", "Set it", "↵", "enter"),
                     ("week-edit", "Edit", "E", "e"),
                     ("week-keep", "Keep the focus now", "N", "n"),
@@ -268,12 +269,26 @@ impl Workspace {
             }
             WeekCard::Carry => {
                 let last = focus.last().map(|w| w.areas.clone()).unwrap_or_default();
-                let keys = [
+                let keys = vec![
                     ("week-carry", "Keep", "↵", "enter"),
                     ("week-edit", "Edit", "E", "e"),
                     ("week-none", "None", "N", "n"),
                 ];
                 ("Keep last week's focus?", "A new week: nothing is in focus until you say.", last, Vec::new(), keys)
+            }
+            // The key, its value now and the one proposed, exactly as it would be written; the
+            // agent's reason quoted. Plain text: data, never followed.
+            WeekCard::Setting(_) => {
+                let Some(p) = self.model.setting_asks.pending.as_ref() else { return div().into_any_element() };
+                let file = crate::config::settings_text().unwrap_or_default();
+                let now = ottospace_core::settings::value_of(&file, &p.key);
+                let now = now.unwrap_or_else(|| "not set: the default".to_string());
+                let mut lines = vec![p.key.clone(), format!("Now: {now}"), format!("Proposed: {}", p.value)];
+                if !p.why.is_empty() {
+                    lines.push(format!("“{}”", p.why));
+                }
+                let keys = vec![("setting-apply", "Apply", "↵", "enter"), ("setting-keep", "Keep as it is", "N", "n")];
+                ("A setting, proposed by an agent", "Nothing is written until you apply it.", Vec::new(), lines, keys)
             }
         };
         let (projects, checkouts) = (self.model.project_names(), self.model.checkouts());
@@ -300,13 +315,14 @@ impl Workspace {
             .children(rows)
             .children(lines.into_iter().map(|l| muted(l).into_any_element()));
         // A click is its key: the core says what the key does.
+        let last = keys.len().saturating_sub(1);
         let buttons: Vec<AnyElement> = keys
             .into_iter()
             .rev()
             .enumerate()
             .map(|(n, (id, label, cap, key))| {
                 let kind =
-                    if n == 2 { Button::Primary(label.into()) } else { Button::Ghost(Face::Label(label.into())) };
+                    if n == last { Button::Primary(label.into()) } else { Button::Ghost(Face::Label(label.into())) };
                 ui::dialog::action(id, kind, &[cap], State::Rest)
                     .child(self.controls.mark(format!("decision:{id}")))
                     .on_click(cx.listener(move |this, _, window, cx| {

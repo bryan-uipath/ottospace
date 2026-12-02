@@ -446,8 +446,8 @@ impl Model {
                 .collect(),
             running: self.running_tasks(),
         };
-        // Not the Calendar or Projects: a build without it could not read the file back.
-        let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects));
+        // Not the Calendar, Projects or Routines: a build without it could not read the file back.
+        let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects | Section::Routines));
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
         let repos_folded = self.repos_folded.iter().filter(listed).take(MAX_FOLDED).cloned().collect();
@@ -918,6 +918,62 @@ mod tests {
         assert_eq!(back.tabs[at].title, auto);
     }
 
+    /// A web pane comes back with the page it was on: its address on disk alone, never in the
+    /// state; none known, or web panes off, an empty pane.
+    #[test]
+    fn a_web_pane_comes_back_with_its_page() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let web = m.focused.unwrap_or_default();
+        m.update(Action::WebAt { pane: web, url: "https://example.com/b?token=x".into() }.sent_by(Origin::System));
+        m.update(Action::WebProfile { pane: web, profile: Some("work".into()) });
+        let written = write(&m.layout_file(&[], &[], 0));
+        assert!(written.contains("https://example.com/b?token=x"), "{written}");
+        // Each tab on show in turn: a tab's panes fill as it shows.
+        let shown = |mut m: Model| {
+            for index in 0..m.tabs.len() {
+                m.update(Action::SelectTab { index });
+            }
+            m
+        };
+        let back = shown(restored(&m, parse(&written).unwrap(), &[], false).0);
+        let webs = |m: &Model| -> Vec<String> {
+            m.panes
+                .iter()
+                .filter_map(|p| match &p.kind {
+                    Kind::Web { url, .. } => Some(url.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(webs(&back), ["https://example.com/b?token=x"]);
+        let profiles: Vec<_> = (back.panes.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Web { profile, .. } => Some(profile.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(profiles, [Some("work".to_string())], "its profile comes back with it");
+        let state = serde_json::to_string(&back.panes).unwrap_or_default();
+        assert!(!state.contains("example.com"), "{state}");
+        // Web panes off: the pane is empty.
+        let mut off = Model::default();
+        let features = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
+        off.update(Action::SetFeatures { features });
+        off.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
+        off.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
+        let layout = Box::new(parse(&written).unwrap());
+        off.update(
+            Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+        );
+        assert!(webs(&shown(off)).is_empty());
+        // Not a web address on disk (edited by hand): not read as one.
+        let odd = written.replace("https://example.com/b?token=x", "javascript:alert(1)");
+        let back = parse(&odd).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
+        assert!(back.is_empty(), "{back:?}");
+    }
+
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.
     fn restored(m: &Model, file: Layout, gone: &[&str], launch: bool) -> (Model, Vec<Effect>) {
         let mut fresh = Model::default();
@@ -990,7 +1046,8 @@ mod tests {
         assert!(matches!(&r.layout, Some(Node::Split { ratio, .. }) if (ratio - 0.4).abs() < 0.01), "{:?}", r.layout);
         assert_eq!((r.panes.len(), r.pane(1).and_then(|pane| pane.cwd.as_deref())), (3, Some("/code/app")));
         assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 3);
-        assert_eq!((r.tab_panes()[3].len(), r.sidebar), (0, Some(Section::Tasks)));
+        // The section the file had open stays shut: a restore (no user's act) opens no overlay.
+        assert_eq!((r.tab_panes()[3].len(), r.sidebar), (0, None));
         // Written again, it names the workspace; read again, the same: no second one is made.
         let again = parse(&write(&r.layout_file(&[], &[], 0))).unwrap();
         let kinds: Vec<&str> = again.spaces.iter().map(|space| space.kind.as_str()).collect();
@@ -1104,7 +1161,10 @@ mod tests {
         let (r, _) = restored(&m, file.clone(), &[], false);
         assert_eq!((r.members(&of), r.front(&of), r.tab_task()), (vec![1, 2, 3], Some(2), Some(2)));
         assert_eq!(r.talk.as_ref().map(|talk| &talk.task), Some(&Subject::Task(2)));
-        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&file));
+        // As the file was, but the drawer: a restore (no user's act) opens no overlay.
+        let mut folded = file.clone();
+        folded.drawer.open = false;
+        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&folded));
         // A task of the file that is gone, or in two spaces, is left out.
         let mut odd = file;
         odd.spaces[2].tasks = vec![3, 2, 3, 8, 1, 2];
@@ -1150,16 +1210,20 @@ mod tests {
         let (tab, book) = (|title: &str, of| (title.to_string(), of), Owner::Workbook { id: 1 });
         let task = tab("fix zoom", Owner::Task { id: 1 });
         assert_eq!(titles(&r), [tab("Tab 1", book.clone()), tab("Tab 2", book), task, tab("Home", Owner::Home)]);
-        assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, Some(Section::Tasks)));
-        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&m.layout_file(&cwds, &[], 0)));
+        // The section stays shut: a restore (no user's act) opens no overlay.
+        assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, None));
+        // As written, but the section and the drawer, shut.
+        let mut shut = m.layout_file(&cwds, &[], 0);
+        (shut.section, shut.drawer.open) = (None, false);
+        assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&shut));
         // The split's ratio, and each terminal's directory.
         let first = r.tabs[0].layout.as_ref();
         assert!(matches!(first, Some(Node::Split { ratio, .. }) if (ratio - 0.5).abs() > 0.01), "{first:?}");
         let dirs: Vec<Option<&str>> = r.panes.iter().take(2).map(|pane| pane.cwd.as_deref()).collect();
         assert_eq!(dirs, [Some("/code/app"), Some("/code/web")]);
-        // The drawer shows the task's conversation, without the keyboard and with no agent.
+        // The drawer holds the task's conversation, folded behind its rail, with no agent.
         let talk = r.talk.as_ref().unwrap();
-        assert_eq!((&talk.task, talk.open, talk.keys), (&Subject::Task(1), true, false));
+        assert_eq!((&talk.task, talk.open, talk.keys), (&Subject::Task(1), false, false));
         assert!(r.agents.is_empty());
         // The view the user picked for its conversation comes back with it.
         let mut picked = workspace();
@@ -1201,7 +1265,7 @@ mod tests {
         m.update(started.sent_by(Origin::System));
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         assert_eq!(file.drawer.running, [1]);
-        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into() };
+        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into(), past: true };
         let found = |held: bool| {
             let at = serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/code/app", "repo": "/code/app", "active": false, "held": held });
             serde_json::from_value::<crate::sessions::Found>(at).unwrap()
@@ -1212,8 +1276,10 @@ mod tests {
             back.update(Action::SetRepos { repos: vec![app.clone()] });
             (back, effects)
         };
-        let answer =
-            |found| Action::SessionRead { runner: "claude".into(), id: ID.into(), found }.sent_by(Origin::System);
+        let answer = |found| {
+            Action::SessionRead { runner: "claude".into(), id: ID.into(), found, past: Vec::new() }
+                .sent_by(Origin::System)
+        };
         // Not on restore: at the first tick, the session read first; idle, it is gone on with.
         let (mut r, effects) = back(&m);
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
@@ -1231,17 +1297,104 @@ mod tests {
             r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System));
             assert!(r.update(answer(unsure)).is_empty());
         }
-        // A runner that records no live holder (Codex) is never resumed by itself: it cannot be told.
+        // A Codex task's too: it records no live holder, but the task is ottospace's own.
         let (mut r, _) = back(&m);
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        assert!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)).is_empty());
+        // A Codex task is drawn in its terminal: no past read for a chat it has not.
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: false };
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
+        let mut idle = found(false);
+        idle.runner = "codex".into();
+        let codex = Action::SessionRead { runner: "codex".into(), id: ID.into(), found: Some(idle), past: Vec::new() };
+        let resumed = r.update(codex.sent_by(Origin::System));
+        assert!(
+            matches!(
+                &resumed[..],
+                [Effect::StartAgent {
+                    start: crate::agents::Start::Resume { runner: crate::runner::RunnerId::Codex, .. },
+                    ..
+                }]
+            ),
+            "{resumed:?}"
+        );
         // Stopped before the quit, exited or not yet: not kept, not resumed.
         m.update(Action::TaskStop { id: Subject::Task(1) });
         assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         assert!(parse(&write(&m.layout_file(&[], &[], 0))).unwrap().drawer.running.is_empty());
+    }
+
+    /// Gone on with at the next start, its earlier turns are on show again: read from its file
+    /// before the resume, above it, not "in its file".
+    #[test]
+    fn an_agent_resumed_at_the_next_start_shows_its_earlier_turns() {
+        use crate::transcript::{Entry, Event, Notice, Text};
+        const ID: &str = "0d6f2c1e-7b1a-4c2e-9f3a-1b2c3d4e5f60";
+        let mut m = Model::default();
+        task(&mut m, "fix zoom");
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        m.update(
+            Action::AgentStarted { task: Subject::Task(1), session: Some(ID.into()), at: 1 }.sent_by(Origin::System),
+        );
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        let (mut r, _) = restored(&m, file, &[], false);
+        r.update(Action::SetRepos {
+            repos: vec![crate::repos::Repo {
+                name: "app".into(),
+                path: "/code/app".into(),
+                branch: None,
+                worktrees: vec![],
+            }],
+        });
+        let read = Effect::ReadSession { runner: "claude".into(), id: ID.into(), past: true };
+        assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
+        let found = serde_json::json!({ "runner": "claude", "id": ID, "cwd": "/code/app", "repo": "/code/app", "active": false, "held": false });
+        let found = serde_json::from_value::<crate::sessions::Found>(found).ok();
+        let past = vec![
+            Event::WatchFromStart,
+            Event::UserText { text: Text::new("fix the zoom") },
+            Event::Text { text: Text::new("on it") },
+            // A call cut at the quit: its file never ended it.
+            Event::ToolStart {
+                id: "t1".into(),
+                parent: None,
+                tool: "Bash".into(),
+                station: crate::activity::Station::Shell,
+                label: "cargo test".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: None,
+            },
+            Event::CaughtUp,
+        ];
+        // Only ottospace's own reader says what a file holds.
+        let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found, past };
+        assert_eq!(r.update(read.clone().sent_by(Origin::Socket)), []);
+        assert!(r.chat(&Subject::Task(1)).is_none_or(|chat| chat.transcript.items().len() == 0));
+        let resumed = r.update(read.sent_by(Origin::System));
+        assert!(matches!(&resumed[..], [Effect::StartAgent { .. }]), "{resumed:?}");
+        r.update(Action::AgentStarted { task: Subject::Task(1), session: None, at: 6_000 }.sent_by(Origin::System));
+        let entries: Vec<&Entry> =
+            r.chat(&Subject::Task(1)).expect("its chat").transcript.items().map(|i| &i.entry).collect();
+        assert!(
+            matches!(
+                entries[..],
+                [
+                    Entry::User { .. },
+                    Entry::Assistant { .. },
+                    Entry::Tool { state: crate::transcript::Call::Failed, .. },
+                    Entry::Notice(Notice::Resumed { here: true, .. })
+                ]
+            ),
+            "the cut call ended, not running: {entries:?}"
+        );
+        // Its turns on show already: not read again.
+        r.update(Action::TaskStop { id: Subject::Task(1) });
+        r.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
+        assert!(!r.chat_unread(&Subject::Task(1)));
     }
 
     #[test]
@@ -1332,9 +1485,10 @@ mod tests {
         assert_eq!((r.tabs[r.active].title.as_str(), &r.tabs[r.active].space), ("Tab 2", &Owner::Workbook { id: 1 }));
     }
 
-    /// ⌘T's tab (one empty pane) and the open section come back as they were.
+    /// ⌘T's tab (one empty pane) comes back as it was; the open section does not: a restore (no
+    /// user's act) opens no overlay.
     #[test]
-    fn an_empty_tab_and_the_open_section_come_back() {
+    fn an_empty_tab_comes_back_and_the_open_section_does_not() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
         m.update(Action::ToggleSection { section: Section::Apps });
@@ -1342,7 +1496,7 @@ mod tests {
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!(r.sidebar, Some(Section::Apps));
+        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Apps), None));
     }
 
     #[test]

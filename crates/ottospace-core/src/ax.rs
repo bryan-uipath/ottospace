@@ -63,6 +63,10 @@ pub struct Node {
     pub focused: bool,
     #[serde(default, skip_serializing)]
     pub settable: bool,
+    /// A web page's node, the id an act names it by (`web_click`): DevTools' `backendDOMNodeId`.
+    /// None in an app's tree.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
 }
@@ -201,6 +205,24 @@ pub struct Target {
     /// Where a sneak label for it may be drawn: what its scroll area or pane shows. None: anywhere.
     #[serde(skip)]
     pub clip: Option<Frame>,
+    /// The control's own key: sneak mode gives it no letters (`sneak::assign`). In the state only
+    /// a key its pill says.
+    #[serde(skip_serializing_if = "shows_none")]
+    pub key: Option<Shortcut>,
+}
+
+fn shows_none(key: &Option<Shortcut>) -> bool {
+    !matches!(key, Some(Shortcut::Key(_)))
+}
+
+/// A control's key, which sneak mode shows in place of a label. In the state, its text.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Shortcut {
+    /// Its key as the docs write it, e.g. `⌃⌘B`: its pill says it.
+    Key(String),
+    /// The control draws its key already (Home's key caps): no pill.
+    Drawn,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -211,6 +233,16 @@ pub struct Labelled {
     /// Sneak mode's only: where the label is drawn (`sneak::place`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pill: Option<Frame>,
+}
+
+impl Labelled {
+    /// What its pill says: its letters, or its control's key.
+    pub fn text(&self) -> &str {
+        match &self.target.key {
+            Some(Shortcut::Key(key)) => key,
+            _ => &self.label,
+        }
+    }
 }
 
 /// A hosted window's interactive nodes as targets. `window` is its frame (global) when read;
@@ -227,7 +259,7 @@ pub fn app_targets(pane: PaneId, root: &Node, window: Frame, crop: f64, content:
             let frame = on_pane(g, window, crop, content)?;
             let at = Frame { x: g.x - window.x, y: g.y - window.y, ..g };
             let source = Source::App { pane, path: f.path, role: f.node.role.clone(), at };
-            Some(Target { frame, source, clip: None })
+            Some(Target { frame, source, clip: None, key: None })
         })
         .collect()
 }
@@ -359,6 +391,7 @@ mod tests {
             frame: Frame { x: frame[0], y: frame[1], w: frame[2], h: frame[3] },
             source: Source::Own { id: id.into() },
             clip: None,
+            key: None,
         }
     }
 
@@ -552,7 +585,7 @@ mod tests {
         let targets = vec![
             Labelled {
                 label: "a".into(),
-                target: Target { frame: Frame { x: 10., y: 20., w: 30., h: 12. }, source: app, clip: None },
+                target: Target { frame: Frame { x: 10., y: 20., w: 30., h: 12. }, source: app, clip: None, key: None },
                 pill: None,
             },
             Labelled {
@@ -561,6 +594,7 @@ mod tests {
                     frame: Frame { x: 0., y: 40., w: 48., h: 48. },
                     source: Source::Own { id: "rail:apps".into() },
                     clip: None,
+                    key: None,
                 },
                 pill: None,
             },

@@ -783,7 +783,17 @@ impl Model {
     /// moves, the other waits). The slots, their rules and what they passed over stay.
     fn slot_swap(&mut self, a: PaneId, b: PaneId, effects: &mut Vec<Effect>) {
         let held = |id| matches!(self.pane(id).map(|p| &p.kind), Some(Kind::App { .. }));
-        if a == b || !(held(a) || held(b)) {
+        // A window is in one pane at most: none another pane holds too moves into a slot (seed 1812).
+        let window = |id| match self.pane(id).map(|p| &p.kind) {
+            Some(Kind::App { window, .. }) => Some(*window),
+            _ => None,
+        };
+        let shared = |w: u32| {
+            self.panes
+                .iter()
+                .any(|p| p.id != a && p.id != b && matches!(p.kind, Kind::App { window, .. } if window == w))
+        };
+        if a == b || !(held(a) || held(b)) || [window(a), window(b)].into_iter().flatten().any(shared) {
             return;
         }
         if self.live.is_some_and(|live| live == a || live == b) {

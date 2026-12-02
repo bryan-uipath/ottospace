@@ -96,6 +96,16 @@ impl Exclude {
             || self.paths.iter().any(|p| folders.len() >= p.len() && folders.iter().zip(p).all(|(f, p)| f == p))
     }
 
+    /// `entries`' folders alone, no built-in one: what `city_draw` names (`small`).
+    pub fn only(entries: &[String]) -> Exclude {
+        Exclude { built_in: Vec::new(), ..Exclude::new(entries) }
+    }
+
+    /// Whether the folder at `folder` (`a/b`) is one the rule names, or under one.
+    pub fn holds(&self, folder: &str) -> bool {
+        self.excludes(&format!("{folder}/"))
+    }
+
     /// The same rule as git's `--exclude` patterns, for the files git lists that it tracks not
     /// (a big untracked folder costs no read): a name anywhere (`name/`), a path from the root
     /// (`/a/b/`). Entries hold no pattern characters (`entry`).
@@ -112,6 +122,19 @@ pub fn entries_for(
     names_it: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     (setting.iter()).filter(|(key, _)| *key == "*" || names_it(key)).flat_map(|(_, entries)| entries.clone()).collect()
+}
+
+/// `city_draw`'s folders drawn `small`, by checkout key, as `city_exclude`'s entries are.
+pub fn small(
+    setting: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, crate::settings::CityDraw>>,
+) -> Vec<(String, Vec<String>)> {
+    let small = |folders: &std::collections::BTreeMap<String, crate::settings::CityDraw>| {
+        let small = |(folder, draw): (&String, &crate::settings::CityDraw)| match draw {
+            crate::settings::CityDraw::Small => Some(folder.clone()),
+        };
+        folders.iter().filter_map(small).collect()
+    };
+    setting.iter().map(|(key, folders)| (key.clone(), small(folders))).collect()
 }
 
 /// `city_exclude` as written, or why not: keys `*` or a checkout's path, each a list of entries.
@@ -202,6 +225,18 @@ mod tests {
         assert!(check_setting(&setting).is_ok());
         let bad: std::collections::BTreeMap<String, Vec<String>> = [("*".into(), vec!["../x".into()])].into();
         assert!(check_setting(&bad).unwrap_err().contains("outside the checkout"));
+    }
+
+    /// `only` names a folder and what is under it, and no built-in one; `small` lists the
+    /// folders drawn `small`.
+    #[test]
+    fn a_folder_drawn_small_is_named_as_one_left_out() {
+        let r = Exclude::only(&["archives".into(), "notes/old".into()]);
+        assert!(r.holds("archives") && r.holds("x/Archives/deep") && r.holds("notes/old/a"));
+        assert!(!r.holds("node_modules") && !r.holds("notes") && !r.holds("old") && !r.holds(""));
+        use crate::settings::CityDraw::Small;
+        let setting = [("*".into(), [("archives".into(), Small)].into())].into();
+        assert_eq!(small(&setting), [("*".to_string(), vec!["archives".to_string()])]);
     }
 
     /// What stays is laid out as if the folders left out were never there: the same plan.

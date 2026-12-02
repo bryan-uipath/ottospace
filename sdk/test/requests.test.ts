@@ -120,6 +120,11 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.axTree({ pane: 1, depth: 20, nodes: 500 }),
   (c) => c.appRead({ pane: 1, depth: 20, nodes: 500 }),
   (c) => c.appLook({ pane: 1 }),
+  (c) => c.webClick({ pane: 1, ref: 12 }),
+  (c) => c.webType({ pane: 1, ref: 12, text: "made-up words" }),
+  (c) => c.webKey({ pane: 1, key: "enter" }),
+  (c) => c.webScroll({ pane: 1, dy: 400 }),
+  (c) => c.webGo({ pane: 1, url: "https://example.com/" }),
   (c) => c.axOverlay({ refresh: true }),
   (c) => c.sneak(),
   (c) =>
@@ -168,6 +173,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.calendar({ day: "tomorrow", days: 2 }),
   (c) => c.calendar({ day: "yesterday" }),
   (c) => c.note({ task: 7 }),
+  (c) => c.settings(),
+  (c) => c.settingsPropose({ key: "opacity", value: 0.8, why: "the city behind your terminals" }),
   (c) =>
     c.decisionFile({
       source: "slack",

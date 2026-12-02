@@ -1,12 +1,52 @@
 //! Web panes (`web_panes`): Chromium (CEF) renders each page offscreen and the pane draws its
-//! frames, GPU surfaces as they come. Read-only for now: no input reaches the page.
+//! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
 
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+#[cfg(not(feature = "web"))]
+use gpui::{Keystroke, Modifiers, Pixels, Point};
 #[cfg(not(feature = "web"))]
 use ottospace_core::model::PaneId;
 
 use crate::theme;
+
+/// The pointer over a web pane, as its page gets it.
+#[derive(Clone, Copy, Debug)]
+// Read by Chromium's side, a build with `--features web`, alone.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) enum Pointer {
+    Press {
+        button: MouseButton,
+        clicks: usize,
+    },
+    Release {
+        button: MouseButton,
+        clicks: usize,
+    },
+    /// A move, with the button held, if any.
+    Move(Option<MouseButton>),
+    /// Out of the pane.
+    Leave,
+    /// The wheel or trackpad, in points: positive `y` scrolls up.
+    Wheel {
+        x: f32,
+        y: f32,
+    },
+}
+
+/// An Edit menu command for a page, as ⌘C and the like press it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WebEdit {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Undo,
+    Redo,
+}
+
+/// Rung as a page paints, from Chromium's work: the workspace draws again.
+pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
 
 /// Why a web pane shows no page.
 fn unavailable(why: &str, url: &str) -> AnyElement {
@@ -32,13 +72,49 @@ impl Pages {
         false
     }
 
-    pub(crate) fn pump(&mut self) -> bool {
+    pub(crate) fn start(&mut self) {}
+
+    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {}
+
+    pub(crate) fn profiles(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
+
+    pub(crate) fn key(&self, _pane: PaneId, _key: &Keystroke, _held: bool) -> bool {
         false
     }
 
-    pub(crate) fn start(&mut self) {}
+    pub(crate) fn key_up(&self, _pane: PaneId, _key: &Keystroke) {}
 
-    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, bool)>) {}
+    pub(crate) fn edit(&self, _pane: PaneId, _edit: WebEdit) {}
+
+    pub(crate) fn cursor(&self, _pane: PaneId) -> gpui::CursorStyle {
+        gpui::CursorStyle::Arrow
+    }
+
+    pub(crate) fn drop_files(&self, _pane: PaneId, _at: Option<Point<Pixels>>, _paths: &[std::path::PathBuf]) {}
+
+    pub(crate) fn load(&self, _pane: PaneId, _url: &str) {}
+
+    pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep) {}
+
+    pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
+        (false, false)
+    }
+
+    pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
+        Vec::new()
+    }
+
+    pub(crate) fn devtools(&mut self, _pane: PaneId, _method: &str, _params: serde_json::Value) -> Option<Answer> {
+        None
+    }
+
+    pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
+        false
+    }
 
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
@@ -48,6 +124,9 @@ impl Pages {
 #[cfg(feature = "web")]
 pub(crate) use cef_pages::Pages;
 
+/// A DevTools method's result, as JSON, once the page answers; None: it failed.
+pub(crate) type Answer = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
+
 #[cfg(feature = "web")]
 mod cef_pages {
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -55,26 +134,63 @@ mod cef_pages {
     use cef::{args::Args, *};
     use core_foundation::base::TCFType;
     use core_video::pixel_buffer::{CVPixelBuffer, CVPixelBufferRef};
-    use gpui::{AnyElement, IntoElement, ObjectFit, ParentElement, Styled, canvas, div, prelude::*, surface};
+    use gpui::{
+        AnyElement, IntoElement, Keystroke, Modifiers, MouseButton, ObjectFit, ParentElement, Pixels, Point, Styled,
+        canvas, div, prelude::*, px, surface,
+    };
     use ottospace_core::model::PaneId;
 
-    use super::unavailable;
+    use super::{Pointer, WebEdit, unavailable};
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
         /// The pane's size in points, as `view_rect` tells Chromium.
         size: (i32, i32),
+        /// Its top-left in the window: a pointer's place is from there.
+        origin: Point<Pixels>,
+        /// The `NSView` of the window that draws it (the main one, or a tab out's): a right-click's
+        /// menu opens there.
+        view: *mut std::ffi::c_void,
+        /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
+        wheel: (f32, f32),
+        /// The pointer's shape the page asks for over itself (a link's hand, a field's I-beam).
+        cursor: gpui::CursorStyle,
+        /// A popup's place over the page (a `<select>`'s list), in points, while it shows, and
+        /// its newest frame: Chromium paints it apart from the page.
+        popup: Option<(Rect, Option<CVPixelBuffer>)>,
+        /// A drag the page started (`start_dragging`), followed by the pane's pointer until let go.
+        drag: Option<Dragging>,
+        /// Where the page went since the workspace last looked (`Pages::take_went`).
+        went: Option<String>,
+
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
-        fresh: bool,
+    }
+
+    struct Dragging {
+        data: Live<DragData>,
+        /// What the page lets the drag do (copy, move, link).
+        allowed: DragOperationsMask,
+        /// What a drop here would do, as the page says (`update_drag_cursor`).
+        now: DragOperationsMask,
+        /// Over the page: it hears the drag's moves and its drop.
+        inside: bool,
     }
 
     pub(crate) struct Page {
-        browser: Browser,
+        browser: Live<Browser>,
         frame: Rc<RefCell<Frame>>,
         /// Told Chromium it is not on show: it paints nothing meanwhile.
         hidden: bool,
+        /// Told Chromium it has the keyboard.
+        focused: bool,
+        /// The profile it was opened in (none: the default): another, and it opens again.
+        profile: Option<String>,
+        /// Its DevTools answers' listener (`Pages::devtools`), from the first ask.
+        tools: Option<Live<Registration>>,
+        /// Its DevTools asks not answered yet, by id: dropped with the page, which wakes their askers.
+        asked: Vec<i32>,
     }
 
     #[derive(Default)]
@@ -91,9 +207,13 @@ mod cef_pages {
     struct Host;
 
     wrap_app! {
-        struct HostApp { app: Host }
+        struct HostApp { pumper: BrowserProcessHandler }
 
         impl App {
+            fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+                Some(self.pumper.clone())
+            }
+
             fn on_before_command_line_processing(
                 &self,
                 _process_type: Option<&CefStringUtf16>,
@@ -103,6 +223,29 @@ mod cef_pages {
                 if let Some(line) = command_line {
                     line.append_switch(Some(&"use-mock-keychain".into()));
                 }
+            }
+        }
+    }
+
+    wrap_browser_process_handler! {
+        struct Pumper { host: Host }
+
+        impl BrowserProcessHandler {
+            // Chromium has work in `delay_ms`; asked on any thread.
+            fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+                schedule(delay_ms);
+            }
+        }
+    }
+
+    wrap_request_context_handler! {
+        struct Ready { host: Host }
+
+        impl RequestContextHandler {
+            // A new profile's folder is made after its context: a page opens only then, at the
+            // next draw this asks for (`sync` tries again).
+            fn on_request_context_initialized(&self, _request_context: Option<&mut RequestContext>) {
+                super::PAINTED.ring();
             }
         }
     }
@@ -124,8 +267,60 @@ mod cef_pages {
 
             fn screen_info(&self, _browser: Option<&mut Browser>, info: Option<&mut ScreenInfo>) -> ::std::os::raw::c_int {
                 let Some(info) = info else { return 0 };
-                info.device_scale_factor = self.painter.frame.borrow().scale;
+                let frame = self.painter.frame.borrow();
+                info.device_scale_factor = frame.scale;
+                // The pane is the page's whole screen: a popup is placed inside it.
+                let (width, height) = (frame.size.0.max(1), frame.size.1.max(1));
+                info.rect = Rect { x: 0, y: 0, width, height };
+                info.available_rect = info.rect.clone();
                 1
+            }
+
+            fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+                let mut frame = self.painter.frame.borrow_mut();
+                if show == 0 {
+                    frame.popup = None;
+                } else {
+                    frame.popup.get_or_insert_default();
+                }
+                drop(frame);
+                super::PAINTED.ring();
+            }
+
+            fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+                if let (Some(rect), Some(popup)) = (rect, self.painter.frame.borrow_mut().popup.as_mut()) {
+                    popup.0 = rect.clone();
+                }
+                super::PAINTED.ring();
+            }
+
+            // The page starts a drag (a sortable list's row, selected text): the pane's pointer
+            // carries it (`Pages::pointer`) until let go, over this page only.
+            fn start_dragging(
+                &self,
+                browser: Option<&mut Browser>,
+                drag_data: Option<&mut DragData>,
+                allowed_ops: DragOperationsMask,
+                x: ::std::os::raw::c_int,
+                y: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let (Some(host), Some(source)) = (browser.and_then(|browser| browser.host()), drag_data) else { return 0 };
+                // A copy for the page as the drag's target: without the file contents (an image's),
+                // which a target is never given.
+                let Some(mut data) = ImplDragData::clone(source) else { return 0 };
+                data.reset_file_contents();
+                let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+                let dragging = Dragging { data: Live::new(Clone::clone(&data)), allowed: allowed_ops, now: none, inside: true };
+                self.painter.frame.borrow_mut().drag = Some(dragging);
+                let event = MouseEvent { x, y, modifiers: sys::cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0 };
+                host.drag_target_drag_enter(Some(&mut data), Some(&event), allowed_ops);
+                1
+            }
+
+            fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
+                if let Some(drag) = self.painter.frame.borrow_mut().drag.as_mut() {
+                    drag.now = operation;
+                }
             }
 
             // A GPU frame: Chromium's IOSurface (BGRA), drawn by GPUI's surface as is.
@@ -136,11 +331,9 @@ mod cef_pages {
                 _dirty_rects: Option<&[Rect]>,
                 info: Option<&AcceleratedPaintInfo>,
             ) {
-                // A popup (a <select>'s list) is a second frame: not drawn yet.
+                // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
-                if type_ != PaintElementType::default() {
-                    return;
-                }
+                let popup = type_ != PaintElementType::default();
                 let mut buffer: CVPixelBufferRef = std::ptr::null_mut();
                 // SAFETY: CEF's IOSurface, valid for this call; the pixel buffer retains it.
                 let status = unsafe {
@@ -154,20 +347,312 @@ mod cef_pages {
                 if status != 0 || buffer.is_null() {
                     return;
                 }
-                let mut frame = self.painter.frame.borrow_mut();
                 // SAFETY: made above, owned here.
-                frame.surface = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
-                frame.fresh = true;
+                let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
+                let mut frame = self.painter.frame.borrow_mut();
+                match (popup, frame.popup.as_mut()) {
+                    (false, _) => frame.surface = buffer,
+                    (true, Some(shown)) => shown.1 = buffer,
+                    (true, None) => return,
+                }
+                drop(frame);
+                super::PAINTED.ring();
+            }
+        }
+    }
+
+    thread_local! {
+        /// Every browser made and not yet closed, popups too: a quit closes them and waits.
+        static BROWSERS: RefCell<Vec<Browser>> = const { RefCell::new(Vec::new()) };
+        /// A quit is held until then, or until every browser closed (`quitting`).
+        static QUIT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+        /// Inside `do_message_loop_work`, from the timer.
+        static PUMPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Chromium has shut down: a release of one of its objects would reach freed state.
+        static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// One of Chromium's objects, let go only while Chromium runs: GPUI drops the workspace (its
+    /// pages, a canvas's host) after the quit's `shutdown`, and those are then kept to the exit.
+    struct Live<T>(std::mem::ManuallyDrop<T>);
+
+    impl<T> Live<T> {
+        fn new(value: T) -> Self {
+            Self(std::mem::ManuallyDrop::new(value))
+        }
+    }
+
+    impl<T> std::ops::Deref for Live<T> {
+        type Target = T;
+        fn deref(&self) -> &T {
+            &self.0
+        }
+    }
+
+    impl<T> Drop for Live<T> {
+        fn drop(&mut self) {
+            if !SHUT.get() {
+                // SAFETY: dropped once, here.
+                unsafe { std::mem::ManuallyDrop::drop(&mut self.0) }
+            }
+        }
+    }
+
+    wrap_life_span_handler! {
+        struct Lives { host: Host }
+
+        impl LifeSpanHandler {
+            // A page's new window (`target=_blank`, `window.open`) opens in its pane instead: a
+            // popup would be a window of Chromium's own, outside ottospace. Only a web page, and not
+            // one for the background (⌘-click): a blank or script target would wipe the page.
+            fn on_before_popup(
+                &self,
+                browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _popup_id: ::std::os::raw::c_int,
+                target_url: Option<&CefString>,
+                _target_frame_name: Option<&CefString>,
+                target_disposition: WindowOpenDisposition,
+                _user_gesture: ::std::os::raw::c_int,
+                _popup_features: Option<&PopupFeatures>,
+                _window_info: Option<&mut WindowInfo>,
+                _client: Option<&mut Option<Client>>,
+                _settings: Option<&mut BrowserSettings>,
+                _extra_info: Option<&mut Option<DictionaryValue>>,
+                _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                let url = target_url.map(|url| url.to_string()).unwrap_or_default();
+                let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
+                let background = *target_disposition.as_ref() == sys::cef_window_open_disposition_t::CEF_WOD_NEW_BACKGROUND_TAB;
+                if web && !background && let Some(frame) = browser.and_then(|browser| browser.main_frame()) {
+                    frame.load_url(Some(&url.as_str().into()));
+                }
+                1
+            }
+
+            fn on_after_created(&self, browser: Option<&mut Browser>) {
+                if let Some(browser) = browser {
+                    BROWSERS.with_borrow_mut(|all| all.push(browser.clone()));
+                }
+            }
+
+            fn on_before_close(&self, browser: Option<&mut Browser>) {
+                if let Some(id) = browser.map(|browser| browser.identifier()) {
+                    BROWSERS.with_borrow_mut(|all| all.retain(|browser| browser.identifier() != id));
+                }
+            }
+        }
+    }
+
+    wrap_display_handler! {
+        struct Shapes { painter: Painter }
+
+        impl DisplayHandler {
+            // The page went somewhere (a link, its history): its main frame's address, for the
+            // pane's header and the core (`Action::WebAt`).
+            fn on_address_change(
+                &self,
+                _browser: Option<&mut Browser>,
+                frame: Option<&mut cef::Frame>,
+                url: Option<&CefString>,
+            ) {
+                if let (Some(frame), Some(url)) = (frame, url)
+                    && frame.is_main() != 0
+                {
+                    self.painter.frame.borrow_mut().went = Some(url.to_string());
+                    super::PAINTED.ring();
+                }
+            }
+
+            // The page's pointer shape, drawn by the pane (GPUI sets the pointer over it).
+            fn on_cursor_change(
+                &self,
+                _browser: Option<&mut Browser>,
+                _cursor: *mut u8,
+                type_: CursorType,
+                _custom_cursor_info: Option<&CursorInfo>,
+            ) -> ::std::os::raw::c_int {
+                let style = cursor_style(*type_.as_ref());
+                let changed = std::mem::replace(&mut self.painter.frame.borrow_mut().cursor, style) != style;
+                if changed {
+                    super::PAINTED.ring();
+                }
+                1
+            }
+        }
+    }
+
+    wrap_context_menu_handler! {
+        struct Menus { painter: Painter }
+
+        impl ContextMenuHandler {
+            // A right-click's menu: the page's entries (Back, Reload, Copy, Inspect…) in AppKit's
+            // menu, the one chosen handed back. A test run shows none: AppKit's menu would take the
+            // keyboard and wait for the user's hand.
+            fn run_context_menu(
+                &self,
+                browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                params: Option<&mut ContextMenuParams>,
+                model: Option<&mut MenuModel>,
+                callback: Option<&mut RunContextMenuCallback>,
+            ) -> ::std::os::raw::c_int {
+                let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
+                let (origin, view) = {
+                    let frame = self.painter.frame.borrow();
+                    (frame.origin, frame.view)
+                };
+                // Not while quitting: its window may be gone.
+                if view.is_null() || QUIT.get().is_some() || std::env::var_os("OTTOSPACE_E2E").is_some() {
+                    callback.cancel();
+                    return 1;
+                }
+                use ottospace_mac::context_menu::{Entry, pop_up, right_button_down};
+                use sys::cef_menu_item_type_t as T;
+                let view_source = sys::cef_menu_id_t::MENU_ID_VIEW_SOURCE as i32;
+                let mut entries: Vec<Entry> = (0..model.count())
+                    .filter_map(|i| match *model.type_at(i).as_ref() {
+                        T::MENUITEMTYPE_SEPARATOR => Some(Entry::Separator),
+                        // A submenu (spelling's) is left out, and View Page Source: its popup
+                        // would be refused (`on_before_popup`).
+                        T::MENUITEMTYPE_SUBMENU => None,
+                        _ if model.command_id_at(i) == view_source => None,
+                        _ => Some(Entry::Item {
+                            id: model.command_id_at(i),
+                            // `&` marks a mnemonic on Windows; `&&` is one.
+                            title: CefString::from(&model.label_at(i)).to_string().replace("&&", "\u{0}").replace('&', "").replace('\u{0}', "&"),
+                            enabled: model.is_enabled_at(i) != 0,
+                            checked: model.is_checked_at(i) != 0,
+                        }),
+                    })
+                    .collect();
+                // No separator first, last or twice.
+                entries.dedup_by(|a, b| matches!((a, b), (Entry::Separator, Entry::Separator)));
+                while matches!(entries.last(), Some(Entry::Separator)) {
+                    entries.pop();
+                }
+                if matches!(entries.first(), Some(Entry::Separator)) {
+                    entries.remove(0);
+                }
+                // The button's release, if not already sent: the menu takes it.
+                let held = right_button_down();
+                let (x, y) = (f32::from(origin.x) + params.xcoord() as f32, f32::from(origin.y) + params.ycoord() as f32);
+                // SAFETY: the view of the window that drew the pane last, not quitting; outside GPUI's updates.
+                let chosen = unsafe { pop_up(view, x.into(), y.into(), &entries) };
+                // The menu took the button's release: the page gets it.
+                if held && let Some(host) = browser.and_then(|browser| browser.host()) {
+                    let event = MouseEvent { x: params.xcoord(), y: params.ycoord(), modifiers: 0 };
+                    host.send_mouse_click_event(Some(&event), MouseButtonType::from(sys::cef_mouse_button_type_t::MBT_RIGHT), 1, 1);
+                }
+                match chosen {
+                    Some(id) => callback.cont(id, EventFlags::default()),
+                    None => callback.cancel(),
+                }
+                1
+            }
+        }
+    }
+
+    /// GPUI's pointer for Chromium's; a shape it has none of (a custom image) is the arrow, and
+    /// so is none: GPUI hides the pointer until it moves, and a page asking for it back could not.
+    fn cursor_style(kind: sys::cef_cursor_type_t) -> gpui::CursorStyle {
+        use gpui::CursorStyle as C;
+        use sys::cef_cursor_type_t as T;
+        match kind {
+            T::CT_CROSS => C::Crosshair,
+            T::CT_HAND => C::PointingHand,
+            T::CT_IBEAM => C::IBeam,
+            T::CT_VERTICALTEXT => C::IBeamCursorForVerticalLayout,
+            T::CT_EASTWESTRESIZE => C::ResizeLeftRight,
+            T::CT_NORTHSOUTHRESIZE => C::ResizeUpDown,
+            T::CT_EASTRESIZE => C::ResizeRight,
+            T::CT_WESTRESIZE => C::ResizeLeft,
+            T::CT_NORTHRESIZE => C::ResizeUp,
+            T::CT_SOUTHRESIZE => C::ResizeDown,
+            T::CT_NORTHWESTSOUTHEASTRESIZE | T::CT_NORTHWESTRESIZE | T::CT_SOUTHEASTRESIZE => C::ResizeUpLeftDownRight,
+            T::CT_NORTHEASTSOUTHWESTRESIZE | T::CT_NORTHEASTRESIZE | T::CT_SOUTHWESTRESIZE => C::ResizeUpRightDownLeft,
+            T::CT_NODROP | T::CT_DND_NONE => C::OperationNotAllowed,
+            T::CT_DND_COPY => C::DragCopy,
+            T::CT_DND_LINK => C::DragLink,
+            T::CT_COLUMNRESIZE => C::ResizeColumn,
+            T::CT_ROWRESIZE => C::ResizeRow,
+            T::CT_NOTALLOWED => C::OperationNotAllowed,
+            T::CT_GRAB => C::OpenHand,
+            T::CT_GRABBING => C::ClosedHand,
+            T::CT_ALIAS => C::DragLink,
+            T::CT_COPY => C::DragCopy,
+            T::CT_CONTEXTMENU => C::ContextualMenu,
+            _ => C::Arrow,
+        }
+    }
+
+    thread_local! {
+        /// The DevTools answers awaited, by message id: each to its asker.
+        static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
+    }
+
+    /// The next DevTools message's id.
+    static ASK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+
+    wrap_dev_tools_message_observer! {
+        struct Answers { host: Host }
+
+        impl DevToolsMessageObserver {
+            fn on_dev_tools_method_result(
+                &self,
+                _browser: Option<&mut Browser>,
+                message_id: ::std::os::raw::c_int,
+                success: ::std::os::raw::c_int,
+                result: Option<&[u8]>,
+            ) {
+                if let Some(asker) = ASKED.with_borrow_mut(|asked| asked.remove(&message_id)) {
+                    let _ = asker.send((success != 0).then(|| result.unwrap_or_default().to_vec()));
+                }
+            }
+        }
+    }
+
+    wrap_keyboard_handler! {
+        struct Keys { host: Host }
+
+        impl KeyboardHandler {
+            // A key the page left alone ends here. Chromium would hand it to the app's menu
+            // (`performKeyEquivalent:`), where a plain E matched Edit's Emoji & Symbols (fn E) and
+            // opened the palette. The window's own keys were matched before the page had it.
+            fn on_key_event(&self, _browser: Option<&mut Browser>, _event: Option<&KeyEvent>, _os_event: *mut u8) -> ::std::os::raw::c_int {
+                1
             }
         }
     }
 
     wrap_client! {
-        struct PageClient { render_handler: RenderHandler }
+        struct PageClient {
+            render_handler: RenderHandler,
+            life_span_handler: LifeSpanHandler,
+            display_handler: DisplayHandler,
+            context_menu_handler: ContextMenuHandler,
+            keyboard_handler: KeyboardHandler,
+        }
 
         impl Client {
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
+            }
+
+            fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+                Some(self.life_span_handler.clone())
+            }
+
+            fn display_handler(&self) -> Option<DisplayHandler> {
+                Some(self.display_handler.clone())
+            }
+
+            fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+                Some(self.context_menu_handler.clone())
+            }
+
+            fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+                Some(self.keyboard_handler.clone())
             }
         }
     }
@@ -203,9 +688,14 @@ mod cef_pages {
             let Some(home) = crate::config::loaded().and_then(|config| config.home.clone()) else {
                 return Pages::Off("No ottospace folder to keep the browser's profile in");
             };
+            // Its symlinks resolved, as Chromium resolves them (`/var` → `/private/var`): a profile's
+            // folder is refused unless it is in this one as Chromium spells it.
+            let root = home.join("web");
+            let _ = std::fs::create_dir_all(&root);
+            let root = std::fs::canonicalize(&root).unwrap_or(root);
+            let _ = ROOT.set(root.clone());
             let settings = Settings {
-                root_cache_path: home.join("web").to_string_lossy().as_ref().into(),
-                // An event-driven pump comes next.
+                root_cache_path: root.to_string_lossy().as_ref().into(),
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
@@ -214,12 +704,15 @@ mod cef_pages {
             let started = initialize(
                 Some(args.as_main_args()),
                 Some(&settings),
-                Some(&mut HostApp::new(Host)),
+                Some(&mut HostApp::new(Pumper::new(Host))),
                 std::ptr::null_mut(),
             );
             if started != 1 {
                 return Pages::Off("Chromium did not start");
             }
+            pump();
+            // A quit waits for Chromium to shut down, outside GPUI's quit (`quitting`).
+            ottospace_mac::quit::hold(quitting);
             Pages::Running(HashMap::new())
         }
 
@@ -227,28 +720,30 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// Chromium's work on the main thread; true if a page painted since the last call.
-        pub(crate) fn pump(&mut self) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            do_message_loop_work();
-            // Taken here, not by the draw: a page not on show must not ask for frames forever.
-            pages.values().filter(|page| std::mem::take(&mut page.frame.borrow_mut().fresh)).count() > 0
-        }
-
-        /// A page for each web pane in `panes` (pane, url, on show); the page of a pane gone is
-        /// closed, and one not on show is hidden: Chromium paints nothing for it meanwhile.
-        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, bool)>) {
+        /// A page for each web pane in `panes` (pane, url, profile, on show, focused); the page of
+        /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
+        /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
+        /// keys. A pane whose profile changed has its page closed, and opened again in that one.
+        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
-                let kept = panes.iter().any(|(id, ..)| id == pane);
+                let kept = panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref());
                 if !kept && let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
+                if !kept {
+                    ASKED.with_borrow_mut(|asked| page.asked.iter().for_each(|id| drop(asked.remove(id))));
+                }
                 kept
             });
-            for (pane, url, shown) in panes {
+            for (pane, url, profile, shown, focused) in panes {
+                // None for a pane with no address yet (⌘B's): its first address opens it. A page
+                // made blank and sent somewhere after held Chromium's shutdown up for seconds.
+                // Only once on show: a restored tab not looked at contacts no site.
                 if !pages.contains_key(&pane)
-                    && let Some(page) = open(url)
+                    && !url.is_empty()
+                    && shown
+                    && let Some(page) = open(url, profile)
                 {
                     pages.insert(pane, page);
                 }
@@ -259,7 +754,250 @@ mod cef_pages {
                     page.hidden = !shown;
                     host.was_hidden(page.hidden.into());
                 }
+                if let Some(page) = pages.get_mut(&pane)
+                    && page.focused != focused
+                    && let Some(host) = page.browser.host()
+                {
+                    page.focused = focused;
+                    host.set_focus(focused.into());
+                }
             }
+        }
+
+        /// The pointer over pane `pane`, at `at` in the window, to its page.
+        pub(crate) fn pointer(&self, pane: PaneId, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
+            let Pages::Running(pages) = self else { return };
+            let Some((page, host)) = pages.get(&pane).and_then(|page| Some((page, page.browser.host()?))) else {
+                return;
+            };
+            let at = at - page.frame.borrow().origin;
+            let held = match pointer {
+                Pointer::Move(button) => button,
+                _ => None,
+            };
+            let event = MouseEvent {
+                x: f32::from(at.x) as i32,
+                y: f32::from(at.y) as i32,
+                modifiers: flags(modifiers) | held.map_or(0, button_flag),
+            };
+            if page.frame.borrow().drag.is_some() {
+                return drag(&page.frame, &host, pointer, &event);
+            }
+            let button = |button| {
+                MouseButtonType::from(match button {
+                    MouseButton::Right => sys::cef_mouse_button_type_t::MBT_RIGHT,
+                    MouseButton::Middle => sys::cef_mouse_button_type_t::MBT_MIDDLE,
+                    _ => sys::cef_mouse_button_type_t::MBT_LEFT,
+                })
+            };
+            match pointer {
+                Pointer::Press { button: b, clicks } => {
+                    host.send_mouse_click_event(Some(&event), button(b), 0, clicks as i32)
+                }
+                Pointer::Release { button: b, clicks } => {
+                    host.send_mouse_click_event(Some(&event), button(b), 1, clicks as i32)
+                }
+                Pointer::Move(_) => host.send_mouse_move_event(Some(&event), 0),
+                Pointer::Leave => host.send_mouse_move_event(Some(&event), 1),
+                Pointer::Wheel { x, y } => {
+                    let mut frame = page.frame.borrow_mut();
+                    let (x, y) = (frame.wheel.0 + x, frame.wheel.1 + y);
+                    frame.wheel = (x.fract(), y.fract());
+                    drop(frame);
+                    host.send_mouse_wheel_event(Some(&event), x.trunc() as i32, y.trunc() as i32)
+                }
+            }
+        }
+
+        /// Pane `pane`'s page goes to `url` (the user's address).
+        pub(crate) fn load(&self, pane: PaneId, url: &str) {
+            let Pages::Running(pages) = self else { return };
+            if let Some(frame) = pages.get(&pane).and_then(|page| page.browser.main_frame()) {
+                frame.load_url(Some(&url.into()));
+            }
+        }
+
+        /// Pane `pane`'s page steps back or forward, or reloads (the user's ‹ › ↻).
+        pub(crate) fn go(&self, pane: PaneId, step: ottospace_core::model::web::WebStep) {
+            use ottospace_core::model::web::WebStep;
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            match step {
+                WebStep::Back => page.browser.go_back(),
+                WebStep::Forward => page.browser.go_forward(),
+                WebStep::Reload => page.browser.reload(),
+            }
+        }
+
+        /// Whether pane `pane`'s page can step back, and forward.
+        pub(crate) fn history(&self, pane: PaneId) -> (bool, bool) {
+            match self {
+                Pages::Running(pages) => pages.get(&pane).map_or((false, false), |page| {
+                    (page.browser.can_go_back() != 0, page.browser.can_go_forward() != 0)
+                }),
+                _ => (false, false),
+            }
+        }
+
+        /// The profiles made so far (their folders in the browser's, `profile-<name>`), by name.
+        pub(crate) fn profiles(&self) -> Vec<String> {
+            let Some(root) = ROOT.get() else { return Vec::new() };
+            let Ok(dirs) = std::fs::read_dir(root) else { return Vec::new() };
+            let mut names: Vec<String> = dirs
+                .filter_map(|dir| dir.ok()?.file_name().into_string().ok())
+                .filter_map(|folder| folder.strip_prefix("profile-").map(str::to_string))
+                .filter_map(|name| ottospace_core::model::web::profile_name(&name).filter(|n| *n == name))
+                .collect();
+            names.sort();
+            names
+        }
+
+        /// A DevTools method (`Accessibility.getFullAXTree`) on pane `pane`'s page: its result on the
+        /// channel. None: no page open there.
+        pub(crate) fn devtools(
+            &mut self,
+            pane: PaneId,
+            method: &str,
+            params: serde_json::Value,
+        ) -> Option<super::Answer> {
+            let Pages::Running(pages) = self else { return None };
+            let page = pages.get_mut(&pane)?;
+            let host = page.browser.host()?;
+            if page.tools.is_none() {
+                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+            }
+            let id = ASK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (asker, answer) = std::sync::mpsc::channel();
+            ASKED.with_borrow_mut(|asked| {
+                page.asked.retain(|id| asked.contains_key(id));
+                asked.insert(id, asker)
+            });
+            page.asked.push(id);
+            let message = serde_json::json!({ "id": id, "method": method, "params": params }).to_string();
+            if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+                ASKED.with_borrow_mut(|asked| asked.remove(&id));
+                return None;
+            }
+            Some(answer)
+        }
+
+        /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
+        pub(crate) fn hidden(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.hidden)
+        }
+
+        /// Where each page went since the last look.
+        pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
+            let Pages::Running(pages) = self else { return Vec::new() };
+            pages.iter().filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?))).collect()
+        }
+
+        /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
+        /// drop: the user's own drag from Finder (a test's `compose_drop`).
+        pub(crate) fn drop_files(&self, pane: PaneId, at: Option<Point<Pixels>>, paths: &[std::path::PathBuf]) {
+            let Pages::Running(pages) = self else { return };
+            let Some((page, host)) = pages.get(&pane).and_then(|page| Some((page, page.browser.host()?))) else {
+                return;
+            };
+            let Some(mut data) = drag_data_create() else { return };
+            for path in paths {
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                data.add_file(Some(&path.to_string_lossy().as_ref().into()), Some(&name.as_str().into()));
+            }
+            let (x, y) = {
+                let frame = page.frame.borrow();
+                match at {
+                    Some(at) => {
+                        let at = at - frame.origin;
+                        (f32::from(at.x) as i32, f32::from(at.y) as i32)
+                    }
+                    None => (frame.size.0 / 2, frame.size.1 / 2),
+                }
+            };
+            let event = MouseEvent { x, y, modifiers: 0 };
+            let every = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_EVERY);
+            host.drag_target_drag_enter(Some(&mut data), Some(&event), every);
+            host.drag_target_drag_over(Some(&event), every);
+            host.drag_target_drop(Some(&event));
+        }
+
+        /// A key pressed while pane `pane` has the keyboard, to its page: its press (`held`: a
+        /// repeat), then the text it types. False: no such key.
+        pub(crate) fn key(&self, pane: PaneId, key: &Keystroke, held: bool) -> bool {
+            // Esc during the page's drag: the drag ends, as a system drag's does.
+            if key.key == "escape"
+                && let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane).filter(|page| page.frame.borrow().drag.is_some())
+                && let Some(host) = page.browser.host()
+            {
+                cancel_drag(&page.frame, &host);
+                return true;
+            }
+            let Some((host, event)) = self.key_event(pane, key) else { return false };
+            let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
+            let press = KeyEvent {
+                type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN),
+                modifiers: event.modifiers | repeat,
+                ..event.clone()
+            };
+            host.send_key_event(Some(&press));
+            if ottospace_core::keys::web_key(&key.key, key.key_char.as_deref()).is_some_and(|web| web.text) {
+                let text = KeyEvent { type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_CHAR), ..press };
+                host.send_key_event(Some(&text));
+            }
+            true
+        }
+
+        /// The pointer's shape over pane `pane`'s page, as the page asks.
+        pub(crate) fn cursor(&self, pane: PaneId) -> gpui::CursorStyle {
+            match self {
+                Pages::Running(pages) => {
+                    pages.get(&pane).map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor)
+                }
+                _ => gpui::CursorStyle::Arrow,
+            }
+        }
+
+        /// An Edit menu command to pane `pane`'s page, in its focused frame. A test run's page
+        /// never copies, cuts or pastes: Chromium would use the user's clipboard.
+        pub(crate) fn edit(&self, pane: PaneId, edit: WebEdit) {
+            let Pages::Running(pages) = self else { return };
+            let Some(frame) = pages.get(&pane).and_then(|page| page.browser.focused_frame()) else { return };
+            let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+            match edit {
+                WebEdit::Copy if !test => frame.copy(),
+                WebEdit::Cut if !test => frame.cut(),
+                WebEdit::Paste if !test => frame.paste(),
+                WebEdit::SelectAll => frame.select_all(),
+                WebEdit::Undo => frame.undo(),
+                WebEdit::Redo => frame.redo(),
+                _ => {}
+            }
+        }
+
+        /// A key let go while pane `pane` has the keyboard, to its page.
+        pub(crate) fn key_up(&self, pane: PaneId, key: &Keystroke) {
+            if let Some((host, event)) = self.key_event(pane, key) {
+                host.send_key_event(Some(&event));
+            }
+        }
+
+        /// Pane `pane`'s page and `key` as its release, AppKit's (`keys::web_key`).
+        fn key_event(&self, pane: PaneId, key: &Keystroke) -> Option<(BrowserHost, KeyEvent)> {
+            let Pages::Running(pages) = self else { return None };
+            let host = pages.get(&pane)?.browser.host()?;
+            let web = ottospace_core::keys::web_key(&key.key, key.key_char.as_deref())?;
+            let event = KeyEvent {
+                size: std::mem::size_of::<sys::cef_key_event_t>(),
+                type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_KEYUP),
+                modifiers: flags(key.modifiers),
+                native_key_code: web.code.into(),
+                character: web.character,
+                unmodified_character: web.unmodified,
+                ..Default::default()
+            };
+            Some((host, event))
         }
 
         /// Pane `pane`'s page of `url`; it follows the pane's size.
@@ -269,9 +1007,16 @@ mod cef_pages {
                 Pages::Off(why) => return unavailable(why, url),
                 Pages::Running(pages) => pages,
             };
-            let Some(page) = pages.get(&pane) else { return unavailable("Chromium did not open the page", url) };
-            let (frame, host) = (page.frame.clone(), page.browser.host());
+            let Some(page) = pages.get(&pane) else {
+                // No address yet: an empty page while one is typed.
+                if url.is_empty() {
+                    return div().size_full().into_any_element();
+                }
+                return unavailable("Chromium did not open the page", url);
+            };
+            let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
             let surface_now = page.frame.borrow().surface.clone();
+            let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
             div()
                 .relative()
                 .size_full()
@@ -281,6 +1026,11 @@ mod cef_pages {
                     canvas(
                         move |bounds, window, _| {
                             let size = (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32);
+                            {
+                                let mut frame = frame.borrow_mut();
+                                frame.origin = bounds.origin;
+                                frame.view = ns_view(window);
+                            }
                             let scale = window.scale_factor();
                             let changed = {
                                 let mut frame = frame.borrow_mut();
@@ -301,25 +1051,302 @@ mod cef_pages {
                 .when_some(surface_now, |d, buffer| {
                     d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
                 })
+                // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
+                // through the page's: Chromium knows where it is.
+                .when_some(popup, |d, (rect, buffer)| {
+                    let (x, y, w, h) = (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y))
+                            .w(px(w))
+                            .h(px(h))
+                            .child(surface(buffer).size_full().object_fit(ObjectFit::Fill)),
+                    )
+                })
                 .into_any_element()
         }
     }
 
+    /// The main run loop's timer that does Chromium's work, made once Chromium started.
+    static TIMER: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    /// Chromium's work when it asks (`schedule`), and ~30 times a second at least (as CEF's own
+    /// sample's pump), from a main run loop timer: outside GPUI's updates. The work runs AppKit's
+    /// events; inside an update GPUI could not take them and dropped them (every key). Default
+    /// mode: not inside a menu's or a modal's loop, nor a live resize's.
+    fn pump() {
+        use core_foundation::{base::TCFType, date::CFDate, runloop::*};
+        // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
+        extern "C" fn work(timer: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
+            PUMPING.set(true);
+            do_message_loop_work();
+            PUMPING.set(false);
+            // A quit held: once every browser closed (or its time is up), Chromium shuts down,
+            // here, outside GPUI's updates, and the quit goes on.
+            let Some(until) = QUIT.get() else { return };
+            let closed = BROWSERS.with_borrow(Vec::is_empty);
+            if closed || std::time::Instant::now() >= until {
+                TIMER.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
+                // SAFETY: this timer, live (never released: `pump`).
+                unsafe { CFRunLoopTimerInvalidate(timer) };
+                // A page not closed in time (one still loading): no shutdown, which would wait on it
+                // up to Chromium's own watchdog (10 s), then kill the app. Its helpers end with the app.
+                if closed {
+                    // The profiles' contexts let go while Chromium runs.
+                    drop(CONTEXTS.take());
+                    // Its work run out first (as CEF's sample's external pump does: ten turns, 50 ms
+                    // apart): shut down with work still posted, Chromium waited for its watchdog.
+                    for _ in 0..10 {
+                        do_message_loop_work();
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    shutdown();
+                }
+                // Kept from here on, as the pages' are (`Live`): a release could reach freed state.
+                std::mem::forget(BROWSERS.take());
+                SHUT.set(true);
+                ottospace_mac::quit::let_go();
+            }
+        }
+        let timer = CFRunLoopTimer::new(CFDate::now().abs_time(), 1. / 30., 0, 0, work, std::ptr::null_mut());
+        // SAFETY: a constant of CoreFoundation's.
+        CFRunLoop::get_main().add_timer(&timer, unsafe { kCFRunLoopDefaultMode });
+        TIMER.store(timer.as_concrete_TypeRef().cast(), std::sync::atomic::Ordering::Release);
+        // Never released: another thread may still move it as it is invalidated (`schedule`).
+        std::mem::forget(timer);
+    }
+
+    /// Asked as the app quits (`ottospace_mac::quit::hold`): every browser closes, and the quit
+    /// waits (a second at most) for the timer to shut Chromium down. Not inside GPUI's quit,
+    /// which holds the app: Chromium's work there runs GPUI's queued tasks, and they panic.
+    fn quitting() -> ottospace_mac::quit::Answer {
+        use core_foundation::{runloop::*, string::CFString};
+        use ottospace_mac::quit::Answer;
+        let timer = TIMER.load(std::sync::atomic::Ordering::Acquire);
+        if timer.is_null() {
+            return Answer::Now;
+        }
+        // From inside Chromium's work (its loop ran the quit): held here, the timer that lets it
+        // go could not fire again until this returned.
+        if PUMPING.get() {
+            return Answer::Again;
+        }
+        if QUIT.get().is_none() {
+            QUIT.set(Some(std::time::Instant::now() + std::time::Duration::from_secs(1)));
+            for browser in BROWSERS.with_borrow(Clone::clone) {
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+            }
+            // While the quit is held AppKit runs its loop in the modal panel mode.
+            let mode = CFString::from_static_string("NSModalPanelRunLoopMode");
+            // SAFETY: the timer is live (never released); main thread.
+            unsafe {
+                CFRunLoopAddTimer(CFRunLoop::get_main().as_concrete_TypeRef(), timer.cast(), mode.as_concrete_TypeRef())
+            };
+            schedule(0);
+        }
+        Answer::Later
+    }
+
+    /// The timer fires in `delay_ms` (none: at once), if that is sooner than it would: an ask
+    /// never puts off another's. From any thread.
+    fn schedule(delay_ms: i64) {
+        use core_foundation::{
+            date::CFDate,
+            runloop::{CFRunLoopTimerGetNextFireDate, CFRunLoopTimerSetNextFireDate},
+        };
+        let timer = TIMER.load(std::sync::atomic::Ordering::Acquire);
+        if timer.is_null() {
+            return; // Before it started: its first firing is at once.
+        }
+        // Its read and its move as one: two threads' asks must not cross.
+        static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _moving = MOVING.lock();
+        let now = CFDate::now().abs_time();
+        let at = now + delay_ms.max(0) as f64 / 1000.;
+        // SAFETY: the run loop holds the timer for the app's life.
+        unsafe {
+            let next = CFRunLoopTimerGetNextFireDate(timer.cast());
+            // A date past: the timer is firing now (Chromium asks from inside its work), and
+            // CoreFoundation keeps a date set then.
+            if at < next || next <= now {
+                CFRunLoopTimerSetNextFireDate(timer.cast(), at);
+            }
+        }
+    }
+
+    /// The `NSView` of `window`, or null.
+    fn ns_view(window: &gpui::Window) -> *mut std::ffi::c_void {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::AppKit(appkit)) => appkit.ns_view.as_ptr(),
+            _ => std::ptr::null_mut(),
+        }
+    }
+
+    /// The pointer while a page's drag is in flight: its moves are the drag's over the page, its
+    /// leaving the pane leaves it, and its release drops it (on the page, if over it) and ends it.
+    fn drag(frame: &RefCell<Frame>, host: &BrowserHost, pointer: Pointer, event: &MouseEvent) {
+        // Taken out of the frame before Chromium is called: it may call back (`update_drag_cursor`).
+        let Some((data, allowed, now, inside)) =
+            frame.borrow().drag.as_ref().map(|d| (Clone::clone(&*d.data), d.allowed, d.now, d.inside))
+        else {
+            return;
+        };
+        let set_inside = |inside| {
+            if let Some(drag) = frame.borrow_mut().drag.as_mut() {
+                drag.inside = inside;
+            }
+        };
+        match pointer {
+            // No button held: its release was missed (the pane hidden, a picture annotated, the
+            // window left meanwhile): the drag ends, dropping nothing.
+            Pointer::Move(None) => cancel_drag(frame, host),
+            Pointer::Move(Some(_)) => {
+                if !inside {
+                    set_inside(true);
+                    let mut data = data;
+                    host.drag_target_drag_enter(Some(&mut data), Some(event), allowed);
+                }
+                host.drag_target_drag_over(Some(event), allowed);
+            }
+            Pointer::Leave if inside => {
+                set_inside(false);
+                host.drag_target_drag_leave();
+            }
+            // Its own button's release: another's (a right click meanwhile) does not drop it.
+            Pointer::Release { button: MouseButton::Left, .. } => {
+                frame.borrow_mut().drag = None;
+                let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+                let done = if inside {
+                    host.drag_target_drop(Some(event));
+                    now
+                } else {
+                    none
+                };
+                host.drag_source_ended_at(event.x, event.y, done);
+                host.drag_source_system_drag_ended();
+            }
+            _ => {}
+        }
+    }
+
+    /// A page's drag ends without a drop: Esc, or its release missed.
+    fn cancel_drag(frame: &RefCell<Frame>, host: &BrowserHost) {
+        let Some(drag) = frame.borrow_mut().drag.take() else { return };
+        if drag.inside {
+            host.drag_target_drag_leave();
+        }
+        let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+        host.drag_source_ended_at(0, 0, none);
+        host.drag_source_system_drag_ended();
+    }
+
+    /// Chromium's flags for the keys held, e.g. ⇧ → `EVENTFLAG_SHIFT_DOWN`.
+    fn flags(modifiers: Modifiers) -> u32 {
+        use sys::cef_event_flags_t as F;
+        [
+            (modifiers.shift, F::EVENTFLAG_SHIFT_DOWN),
+            (modifiers.control, F::EVENTFLAG_CONTROL_DOWN),
+            (modifiers.alt, F::EVENTFLAG_ALT_DOWN),
+            (modifiers.platform, F::EVENTFLAG_COMMAND_DOWN),
+        ]
+        .into_iter()
+        .filter(|(held, _)| *held)
+        .fold(0, |all, (_, flag)| all | flag.0)
+    }
+
+    /// Chromium's flag for a button held through a move.
+    fn button_flag(button: MouseButton) -> u32 {
+        use sys::cef_event_flags_t as F;
+        match button {
+            MouseButton::Right => F::EVENTFLAG_RIGHT_MOUSE_BUTTON.0,
+            MouseButton::Middle => F::EVENTFLAG_MIDDLE_MOUSE_BUTTON.0,
+            _ => F::EVENTFLAG_LEFT_MOUSE_BUTTON.0,
+        }
+    }
+
     /// A browser for `url`, offscreen, its frames as GPU surfaces.
-    fn open(url: &str) -> Option<Page> {
-        let frame = Rc::new(RefCell::new(Frame { size: (800, 600), scale: 2., surface: None, fresh: false }));
+    /// The browser's folder (`<home>/web`): each profile's is `profile-<name>` in it.
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+    thread_local! {
+        /// Each profile's request context (its cookies and storage), made once.
+        static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
+    }
+
+    /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
+    fn context(name: &str) -> Option<RequestContext> {
+        if let Some(found) = CONTEXTS.with_borrow(|all| all.get(name).map(|c| Clone::clone(&**c))) {
+            return Some(found);
+        }
+        // A folder right in the browser's: a profile further down is kept in memory alone.
+        let path = ROOT.get()?.join(format!("profile-{name}"));
+        let settings = RequestContextSettings {
+            size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+            cache_path: path.to_string_lossy().as_ref().into(),
+            ..Default::default()
+        };
+        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host)))?;
+        CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
+        Some(made)
+    }
+
+    fn open(url: &str, profile: Option<&str>) -> Option<Page> {
+        // Quitting: no new page.
+        if QUIT.get().is_some() {
+            return None;
+        }
+        // A profile's own context, or no page: never the default one's logins under its name.
+        let mut context = match profile {
+            Some(name) => Some(context(name)?),
+            None => None,
+        };
+        let frame = Rc::new(RefCell::new(Frame {
+            size: (800, 600),
+            origin: Point::default(),
+            wheel: (0., 0.),
+            cursor: gpui::CursorStyle::Arrow,
+            view: std::ptr::null_mut(),
+            popup: None,
+            drag: None,
+            went: None,
+            scale: 2.,
+            surface: None,
+        }));
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
-        let mut client = PageClient::new(PainterHandler::new(Painter { frame: frame.clone() }));
+        let painter = Painter { frame: frame.clone() };
+        let mut client = PageClient::new(
+            PainterHandler::new(painter.clone()),
+            Lives::new(Host),
+            Shapes::new(painter.clone()),
+            Menus::new(painter),
+            Keys::new(Host),
+        );
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
             Some(&url.into()),
             Some(&settings),
             None,
-            None,
+            // A profile's own; none: the default one (the browser's folder).
+            context.as_mut(),
         )?;
-        Some(Page { browser, frame, hidden: false })
+        let profile = profile.map(str::to_string);
+        Some(Page {
+            browser: Live::new(browser),
+            frame,
+            hidden: false,
+            focused: false,
+            profile,
+            tools: None,
+            asked: Vec::new(),
+        })
     }
 }

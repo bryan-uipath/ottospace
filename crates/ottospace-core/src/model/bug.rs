@@ -27,7 +27,7 @@ impl Model {
             return;
         }
         // What lies over the workspace gives way; a live app is parked, under the report.
-        (self.keys, self.picker, self.palette) = (false, None, None);
+        self.clear_overlays();
         self.leave(effects);
         let kind = |id: PaneId| {
             let word = match &self.pane(id)?.kind {
@@ -99,7 +99,18 @@ impl Model {
         let base = crate::repos::branch_for(&title, |base| taken(&format!("{base}-{tag}")));
         let branch = format!("{base}-{tag}");
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
-        self.making.push(Making { task: id, asked: path.clone(), branch: branch.clone(), bug: true });
+        let (asked, refused) = (path.clone(), Vec::new());
+        let making = Making {
+            task: id,
+            asked,
+            branch: branch.clone(),
+            bug: true,
+            repo: repo.clone(),
+            root: root.clone(),
+            seed: 0,
+            refused,
+        };
+        self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
         // Its own workspace, its conversation open: it says it waits for the worktree.
         self.talk_to(subject, true, effects);
@@ -197,7 +208,7 @@ mod tests {
         m.update(Action::BugWhole);
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
         let open = Action::OpenCompose { text: "x".into() };
-        assert_eq!(m.refusal(&open, Origin::Socket), Some(bug::OPEN));
+        assert_eq!(m.refusal(&open, Origin::Socket), Some("a bug report is open"));
         m.update(Action::FieldEdit { edit: Edit::Insert("the tabs flicker".into()) });
         assert_eq!(m.field().map(|(of, f)| (of, f.text())), Some(("bug", "the tabs flicker")));
         // The user's own pane keys wait behind it: the picture is of the window as it was.

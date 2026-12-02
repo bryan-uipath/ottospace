@@ -1,4 +1,4 @@
-//! The centred new-task box (`overlay_panels`) in the shell: the dim over the panes, the box, and
+//! The centred new-task box in the shell: the dim over the panes, the box, and
 //! the ghost that plays when it leaves (`ottospace_core::fly`). ↵ grows it into the drawer, which is
 //! already the task's and takes keys under it; any other close fades it. The ghost takes no click.
 
@@ -33,7 +33,9 @@ pub(crate) struct Fly {
 impl Workspace {
     /// Before a step: the centred box's bounds and line, if it is open.
     pub(crate) fn fly_before(&self) -> Option<(Bounds<Pixels>, String)> {
-        let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten()?;
+        // At an empty place's foot: no ghost, the place shows it blurred.
+        let centred = self.model.compose_centred() && !self.model.compose_placed();
+        let at = centred.then(|| self.controls.bounds("new-task-centred")).flatten()?;
         Some((at, self.model.compose_line()?.clone()))
     }
 
@@ -49,6 +51,11 @@ impl Workspace {
     pub(crate) fn render_fly(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
+        // The box at an empty place's foot is the place's own (`home::place_box`).
+        if self.model.compose_placed() {
+            self.fly.now = None;
+            return None;
+        }
         if self.model.compose_centred() {
             self.fly.now = None;
             let width = WIDTH.min(w - crate::RAIL - crate::drawer_rail::WIDTH - 2. * MARGIN).max(200.);
@@ -56,7 +63,7 @@ impl Workspace {
             // Centred over the panes, a little below the middle's top: near where the eye rests.
             let place = div().absolute().top(px(crate::TOP_BAR)).bottom_0().flex().justify_center().items_start();
             let place = place.left(px(crate::RAIL)).right(px(crate::drawer_rail::WIDTH));
-            let place = place.pt(px((h * 0.4).max(MARGIN))).child(self.render_new_task_centred(width, cx));
+            let place = place.pt(px((h * 0.4).max(MARGIN))).child(self.render_new_task_centred(px(width).into(), cx));
             return Some(div().absolute().size_full().child(dim).child(place).into_any_element());
         }
         // The box's ✎ marks up: the box is tucked away to a line at the bottom that says the keys,

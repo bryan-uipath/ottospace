@@ -10,7 +10,8 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the next fire after a time it is given | std, serde, serde_norway, croner, jiff, libc (to open a file plain), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 
 Rules:
 
@@ -157,6 +158,10 @@ Design note: `docs/ai/attention/plan.md`.
   An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
   paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
   never reads the user's Dock.
+- `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
+  bytes) is the Mac's load the status bar says with `system_usage`, read only under `OTTOSPACE_E2E`; a
+  test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
+  (its `text` and `rect`) is null while none shows.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
@@ -166,7 +171,8 @@ Design note: `docs/ai/attention/plan.md`.
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
-- Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, as for a new user. A test
+- Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
+  `settings.json` turns one on. A test
   of a feature behind one names it: `OTTOSPACE_FEATURES=marks,apps_section` (read only under
   `OTTOSPACE_E2E`; it wins over `settings.json`), `MARKS`, `APPS_SECTION` or `BOTH` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
@@ -179,9 +185,10 @@ Design note: `docs/ai/attention/plan.md`.
     both rounded to whole numbers. `"button":"right"` makes a `down` or `up` the right button's
     (a right click: a Repos worktree row's menu), never a drag. `"button":"middle"` makes a `down` or
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
-    code city's pan).
-  - `"as":"user"` on `key`, `mouse` and `drag`: the event is `Origin::User`, for what a socket
-    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section).
+    code city's pan). `"tab"` sends it to that tab out's window instead, `x`, `y` from its top-left.
+  - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
+    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
+    the sidebar overlay).
     Every key and pointer event a client sends is otherwise the client's. Zoom-out (`zoom_out`)
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
     Outside a test run a client that passed for the user could quit over running programs, end the
@@ -223,7 +230,7 @@ Design note: `docs/ai/attention/plan.md`.
     `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
-    a terminal types the quoted paths). Outside a test run only the user drops files; `type` is a
+    a terminal types the quoted paths; a web pane's page gets them as a drop, `web::Pages::drop_files`). Outside a test run only the user drops files; `type` is a
     client's way to type.
   - State field `clip_lights`: what a copy or paste lights while its notice shows (the pulse is its first
     600 ms): the copied `cells` (row, first column, last column) or the pane's border (`ring`). `counts.clip_frames` counts the frames its pulse asked for. Null outside a test run.
@@ -246,8 +253,8 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎): sneak mode labels none while its
-    line has the keyboard.
+    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎). Sneak mode over the box
+    labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
     while it shows) were drawn; never the words. Null outside a test run.
@@ -395,8 +402,8 @@ Design note: `docs/ai/attention/plan.md`.
 - A pull request takes no macOS runner by default (an installer change still runs `scripts.yml` on
   one): they are scarce. `.github/workflows/ci.yml`'s
   `check`, on pull requests, `merge_group` and pushes to `main`, on `ubuntu-latest`: `cargo fmt -p
-  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents --check`, `cargo clippy --
-  -D unused -D unreachable_pub` on the three pure crates, for Linux and again with `--target
+  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines --check`, `cargo clippy --
+  -D unused -D unreachable_pub` on the four pure crates, for Linux and again with `--target
   aarch64-apple-darwin` (no link, no Apple SDK) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
   `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and
@@ -506,6 +513,19 @@ Design note: `docs/ai/attention/plan.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
   shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+- **An agent merges its own pull request once it is validated**, without asking: it marks the draft
+  ready and squash-merges when all four hold, on its latest commit:
+  1. Its local `scripts/e2e-for --run --ci-size` summary is green and pasted in the body (run again
+     after `main` is merged in).
+  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
+     body pastes that job's own test run locally instead.
+  4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
+     calls) listed in the body.
+
+  Only a pull request the agent opened for the user; never another author's, never a force-push or
+  a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  left open) waits for them.
 
 ## Install scripts
 

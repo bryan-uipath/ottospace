@@ -242,6 +242,47 @@ A small script printed the variable and tried to connect.
   pass: a client's `open_app` at the default gives the tree (the canary's button in it,
   `untrusted`) and a 0600 PNG; the user's Off refuses the next read and removes the folder.
 
+## Web panes: See (2026-12-01)
+
+The owner: agents should drive the browser, exposed through MCP, with agent mode's levels and
+default ("keep default the permissions to see + act like we added to agent mode").
+
+- **The grant.** A web pane (`Kind::Web`) is grantable as an app pane is (`agent_mode::grantable`):
+  same `Grant`, robot, menu, default, refusals and property rules. Web panes are opened by the user
+  alone (⌘B, a link's ⌘-click), so one in a task's workspace starts at the default; a restored one
+  at Off. No level is kept over a restart for a web pane (`keep_levels` keeps app panes' only).
+- **See.** `app_read` on a web pane asks Chromium's DevTools (`Accessibility.getFullAXTree`, over
+  `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
+  `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
+  unnamed grouping nodes give way to their children; text runs, line breaks and a text repeating
+  its parent's name go; each node of the tree with a value, whatever its role, is asked of the DOM after the tree (`DOM.describeNode` by its `backendDOMNodeId`,
+  so a shadow root's too); a credential one (`ax_web::secret`: `type=password`, also one the user
+  shows as text, `autocomplete` `current-password`, `new-password`, `one-time-code`), one the DOM
+  cannot describe, and any past the first 200 are an `AXSecureTextField`, so `seen` drops its value
+  and children; so is a value of bullets. Chromium gives a password field no value at all
+  (checked). Not covered: a field in another frame; a look's picture shows what the page shows (a
+  password the user reveals included). The reply adds `captured.url`, the address the page committed (`Page.getNavigationHistory`: not
+  one still loading) without its query or fragment (a
+  sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
+  the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
+  refused while the page is not on show (a hidden page paints nothing). A restored page, from
+  `layout.json`, a tab mark or a workbook, is a record's (`from_record`): Off. Unanswered DevTools
+  asks go with their page.
+- **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
+  `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,
+  `DOM.getContentQuads`, then a move, press and release through `Input.dispatchMouseEvent`),
+  `web_type` (`DOM.describeNode`: a credential field, `ax_web::secret`, is refused; `DOM.focus`;
+  then what has the keys, `document.activeElement`, must be that field and no credential one;
+  `Input.insertText`, at most 4000 characters), `web_key` (named keys, `ax_web::key`),
+  `web_scroll` (a wheel at the page's middle, at most 5000 points) and `web_go`
+  (`ax_web::agent_address`: the internet only, never this Mac or the local network by host name;
+  then `Page.navigate`). The core decides (`app_access`: See and act, a web pane, one of a kind each
+  300 ms); the shell checks the grant again before each DevTools step. Every act is an
+  `AppUsed` row. MCP: the five are served but kept out of the runner's unasked list
+  (`MCP_ACTS`), so the CLI asks the user per its own mode; the tool list's cap is 6000 bytes.
+- **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
+  refused while the user types in the page. Both owner's calls.
+
 ## What exists today
 
 | Piece | Where | What it means here |

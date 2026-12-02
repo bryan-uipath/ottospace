@@ -35,7 +35,6 @@ pub enum Feature {
     Slots,
     AgentMode,
     MultiMonitor,
-    OverlayPanels,
     Decisions,
     CodeCity,
     SessionWaits,
@@ -51,17 +50,19 @@ pub enum Feature {
     WebPanes,
     CityGoto,
     Dictation,
+    SystemUsage,
+    Routines,
+    PlaceBox,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 22] = [
+pub const ALL: [Feature; 24] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
     Feature::Slots,
     Feature::AgentMode,
     Feature::MultiMonitor,
-    Feature::OverlayPanels,
     Feature::Decisions,
     Feature::CodeCity,
     Feature::SessionWaits,
@@ -77,10 +78,13 @@ pub const ALL: [Feature; 22] = [
     Feature::WebPanes,
     Feature::CityGoto,
     Feature::Dictation,
+    Feature::SystemUsage,
+    Feature::Routines,
+    Feature::PlaceBox,
 ];
 
 /// Flags whose feature is stable now: a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &[];
+pub const RETIRED: &[&str] = &["overlay_panels"];
 
 impl Feature {
     /// Its key under `features` in `settings.json`.
@@ -92,7 +96,6 @@ impl Feature {
             Feature::Slots => "slots",
             Feature::AgentMode => "agent_mode",
             Feature::MultiMonitor => "multi_monitor",
-            Feature::OverlayPanels => "overlay_panels",
             Feature::Decisions => "decisions",
             Feature::CodeCity => "code_city",
             Feature::SessionWaits => "session_waits",
@@ -108,6 +111,9 @@ impl Feature {
             Feature::WebPanes => "web_panes",
             Feature::CityGoto => "city_goto",
             Feature::Dictation => "dictation",
+            Feature::SystemUsage => "system_usage",
+            Feature::Routines => "routines",
+            Feature::PlaceBox => "place_box",
         }
     }
 
@@ -119,7 +125,6 @@ impl Feature {
             | Feature::Slots
             | Feature::AgentMode
             | Feature::MultiMonitor
-            | Feature::OverlayPanels
             | Feature::Decisions
             | Feature::CodeCity
             | Feature::SessionWaits
@@ -134,7 +139,10 @@ impl Feature {
             | Feature::CityKinds
             | Feature::WebPanes
             | Feature::CityGoto
-            | Feature::Dictation => Stage::Experimental,
+            | Feature::Dictation
+            | Feature::SystemUsage
+            | Feature::Routines => Stage::Experimental,
+            Feature::PlaceBox => Stage::Preview,
         }
     }
 
@@ -152,7 +160,6 @@ impl Feature {
             Feature::Slots => "Slots",
             Feature::AgentMode => "Agent mode",
             Feature::MultiMonitor => "Multi-monitor",
-            Feature::OverlayPanels => "Overlay panels",
             Feature::Decisions => "Decisions",
             Feature::CodeCity => "Code city",
             Feature::SessionWaits => "Waiting sessions",
@@ -168,6 +175,9 @@ impl Feature {
             Feature::WebPanes => "Web pages in a pane",
             Feature::CityGoto => "Go-to lights the city",
             Feature::Dictation => "Dictation",
+            Feature::SystemUsage => "System usage",
+            Feature::Routines => "Routines",
+            Feature::PlaceBox => "New task in an empty place",
         }
     }
 
@@ -195,9 +205,6 @@ impl Feature {
             Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
             Feature::AgentMode => "Let every task see the app panes, each one's level set by the robot in its header",
             Feature::MultiMonitor => "Fold a tab out to its own window on another display",
-            Feature::OverlayPanels => {
-                "The sidebar and the drawer float over the panes, moving nothing, and close after use"
-            }
             Feature::Decisions => "A workspace that shows what waits on you, one question at a time",
             Feature::CodeCity => {
                 "An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time"
@@ -229,13 +236,22 @@ impl Feature {
                 "A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city)"
             }
             Feature::WebPanes => {
-                "A link you click in a terminal opens beside it, drawn by Chromium, read-only (a build with the web feature)"
+                "A link you click in a chat, or Shift-Command-click in a terminal, opens beside it, drawn by Chromium, read-only (a build with the web feature); Command-click opens the browser"
             }
             Feature::CityGoto => {
                 "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
             }
             Feature::Dictation => {
                 "Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac"
+            }
+            Feature::SystemUsage => {
+                "The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high"
+            }
+            Feature::Routines => {
+                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task"
+            }
+            Feature::PlaceBox => {
+                "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
             }
         }
     }
@@ -253,7 +269,6 @@ impl Feature {
             Feature::Slots => "feature off: slots",
             Feature::AgentMode => "feature off: agent_mode",
             Feature::MultiMonitor => "feature off: multi_monitor",
-            Feature::OverlayPanels => "feature off: overlay_panels",
             Feature::Decisions => "feature off: decisions",
             Feature::CodeCity => "feature off: code_city",
             Feature::SessionWaits => "feature off: session_waits",
@@ -269,6 +284,9 @@ impl Feature {
             Feature::WebPanes => "feature off: web_panes",
             Feature::CityGoto => "feature off: city_goto",
             Feature::Dictation => "feature off: dictation",
+            Feature::SystemUsage => "feature off: system_usage",
+            Feature::Routines => "feature off: routines",
+            Feature::PlaceBox => "feature off: place_box",
         }
     }
 }
@@ -302,6 +320,11 @@ impl Features {
             on.push(Feature::named(name).ok_or_else(|| unknown(name))?);
         }
         Ok(Self(ALL.into_iter().filter(|f| on.contains(f)).collect()))
+    }
+
+    /// These, but those `keep` refuses.
+    pub fn only(&self, keep: impl Fn(Feature) -> bool) -> Self {
+        Self(self.0.iter().copied().filter(|f| keep(*f)).collect())
     }
 
     pub fn on(&self, feature: Feature) -> bool {
@@ -374,15 +397,18 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(Vec::new()), "all are experimental today");
+        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox]), "the one preview today");
     }
 
     #[test]
     fn the_settings_turn_flags_on_and_off_and_the_rest_keep_their_default() {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
-        assert_eq!(Features::from_settings(&set(&[("marks", true)])), Features(vec![Feature::Marks]));
         assert_eq!(
-            Features::from_settings(&set(&[("marks", false), ("apps_section", true)])).0,
+            Features::from_settings(&set(&[("marks", true)])),
+            Features(vec![Feature::Marks, Feature::PlaceBox])
+        );
+        assert_eq!(
+            Features::from_settings(&set(&[("marks", false), ("apps_section", true), ("place_box", false)])).0,
             [Feature::AppsSection]
         );
         assert_eq!(
@@ -393,7 +419,6 @@ mod tests {
                 Feature::Slots,
                 Feature::AgentMode,
                 Feature::MultiMonitor,
-                Feature::OverlayPanels,
                 Feature::Decisions,
                 Feature::CodeCity,
                 Feature::SessionWaits,
@@ -408,7 +433,10 @@ mod tests {
                 Feature::CityKinds,
                 Feature::WebPanes,
                 Feature::CityGoto,
-                Feature::Dictation
+                Feature::Dictation,
+                Feature::SystemUsage,
+                Feature::Routines,
+                Feature::PlaceBox
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -418,7 +446,6 @@ mod tests {
                 .with(Feature::Slots, true)
                 .with(Feature::AgentMode, true)
                 .with(Feature::MultiMonitor, true)
-                .with(Feature::OverlayPanels, true)
                 .with(Feature::Decisions, true)
                 .with(Feature::CodeCity, true)
                 .with(Feature::SessionWaits, true)
@@ -433,10 +460,13 @@ mod tests {
                 .with(Feature::CityKinds, true)
                 .with(Feature::WebPanes, true)
                 .with(Feature::CityGoto, true)
-                .with(Feature::Dictation, true),
+                .with(Feature::Dictation, true)
+                .with(Feature::SystemUsage, true)
+                .with(Feature::Routines, true)
+                .with(Feature::PlaceBox, true),
             Features::all()
         );
-        let list = " dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,overlay_panels,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -543,7 +573,6 @@ mod tests {
                     ("slots", false),
                     ("agent_mode", false),
                     ("multi_monitor", false),
-                    ("overlay_panels", false),
                     ("decisions", false),
                     ("code_city", false),
                     ("session_waits", false),
@@ -558,7 +587,10 @@ mod tests {
                     ("city_kinds", false),
                     ("web_panes", false),
                     ("city_goto", false),
-                    ("dictation", false)
+                    ("dictation", false),
+                    ("system_usage", false),
+                    ("routines", false),
+                    ("place_box", true)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -583,7 +615,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, overlay_panels, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());

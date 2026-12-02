@@ -69,8 +69,8 @@ The file is `layout.json`, not `session.json`, and a pane is kept as a workbook 
   offers `Open <App>` (`Action::UnfilledOpen`, the user's only). `restore_apps: true` starts it.
   The drawer shows its task's conversation with no agent: a click on the task goes on with it.
   A task's agent that ran at the save (`drawer.running`) is gone on with at the first tick, its
-  session read first (`Model::resume_agents`): only if found idle, only a runner that records a live
-  holder (`Disk::held`: Claude Code, not Codex), and nothing is sent.
+  session read first (`Model::resume_agents`): only if found idle, and nothing is sent. A runner
+  that records no live holder (Codex) is resumed on the task's word: it is ottospace's own.
 - **Failures**: does not read or does not pass → `layout.json.bad`, an empty start, a line in
   the status bar. A newer `version` → left as it is, not written this run. `restore_layout:
   false` → neither read nor written. File ▸ Start Fresh → the file is removed and not written

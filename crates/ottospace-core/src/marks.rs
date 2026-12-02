@@ -212,6 +212,13 @@ pub enum MarkInput {
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
     /// workbook's name is. The user's alone.
     Worktree { repo: String, text: crate::edit::Field },
+    /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
+    /// text is never in the state: an address may carry a token.
+    Address {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
@@ -221,7 +228,8 @@ impl MarkInput {
             MarkInput::Rename { text, .. }
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
-            | MarkInput::Worktree { text, .. } => Some(text),
+            | MarkInput::Worktree { text, .. }
+            | MarkInput::Address { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -231,7 +239,8 @@ impl MarkInput {
             MarkInput::Rename { text, .. }
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
-            | MarkInput::Worktree { text, .. } => Some(text),
+            | MarkInput::Worktree { text, .. }
+            | MarkInput::Address { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -390,6 +399,17 @@ pub(crate) fn plain(text: &str, most: usize) -> bool {
 }
 
 impl PaneRecord {
+    /// That web page's profile (`web_profile`), a name `model::web::profile_name` takes.
+    pub(crate) fn web_profile(&self) -> Option<String> {
+        self.extra.get("web_profile")?.as_str().and_then(crate::model::web::profile_name)
+    }
+
+    /// An empty pane's web page, if it was one (`web`, a web address only).
+    pub(crate) fn web(&self) -> Option<String> {
+        let url = self.extra.get("web")?.as_str()?;
+        crate::model::web::web_url(url).filter(|_| self.kind == RecordKind::Empty)
+    }
+
     pub(crate) fn needs(&self) -> Option<Need> {
         match &self.kind {
             RecordKind::Terminal => self.cwd.clone().map(Need::Dir),
@@ -898,7 +918,15 @@ impl Model {
         // Where the shell is now, as the shell crate read it; else where it started.
         let now = cwds.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.clone());
         let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| pane.kind == Kind::Terminal);
-        PaneRecord { id: pane.id, kind, cwd, extra: Extra::new() }
+        // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
+        // build without web panes reads as an empty pane. None known (a new pane's): none.
+        let (web, profile) = match &pane.kind {
+            Kind::Web { url, profile } => (crate::model::web::web_url(url), profile.clone()),
+            _ => (None, None),
+        };
+        let profile = profile.filter(|_| web.is_some()).map(|name| ("web_profile".to_string(), name.into()));
+        let extra: Extra = web.map(|url| ("web".to_string(), url.into())).into_iter().chain(profile).collect();
+        PaneRecord { id: pane.id, kind, cwd, extra }
     }
 
     /// What `of` names, as a mark's target, default name and live id. The error says why it
@@ -918,7 +946,7 @@ impl Model {
                     return Err("a review list is opened from Repos again: nothing to mark".into());
                 }
                 if let Kind::Web { .. } = pane.kind {
-                    return Err("a web page is not kept: nothing to mark".into());
+                    return Err("a web pane is not marked: its page is kept with its tab".into());
                 }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a
@@ -1142,7 +1170,7 @@ impl Model {
             if self.restore_slot(id, &pane.kind) {
                 continue;
             }
-            if pane.kind != RecordKind::Empty {
+            if pane.kind != RecordKind::Empty || pane.web().is_some() {
                 let why = "not opened yet".to_string();
                 self.marks.unfilled.push(Unfilled { pane: id, record: pane.clone(), why });
             }
@@ -1197,7 +1225,17 @@ impl Model {
                         effects.push(Effect::Opened(pane));
                     }
                 }
-                (RecordKind::Empty, None) => {}
+                // A web page's again (`PaneRecord::web`), while web panes are on; else empty, saying so.
+                (RecordKind::Empty, None) => match empty.record.web() {
+                    Some(url) if self.features.on(crate::features::Feature::WebPanes) => {
+                        if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
+                            let profile = empty.record.web_profile();
+                            open.kind = Kind::Web { url, profile };
+                        }
+                    }
+                    Some(_) => self.unfilled(pane, "web panes are off".into()),
+                    None => {}
+                },
             }
         }
         effects.extend(hosts);
@@ -1305,7 +1343,8 @@ impl Model {
                 MarkInput::Rename { .. }
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
-                | MarkInput::Worktree { .. },
+                | MarkInput::Worktree { .. }
+                | MarkInput::Address { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1319,7 +1358,8 @@ impl Model {
                 MarkInput::Rename { .. }
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
-                | MarkInput::Worktree { .. },
+                | MarkInput::Worktree { .. }
+                | MarkInput::Address { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1351,6 +1391,10 @@ impl Model {
             Some(MarkInput::Worktree { repo, text }) => {
                 let (repo, branch) = (repo.clone(), text.text().trim().to_string());
                 self.worktree_submit(repo, branch, effects);
+            }
+            Some(MarkInput::Address { pane, text }) => {
+                let (pane, typed) = (*pane, text.text().to_string());
+                self.web_address_submit(pane, &typed, effects);
             }
             _ => {}
         }
@@ -1391,6 +1435,43 @@ mod tests {
     fn open(m: &mut Model, kind: Kind) -> PaneId {
         m.update(Action::Open { kind, axis: Right, beside: None });
         m.focused.expect("a focused pane")
+    }
+
+    /// A tab mark brings its web page back at the default, as an unpicked app pane: no level is
+    /// kept for a web page.
+    #[test]
+    fn a_marked_tab_brings_its_web_page_back_at_the_default() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let add = Action::TaskAdd {
+            title: "book the flight".into(),
+            priority: 1,
+            state: State::Running,
+            tab: None,
+            assign: Default::default(),
+        };
+        m.update(add.sent_by(Origin::Socket));
+        let task = m.tasks.list.last().map(|task| task.id).unwrap_or_default();
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id: task } });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let level = |m: &Model| {
+            let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
+            page.and_then(|page| m.agent.panes.get(&page)).map(|grant| grant.level)
+        };
+        assert_eq!(level(&m), Some(Level::Act));
+        let tab = m.tabs[m.active].id;
+        m.update(Action::MarkAdd {
+            of: MarkOf::Tab(Some(tab)),
+            name: Some("trip".into()),
+            key: None,
+            uid: uid(),
+            cwds: Vec::new(),
+        });
+        m.update(Action::CloseTab { index: Some(m.active) });
+        assert_eq!(level(&m), None);
+        go(&mut m, "trip");
+        assert_eq!(level(&m), Some(Level::Act));
     }
 
     fn mark(m: &mut Model, of: MarkOf, cwds: &[(PaneId, &str)]) {
@@ -1982,8 +2063,8 @@ mod tests {
             m.update(Action::MarkAdd { of, name: Some(title.into()), key: None, uid: uid(), cwds: Vec::new() });
         }
         let a = m.panes[0].id;
+        // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: crate::Section::Marks });
-        m.update(Action::FocusList);
         assert_eq!((m.mode(), m.list, m.list_rows().len()), (Mode::List, Some(0), 3));
         // ⇧J moves the mark down, and the selection goes with it.
         m.update(Action::ListReorder { delta: 1 });
@@ -1998,8 +2079,9 @@ mod tests {
             (m.update(Action::ListChoose { axis: Right }), m.mode(), m.focused),
             (vec![], Mode::Normal, Some(a))
         );
-        // x removes the selected mark; the next row comes under the selection.
-        m.update(Action::FocusList);
+        // x removes the selected mark; the next row comes under the selection. The move closed the
+        // sidebar: the user opens it again.
+        m.update(Action::ToggleSection { section: crate::Section::Marks });
         m.update(Action::ListDismiss);
         assert_eq!((names(&m), m.list), (vec!["a!", "c"], Some(0)));
         // On a row that is no mark, ⇧J only moves the selection.

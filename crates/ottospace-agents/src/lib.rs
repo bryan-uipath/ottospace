@@ -246,6 +246,10 @@ pub enum Input {
     },
     /// End the current turn. The session goes on.
     Interrupt,
+    /// Go on with another model, from its next model call (`RunnerSpec::structured.set_model`).
+    SetModel {
+        model: String,
+    },
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.

@@ -479,6 +479,19 @@ pub struct Item {
     pub entry: Entry,
 }
 
+impl Item {
+    /// What its row shows, in short: its bytes, a call's state, a reply still streaming. A row
+    /// standing in whose look changed is drawn again (`shown_rows`).
+    pub fn look(&self) -> (usize, Option<Call>, bool) {
+        let (state, streaming) = match &self.entry {
+            Entry::Tool { state, .. } => (Some(*state), false),
+            Entry::Assistant { streaming, .. } => (None, *streaming),
+            _ => (None, false),
+        };
+        (self.entry.bytes(), state, streaming)
+    }
+}
+
 /// A permission request waiting for the user. Allow is refused on a `cut` card until it was
 /// `expanded`: what cannot be shown in full is not approvable in one step. A question card
 /// (`ask`) is never allowed as it came: only answered (`Transcript::reply`) or declined.
@@ -874,6 +887,10 @@ impl Transcript {
     /// A process for this conversation started (again). A resume with its earlier turns on show
     /// is one quiet divider, in place of the end just before it: one conversation, not two.
     pub fn started(&mut self, resumed: bool) {
+        // Calls its file never ended (cut at a quit) ended with the process that ran them.
+        if self.past {
+            self.end_calls();
+        }
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
         // Subtasks a past process started end with it.
         self.open.clear();
@@ -1302,6 +1319,30 @@ pub struct CardShape {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_items_look_changes_when_a_call_ends_or_a_reply_grows() {
+        let call = |state| Item {
+            id: 1,
+            entry: Entry::Tool {
+                id: "t".into(),
+                parent: None,
+                tool: "Bash".into(),
+                label: "ls".into(),
+                detail: Text::default(),
+                state,
+                diff: None,
+                gist: None,
+                output: None,
+            },
+        };
+        assert_ne!(call(Call::Running).look(), call(Call::Done).look());
+        let reply =
+            |text: &str, streaming| Item { id: 2, entry: Entry::Assistant { text: Text::new(text), streaming } };
+        assert_ne!(reply("a", true).look(), reply("ab", true).look());
+        assert_ne!(reply("ab", true).look(), reply("ab", false).look());
+        assert_eq!(reply("ab", false).look(), reply("ab", false).look());
+    }
+
     use super::*;
 
     fn text(s: &str) -> Text {

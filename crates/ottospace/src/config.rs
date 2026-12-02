@@ -175,6 +175,12 @@ pub fn projects_dir() -> Option<PathBuf> {
     Some(home.join(expand_home(&dir, &user_home())))
 }
 
+/// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
+/// None in a test run with no folder of its own: nothing is read.
+pub fn routines_dir() -> Option<PathBuf> {
+    get().home.as_ref().and_then(|home| std::path::absolute(home.join("routines")).ok())
+}
+
 /// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
 static NAMED: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
 
@@ -245,6 +251,53 @@ pub fn materials_dir() -> Option<PathBuf> {
 /// is pasted (a test run that named no folder).
 pub fn images_dir() -> Option<PathBuf> {
     Some(get().home.as_ref()?.join("images"))
+}
+
+/// Where an agent puts a picture to show the user: `shared` in the user's folder, private. A chat
+/// draws a picture there as it draws one of the task's checkout (`![alt](path)`); nothing else of
+/// the disk. `None`: none (a test run that named no folder).
+pub fn shared_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("shared"))
+}
+
+/// How long a picture stays in `shared_dir`: older ones go at start.
+const SHARED_DAYS: u64 = 7;
+
+/// At start: `shared_dir` made (private), and the files put in it more than `SHARED_DAYS` ago
+/// removed: its top level only, a link itself and never what it points at, never a folder.
+/// "Put in" is the later of its change and its contents' time: a picture moved in keeps an older
+/// modified time.
+pub fn tidy_shared() {
+    use std::os::unix::fs::DirBuilderExt;
+    let Some(dir) = shared_dir() else { return };
+    if fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.is_dir()) {
+        return;
+    }
+    let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    // Private also when it was there before.
+    let _ = fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let Ok(entries) = fs::read_dir(&dir) else { return };
+    let old = std::time::Duration::from_secs(SHARED_DAYS * 24 * 60 * 60);
+    for entry in entries.flatten() {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(meta.ctime().max(0) as u64);
+        let modified = meta.modified().unwrap_or(changed);
+        if !meta.is_dir() && stale(modified, changed, std::time::SystemTime::now(), old) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// A file in `shared_dir` is older than `old`: put in (the later of its contents' time and its
+/// change, as `mv` keeps the first) that long before `now`. One from the future is not.
+fn stale(
+    modified: std::time::SystemTime,
+    changed: std::time::SystemTime,
+    now: std::time::SystemTime,
+    old: std::time::Duration,
+) -> bool {
+    now.duration_since(modified.max(changed)).is_ok_and(|age| age > old)
 }
 
 /// What the tasks folder held at start.
@@ -658,6 +711,18 @@ pub fn layout_aside(end: Option<&str>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_shared_file_goes_once_put_in_a_week_ago_even_moved_in_with_an_older_time() {
+        use std::time::{Duration, SystemTime};
+        let (now, day) = (SystemTime::now(), Duration::from_secs(24 * 60 * 60));
+        let week = 7 * day;
+        assert!(super::stale(now - 9 * day, now - 8 * day, now, week));
+        // Moved in yesterday: its contents' time is old, its change is new. It stays.
+        assert!(!super::stale(now - 30 * day, now - day, now, week));
+        assert!(!super::stale(now - day, now - day, now, week));
+        assert!(!super::stale(now + day, now + day, now, week), "from the future: kept");
+    }
     use super::*;
     use crate::scratch::Scratch;
 

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::agent_mode::{AppUse, Level};
-use crate::ax::{Frame, Source};
+use crate::ax::{Frame, Shortcut, Source};
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
@@ -23,9 +23,11 @@ use crate::model::city::CameraStep;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::reorder::{Reorder, ReorderItem};
+use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
+use crate::routines::{Broken, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::sneak_apps;
@@ -65,7 +67,20 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] =
     &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
-const CONTROLS: &[&str] = &["rail:apps", "pane:1", "close:1", "tab:1", "tab-close:1", "mark-remove:1", "c0", "c1"];
+const CONTROLS: &[&str] = &[
+    "rail:apps",
+    "pane:1",
+    "close:1",
+    "tab:1",
+    "tab-close:1",
+    "mark-remove:1",
+    "c0",
+    "c1",
+    "compose-start",
+    "pick:worktree",
+    "snapshot:0",
+    "drawer:close",
+];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
 struct Gen<'a> {
@@ -295,8 +310,13 @@ impl Gen<'_> {
 
     /// A row for `RowMenu`: mostly a workbook's or one of its tabs', listed or not; or the transcript's header.
     fn menu_row(&mut self) -> MenuOf {
-        match self.rng.below(9) {
+        match self.rng.below(11) {
             0 => ListRow::Task(self.task()).into(),
+            8 => MenuOf::Link(
+                crate::links::Target::Web("https://example.com/a".into()),
+                self.rng.one_in(2).then(|| self.pane()),
+            ),
+            9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
             1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
@@ -462,6 +482,14 @@ impl Gen<'_> {
             };
             (source, key.to_string())
         })
+    }
+
+    /// The waiting setting proposal's revision most of the time, else a stray one.
+    fn setting_revision(&mut self) -> u32 {
+        match self.m.setting_asks.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
+            Some(revision) => revision,
+            None => self.rng.pick(&[0, 1, 2, u32::MAX]),
+        }
     }
 
     /// The waiting proposal's revision most of the time, else a stray one.
@@ -837,6 +865,7 @@ impl Gen<'_> {
             finished_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
+            routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -922,6 +951,11 @@ impl Gen<'_> {
                 _ => Source::Own { id: g.name(CONTROLS) },
             },
             clip: None,
+            key: match g.rng.below(6) {
+                0 => Some(Shortcut::Key("⌘E".into())),
+                1 => Some(Shortcut::Drawn),
+                _ => None,
+            },
         };
         (0..n).map(|i| target(self, i)).collect()
     }
@@ -1188,6 +1222,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let item = |g: &mut Gen| match g.rng.coin() {
             true if g.rng.one_in(4) => PickItem::File,
+            true if g.rng.one_in(4) => PickItem::Web,
             true => PickItem::Terminal,
             false if g.rng.one_in(4) => PickItem::Closed { name: g.name(APPS), path: g.name(DIRS) },
             false => PickItem::App { name: g.name(APPS) },
@@ -1284,6 +1319,14 @@ const MAKERS: &[Make] = &[
     |g| Action::InspectorFilter { on: g.rng.coin() },
     |_| Action::ToggleKeys,
     |_| Action::CloseKeys,
+    |g| {
+        let n = g.rng.below(4);
+        let pictures = (0..n).map(|i| format!("/repo/shot-{i}.png")).collect();
+        Action::QuickLookOpen { pictures, at: g.rng.below(4) }
+    },
+    |g| Action::QuickLookStep { delta: g.delta() },
+    |_| Action::QuickLookClose,
+    |_| Action::QuickLookPane,
     |g| Action::KeyUsed { binding: g.rng.pick(crate::key_use::ALL), at: g.key_time() },
     |_| Action::ResetKeyUse,
     |_| Action::KeysKnown,
@@ -1343,7 +1386,12 @@ const MAKERS: &[Make] = &[
         fresh: g.rng.pick(&[true, false]),
         repos: g.repos(),
     },
-    |g| Action::WorktreeFailed { asked: g.asked(), fresh: g.rng.pick(&[true, false]), repos: g.repos() },
+    |g| Action::WorktreeFailed {
+        asked: g.asked(),
+        fresh: g.rng.pick(&[true, false]),
+        taken: g.rng.pick(&[true, false]),
+        repos: g.repos(),
+    },
     |g| {
         let branches = g.m.repos.iter().flat_map(|r| r.checkouts()).map(|c| crate::prs::Branch {
             path: c.path,
@@ -1355,10 +1403,26 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::PrOpen { path: g.repo_path() },
     |g| {
+        let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
+        Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
+    },
+    |g| Action::WebPopOut { pane: g.pane() },
+    |_| Action::WebNew,
+    |g| Action::WebAddressEdit { pane: g.pane() },
+    |g| {
+        let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
+        Action::WebStep { pane: g.pane(), step }
+    },
+    |g| {
+        let urls = ["https://example.com/b", "about:blank", "javascript:x", "file:///etc/passwd"];
+        let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
+        Action::WebAt { pane: g.pane(), url }
+    },
+    |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
-        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()) }
+        Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -2171,6 +2235,20 @@ const MAKERS: &[Make] = &[
     |g| Action::FocusEditMove { delta: g.rng.pick(&[-1, 1, 5, i32::MIN]) },
     |g| Action::FocusEditToggle { row: g.rng.maybe(|r| r.below(7)) },
     |g| Action::FocusEditSave { at: g.time() },
+    // A setting: right, wrong, private, or what the file says already.
+    |g| {
+        let (key, value) = g.rng.pick(&[
+            ("opacity", "0.8"),
+            ("opacity", "\"high\""),
+            ("tasks_view", "\"project\""),
+            ("calendar_ics", "\"https://made-up\""),
+            ("nope", "1"),
+        ]);
+        let current = g.rng.maybe(|r| r.pick(&["1", "0.8"]).to_string());
+        Action::SettingPropose { key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
+    },
+    |g| Action::SettingAccept { revision: g.setting_revision() },
+    |g| Action::SettingDecline { revision: g.setting_revision() },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -2193,6 +2271,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkDenyNote,
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
+    |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
@@ -2257,7 +2336,9 @@ const MAKERS: &[Make] = &[
                 .collect();
         let (runner, id) = g.one_of(&links, Gen::session);
         let found = g.rng.coin().then(|| Found { runner: runner.clone(), id: id.clone(), ..g.found() });
-        Action::SessionRead { runner, id, found }
+        // Its file's past, as a resume that shows none of it asks.
+        let past = (0..g.rng.below(3)).map(|_| g.event()).collect();
+        Action::SessionRead { runner, id, found, past }
     },
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
@@ -2265,6 +2346,12 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskAwait { id: g.task() },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
+    |g| {
+        // What the shell says runs in the task's workspace, half the time a pane's program.
+        let pane = g.pane();
+        let running = g.rng.coin().then(|| Running { pane, program: Some("cargo".into()), background: false });
+        Action::TaskDoneAsked { id: g.task(), running: running.into_iter().collect() }
+    },
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
     |g| {
         // A task's own worktree half the time.
@@ -2272,11 +2359,12 @@ const MAKERS: &[Make] = &[
         let own = g.m.tasks.get(task).and_then(|t| t.made.as_ref()).map(|made| made.path.clone());
         let path = own.filter(|_| g.rng.coin()).unwrap_or_else(|| g.name(CWDS));
         let kept = g.rng.coin().then(|| "Kept the worktree: 2 uncommitted changes".to_string());
+        let changes = if kept.is_some() && g.rng.coin() { 2 } else { 0 };
         // Or the user's delete, git at it half the time.
         let deleting = g.m.deleting.first().map(|d| d.path.clone()).filter(|_| g.rng.coin());
         match g.rng.coin() {
-            true => Action::WorktreeRemoved { task: Some(task), path, kept },
-            false => Action::WorktreeRemoved { task: None, path: deleting.unwrap_or(path), kept },
+            true => Action::WorktreeRemoved { task: Some(task), path, kept, changes },
+            false => Action::WorktreeRemoved { task: None, path: deleting.unwrap_or(path), kept, changes },
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
@@ -2305,6 +2393,28 @@ const MAKERS: &[Make] = &[
         };
         Action::SetProjects { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| project(g)).collect() }
     },
+    |g| {
+        // A few made-up routines, a name sometimes twice, and files that did not read.
+        let routine = |g: &mut Gen| Routine {
+            // Sometimes with a space that cleaning drops: still one name.
+            name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
+            file: format!("{}.md", g.rng.below(6)),
+            trigger: match g.rng.coin() {
+                true => Trigger::Cron { pattern: "0 7 * * *".into() },
+                false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
+            },
+            next_fire: g.rng.coin().then(|| g.time()),
+            model: g.rng.coin().then(|| g.text()),
+            permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
+            body: g.text(),
+        };
+        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
+        let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
+        let dir = g.rng.coin().then(|| "/routines".to_string());
+        Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
+    },
+    |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -2442,7 +2552,15 @@ const MAKERS: &[Make] = &[
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
-        what: g.rng.pick(&[AppUse::Read, AppUse::Look]),
+        what: g.rng.pick(&[
+            AppUse::Read,
+            AppUse::Look,
+            AppUse::Click,
+            AppUse::Type,
+            AppUse::Key,
+            AppUse::Scroll,
+            AppUse::Go,
+        ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
     },
@@ -2473,7 +2591,7 @@ const MAKERS: &[Make] = &[
     |g| Action::OfferList { pane: g.app_pane() },
     |g| Action::OfferDismiss { window: g.offered() },
     |g| Action::OfferGone { window: g.offered() },
-    // A click outside the side overlays: the user's alone, and only with `overlay_panels` on.
+    // A click outside the side overlays: the user's alone.
     |_| Action::OverlayDismiss,
     // Random flags: what a feature turned off shows goes, and its actions do nothing (`Run::step`).
     |g| {
@@ -2544,6 +2662,7 @@ const WAYS_OUT: &[Action] = &[
     Action::CloneClose { cancel: false },
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
+    Action::QuickLookClose,
     Action::LeaveVisual,
     Action::CloseCompose,
     Action::LeaveSneak,
@@ -2600,8 +2719,14 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SpaceHide { .. }
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
+            // Done on its own workspace's last task hides it; Undo shows it again.
+            | Action::TaskDone { .. }
+            | Action::DoneUndo
             | Action::WorkbookNew { .. }
             | Action::TaskTalk { .. }
+            // A routine's run is shown in its task's space, as a task's talk is.
+            | Action::RoutineRun { .. }
+            | Action::RoutineOpen { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::SessionAdopt { .. }
@@ -2617,6 +2742,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::OpenDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
+            // A link a web pane already shows focuses that pane, in its tab (#656).
+            | Action::LinkOpen { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -2864,7 +2991,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     // The week's card on show: no question or triage with it, and the card is the one waiting.
     if let Some(card) = run.week {
         ensure!(run.task.is_none() && run.sort.is_none(), "the week's card with another on show");
-        ensure!(m.week_card() == Some(card), "week card {card:?} on show, {:?} waiting", m.week_card());
+        let next = m.next_week_card(run.weeked);
+        ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
         ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
@@ -2889,9 +3017,9 @@ fn check_decisions(m: &Model) -> Result<(), String> {
     );
     ensure!(m.tab_of(run.pane) == Some(run.tab), "its card is in tab {:?}", m.tab_of(run.pane));
     let triage = usize::from(run.sort.is_some() || (!run.sorted && m.sortable()));
-    let week = usize::from(run.week.is_some() || (!run.weeked && m.week_card().is_some()));
-    // The week's card and triage, dealt with in this run, count as one done each.
-    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted);
+    let week = m.week_cards(run.weeked);
+    // The week's card and triage, dealt with in this run, count as one done each; each setting's too.
+    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
     let of = done + queue.len() + triage + week;
     ensure!(run.at == done + 1 && run.of == of, "{} of {}, not of {of}", run.at, run.of);
     ensure!(tabs[0].title == format!("Decisions · {} of {}", run.at, run.of), "its tab reads {:?}", tabs[0].title);
@@ -3039,10 +3167,6 @@ fn check(m: &Model) -> Result<(), String> {
     }
     check_cards(m)?;
     check_slots(m)?;
-    // With the overlays on, the panes' room never depends on the sidebar or the drawer being open.
-    ensure!(!m.overlays() || !(m.sidebar_takes_room() || m.drawer_takes_room()), "an overlay takes the panes' room");
-    ensure!(m.overlays() || m.sidebar_takes_room() == m.sidebar.is_some(), "the sidebar's room with the flag off");
-    ensure!(m.overlays() || m.drawer_takes_room() != m.drawer_collapsed(), "the drawer's room with the flag off");
     check_offers(m)?;
     check_out(m)?;
     check_reorder(m)?;
@@ -3059,11 +3183,17 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
-    // A web pane shows a web page: never a file, a script or another app's link.
+    // A web pane shows a web page, or none known (left for `about:blank`): never a file, a script
+    // or another app's link, nor a user before its host.
     for pane in &m.panes {
-        if let Kind::Web { url } = &pane.kind {
-            let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+        if let Kind::Web { url, .. } = &pane.kind {
+            let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
+        }
+        // A profile is a name `profile_name` keeps as it is: never a path.
+        if let Kind::Web { profile: Some(name), .. } = &pane.kind {
+            let kept = crate::model::web::profile_name(name);
+            ensure!(kept.as_deref() == Some(name.as_str()), "web pane {} of profile {name:?}", pane.id);
         }
     }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
@@ -3092,21 +3222,19 @@ fn check(m: &Model) -> Result<(), String> {
     // A checkout's dot stands only for a listed checkout: one removed keeps no read or pulse.
     ensure!(m.heads.keys().all(|path| m.repo_listed(path)), "a dot for a checkout that is gone: {:?}", m.heads.keys());
     // A task the user marked done has no agent at work: none runs, or its stop was asked. Nor
-    // is one put away (Done, Later) on the drawer's rail.
+    // is one put away (Done, Later) on the drawer's rail. One still snoozed was put away with
+    // Later, and a report of done waits for its agent's news (`settle_finish` wakes it then).
     for id in m.finish.away.iter().copied() {
         let subject = Subject::Task(id);
-        let done = m.tasks.get(id).is_some_and(|t| t.state == State::Done);
+        let done = !m.snoozed(id) && m.tasks.get(id).is_some_and(|t| t.state == State::Done);
         ensure!(!done || !m.agent_runs(&subject) || m.is_ending(&subject), "done task {id} has a running agent");
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
-    // A snoozed task is put away with its agent running; once it has worked, only while it works.
+    // A snoozed task's agent runs (put away, or opened since: a preview); once it has worked, only while it works.
     for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
         let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
         let alive = m.agent_runs(&Subject::Task(id));
-        ensure!(
-            m.put_away(id) && alive && (running || !worked),
-            "snoozed task {id}: worked {worked}, running {running}"
-        );
+        ensure!(alive && (running || !worked), "snoozed task {id}: worked {worked}, running {running}");
     }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
     ensure!(offered.is_none_or(|id| m.put_away(id)), "Done of task {offered:?} offered back, not put away");
@@ -3124,7 +3252,12 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!shown(Section::Marks), "the Marks section with marks off");
         let waits = !matches!(
             m.mark_input,
-            None | Some(MarkInput::Workbook { .. } | MarkInput::Tab { .. } | MarkInput::Worktree { .. })
+            None | Some(
+                MarkInput::Workbook { .. }
+                    | MarkInput::Tab { .. }
+                    | MarkInput::Worktree { .. }
+                    | MarkInput::Address { .. }
+            )
         );
         ensure!(!waits, "a mark waits with marks off: {:?}", m.mark_input);
         let listed = m.palette.iter().flat_map(Palette::matches).any(|c| c.feature() == Some(Feature::Marks));
@@ -3163,7 +3296,7 @@ fn check(m: &Model) -> Result<(), String> {
             .tab_panes()
             .into_iter()
             .flatten()
-            .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::App { .. })))
+            .filter(|id| m.pane(*id).is_some_and(|p| crate::agent_mode::grantable(&p.kind)))
             .collect();
         let known: Vec<PaneId> = m.agent.panes.keys().copied().collect();
         ensure!(
@@ -3206,6 +3339,17 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(unique(&order) && order.len() == m.projects.listed.len(), "projects listed as {order:?}");
     let rows = m.projects.rows();
     ensure!(rows.windows(2).all(|w| w[0].placed || !w[1].placed), "a placed project after one not placed");
+    // Routines is open, or has the rail's keyboard, only while there is a folder; each name once,
+    // a row for each routine and each file that did not read.
+    let routines_shown =
+        m.sidebar == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
+    ensure!(!routines_shown || m.routines.on(), "the Routines section with no folder");
+    let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
+    ensure!(unique(&names), "routines named twice: {names:?}");
+    let rows = m.routines.listed.len() + m.routines.broken.len();
+    let drawn = m.routines.rows(|name| m.routine_run_of(name)).len();
+    ensure!(drawn == rows, "routine rows {drawn} of {rows}");
+
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
         m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
@@ -3507,7 +3651,9 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "worktree", field)), Some(name), ..) => std::ptr::eq(field, name),
+        (Some(("mark" | "workbook" | "tab" | "worktree" | "address", field)), Some(name), ..) => {
+            std::ptr::eq(field, name)
+        }
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
         (Some(("palette", field)), None, None, ..) => m.palette.as_ref().is_some_and(|p| std::ptr::eq(field, &p.query)),
         (Some(("clone", field)), None, None, ..) => {
@@ -3634,7 +3780,14 @@ fn check(m: &Model) -> Result<(), String> {
         );
     }
     if let Some(sneak) = &m.sneak {
-        let labels: Vec<&str> = sneak.targets.iter().map(|t| t.label.as_str()).collect();
+        // A control with a key of its own has no letters; one that draws its key, no pill.
+        let keyed = |t: &&crate::ax::Labelled| t.target.key.is_some();
+        let lettered = sneak.targets.iter().filter(|t| !keyed(t));
+        ensure!(sneak.targets.iter().filter(keyed).all(|t| t.label.is_empty()), "a control with a key has letters");
+        ensure!(lettered.clone().all(|t| !t.label.is_empty()), "a control without a key has no letters");
+        let drawn = |t: &crate::ax::Labelled| t.target.key == Some(crate::ax::Shortcut::Drawn);
+        ensure!(sneak.targets.iter().filter(|t| drawn(t)).all(|t| t.pill.is_none()), "a drawn key has a pill");
+        let labels: Vec<&str> = lettered.map(|t| t.label.as_str()).collect();
         ensure!(!labels.is_empty(), "sneak mode is on with no label");
         let prefix = |a: &&str, b: &&str| a.starts_with(*b);
         let free =
@@ -3658,8 +3811,14 @@ fn check(m: &Model) -> Result<(), String> {
         // Every label is drawn where its targets now place it (`{:?}`: a NaN frame is never `==`).
         let mut again = sneak.targets.clone();
         crate::sneak_place::place(&mut again);
-        let placed = sneak.targets.iter().all(|t| t.pill.is_some());
+        let placed = sneak.targets.iter().filter(|t| !drawn(t)).all(|t| t.pill.is_some());
         ensure!(placed && format!("{again:?}") == format!("{:?}", sneak.targets), "a pill is stale or missing");
+        // Over the new-task box: its own controls alone, none of an app's.
+        let own =
+            |t: &crate::ax::Labelled| matches!(&t.target.source, Source::Own { id } if crate::sneak::in_compose(id));
+        let over_box = m.compose_keys() && sneak.targets.iter().all(own);
+        ensure!(!m.compose_keys() || over_box, "a label over the new-task box is not the box's");
+        let boxed = boxed && !over_box;
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some() || m.mark_input.is_some();
         ensure!(!covered && !m.ax_overlay && m.confirm.is_none(), "sneak mode is on under something else");
         let _ = sneak.visible().count();
@@ -3713,6 +3872,10 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Worktree { repo, text }) => {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
+        }
+        Some(MarkInput::Address { pane, .. }) => {
+            let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+            ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -3910,9 +4073,14 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
             MenuOf::Tab(id) => m.space_tabs(m.shown_space()).iter().any(|at| m.tabs[*at].id == *id),
-            MenuOf::Explorer(pane, _) => m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(pane)),
+            MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
+            MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
+            // The shown conversation's agent runs natively on a runner that changes models.
+            MenuOf::Model(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
+            }
             // A pane's ⋯: on show, an app pane or a slot, `slots` on.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
@@ -4530,10 +4698,14 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
+        let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
+        let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let webs_before = webs(m);
+        // Web pages waiting to be put back (a tab restored, a workspace reopened): their panes'.
+        let waiting_webs = m.marks.unfilled.iter().filter(|empty| empty.record.web().is_some()).count();
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -4735,8 +4907,9 @@ impl Run {
         let closed_to = m.talk.clone().filter(|talk| !talk.open && clicked);
         let written = m.compose_line().is_some_and(|line| !line.is_empty());
         let composing_before = m.composing() && written && !m.compose_theirs && origin != Origin::User;
-        // The drawer the user collapsed: no client opens the new-task box in it.
-        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User;
+        // The drawer the user collapsed: no client opens the new-task box in it, but by its draft.
+        let draft = origin == Origin::Socket && matches!(action, Action::OpenCompose { .. });
+        let folded_before = m.folded.is_some() && m.compose.is_none() && origin != Origin::User && !draft;
         let pin_before =
             m.compose_to.clone().filter(|_| m.compose.is_some() && m.capture.is_none() && origin != Origin::User);
         let agents_before = (m.agents.clone(), m.starting.clone());
@@ -4759,6 +4932,7 @@ impl Run {
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let proposal_before = m.focus.pending.clone();
+        let setting_before = m.setting_asks.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
@@ -4848,6 +5022,7 @@ impl Run {
             _ => None,
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
+        let setting_before_card = m.setting_asks.pending.clone();
         let effects = m.update(sent);
         check(m)?;
         {
@@ -4860,6 +5035,11 @@ impl Run {
                     Some((On::Week, *revision))
                 }
                 Action::FocusCarry { .. } if m.focus != week_before => Some((On::Week, 0)),
+                Action::SettingAccept { revision } | Action::SettingDecline { revision }
+                    if m.setting_asks.pending != setting_before_card =>
+                {
+                    Some((On::Setting, *revision))
+                }
                 Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
                 _ => None,
             };
@@ -4869,8 +5049,8 @@ impl Run {
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
-        // With the overlays on, no client or timer opens one over the user's work.
-        if m.overlays() && origin != Origin::User {
+        // No client or timer opens an overlay over the user's work by the way: only by asking for one.
+        if origin != Origin::User && !Model::opens_overlay(&action, origin) {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -5281,7 +5461,11 @@ impl Run {
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
@@ -5366,7 +5550,11 @@ impl Run {
             );
             let undone = matches!(
                 action,
-                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::WorkbookReopen { .. }
+                Action::TaskUndo
+                    | Action::ListUndo
+                    | Action::WorkbookUndo
+                    | Action::WorkbookReopen { .. }
+                    | Action::DoneUndo
             );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
@@ -5423,11 +5611,11 @@ impl Run {
                     // Or a Done's removal of its task's own worktree: from it to its repository.
                     let was =
                         defaults_before.iter().find(|(uid, _)| *uid == book.uid).and_then(|(_, was)| was.as_ref());
-                    let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None }
+                    let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None, .. }
                         if was == Some(path)
                             && book.worktree.as_ref() == m.tasks.get(*task).and_then(|t| t.made.as_ref()).map(|made| &made.repo));
                     // Or the user's delete of it: from it to its repository.
-                    let gone = matches!(&action, Action::WorktreeRemoved { task: None, path, kept: None }
+                    let gone = matches!(&action, Action::WorktreeRemoved { task: None, path, kept: None, .. }
                         if was == Some(path)
                             && deleting_before.iter().any(|d| d.path == *path && book.worktree.as_ref() == Some(&d.repo)));
                     let fell = fell || gone;
@@ -5642,14 +5830,19 @@ impl Run {
             ensure!(self.held.said == *wanted, "{by:?}'s line {now:?} over {stood:?} left {:?}", self.held);
         }
         let user = origin == Origin::User;
-        // A web pane opens by the user's ⌘-click on a link alone.
-        let link = user && matches!(action, Action::LinkOpen { .. });
-        ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
+        // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
+        // Or by their ⌘B, or the picker's Web page.
+        let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
+        let picked = matches!(action, Action::WebNew | Action::PickerChoose { .. });
+        let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
+        let back = webs(m) <= webs_before + waiting_webs;
+        ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
         // Only the shell's runner reports what an agent said.
-        let reports = matches!(action, Action::AgentEvents { .. }) && origin != Origin::System;
+        let past = matches!(&action, Action::SessionRead { past, .. } if !past.is_empty());
+        let reports = (past || matches!(action, Action::AgentEvents { .. })) && origin != Origin::System;
         ensure!(!reports || m.chats == chats_before, "{origin:?} reported an agent's events");
         // A btw never reaches the main conversation: no message, answer or interrupt, and its
         // transcript as it was. Use as my answer fills a field (a card's "Other…"), never a card's answer.
@@ -5671,6 +5864,7 @@ impl Run {
                     | Effect::AgentAnswer { .. }
                     | Effect::AgentAnswers { .. }
                     | Effect::AgentInterrupt { .. }
+                    | Effect::AgentSetModel { .. }
                     | Effect::StartAgent { .. }
                     | Effect::StopAgent { .. }
             )
@@ -5780,10 +5974,14 @@ impl Run {
                 | Action::TabEdit { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
+                // And of a web pane's address (⌘B's too).
+                | Action::WebAddressEdit { .. }
+                | Action::WebNew
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
-        let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. }));
+        // And a copy from it (`Copied`): the name typed so far stays.
+        let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -5823,6 +6021,9 @@ impl Run {
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+            // An address being typed goes with its pane (`settle_web_address`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // Marks turned off take a mark's wait with them; an action of a feature off ends none.
             let gone = gone || (!m.features.on(Feature::Marks) && matches!(action, Action::SetFeatures { .. }));
             let kept =
@@ -5863,9 +6064,11 @@ impl Run {
             };
             ensure!(reads, "{mark}{name} was taken, and {:?} reads as {draft:?}", m.compose_line());
         }
-        // What only the box's own line takes does nothing while the line has no keyboard.
+        // What only the box's own line takes does nothing while the line has no keyboard. The user's
+        // own move may give it back first (it ends sneak mode): then the line has it.
         if matches!(action, Action::ComposeAttach { .. } | Action::ComposeRef { .. } | Action::ComposePick { .. })
             && !composing
+            && !(origin == Origin::User && m.composing())
         {
             ensure!(m.compose_line() == line_before.as_ref(), "the line changed with no keyboard: {line_before:?}");
         }
@@ -6279,7 +6482,9 @@ impl Run {
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
                         agents::Start::New(launch) => launch.command(uuid, None, true, None),
-                        agents::Start::Resume { runner, session } => agents::resume(*runner, session, Vec::new()),
+                        agents::Start::Resume { runner, session, model } => {
+                            agents::resume(*runner, session, model.as_deref(), Vec::new())
+                        }
                     };
                     ensure!(command.is_some(), "an agent that cannot be started is asked for: {start:?}");
                     // Its prompt is the task's title alone: nothing captured from a pane or an app
@@ -6289,7 +6494,7 @@ impl Run {
                         ensure!(title == Some(launch.title.as_str()), "task {task} starts with {:?}", launch.title);
                     }
                 }
-                Effect::ReadSession { runner, id } => {
+                Effect::ReadSession { runner, id, .. } => {
                     // Read for a resume the user asks for now: a task's session, not listed.
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
@@ -6312,7 +6517,8 @@ impl Run {
                 | Effect::AgentSendWith { task, .. }
                 | Effect::AgentAnswer { task, .. }
                 | Effect::AgentAnswers { task, .. }
-                | Effect::AgentInterrupt { task } => {
+                | Effect::AgentInterrupt { task }
+                | Effect::AgentSetModel { task, .. } => {
                     // Shown when it was sent: in Decisions the drawer moves on with the next card.
                     let open_on =
                         |talk: &Option<crate::talk::Talk>| talk.as_ref().is_some_and(|t| t.open && t.task == *task);
@@ -6431,6 +6637,17 @@ impl Run {
                         );
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
                 }
+                // Only the user's ↵ on the setting card writes a setting: the proposal of the revision it names, as it was.
+                Effect::WriteSetting { key, value } => {
+                    let named = match &action {
+                        Action::SettingAccept { revision } => {
+                            setting_before.as_ref().filter(|p| p.revision == *revision)
+                        }
+                        _ => None,
+                    };
+                    let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
+                    ensure!(user && same, "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown");
+                }
                 // Only the user's P, or their Z of it, writes what skips triage; and it is what is held.
                 Effect::SaveTrust { trusted } => {
                     let acts = user && matches!(action, Action::SortPromote { .. } | Action::SortUndo);
@@ -6525,7 +6742,8 @@ impl Run {
                 Effect::NoticeDismissed { .. } => ensure!(user, "{origin:?} dismissed a notice"),
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
-                Effect::RemoveWorktree { task: None, repo, path } => {
+                Effect::RemoveWorktree { task: None, repo, path, force } => {
+                    ensure!(force.is_none(), "{origin:?}'s {action:?} forced the delete of {path}");
                     let yes = user && matches!(action, Action::QuitConfirm) && delete_asked.as_ref() == Some(path);
                     let linked = m.linked_worktree(path).is_some_and(|(of, _)| of.path == *repo);
                     let free = m.worktree_busy(path).is_none()
@@ -6533,7 +6751,7 @@ impl Run {
                         && m.removing(path).is_none();
                     ensure!(yes && linked && free && repo != path, "{origin:?}'s {action:?} deleted {path}");
                 }
-                Effect::RemoveWorktree { task: Some(task), repo, path } => {
+                Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());
                     // In the worktrees folder the setting names, whatever the record says.
                     let inside = |made: &tasks::Made| {
@@ -6544,7 +6762,19 @@ impl Run {
                     };
                     let own = made.is_some_and(|made| made.path == *path && inside(made));
                     let listed = m.repos.iter().any(|r| r.path == *repo && r.worktrees.iter().any(|w| w.path == *path));
-                    let done = user && matches!(action, Action::TaskDone { id } if id == *task);
+                    // Done as asked, or its yes to "Done, and close its workspace?".
+                    let done = user
+                        && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == *task)
+                            || (matches!(action, Action::QuitConfirm) && done_asked == Some(*task)));
+                    // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
+                    let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
+                    // Forced only on its task's own branch.
+                    let branch = made.map(|made| made.branch.clone());
+                    ensure!(
+                        force.is_some() == discards && (force.is_none() || *force == branch),
+                        "{origin:?}'s {action:?} removed {path}, force {force:?}"
+                    );
+                    let done = done || discards;
                     // Or Done while git made it: removed once made.
                     let late = origin == Origin::System
                         && matches!(&action, Action::WorktreeAdded { asked, fresh: true, .. }
@@ -6560,7 +6790,10 @@ impl Run {
                 Effect::Seal { task } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
-                        user && matches!(action, Action::TaskDone { .. }) && sealed,
+                        user && matches!(
+                            action,
+                            Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::QuitConfirm
+                        ) && sealed,
                         "{origin:?}'s {action:?} sealed {task}"
                     )
                 }
@@ -6654,9 +6887,21 @@ impl Run {
                     ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
                     ensure!(crate::prs::openable(url), "{url} is opened");
                 }
+                // A web pane goes where the user typed, a web page; steps by the user's ‹ › ↻ alone.
+                Effect::WebLoad { pane, url } => {
+                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    ensure!(web, "{url} is loaded in pane {pane}");
+                }
+                Effect::WebGo { pane, .. } => {
+                    ensure!(user && matches!(action, Action::WebStep { .. }), "{origin:?}'s {action:?} stepped {pane}");
+                    let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+                    ensure!(web, "pane {pane}, no web pane, stepped");
+                }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
-                    ensure!(user && matches!(action, Action::LinkOpen { .. }), "{origin:?}'s {action:?} opened {url}");
+                    let popped = user && matches!(action, Action::WebPopOut { .. });
+                    ensure!(link || popped, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -6959,8 +7204,9 @@ const BASES: &[(&str, Setup)] = &[
                     day: 0,
                 }
             },
-            |_| Action::ToggleSection { section: Section::Tasks },
+            // The tab first: a move of the view closes the sidebar (an overlay).
             |_| Action::SelectTab { index: 1 },
+            |_| Action::ToggleSection { section: Section::Tasks },
         ],
     ),
     // App panes: one measured, one in a background tab.
@@ -7051,7 +7297,8 @@ const DECISIONS: &[(&str, Setup)] = &[(
 )];
 
 const MODES: &[(Mode, Setup)] = &[
-    (Mode::Normal, &[|_| Action::Leave]),
+    // Esc out of an open sidebar's list too: it closes (an overlay).
+    (Mode::Normal, &[|_| Action::Leave, |_| Action::LeaveList]),
     (
         Mode::App,
         &[
@@ -7072,6 +7319,8 @@ const MODES: &[(Mode, Setup)] = &[
         &[
             |_| Action::SetApps { names: vec!["Slack".into(), "Safari".into()] },
             |_| Action::Leave,
+            // From a closed sidebar: ⌘L on an open one's list would leave it.
+            |_| Action::LeaveList,
             |_| Action::FocusList,
         ],
     ),
@@ -7239,6 +7488,8 @@ fn code(sent: &Envelope) -> String {
         "ColorRule",
         "PickWindow",
         "Project",
+        "Routine",
+        "Broken",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("verb", "Verb"),
@@ -7254,6 +7505,7 @@ fn code(sent: &Envelope) -> String {
         ("heading", "Heading"),
         ("section", "Section"),
         ("source", "Source"),
+        ("key", "Shortcut"),
         ("of", "MarkOf"),
         ("mark", "MarkRef"),
         ("field", "marks::Field"),
@@ -7292,6 +7544,7 @@ fn code(sent: &Envelope) -> String {
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
+        ("trigger", "Trigger"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {
@@ -7376,6 +7629,16 @@ fn code(sent: &Envelope) -> String {
             "Action::AgentEvents {{ task: {task}, events: vec![{events}], at: {at} }}.sent_by(Origin::{:?})",
             sent.origin
         );
+    }
+    // A session read's past, the same: the rest as any action's.
+    if let Action::SessionRead { runner, id, found, past } = &sent.action
+        && !past.is_empty()
+    {
+        let rest =
+            Action::SessionRead { runner: runner.clone(), id: id.clone(), found: found.clone(), past: Vec::new() };
+        let events: Vec<String> = past.iter().map(event_code).collect();
+        let rest = code(&rest.sent_by(sent.origin));
+        return rest.replacen("past: vec![]", &format!("past: vec![{}]", events.join(", ")), 1);
     }
     if let Action::SessionEvents { runner, id, events, at } = &sent.action {
         let events: Vec<String> = events.iter().map(event_code).collect();
@@ -7731,7 +7994,8 @@ fn every_start_is_in_its_mode() {
     };
     let (splits, tasks, hosted, marks) = (model(1), model(2), model(3), model(4));
     assert_eq!((splits.tabs.len(), splits.panes.len()), (3, 6));
-    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, Some(Section::Tasks)));
+    // In normal mode: Esc closed the Tasks section the base opened (an overlay).
+    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
     assert_eq!((marks.marks.list.len(), marks.marks.unfilled().len(), marks.marks.removed().is_some()), (3, 1, true));
 }
@@ -7899,6 +8163,105 @@ fn seed_1782_an_agent_started_at_the_last_millisecond_ends_its_mood_in_range() {
         Action::TaskFromLine { line: "fix".into(), known, open: true }.sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 94 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Later on a task whose agent runs, then a report of done: the check took it for the user's
+/// Done with its agent still at work.
+#[test]
+fn seed_1585_a_report_of_done_on_a_later_waits_for_its_agent() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+        Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Done on a task put away with Later, its agent running: the snooze woke it once the agent
+/// stopped, off the put-away list though done, its Done's Undo offered for a task not put away.
+#[test]
+fn seed_34_done_ends_a_later() {
+    let add = |title: &str, priority| {
+        let assign = Assign::default();
+        Action::TaskAdd { title: title.into(), priority, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User)
+    };
+    replay(&[
+        add("a", 2),
+        add("b", 1),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskAwait { id: 2 }.into(),
+        Action::TaskDone { id: 2 }.into(),
+    ])
+    .unwrap();
+}
+
+/// A link a web pane of another tab showed: the user's click brought that tab forward, as #656
+/// means it to, and the check took it for a tab changed by itself.
+#[test]
+fn seed_1129_a_link_open_in_another_tabs_pane_shows_that_tab() {
+    let found = |id: &str, last_activity, active| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(last_activity),
+        len: None,
+        active,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found("s1", 999000, true), found("s2", 5, false)], day: 0 }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: None, browser: false }.into(),
+        Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.into(),
+        Action::LinkOpen { url: "http://example.com".into(), pane: Some(3), browser: false }.into(),
+    ])
+    .unwrap();
+}
+
+/// `place_box` turned on over an empty tab: a client's refused step after it opened nothing.
+#[test]
+fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
+    replay(&[
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
+        Action::CloseTabAsked {
+            index: None,
+            running: vec![
+                Running { pane: 1, program: None, background: false },
+                Running { pane: 2, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::System),
+        Action::NewEmptyTab.sent_by(Origin::User),
+        set_features(&[
+            "marks",
+            "decisions",
+            "code_city",
+            "projects",
+            "decision_sources",
+            "city_live_layer",
+            "city_behind",
+            "city_wall_names",
+            "web_panes",
+            "city_goto",
+            "dictation",
+            "system_usage",
+            "place_box",
+        ])
+        .sent_by(Origin::User),
+        Action::DictateCancel.sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -8116,8 +8479,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["marks", "transcripts", "multi_monitor", "overlay_panels", "decisions", "code_city"])
-            .sent_by(Origin::System),
+        set_features(&["marks", "transcripts", "multi_monitor", "decisions", "code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8129,7 +8491,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["transcripts", "agent_mode", "overlay_panels", "decisions"]).sent_by(Origin::System),
+        set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -8192,7 +8554,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["agent_mode", "overlay_panels", "code_city"]).sent_by(Origin::User),
+        set_features(&["agent_mode", "code_city"]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -8758,6 +9120,7 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
         frame: Frame { x, y: 0., w: 20., h: 20. },
         source: Source::Own { id: id.into() },
         clip: None,
+        key: None,
     };
     // 17 controls take one letter each; the ×'s two-letter label starts with the 18th, `o`.
     let mut targets: Vec<Target> = (0..17).map(|i| own(&format!("c{i}"), i as f64 * 30.)).collect();
@@ -8785,8 +9148,12 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
 /// An app's control had a one-letter label (`s`): one stray key pressed it. (Found by review.)
 #[test]
 fn one_key_never_presses_in_an_app() {
-    let own =
-        Target { frame: Frame { x: 0., y: 0., w: 20., h: 20. }, source: Source::Own { id: "c0".into() }, clip: None };
+    let own = Target {
+        frame: Frame { x: 0., y: 0., w: 20., h: 20. },
+        source: Source::Own { id: "c0".into() },
+        clip: None,
+        key: None,
+    };
     let button = crate::ax::Node {
         role: "AXButton".into(),
         actions: vec!["AXPress".into()],
@@ -10188,7 +10555,7 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
             .into(),
         by(Origin::System, Action::SessionAdopt { runner: "claude".into(), id: "s2".into() }),
         session_work(work, Some("\r\n \0")).into(),
-        Action::WorktreeFailed { asked: "/code/app".into(), fresh: true, repos: vec![repo] }.into(),
+        Action::WorktreeFailed { asked: "/code/app".into(), fresh: true, taken: false, repos: vec![repo] }.into(),
     ])
     .unwrap();
 }
@@ -10271,7 +10638,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode", "overlay_panels"]).into(),
+        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10289,7 +10656,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
 #[test]
 fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
     replay(&[
-        set_features(&["apps_section", "slots", "agent_mode", "overlay_panels"]).into(),
+        set_features(&["apps_section", "slots", "agent_mode"]).into(),
         Action::FocusList.into(),
         Action::AppsFilter { on: true }.into(),
         Action::OpenRepo { path: "relative".into(), axis: Axis::Right }.into(),
@@ -10302,7 +10669,7 @@ fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
 #[test]
 fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard() {
     replay(&[
-        set_features(&["marks", "transcripts", "overlay_panels"]).into(),
+        set_features(&["marks", "transcripts"]).into(),
         by(
             Origin::Socket,
             Action::OpenFile {
@@ -10334,7 +10701,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots", "multi_monitor", "overlay_panels"]).into(),
+        set_features(&["slots", "multi_monitor"]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])
@@ -10596,6 +10963,7 @@ fn seed_42928_a_pen_round_ends_with_its_tab_put_away() {
         frame: Frame { x: 0.0, y: 20.0, w: -4.0, h: 0.0 },
         source: Source::Own { id: "rail:apps".into() },
         clip: None,
+        key: None,
     };
     replay(&[
         Action::Open { kind: slack, axis: Axis::Right, beside: None }.sent_by(Origin::User),
@@ -10765,11 +11133,11 @@ mod done_worktree_races {
     use super::*;
 
     const ROOT: &str = "/home/.ottospace/worktrees";
-    const WT: &str = "/home/.ottospace/worktrees/app/fix-login";
+    const WT: &str = "/home/.ottospace/worktrees/app/swift-robin";
 
     fn app(trees: &[&str]) -> Vec<crate::repos::Repo> {
         let tree =
-            |p: &&str| Worktree { name: "fix-login".into(), path: p.to_string(), branch: Some("fix-login".into()) };
+            |p: &&str| Worktree { name: "swift-robin".into(), path: p.to_string(), branch: Some("swift-robin".into()) };
         let worktrees = trees.iter().map(tree).collect();
         vec![crate::repos::Repo {
             name: "app".into(),
@@ -10801,7 +11169,8 @@ mod done_worktree_races {
     }
 
     fn removed(kept: Option<&str>) -> Envelope {
-        Action::WorktreeRemoved { task: Some(1), path: WT.into(), kept: kept.map(String::from) }.sent_by(Origin::System)
+        Action::WorktreeRemoved { task: Some(1), path: WT.into(), kept: kept.map(String::from), changes: 0 }
+            .sent_by(Origin::System)
     }
 
     #[test]
@@ -10986,4 +11355,22 @@ fn seed_13700_a_refused_paste_of_a_held_image_keeps_its_file() {
         Action::ImagePaste { id: "0000000000000001".into(), kind: "jpeg".into() }.sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+#[test]
+fn seed_1812_a_swap_moves_no_window_another_pane_holds() {
+    replay(&[
+            Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+            Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+            slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+            Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+            Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+            Action::NewEmptyTab.sent_by(Origin::Socket),
+            adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$\",\"name\":\"app\"}", Some(1), "{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}").sent_by(Origin::System),
+            Action::Focus { pane: 2 }.sent_by(Origin::User),
+            adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE \\u001b[31m$\\t\",\"name\":\"app\"}", None, "{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN \\u001b[31m$\\t\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}").sent_by(Origin::System),
+            slot_make(6, 0, "{\"select\":{\"title\":\"*w1\",\"identifier\":\"*.main\"},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+            Action::SlotSwap { pane: 6, with: 2 }.sent_by(Origin::User),
+        ])
+        .unwrap();
 }

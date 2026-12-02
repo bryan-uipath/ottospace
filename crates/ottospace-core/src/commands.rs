@@ -69,10 +69,10 @@ macro_rules! commands {
                     (_, Group::Marks) => Some(Feature::Marks),
                     (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
                     (Command::FoldTab, _) => Some(Feature::MultiMonitor),
+                    (Command::NewWebPage, _) => Some(Feature::WebPanes),
                     (Command::ZoomOut, _) => Some(Feature::ZoomOut),
                     (Command::Decisions, _) => Some(Feature::Decisions),
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
-                    (Command::QuickNote | Command::DrawerWide, _) => Some(Feature::OverlayPanels),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
                     (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {
@@ -90,6 +90,7 @@ commands! {
     SplitDown: "Terminal Below", Panes;
     PickPane: "New Pane…", Panes;
     PickPaneDown: "New Pane Below…", Panes;
+    NewWebPage: "New Web Page", Panes;
     ClosePane: "Close Pane", Panes;
     FocusLeft: "Focus Left", Panes;
     FocusRight: "Focus Right", Panes;
