@@ -268,6 +268,18 @@ mod tests {
     }
 
     #[test]
+    fn the_users_pop_out_opens_the_page_in_the_browser() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        assert_eq!(m.refusal(&Action::WebPopOut { pane }, Origin::Socket), Some(USERS_ALONE));
+        assert_eq!(m.update(Action::WebPopOut { pane }), [Effect::OpenWeb { url: "https://example.com/a".into() }]);
+        assert!(matches!(m.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })), "the pane is kept");
+        // No address yet: nothing to open.
+        m.update(Action::WebAt { pane, url: "about:blank".into() }.sent_by(Origin::System));
+        assert_eq!(m.update(Action::WebPopOut { pane }), []);
+    }
+
+    #[test]
     fn only_the_user_steers_a_page_and_only_the_shell_says_where_it_went() {
         let mut m = Model::default();
         let pane = web(&mut m);
