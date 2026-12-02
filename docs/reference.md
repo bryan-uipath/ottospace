@@ -2237,6 +2237,7 @@ first brainstorm:
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.
 - [fill-display.md](ai/fill-display.md): the window over the menu bar and the Dock (⌃⌘F, the green button): what macOS does, measured, and what is left to check by hand.
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.
+- [web-sign-in-via-chrome.md](ai/web-sign-in-via-chrome.md): signing a web pane in through Chrome in a throwaway profile, then moving its cookies over. Proposed.
 - [multi-monitor.md](ai/1-initial-brainstorm/multi-monitor.md): options for more than one display, and a staged recommendation. Nothing measured yet.
 - `background/`: mockup images.
 
