@@ -323,8 +323,12 @@ fn local_host(host: &str) -> bool {
                     .to_ipv4_mapped()
                     .or_else(|| ip.to_ipv4())
                     .or_else(|| if nat64 { Some(at(6)) } else { (seg[0] == 0x2002).then(|| at(1)) });
-                // Unique-local, link-local, the old site-local (`fec0::/10`).
-                let ranges = (seg[0] & 0xfe00) == 0xfc00 || matches!(seg[0] & 0xffc0, 0xfe80 | 0xfec0);
+                // Unique-local, link-local, the old site-local (`fec0::/10`); the rest of `64:ff9b::/32`
+                // (local-use NAT64) and Teredo (`2001::/32`), whose IPv4 sits elsewhere or hidden.
+                let ranges = (seg[0] & 0xfe00) == 0xfc00
+                    || matches!(seg[0] & 0xffc0, 0xfe80 | 0xfec0)
+                    || (seg[..2] == [0x64, 0xff9b] && !nat64)
+                    || seg[..2] == [0x2001, 0];
                 ip.is_loopback() || ip.is_unspecified() || ranges || inside.is_some_and(v4)
             }
             Err(_) => true,
@@ -484,6 +488,8 @@ mod tests {
             "http://[64:ff9b::10.0.0.1]/",
             "http://[2002:a00:1::]/",
             "http://[fec0::1]/",
+            "http://[64:ff9b:1::a00:1]/",
+            "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
         ] {
             assert!(agent_address(local).is_err(), "{local}");
         }
