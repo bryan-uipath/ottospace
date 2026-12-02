@@ -248,9 +248,10 @@ The owner: agents should drive the browser, exposed through MCP, with agent mode
 default ("keep default the permissions to see + act like we added to agent mode").
 
 - **The grant.** A web pane (`Kind::Web`) is grantable as an app pane is (`agent_mode::grantable`):
-  same `Grant`, robot, menu, default, refusals and property rules. Web panes are opened by the user
-  alone (⌘B, a link's ⌘-click), so one in a task's workspace starts at the default; a restored one
-  at Off. No level is kept over a restart for a web pane (`keep_levels` keeps app panes' only).
+  same `Grant`, robot, menu, default, refusals and property rules: every task's at the default
+  (#590's rule, the owner's choice for web panes too, 2026-12-02), a restored one as well. No level
+  is kept over a restart for a web pane (`keep_levels` keeps app panes' only); another profile sets
+  it Off, as the user's pick.
 - **See.** `app_read` on a web pane asks Chromium's DevTools (`Accessibility.getFullAXTree`, over
   `BrowserHost::send_dev_tools_message`, answered to a `DevToolsMessageObserver`), and
   `ax_web::tree` (core, tested) makes the flat list a tree in `app_read`'s shape: ignored and
