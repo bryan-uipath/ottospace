@@ -16170,8 +16170,8 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
     };
     let says = |error: String, part: &str| assert!(error.contains(part), "{error:?} has no {part:?}");
     says(ask("app_read", None), "only a task's agent");
+    // One read a second per pane, whoever asks: task 2 reads, task 1 looks.
     says(ask("app_read", Some(&second)), "no page open");
-    says(ask("app_read", Some(&first)), "no page open");
     says(ask("app_look", Some(&first)), "no page open");
     // At See and act its acts are let through too; a bad one is refused before any page is asked.
     let act = |line: Value| {

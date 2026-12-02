@@ -264,10 +264,10 @@ default ("keep default the permissions to see + act like we added to agent mode"
   (checked). Not covered: a field in another frame; a look's picture shows what the page shows (a
   password the user reveals included). The reply adds `captured.url`, the address the page committed (`Page.getNavigationHistory`: not
   one still loading) without its query or fragment (a
-  sign-in link's token): to the task granted, never in the state. Another profile (other logins) sets
+  sign-in link's token): to the asking task, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
   refused while the page is not on show (a hidden page paints nothing). A restored page, from
-  `layout.json`, a tab mark or a workbook, is a record's (`from_record`): Off. Unanswered DevTools
+  `layout.json`, a tab mark or a workbook, is at the default. Unanswered DevTools
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
   `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,

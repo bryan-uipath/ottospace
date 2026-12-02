@@ -5108,7 +5108,9 @@ impl Run {
         for (pane, level) in &m.agent.chosen {
             let new = chosen_before.get(pane) != Some(level);
             let kept = restored_before.get(pane).is_some_and(|waiting| waiting.level == *level);
-            ensure!(!new || users_level || kept, "{origin:?}'s {action:?} picked {level:?} for pane {pane}");
+            // The user's other profile is other logins: Off, as their own pick.
+            let profile = origin == Origin::User && matches!(action, Action::WebProfile { .. }) && *level == Level::Off;
+            ensure!(!new || users_level || kept || profile, "{origin:?}'s {action:?} picked {level:?} for pane {pane}");
         }
         // Only ottospace records a use of an app.
         ensure!(
