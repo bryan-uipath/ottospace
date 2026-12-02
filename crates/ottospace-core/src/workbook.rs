@@ -736,6 +736,7 @@ fn row_pane(pane: &PaneRecord) -> RowPane {
     match &pane.kind {
         RecordKind::Terminal => RowPane { kind: "terminal", app: None, lines, has_command },
         RecordKind::App { name, .. } => RowPane { kind: "app", app: Some(name.clone()), lines: 0, has_command: false },
+        RecordKind::Empty if pane.web().is_some() => RowPane { kind: "web", app: None, lines: 0, has_command: false },
         RecordKind::Empty => RowPane { kind: "empty", app: None, lines: 0, has_command: false },
         RecordKind::File { .. } => RowPane { kind: "file", app: None, lines: 0, has_command: false },
         RecordKind::Explorer { .. } => RowPane { kind: "explorer", app: None, lines: 0, has_command: false },
@@ -851,9 +852,17 @@ impl Model {
             None => self.record(pane, cwds),
         };
         let mut panes: Vec<PaneRecord> = leaves.iter().filter_map(|id| self.pane(*id)).map(record).collect();
-        // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say).
+        // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say). A
+        // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
+            let web = match self.pane(pane.id).map(|open| &open.kind) {
+                Some(crate::model::Kind::Web { url }) => crate::model::web::web_url(url),
+                _ => pane.web(),
+            };
             pane.extra.clear();
+            if let Some(url) = web.filter(|_| pane.kind == RecordKind::Empty) {
+                pane.extra.insert("web".into(), serde_json::json!(url));
+            }
             if let RecordKind::App { title, extra, .. } = &mut pane.kind {
                 title.clear();
                 extra.clear();

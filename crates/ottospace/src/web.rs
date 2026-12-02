@@ -652,8 +652,10 @@ mod cef_pages {
             for (pane, url, shown, focused) in panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
+                // Only once on show: a restored tab not looked at contacts no site.
                 if !pages.contains_key(&pane)
                     && !url.is_empty()
+                    && shown
                     && let Some(page) = open(url)
                 {
                     pages.insert(pane, page);

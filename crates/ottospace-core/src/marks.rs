@@ -399,6 +399,12 @@ pub(crate) fn plain(text: &str, most: usize) -> bool {
 }
 
 impl PaneRecord {
+    /// An empty pane's web page, if it was one (`web`, a web address only).
+    pub(crate) fn web(&self) -> Option<String> {
+        let url = self.extra.get("web")?.as_str()?;
+        crate::model::web::web_url(url).filter(|_| self.kind == RecordKind::Empty)
+    }
+
     pub(crate) fn needs(&self) -> Option<Need> {
         match &self.kind {
             RecordKind::Terminal => self.cwd.clone().map(Need::Dir),
@@ -907,7 +913,14 @@ impl Model {
         // Where the shell is now, as the shell crate read it; else where it started.
         let now = cwds.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.clone());
         let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| pane.kind == Kind::Terminal);
-        PaneRecord { id: pane.id, kind, cwd, extra: Extra::new() }
+        // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
+        // build without web panes reads as an empty pane. None known (a new pane's): none.
+        let web = match &pane.kind {
+            Kind::Web { url } => crate::model::web::web_url(url),
+            _ => None,
+        };
+        let extra: Extra = web.map(|url| ("web".to_string(), serde_json::Value::String(url))).into_iter().collect();
+        PaneRecord { id: pane.id, kind, cwd, extra }
     }
 
     /// What `of` names, as a mark's target, default name and live id. The error says why it
@@ -927,7 +940,7 @@ impl Model {
                     return Err("a review list is opened from Repos again: nothing to mark".into());
                 }
                 if let Kind::Web { .. } = pane.kind {
-                    return Err("a web page is not kept: nothing to mark".into());
+                    return Err("a web pane is not marked: its page is kept with its tab".into());
                 }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a
@@ -1154,7 +1167,7 @@ impl Model {
             if self.restore_slot(id, &pane.kind) {
                 continue;
             }
-            if pane.kind != RecordKind::Empty {
+            if pane.kind != RecordKind::Empty || pane.web().is_some() {
                 let why = "not opened yet".to_string();
                 self.marks.unfilled.push(Unfilled { pane: id, record: pane.clone(), why });
             }
@@ -1209,7 +1222,16 @@ impl Model {
                         effects.push(Effect::Opened(pane));
                     }
                 }
-                (RecordKind::Empty, None) => {}
+                // A web page's again (`PaneRecord::web`), while web panes are on; else empty, saying so.
+                (RecordKind::Empty, None) => match empty.record.web() {
+                    Some(url) if self.features.on(crate::features::Feature::WebPanes) => {
+                        if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
+                            open.kind = Kind::Web { url };
+                        }
+                    }
+                    Some(_) => self.unfilled(pane, "web panes are off".into()),
+                    None => {}
+                },
             }
         }
         effects.extend(hosts);

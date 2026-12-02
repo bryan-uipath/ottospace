@@ -4698,6 +4698,8 @@ impl Run {
         let chats_before = m.chats.clone();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let webs_before = webs(m);
+        // Web pages waiting to be put back (a tab restored, a workspace reopened): their panes'.
+        let waiting_webs = m.marks.unfilled.iter().filter(|empty| empty.record.web().is_some()).count();
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -5858,7 +5860,8 @@ impl Run {
         let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
         let picked = matches!(action, Action::WebNew | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
-        ensure!(webs(m) <= webs_before || link, "{origin:?}'s {action:?} opened a web pane");
+        let back = webs(m) <= webs_before + waiting_webs;
+        ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
         let answered = origin != Origin::Socket
             && matches!(&action, Action::WorktreeRemoved { task: None, path, .. } if deleting_before.iter().any(|d| d.path == *path));
