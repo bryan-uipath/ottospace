@@ -924,7 +924,7 @@ mod tests {
     fn a_web_pane_comes_back_with_its_page() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let web = m.focused.unwrap_or_default();
         m.update(Action::WebAt { pane: web, url: "https://example.com/b?token=x".into() }.sent_by(Origin::System));
         let written = write(&m.layout_file(&[], &[], 0));
