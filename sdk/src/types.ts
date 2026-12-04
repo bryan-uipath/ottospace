@@ -193,6 +193,7 @@ export type Feature =
   | "ax_mode"
   | "task_names"
   | "pane_tabs"
+  | "task_summaries"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
