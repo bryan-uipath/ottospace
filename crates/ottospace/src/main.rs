@@ -1069,9 +1069,10 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
         KeyBinding::new("cmd-ctrl-v", agent_mode::AgentMenuKey, None),
         // Marks: ⌘' waits for a mark's letter. ⌘⌥1..9 go to the first nine (`key_down`).
-        // A web page beside (`web_panes`); Mark Pane, whose key it was, is in the menu and palette.
+        // A web page right or below (`web_panes`); Mark Pane and Mark Tab, whose keys they were, are in
+        // the menu and palette.
         KeyBinding::new("cmd-b", crate::commands::NewWebPage, None),
-        KeyBinding::new("cmd-shift-b", MarkTab, None),
+        KeyBinding::new("cmd-shift-b", crate::commands::NewWebPageBelow, None),
         KeyBinding::new("cmd-'", MarkJump, None),
         KeyBinding::new("cmd-h", Hide, None),
         // Asks first while a terminal runs (`ask_quit`): ⌘Q sits next to ⌘W.
@@ -10651,10 +10652,16 @@ impl Workspace {
             }))
             .on_action(cx.listener(
                 |this, _: &crate::commands::NewWebPage, window, cx| match this.on(Feature::WebPanes) {
-                    true => drop(this.dispatch(Action::WebNew, this.input, window, cx)),
+                    true => drop(this.dispatch(Action::WebNew { axis: Axis::Right }, this.input, window, cx)),
                     false => cx.propagate(),
                 },
             ))
+            .on_action(cx.listener(|this, _: &crate::commands::NewWebPageBelow, window, cx| {
+                match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebNew { axis: Axis::Down }, this.input, window, cx)),
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))
