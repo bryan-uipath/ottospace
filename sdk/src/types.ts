@@ -306,7 +306,9 @@ export type PaneKind =
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page (the `web_panes` flag), read-only. Never its URL. */
-  | { type: "web" };
+  | { type: "web" }
+  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -1153,6 +1155,8 @@ export interface TaskRow {
   pending: ({ kind: "question"; shown: number; of: number } | { kind: "permission" })[];
   /** The waiting cards past those lines (`+N more`). */
   more: number;
+  /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
+  needs: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */

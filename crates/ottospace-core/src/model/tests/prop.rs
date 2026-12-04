@@ -1419,6 +1419,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::WebNew { axis: g.axis() },
+    |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
@@ -2571,6 +2572,11 @@ const MAKERS: &[Make] = &[
             ["Snooze loses focus", "\"Made-up words.\"\n", "", "a name far too long to be kept as a name at all"];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
         Action::TaskNamed { id: g.task(), answer }
+    },
+    |g| {
+        let answers = ["Merge #12 or keep the flag?", "", "\"Review the made-up plan.\""];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::TaskNeeds { id: g.task(), item: g.rng.below(40) as u64, answer }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -6206,6 +6212,17 @@ impl Run {
                     let wants =
                         task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
                     ensure!(wants && m.features.on(Feature::TaskNames), "{action:?} asked to name {id} ({title:?})");
+                }
+                // A needs line is asked for only of a task that needs you for that very reply.
+                Effect::SummarizeNeeds { id, item, .. } => {
+                    let wants = m.needs_wanted().any(|(task, at, _)| (task, at) == (*id, *item));
+                    let asked = m.needs_asked.contains(&(*id, *item));
+                    // Its key is the reply the task needs you for now, read apart from what was asked.
+                    let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
+                    ensure!(
+                        asked && !wants && last && m.features.on(Feature::TaskNames),
+                        "{action:?} asked what {id} needs"
+                    );
                 }
                 // Words go to the translator only while a card translates them.
                 Effect::Translate { .. } => {
@@ -11285,6 +11302,20 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             ],
         }
         .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A transcript on show, then Esc closes the sidebar overlay: the keyboard goes back to the chat,
+/// and the transcript stayed over it.
+#[test]
+fn seed_1559_closing_the_sidebar_overlay_back_to_the_chat_hides_the_transcript() {
+    replay(&[
+        Action::Open { kind: Kind::File { path: "/w/app/README.md".into() }, axis: Axis::Down, beside: None }.sent_by(Origin::Socket),
+        Action::TaskFromLine { line: "deploy\t>Ottospace\t#x/pİ/".into(), known: Known { names: Names { agents: vec![], skills: vec!["code-review".into(), "$s\u{202e}abc\u{1b}[31m\u{1b}[31m".into()] }, paths: vec![], entries: vec!["qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(), "".into(), "/src/".into()] }, open: true }.sent_by(Origin::User),
+        Action::WorkbookAddTab { workbook: 1, cwds: vec![(3, "relative".into()), (7, "/code/canvas".into())], histories: vec![(6, History { lines: vec!["SAVEDHISTORY-0 '".into()], command: Some("SAVEDHISTORY />y\u{202e}abc$".into()), saved: 18446744073709551615 })] }.sent_by(Origin::User),
+        Action::ListenToggle { id: "t2".into(), at: 60000 }.sent_by(Origin::User),
+        Action::LeaveList.sent_by(Origin::User),
     ])
     .unwrap();
 }

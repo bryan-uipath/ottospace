@@ -92,6 +92,8 @@ mod confirm;
 mod control;
 mod conversation;
 mod decisions;
+#[cfg(feature = "web")]
+mod devtools_bridge;
 mod dial;
 mod dialog;
 mod dictate;
@@ -1072,6 +1074,9 @@ fn keymap() -> Vec<KeyBinding> {
         // the menu and palette.
         KeyBinding::new("cmd-b", crate::commands::NewWebPage, None),
         KeyBinding::new("cmd-shift-b", crate::commands::NewWebPageBelow, None),
+        // The page's DevTools right or below: Chrome's ⌥⌘I.
+        KeyBinding::new("cmd-alt-i", crate::commands::WebTools, None),
+        KeyBinding::new("cmd-alt-shift-i", crate::commands::WebToolsBelow, None),
         KeyBinding::new("cmd-'", MarkJump, None),
         KeyBinding::new("cmd-h", Hide, None),
         // Asks first while a terminal runs (`ask_quit`): ⌘Q sits next to ⌘W.
@@ -1351,8 +1356,8 @@ struct Workspace {
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
-    /// Tasks waiting for the summarizer's name (`task_names`), and whether a call runs.
-    naming: Vec<(TaskId, String)>,
+    /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
+    naming: Vec<Effect>,
     naming_busy: bool,
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
@@ -2753,7 +2758,7 @@ impl Workspace {
                 Effect::Translate { pane, card, words } => {
                     self.dictate_translate(*pane, *card, words.clone(), window, cx)
                 }
-                Effect::NameTask { id, title } => self.name_task(*id, title.clone(), window, cx),
+                Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } => self.summarize_effect(effect, window, cx),
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
@@ -7543,6 +7548,7 @@ impl Workspace {
             Kind::Web { url, .. } => {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
+            Kind::WebTools { .. } => "DevTools".into(),
         }
     }
 
@@ -7923,7 +7929,11 @@ impl Workspace {
                         self.task_live(row)
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
-                    .children(self.task_pending(id, row, cx)),
+                    .children(self.task_pending(id, row, cx))
+                    // What its agent's last reply needs, summarized: the agent's words, drawn only.
+                    .children(
+                        self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                    ),
             )
             .child(actions)
             .child(self.controls.mark(format!("task:{id}")))
@@ -8493,6 +8503,7 @@ impl Workspace {
             Kind::Review { .. } => "Review".into(),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             Kind::Web { .. } => "Web".into(),
+            Kind::WebTools { .. } => "DevTools".into(),
         };
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
@@ -8670,6 +8681,11 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::WebTools { of } = &pane.kind {
+            match self.model.pane(*of) {
+                Some(_) => self.web_body(id, "", cx),
+                None => div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its page closed").into_any_element(),
+            }
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -10556,6 +10572,18 @@ impl Workspace {
                     false => cx.propagate(),
                 }
             }))
+            .on_action(cx.listener(
+                |this, _: &crate::commands::WebTools, window, cx| match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Right }, this.input, window, cx)),
+                    false => cx.propagate(),
+                },
+            ))
+            .on_action(cx.listener(|this, _: &crate::commands::WebToolsBelow, window, cx| {
+                match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx)),
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))
@@ -10643,7 +10671,11 @@ impl Render for Workspace {
             }
             _ => None,
         });
-        self.web.sync(webs.collect());
+        let tools = self.model.panes.iter().filter_map(|p| match p.kind {
+            Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
+            _ => None,
+        });
+        self.web.sync(webs.collect(), tools.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
