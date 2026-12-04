@@ -2088,10 +2088,11 @@ pub(in crate::model) mod tests {
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));
     }
 
-    /// Its session's file going quiet, then busy again, never moves a task whose own agent runs:
-    /// a question it asks keeps it under Needs you (task 151: Running beside its question).
+    /// A task whose own agent runs follows its events, not its session's file: a long quiet run
+    /// stays Running, a question keeps it under Needs you while the file is written (task 151).
+    /// Only an idle one, gone on with and nothing sent, needs you once its file is quiet.
     #[test]
-    fn a_running_agents_session_file_never_moves_its_task() {
+    fn a_running_agents_session_file_moves_its_task_only_when_idle_and_quiet() {
         const MINUTE: u64 = 60_000;
         let mut m = two_live();
         let one = first(&m);
@@ -2110,8 +2111,16 @@ pub(in crate::model) mod tests {
         seen(&mut m, 10 * MINUTE, 4 * MINUTE);
         assert_eq!(state(&m), Some(State::Running), "its agent says it works");
         // It asks: the user's, also while the file is written.
-        events(&mut m, &one, vec![card(1, false)]);
+        events(&mut m, &one, vec![ask(1)]);
         seen(&mut m, 11 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+        // Gone on with, nothing sent: it runs at once, and is the user's once its file is quiet.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.starting.push((one.clone(), None));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        seen(&mut m, 12 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::Running));
+        seen(&mut m, 16 * MINUTE, 4 * MINUTE);
         assert_eq!(state(&m), Some(State::NeedsYou));
     }
 

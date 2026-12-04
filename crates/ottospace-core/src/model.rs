@@ -11142,10 +11142,6 @@ impl Model {
     /// `Tick`. `seen`: (runner, id, at work, when its file last changed).
     fn follow_sessions(&mut self, seen: Vec<(String, String, bool, Option<u64>)>) {
         let follows = |task: &Task| {
-            // Its native agent runs: its events say (`chat_state`), not how its file was written.
-            if self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live) {
-                return None;
-            }
             let link = task.session.as_ref()?;
             let (.., active, last) = seen.iter().find(|(runner, id, ..)| (runner, id) == (&link.runner, &link.id))?;
             // Our own agent's last writes, just stopped, are no work of the session's.
@@ -11154,6 +11150,12 @@ impl Model {
                 Some(_) => sessions::waiting(link.state, task.state)?,
                 None => sessions::follow(active, *last, link.state, task.state, self.now, self.session_quiet_ms)?,
             };
+            // Its native agent's events say when it works (`chat_state`); its file only that an
+            // idle one (a resume with nothing sent) went quiet. Not a long background run's quiet.
+            let native = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript).filter(|t| t.live);
+            if native.is_some_and(|t| next != State::NeedsYou || t.turn.is_some() || t.waits_on_subtasks()) {
+                return None;
+            }
             Some((task.id, next))
         };
         let moves: Vec<(TaskId, State)> = self.tasks.list.iter().filter_map(follows).collect();
