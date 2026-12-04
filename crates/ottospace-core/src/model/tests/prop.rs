@@ -1245,6 +1245,10 @@ const MAKERS: &[Make] = &[
     |_| Action::NewEmptyTab,
     |g| Action::SelectTab { index: g.index(g.m.tabs.len()) },
     |g| Action::CycleTab { delta: g.delta() },
+    |_| Action::PaneTabNew,
+    |g| Action::PaneTabSelect { pane: g.pane() },
+    |g| Action::PaneTabStep { delta: g.delta() },
+    |g| Action::PaneTabAt { index: g.index(4) },
     |g| Action::CloseTab { index: g.rng.coin().then(|| g.index(g.m.tabs.len())) },
     |g| {
         let running = g.m.panes.iter().filter(|_| g.rng.coin()).map(|p| p.id).collect::<Vec<_>>();
@@ -2724,6 +2728,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::CloseTabAsked { .. }
             | Action::NewTab
             | Action::NewEmptyTab
+            // ⌘T on Home makes a tab; a tab kept behind is shown in its own.
+            | Action::PaneTabNew
+            | Action::PaneTabSelect { .. }
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
             | Action::SpaceCycle { .. }
@@ -3541,6 +3548,19 @@ fn check(m: &Model) -> Result<(), String> {
             tree.sound_ratios().map_err(|why| format!("tab {}: {why}", tab.id))?;
         }
         held.extend(leaves);
+    }
+    // Pane tabs: a stack holds two or more panes there are, each in no other; its shown one is a
+    // leaf, the others in no tree.
+    let stacked: Vec<PaneId> = m.stacks.iter().flat_map(|stack| stack.tabs.iter().copied()).collect();
+    ensure!(unique(&stacked), "a pane is in two stacks, or twice in one: {:?}", m.stacks);
+    for stack in &m.stacks {
+        ensure!(stack.tabs.len() >= 2 && stack.tabs.contains(&stack.shown), "stack {stack:?} is unsound");
+        ensure!(stack.tabs.iter().all(|id| m.pane(*id).is_some()), "stack {stack:?} holds a pane that is gone");
+        ensure!(held.contains(&stack.shown), "stack {stack:?} shows a pane in no tree");
+        for id in stack.tabs.iter().filter(|id| **id != stack.shown) {
+            ensure!(!held.contains(id), "pane {id}, kept behind in stack {stack:?}, is in a tree");
+            held.push(*id);
+        }
     }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
     ensure!(unique(&ids), "two panes share an id: {ids:?}");
@@ -11175,6 +11195,47 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             ],
         }
         .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A file opened beside a pane's tab kept behind (`pane_tabs`): it went in no tree and its tab
+/// focused a pane it did not hold. The tab is shown first.
+#[test]
+fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: Some(4294967295) }.sent_by(Origin::User),
+        Action::PaneTabNew.sent_by(Origin::System),
+        Action::Focus { pane: 2 }.sent_by(Origin::User),
+        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Down, beside: Some(3), reuse: true, at: None }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }

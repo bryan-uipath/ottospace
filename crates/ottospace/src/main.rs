@@ -5983,7 +5983,11 @@ impl Workspace {
             && let Some(digit) = key.key.parse::<usize>().ok().filter(|d| (1..=9).contains(d))
         {
             self.key_used(Binding::TabNumber);
-            self.dispatch(Action::SelectVisibleTab { index: digit - 1 }, self.input, window, cx);
+            let action = match self.on(Feature::PaneTabs) {
+                true => Action::PaneTabAt { index: digit - 1 },
+                false => Action::SelectVisibleTab { index: digit - 1 },
+            };
+            self.dispatch(action, self.input, window, cx);
             cx.stop_propagation();
             return;
         }
@@ -10491,7 +10495,8 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.dispatch(Action::NewEmptyTab, this.input, window, cx);
+                let action = if this.on(Feature::PaneTabs) { Action::PaneTabNew } else { Action::NewEmptyTab };
+                this.dispatch(action, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &MoveTabToTask, window, cx| {
                 this.dispatch(Action::PaletteTasks, this.input, window, cx);
@@ -10515,10 +10520,10 @@ impl Workspace {
                 this.dispatch(Action::SpaceSelect { index: 0 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                this.dispatch(Action::CycleTab { delta: 1 }, this.input, window, cx);
+                this.dispatch(this.tab_step(1), this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
-                this.dispatch(Action::CycleTab { delta: -1 }, this.input, window, cx);
+                this.dispatch(this.tab_step(-1), this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.ask_close_tab(None, window, cx);
