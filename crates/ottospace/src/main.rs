@@ -1686,6 +1686,8 @@ impl Workspace {
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
+                // After them: none can write the armed routines after this.
+                this.routines.quit(&this.model.routines.arms);
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -2766,7 +2768,7 @@ impl Workspace {
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::SaveRoutineArms { arms } => {
-                    if let Err(err) = config::save_routine_arms(arms) {
+                    if let Err(err) = self.routines.save(arms) {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }

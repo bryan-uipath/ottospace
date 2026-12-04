@@ -1,8 +1,8 @@
 # Routines and agents
 
 Refines #3 of `docs/ideas/1-initial-brainstorm.md` ("The 'routines' ottobot could be subsumed by
-this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1, 2 and 3a of the revised
-plan (below) are built (#653, #666, and arming and scheduled fires); the rest is a plan. Sections 1 to 8 are the first note's: its
+this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1, 2, 3a and 3b of the revised
+plan (below) are built (#653, #666, #698, and `bypassPermissions` with arms a run cannot use); the rest is a plan. Sections 1 to 8 are the first note's: its
 stages 1, 2b and 3 are replaced by the revised plan; the format, trust rules, overlaps and tray
 still hold.
 
@@ -59,7 +59,8 @@ Slices, each behind the `routines` flag, each shippable:
 | 1. Read-only section | Built | #653 |
 | 2. Run now | Built | #666 |
 | 3a. Arming and scheduled fires | Built | |
-| 3b. Pause all, Stop, `bypassPermissions` honoured | Next | |
+| 3b. `bypassPermissions` honoured, arms written back | Built | |
+| 3c. Pause all, Stop | Next | |
 | 4. Verdicts and reports | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
@@ -120,7 +121,7 @@ Event and watch triggers are not armed.
 | Missed | A time more than its grace late (ottospace closed or asleep) is used as missed (`Arm::missed`): never made up, also after a clock change, and the row says `missed` until the next time is used |
 | Shown | Never: the run is filed and started in place (`launch`), no space, tab or drawer changes. Its needs-you asks for the user, as any task's |
 | Reads | The folder is read every 30 s while the section is closed and a routine is armed (`routines::read_due`), so a fire runs, and checks the hash of, a file at most that old |
-| Permissions | Every run still asks, armed or not |
+| Permissions | Every run still asks, armed or not (3b: see below) |
 
 The instructions say who started a run: `the user` or `its schedule`. The state's
 `routines_bar.rows[]` gains `armed` and `missed`.
@@ -131,11 +132,21 @@ Tests: core unit (`an_armed_routine_is_due_once_…`, `…missed_not_made_up`,
 `routines.json` written only for the user's arming or a fire); e2e
 `an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it`.
 
-Known limit: `routines.json` sits beside the routines folder, a run's working directory, and any
-process of the user's can write it, a run's agent included: one could arm a file it wrote by
-writing its hash there. Today every run asks before it writes (a run never bypasses), so that is a
-prompt the user sees. Before slice 3b honours `bypassPermissions`, the arms need a check a run
-cannot forge (a key in the Keychain, or a run's working directory away from `<home>`).
+**Slice 3b: `bypassPermissions`, and arms a run cannot use.** Decided (Bryan, 2026-12-04): runs
+must work unattended in repositories (open pull requests), so they cannot all ask; no Keychain
+entry for now.
+
+| Rule | As built |
+|---|---|
+| Who asks nothing | A run (▶ or a fire) of a routine armed, its file unchanged, asking for `bypassPermissions`, whose task's body and agent are the routine's own as filed (`Model::routine_bypasses`, read in `agent_start`): a task file edited to name a routine gets nothing |
+| How | `agents::Launch::bypass`; each runner's spec says its flags (`Terminal::bypass`): Claude `--permission-mode bypassPermissions`, Codex `-c approval_policy="never" -c sandbox_mode="danger-full-access"`. Both the terminal and the structured launch |
+| The arms' record | ottospace's memory. `routines.json` is read once, at start, and never again while it runs |
+| Written by something else | The shell keeps the bytes it last read or wrote. Unlike them when it reads the folder, before a write, or at quit: `Action::RoutineArmsChanged` (the shell's alone) writes the memory's arms back and files one task, `routines.json was changed outside ottospace`, that needs the user (at quit: written back, logged) |
+
+Known limit: a run's agent can arm a file of its own by writing `routines.json` and then crashing
+ottospace before its next check: the next start reads it. Only a key it cannot read (the Keychain)
+closes that. And a run that asks nothing has the user's rights: it can do whatever the user can,
+as ottobot's runs do by default; 3b keeps it from arming routines, nothing more.
 
 Known gaps, none blocking:
 
@@ -145,10 +156,8 @@ Known gaps, none blocking:
 - The shell's folder reader repeats the Projects section's shape; a shared reader is a refactor of
   its own.
 
-### Next: slice 3b, pause, stop, bypass
+### Next: slice 3c, pause, stop
 
-- **`bypassPermissions`** is honoured only for an armed routine whose hash still matches, and the
-  row says so before arming. First, arms a run cannot forge (Known limit, above).
 - **Pause all**: one key and a rail-cell state that stop every fire; runs at work go on. **Stop** a
   run from its row.
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks

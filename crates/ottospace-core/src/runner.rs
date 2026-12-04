@@ -100,6 +100,8 @@ pub struct Terminal {
     pub session: SessionId,
     /// Before the id of a session to go on with: a flag (`--resume`) or a subcommand (`resume`).
     pub resume: &'static str,
+    /// What a run that asks nothing is started with: an armed routine's `bypassPermissions`.
+    pub bypass: &'static [&'static str],
 }
 
 /// How a new session's id is known.
@@ -223,6 +225,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         model_flag: "--model",
         session: SessionId::Chosen { flag: "--session-id" },
         resume: "--resume",
+        bypass: &["--permission-mode", "bypassPermissions"],
     },
     structured: Structured {
         status: Status::Verified,
@@ -269,6 +272,8 @@ const CODEX: RunnerSpec = RunnerSpec {
         model_flag: "--model",
         session: SessionId::Found { how: Finding::NewInFolder },
         resume: "resume",
+        // Config overrides: the TUI and `app-server` both take them.
+        bypass: &["-c", r#"approval_policy="never""#, "-c", r#"sandbox_mode="danger-full-access""#],
     },
     // Its `item/tool/requestUserInput` is not read yet.
     structured: Structured {

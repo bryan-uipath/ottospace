@@ -1848,8 +1848,10 @@ Its ▶ runs it now: a task named for the routine, in the routines folder, its a
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
-runs Claude's default model, and an ottobot alias (`investigate`) the default agent. Every run asks
-for permissions, `bypassPermissions` or not: a prompt makes its task need you. ottobot's
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A run asks
+for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
+and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
+bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike. ottobot's
 `$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
 what it would have written. The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
@@ -1863,9 +1865,13 @@ armed (a click disarms it); ◐ says its file changed since (a run may edit its 
 fires nothing, a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
-(every run asks). A fire waits for a read of the folder after its time (up to 30 s), so what runs
+(see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs
 is the file as it is then. Each scheduled time fires once, never twice after a restart, and a cron
-more often than the reads fires at most once a read. While a run of it is starting or in a turn
+more often than the reads fires at most once a read. ottospace keeps the armed routines in memory
+and never reads `routines.json` again while it runs: when it finds the file written by something
+else (a run's agent could, to arm a file of its own), it writes it back as you set it and a task
+`routines.json was changed outside ottospace` needs you. It checks when it reads the folder, before
+each write, and at quit; a crash after such a write leaves it to be read at the next start. While a run of it is starting or in a turn
 (also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
 minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.

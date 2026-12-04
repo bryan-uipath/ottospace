@@ -2439,6 +2439,7 @@ const MAKERS: &[Make] = &[
         };
         Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
     },
+    |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -6528,6 +6529,14 @@ impl Run {
                             .is_some_and(|name| {
                                 m.routines.listed.iter().any(|r| r.name == name && m.routines.armed(r) == Armed::On)
                             });
+                    // A run that asks nothing: only an armed routine's, its file as armed and asking for it.
+                    if let agents::Start::New(launch) = start {
+                        let task = subject.task().and_then(|id| m.tasks.get(id));
+                        let name = task.and_then(|task| task.routine.as_deref());
+                        let routine = name.and_then(|name| m.routines.listed.iter().find(|r| r.name == name));
+                        let honoured = routine.is_some_and(|r| m.routines.armed(r) == Armed::On && r.bypasses());
+                        ensure!(!launch.bypass || honoured, "{action:?} started {subject:?} asking nothing");
+                    }
                     ensure!(
                         user || made || fired || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
@@ -6661,7 +6670,9 @@ impl Run {
                 Effect::SaveRoutineArms { arms } => {
                     let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
-                    ensure!(armed || fired, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or written back over a file something else wrote.
+                    let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
+                    ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.

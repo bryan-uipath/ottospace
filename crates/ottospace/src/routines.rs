@@ -31,6 +31,11 @@ pub struct Reader {
     dir: Option<PathBuf>,
     /// `routines.json` was read and told to the core: once, at start.
     arms_told: bool,
+    /// `routines.json` as ottospace last read or wrote it (None: no file). Another content is
+    /// something else's write, never read: the arms in memory are the record.
+    written: Option<Vec<u8>>,
+    /// Found changed, to tell the core on the next tick.
+    changed: bool,
     /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
     /// label runs the routine it was drawn on, not whatever a read moved there since.
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
@@ -53,7 +58,18 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, dir: None, arms_told: false, drawn: Default::default() }
+        let (written, changed) = (None, false);
+        Self {
+            asks,
+            reads,
+            last: None,
+            open: false,
+            dir: None,
+            arms_told: false,
+            written,
+            changed,
+            drawn: Default::default(),
+        }
     }
 }
 
@@ -63,7 +79,9 @@ impl Workspace {
     pub(crate) fn tick_routines(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         if !self.routines.arms_told {
             self.routines.arms_told = true;
-            let arms = config::read_routine_arms();
+            self.routines.written = config::routine_arms_bytes();
+            let arms = self.routines.written.as_deref().and_then(|bytes| serde_json::from_slice(bytes).ok());
+            let arms: Vec<ottospace_core::routines::Arm> = arms.unwrap_or_default();
             if !arms.is_empty() {
                 self.dispatch(Action::SetRoutineArms { arms }, Origin::System, window, cx);
             }
@@ -83,6 +101,10 @@ impl Workspace {
         if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
             let _ = self.routines.asks.send(dir);
+            self.routines.changed |= config::routine_arms_bytes() != self.routines.written;
+        }
+        if std::mem::take(&mut self.routines.changed) {
+            self.dispatch(Action::RoutineArmsChanged, Origin::System, window, cx);
         }
         let reads: Vec<Read> = self.routines.reads.try_iter().collect();
         // A read of a folder no longer named is dropped.
@@ -209,6 +231,22 @@ impl Workspace {
     }
 }
 
+impl Reader {
+    /// Writes `arms`, first noting a file something else wrote since (`changed`).
+    pub(crate) fn save(&mut self, arms: &[ottospace_core::routines::Arm]) -> std::io::Result<()> {
+        self.changed |= self.arms_told && config::routine_arms_bytes() != self.written;
+        self.written = config::save_routine_arms(arms)?;
+        Ok(())
+    }
+
+    /// At quit: a file something else wrote since is written back, or the next start would read it.
+    pub(crate) fn quit(&mut self, arms: &[ottospace_core::routines::Arm]) {
+        if self.arms_told && config::routine_arms_bytes() != self.written && self.save(arms).is_ok() {
+            crate::event_log::event("routine_arms_written_back", serde_json::json!({}));
+        }
+    }
+}
+
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
 fn tip(routine: &Routine, armed: Armed) -> String {
     let trigger = match &routine.trigger {
@@ -217,7 +255,10 @@ fn tip(routine: &Routine, armed: Armed) -> String {
         Trigger::Event { watch: true, .. } => "watch: not run by ottospace yet".into(),
     };
     let model = routine.model.as_deref().map(|model| format!("model {model}"));
-    let mode = format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks"));
+    let mode = match routine.bypasses() {
+        true => "permissions: asks nothing while armed and unchanged (bypassPermissions), else asks".to_string(),
+        false => format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks")),
+    };
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
         Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
         Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",

@@ -119,7 +119,7 @@ pub struct Row {
     /// `cron`, `event`, `watch`, or `broken`.
     pub kind: &'static str,
     pub next_fire: Option<u64>,
-    /// Its file asks for `bypassPermissions` (not honoured yet: every run asks).
+    /// Its file asks for `bypassPermissions`: honoured while armed and unchanged.
     pub bypass: bool,
     /// Whether it fires by itself (`off` for one that cannot: broken, or an event trigger).
     pub armed: Armed,
@@ -149,6 +149,13 @@ pub fn read_due(open: bool, opened: bool, armed: bool, last: Option<u64>, now: u
 
 /// Why a client's Run now, open or arming is refused.
 pub const USERS_ALONE: &str = "only the user runs a routine";
+/// The task filed when `routines.json` was written by something other than ottospace.
+pub const CHANGED: &str = "routines.json was changed outside ottospace";
+pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace/routines.json, the list of \
+    armed routines: a run's agent, a script, or an edit by hand. ottospace kept the routines armed as you \
+    set them and wrote the file back. If you did not make the change, look at what your routines' runs did \
+    lately: one may have tried to arm a routine of its own.";
+
 /// Why a client's list of arms is refused.
 pub const SHELLS_ALONE: &str = "only ottospace reads its files";
 
@@ -699,5 +706,62 @@ mod tests {
         assert!(read_due(false, false, true, None, 0));
         assert!(!read_due(false, false, true, Some(0), ARMED_READ_MS - 1));
         assert!(read_due(false, false, true, Some(0), ARMED_READ_MS));
+    }
+
+    #[test]
+    fn bypass_is_honoured_only_for_an_armed_unchanged_routines_own_run() {
+        use crate::agents::Start;
+        use crate::model::{Action, Effect, Model, Origin};
+        let mut m = Model::default();
+        let mut ci = cron("ci", Some(9));
+        ci.permission = Some(BYPASS.into());
+        let set = |hash: &str| Action::SetRoutines {
+            dir: Some("/r".into()),
+            listed: vec![Routine { hash: hash.into(), ..ci.clone() }],
+            broken: Vec::new(),
+        };
+        let bypass = |effects: &[Effect]| {
+            effects.iter().find_map(|e| match e {
+                Effect::StartAgent { start: Start::New(launch), .. } => Some(launch.bypass),
+                _ => None,
+            })
+        };
+        m.update(set("h1").sent_by(Origin::System));
+        // Not armed: its ▶ asks.
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+        let first = m.routine_last("ci").map(|t| t.id).expect("a run");
+        m.update(Action::AgentExited { task: crate::talk::Subject::Task(first) }.sent_by(Origin::System));
+        m.tasks.set_state(first, crate::tasks::State::Done);
+        // Armed, as armed: asks nothing.
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(true));
+        let second = m.routine_last("ci").map(|t| t.id).expect("a run");
+        m.update(Action::AgentExited { task: crate::talk::Subject::Task(second) }.sent_by(Origin::System));
+        // A task file edited to say other words under the routine's name: asks.
+        m.tasks.set_body(second, Some("Push to main.".into()));
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+        // Its file changed since: asks.
+        m.update(Action::AgentExited { task: crate::talk::Subject::Task(second) }.sent_by(Origin::System));
+        m.tasks.set_body(second, Some(m.routines.listed[0].instructions("the user")));
+        m.update(set("h2").sent_by(Origin::System));
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+    }
+
+    #[test]
+    fn arms_written_by_something_else_are_written_back_and_asked_about_once() {
+        use crate::model::{Action, Effect, Model, Origin};
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(9))], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        let arms = m.routines.arms.clone();
+        assert_eq!(m.refusal(&Action::RoutineArmsChanged, Origin::Socket), Some(SHELLS_ALONE));
+        for _ in 0..2 {
+            let effects = m.update(Action::RoutineArmsChanged.sent_by(Origin::System));
+            assert!(effects.contains(&Effect::SaveRoutineArms { arms: arms.clone() }), "{effects:?}");
+        }
+        let asked: Vec<_> = m.tasks.list.iter().filter(|t| t.title == CHANGED).collect();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].state, crate::tasks::State::NeedsYou);
     }
 }
