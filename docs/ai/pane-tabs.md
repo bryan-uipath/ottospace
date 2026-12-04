@@ -31,6 +31,9 @@ command+shift+o moving to another pane - we can remove that functionality for no
 - **Switching workspaces is ⌘P and the Tasks section.** The space keys (⌘⌃] / ⌘⌃[, ⌘⌃1–9) go.
 - **Tear-off goes.** ⌘⇧O (fold a tab out to another display), ⌘⇧⌥O (a pane to the other
   display) and Move Tab to Display are removed (`multi-monitor.md`'s tab outs): unused.
+- **The brief's view goes.** Opening a captured task no longer shows its brief in the drawer
+  (the owner: "The brief isn't used"). The brief's file and `task_brief` stay: the agent reads
+  them.
 - **A new task fills its workspace.** Its conversation is the workspace's first pane, filling it;
   the task animates from the new-task box into that pane.
 - **Auto-close only a task's workspace.** A workspace closes by itself only when it was started
@@ -162,7 +165,7 @@ never an origin of its own.
 ## Stages (stacked pull requests, each shippable, flag off until the last)
 
 1. This note.
-1b. Tear-off removed, flag or not: ⌘⇧O, ⌘⇧⌥O, Move Tab to Display, tab outs and their state;
+1b. Tear-off and the brief's view removed, flag or not: ⌘⇧O, ⌘⇧⌥O, Move Tab to Display, tab outs and their state;
    `multi-monitor.md` marked replaced there. The main window on
    any display, its fill and display plug/unplug stay; a tab out's hosted windows go with it.
 2. Core: `Stack`, `Node::Leaf(StackId)`, `Action::PaneTabNew`, `PaneTabSelect`, `PaneTabClose`;
@@ -181,5 +184,8 @@ never an origin of its own.
 
 ## Open questions
 
-- **The drawer's other surfaces.** The brief, a capture's draft and the inspector show in the
-  drawer today. Proposed: each a content, a tab of the focused stack, opened where it is now.
+- **The drawer's other surfaces.** A capture's draft (the capture key's pictures, collected in
+  the drawer before they are filed as a task) and the accessibility inspector (Developer: a
+  hosted app's tree) show in the drawer today. Proposed: the draft goes into the new-task box,
+  as ✎'s captures already do (`capture.md`, `Collection::boxed`); the inspector is a tab of the
+  focused stack.
