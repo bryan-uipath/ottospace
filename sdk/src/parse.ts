@@ -7,10 +7,8 @@ import type {
   ExplorerShape,
   ReviewRow,
   ReviewShape,
-  AppWindow,
   CloneDrawn,
   Display,
-  TabOut,
   BugMark,
   BugReport,
   AgentChip,
@@ -295,29 +293,9 @@ function display(value: unknown, at: string): Display {
   };
 }
 
-function appWindow(value: unknown, at: string): AppWindow {
-  const o = fields(value, at);
-  const out: AppWindow = {
-    main: bool(o.main, `${at}.main`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
-    display: orNull(num)(o.display, `${at}.display`),
-    key: bool(o.key, `${at}.key`),
-    fill: bool(o.fill, `${at}.fill`),
-  };
-  if ("frame" in o) out.frame = orNull(rect)(o.frame, `${at}.frame`);
-  if ("frames" in o) out.frames = orNull(num)(o.frames, `${at}.frames`);
-  if ("number" in o) out.number = orNull(num)(o.number, `${at}.number`);
-  return out;
-}
-
 function cutText(value: unknown, at: string): { room: Rect; drawn: number } {
   const o = fields(value, at);
   return { room: rect(o.room, `${at}.room`), drawn: num(o.drawn, `${at}.drawn`) };
-}
-
-function tabOut(value: unknown, at: string): TabOut {
-  const o = fields(value, at);
-  return { tab: num(o.tab, `${at}.tab`), display: num(o.display, `${at}.display`) };
 }
 
 function axis(value: unknown, at: string): Axis {
@@ -1924,7 +1902,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
+  if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode" || value === "task_names") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
@@ -2239,7 +2217,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const kinds = [
       "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
-      "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
+      "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",
     ] as const;
     const known = kinds.find((k) => k === kind);
@@ -2706,8 +2684,7 @@ function home(value: unknown, at: string): Home {
 function cityOn(value: unknown, at: string): CityOn {
   if (value === "tab") return value;
   const o = fields(value, at);
-  if ("pane" in o) return { pane: num(o.pane, `${at}.pane`) };
-  return { out: num(o.out, `${at}.out`) };
+  return { pane: num(o.pane, `${at}.pane`) };
 }
 
 function cityDrawn(value: unknown, at: string): CityDrawn {
@@ -3012,8 +2989,6 @@ export function snapshot(value: unknown): Snapshot {
     window: rect(o.window, "window"),
     window_active: bool(o.window_active, "window_active"),
     displays: list(display)(o.displays, "displays"),
-    out: list(tabOut)(o.out, "out"),
-    windows: list(appWindow)(o.windows, "windows"),
     parking: pair(o.parking, "parking"),
     return_key: orNull(str)(o.return_key, "return_key"),
     version: str(o.version, "version"),

@@ -373,12 +373,8 @@ impl Model {
         // Home's own tab is not kept: it is always there.
         // Nor Decisions: it ends with the run.
         let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions;
-        // Nor an empty stand-in for a tab out (`idle_stand_in`): the tab takes its place.
-        let stand_in = |id: u32| self.idle_stand_in(id).is_some();
-        let tabs = (self.tabs.iter().enumerate())
-            .filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space) && !stand_in(tab.id));
-        let shown = self.tabs[self.main_at()].id;
-        let shown = self.idle_stand_in(shown).unwrap_or(shown);
+        let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
+        let shown = self.tabs[self.active].id;
         for (index, tab) in tabs.take(MAX_TABS) {
             let Some(mut record) = self.tab_record(index, cwds, &histories) else { continue };
             let space = spaces.iter().position(|(of, ..)| *of == tab.space);
@@ -401,7 +397,6 @@ impl Model {
             record.layout = record.layout.as_ref().and_then(|tree| marks::renumber(tree, &ids));
             record.focused = record.focused.and_then(new_id);
             record.panes.iter_mut().for_each(|pane| pane.id = new_id(pane.id).unwrap_or(0));
-            // The main window's: a tab out folds in at the next start.
             if tab.id == shown {
                 selected = Some(records.len());
             }
@@ -464,7 +459,7 @@ impl Model {
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
         let repos_folded = self.repos_folded.iter().filter(listed).take(MAX_FOLDED).cloned().collect();
-        let home = *self.shown_space() == Owner::Home;
+        let home = *self.space() == Owner::Home;
         let (fill, extra) = (self.fill_display, Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
         let cameras = (self.cameras.views.iter())
@@ -887,7 +882,7 @@ mod tests {
         m.update(Action::ZoomOut);
         m.update(Action::ZoomCamera { step: CanvasStep::Zoom { factor: 0.5, about: [0.2, 0.2] } });
         let camera = m.zoom.as_ref().map(|z| z.camera);
-        let of = m.shown_space().clone();
+        let of = m.space().clone();
         m.update(Action::ZoomOut);
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         assert_eq!(file.spaces.iter().filter(|s| s.canvas.is_some()).count(), 1, "{:?}", file.spaces);

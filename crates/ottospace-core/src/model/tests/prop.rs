@@ -2388,12 +2388,8 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkBack,
     |g| Action::TalkFaces { open: g.rng.coin() },
     |_| Action::FillDisplay,
-    OUT_MAKERS[0],
-    OUT_MAKERS[1],
-    OUT_MAKERS[2],
-    OUT_MAKERS[3],
-    OUT_MAKERS[4],
-    OUT_MAKERS[5],
+    |_| Action::FillEnded,
+    |g| g.displays(),
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -2674,16 +2670,6 @@ const SLOT_MAKERS: [Make; 19] = [
     |g| Action::SlotResort { pane: g.slot_pane() },
 ];
 
-/// Displays and folds, also picked now and then once there are displays.
-const OUT_MAKERS: [Make; 6] = [
-    |g| g.displays(),
-    |g| Action::TabOut { tab: g.rng.coin().then(|| g.tab_id()) },
-    |g| Action::TabIn { tab: g.rng.coin().then(|| g.tab_id()) },
-    |g| Action::KeyWindow { tab: g.tab_id() },
-    |g| Action::FillWindow { out: g.rng.coin().then(|| g.tab_id()) },
-    |g| Action::FillEnded { out: g.rng.coin().then(|| g.tab_id()) },
-];
-
 /// The way out of each box and mode. Picked one time in 8: with every action as likely as any
 /// other, a run would sit behind the key reference for 40 steps.
 const WAYS_OUT: &[Action] = &[
@@ -2712,8 +2698,6 @@ fn random(rng: &mut Rng, m: &Model) -> Envelope {
         // The shell's look as the shell sends it: from anyone else it is refused or ignored, and a
         // slot would hardly ever take a window.
         3 if !m.slots.is_empty() => return Action::SlotWindows { look: Gen { rng, m }.look() }.sent_by(Origin::System),
-        // Folds, now and then, once there are displays: else a tab would hardly ever be out.
-        4 if !m.displays.is_empty() && rng.one_in(3) => rng.pick(&OUT_MAKERS)(&mut Gen { rng, m }),
         _ => rng.pick(MAKERS)(&mut Gen { rng, m }),
     };
     action.sent_by(rng.pick(&[Origin::User, Origin::User, Origin::Socket, Origin::System]))
@@ -2800,13 +2784,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ListenShow { on: true }
             // The user's ⌘⇧R with no conversation is `ListenShow`.
             | Action::TalkToggle
-            // The keyboard to a tab out's window and back, a tab folding in, the flag off.
-            | Action::TabOut { .. }
-            // A tab's menu: Fold out.
-            | Action::RowMenuChoose { .. }
-            | Action::TabIn { .. }
-            | Action::KeyWindow { .. }
-            | Action::SetDisplays { .. }
+            // The flag off.
             | Action::SetFeatures { .. }
             // Decisions opened: its tab is on show.
             | Action::DecisionsOpen
@@ -2833,43 +2811,16 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Tabs out: each a tab, not Home's, on a listed display that is not the main window's, one per
-/// display; none with the flag off. The keyboard is on a tab out exactly while the main window
-/// shows another (`away`), and then nothing of the main window's has it: a live app is the tab out's.
-fn check_out(m: &Model) -> Result<(), String> {
-    let on = m.features.on(Feature::MultiMonitor);
-    ensure!(on || (m.out.is_empty() && m.away.is_none()), "tabs out with the flag off: {:?}", m.out);
-    let tabs: Vec<u32> = m.out.iter().map(|out| out.tab).collect();
-    let shown: Vec<&String> = m.out.iter().map(|out| &out.display).collect();
-    ensure!(unique(&tabs) && unique(&shown), "a tab or a display out twice: {:?}", m.out);
-    for out in &m.out {
-        let at = m.tabs.iter().position(|tab| tab.id == out.tab);
-        ensure!(at.is_some() && out.tab != HOME_TAB, "tab {} out is no tab, or Home's", out.tab);
-        let listed = m.displays.iter().any(|d| d.uid == out.display);
-        ensure!(listed && !out.display.is_empty(), "tab {} out on display {:?}, not listed", out.tab, out.display);
-        ensure!(m.main_display.as_ref() != Some(&out.display), "tab {} out on the main window's display", out.tab);
-        let closing = at.is_some_and(|at| m.closing(&m.tabs[at].space));
-        ensure!(!closing, "tab {} out is a closing workspace's", out.tab);
-    }
-    let keys_out = m.is_out(m.tabs[m.active].id);
-    ensure!(keys_out == m.away.is_some(), "keyboard on tab {}, out {keys_out}, away {:?}", m.tabs[m.active].id, m.away);
-    if let Some(away) = m.away {
-        ensure!(m.tabs.iter().any(|tab| tab.id == away) && !m.is_out(away), "the main window shows tab {away}");
-        let chrome = m.talk.as_ref().is_some_and(|talk| talk.keys) || m.list.is_some() || m.rail_focus.is_some();
-        ensure!(!chrome && m.compose.is_none(), "the main window's chrome has the keyboard while it is out");
-        let mine = m.tree_at(m.active).map(Node::leaves).unwrap_or_default();
-        ensure!(m.live.is_none_or(|id| mine.contains(&id)), "app {:?} live, not the tab out's", m.live);
-    }
-    // The selection history names the main window's tab, never one out.
-    let main = m.tabs[m.main_at()].id;
-    for space in m.spaces.iter().filter(|space| space.of == *m.shown_space()) {
+/// The selection history names the tab on show.
+fn check_selected(m: &Model) -> Result<(), String> {
+    let main = m.tabs[m.active].id;
+    for space in m.spaces.iter().filter(|space| space.of == *m.space()) {
         ensure!(space.last == Some(main), "the selected space's last tab is {:?}, not {main}", space.last);
     }
     Ok(())
 }
 
-/// Zoomed out: with its flag, on tabs of the main window's space (never Home's), no app live over
-/// it, the keyboard in the main window.
+/// Zoomed out: with its flag, on tabs of the space on show (never Home's), no app live over it.
 fn check_zoom(m: &Model) -> Result<(), String> {
     // A placed tile is a tab's, at a snapped, finite corner.
     for (id, at) in &m.placed {
@@ -2880,7 +2831,7 @@ fn check_zoom(m: &Model) -> Result<(), String> {
     ensure!(m.features.on(Feature::ZoomOut), "zoomed out with the flag off");
     let tabs = m.zoom_tabs();
     ensure!(tabs.contains(&zoom.from) && tabs.contains(&zoom.selected), "zoomed out on {zoom:?}, tiles {tabs:?}");
-    ensure!(m.live.is_none() && m.away.is_none(), "zoomed out, live {:?}, away {:?}", m.live, m.away);
+    ensure!(m.live.is_none(), "zoomed out, live {:?}", m.live);
     // The camera inside its range, and never with every tile off screen: some reaches into the view.
     use crate::model::canvas::{self, NEAREST};
     let cam = zoom.camera;
@@ -3218,7 +3169,7 @@ fn check(m: &Model) -> Result<(), String> {
     check_cards(m)?;
     check_slots(m)?;
     check_offers(m)?;
-    check_out(m)?;
+    check_selected(m)?;
     check_reorder(m)?;
     // A bug report: only with a repository to file it in, over everything, its marks within bounds.
     if let Some(report) = &m.bug {
@@ -3337,7 +3288,7 @@ fn check(m: &Model) -> Result<(), String> {
     // A pane lets a city show only over its tab's city behind, and never under 0.6; an app pane never.
     for pane in &m.panes {
         let opacity = m.pane_opacity(pane.id);
-        let behind = m.city_behind().is_some() && m.tab_of(pane.id) == Some(m.tabs[m.main_at()].id);
+        let behind = m.city_behind().is_some() && m.tab_of(pane.id) == Some(m.tabs[m.active].id);
         let app = matches!(pane.kind, Kind::App { .. });
         ensure!(opacity == 1. || (behind && !app && opacity >= 0.6), "pane {} at {opacity}", pane.id);
     }
@@ -3485,7 +3436,7 @@ fn check(m: &Model) -> Result<(), String> {
             continue;
         }
         let mut of = vec![crate::listen::Dot::Space(tab.space.clone())];
-        if tab.space == *m.shown_space() {
+        if tab.space == *m.space() {
             of.push(crate::listen::Dot::Tab(tab.id));
         }
         want.extend(of.into_iter().filter(|dot| !want.contains(dot)).collect::<Vec<_>>());
@@ -3540,21 +3491,21 @@ fn check(m: &Model) -> Result<(), String> {
         let last = space.last.is_none_or(|id| tabs.iter().any(|at| m.tabs[*at].id == id));
         ensure!(last, "space {:?} last showed tab {:?}, not its", space.of, space.last);
     }
-    let selected: Vec<&Space> = m.spaces.iter().filter(|space| space.of == *m.shown_space()).collect();
+    let selected: Vec<&Space> = m.spaces.iter().filter(|space| space.of == *m.space()).collect();
     ensure!(selected.len() == 1 && !selected[0].hidden, "the selected space is hidden or not one: {selected:?}");
     // A terminal session looked at in place is over the space on show, and is a session.
     ensure!(
-        m.glance.as_ref().is_none_or(|(over, s)| over == m.shown_space() && matches!(s, Subject::Session { .. })),
+        m.glance.as_ref().is_none_or(|(over, s)| over == m.space() && matches!(s, Subject::Session { .. })),
         "a session in place over {:?}, the selected space is {:?}",
         m.glance,
-        m.shown_space()
+        m.space()
     );
     // One selection: the drawer is only ever on the selected space's conversation.
     ensure!(
-        m.talk.as_ref().is_none_or(|talk| Some(&talk.task) == m.space_subject(m.shown_space()).as_ref()),
+        m.talk.as_ref().is_none_or(|talk| Some(&talk.task) == m.space_subject(m.space()).as_ref()),
         "the drawer is on {:?}, the selected space is {:?}",
         m.talk,
-        m.shown_space()
+        m.space()
     );
     // The agent chip is there exactly while the selected space has a conversation and nothing
     // is in the drawer's place: no conversation open, new task, draft, inspector or
@@ -3563,19 +3514,19 @@ fn check(m: &Model) -> Result<(), String> {
     let busy = busy || m.inspector.is_some() || m.listen.shown;
     let chip = m.agent_chip();
     ensure!(
-        chip.is_some() == (m.space_subject(m.shown_space()).is_some() && !busy),
+        chip.is_some() == (m.space_subject(m.space()).is_some() && !busy),
         "the agent chip is {chip:?}: the selected space is {:?}, the drawer {:?}",
-        m.shown_space(),
+        m.space(),
         m.talk
     );
     if let Some(chip) = &chip {
         let its = m.shown_spaces().get(chip.space).map(|space| &space.of);
         ensure!(
-            Some(&chip.task) == m.space_subject(m.shown_space()).as_ref(),
+            Some(&chip.task) == m.space_subject(m.space()).as_ref(),
             "the agent chip is not the selected space's: {chip:?}"
         );
         ensure!(
-            its == Some(m.shown_space()) && !chip.line.is_empty(),
+            its == Some(m.space()) && !chip.line.is_empty(),
             "the agent chip names no space or says nothing: {chip:?}"
         );
     }
@@ -4121,7 +4072,7 @@ fn check(m: &Model) -> Result<(), String> {
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
-            MenuOf::Tab(id) => m.space_tabs(m.shown_space()).iter().any(|at| m.tabs[*at].id == *id),
+            MenuOf::Tab(id) => m.space_tabs(m.space()).iter().any(|at| m.tabs[*at].id == *id),
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
@@ -4195,7 +4146,7 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!book.kept, "workspace {:?} is kept and closing", book.name);
         ensure!(!m.workbook_rows().iter().any(|row| row.id == book.id), "closing workspace {:?} is listed", book.name);
         ensure!(
-            *m.shown_space() != of && m.shown_spaces().iter().all(|s| s.of != of),
+            *m.space() != of && m.shown_spaces().iter().all(|s| s.of != of),
             "closing {:?} is on the row",
             book.name
         );
@@ -4691,8 +4642,6 @@ struct Shell {
     visual: Option<PaneId>,
     /// Its window fills the display.
     filled: bool,
-    /// The tabs out whose windows fill theirs.
-    filled_out: Vec<u32>,
     /// What it keeps of the draft in the bar: (the draft, the capture's number).
     kept: Vec<(String, u32)>,
     /// The bug report whose window picture it holds.
@@ -4866,7 +4815,7 @@ impl Run {
         // The user's opening of a done task (a click, ↵, ⌘J) makes it a task again, its session gone on with (`revive`).
         let resume_before: Vec<TaskId> = m.finish.resume.clone();
         let done_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.state == State::Done).map(|t| t.id).collect();
-        let tab_before = m.tabs[m.main_at()].id;
+        let tab_before = m.tabs[m.active].id;
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
@@ -4949,7 +4898,7 @@ impl Run {
         };
         let task_worktrees_before = task_worktrees(m);
         let menu_before = m.row_menu.clone();
-        let rail_before = (m.shown_space().clone(), m.rail_selected());
+        let rail_before = (m.space().clone(), m.rail_selected());
         // Not Decisions': its front is its card's task, which moves on as cards are dealt with.
         let fronts_before: Vec<(Owner, TaskId)> = (m.spaces().iter())
             .filter(|space| space.of != Owner::Decisions)
@@ -4994,7 +4943,6 @@ impl Run {
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
-        let out_filled_before: Vec<u32> = m.out.iter().filter(|o| o.fill).map(|o| o.tab).collect();
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         let last_before = m.agent.last.clone();
         let slots_before = m.slots.clone();
@@ -5050,13 +4998,6 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was) = (m.sidebar.is_some(), m.drawer_collapsed());
         let decisions_before = m.decisions.is_some();
-        let (spaced_before, shown_before, out_before) = (
-            m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect::<Vec<_>>(),
-            m.shown_space().clone(),
-            m.tabs_out(),
-        );
-        let idle_before: Vec<u32> =
-            m.tabs.iter().map(|tab| tab.id).filter(|id| m.idle_stand_in(*id).is_some()).collect();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
             (m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), m.panes.iter().map(|p| p.id).collect::<Vec<_>>())
@@ -5116,12 +5057,12 @@ impl Run {
         ensure!(!zooms || made(m) == made_before, "{action:?} changed the tabs or panes");
         ensure!(zoom_before.is_some() || m.zoom.is_none() || origin == Origin::User, "{origin:?} zoomed out");
         if let (Some(was), None, true, Origin::User) = (&zoom_before, &m.zoom, zooms, origin) {
-            let main = m.tabs[m.main_at()].id;
+            let main = m.tabs[m.active].id;
             let into = match action {
                 Action::ZoomEnter { tab } => tab.unwrap_or(was.selected),
                 _ => was.from,
             };
-            ensure!(main == into || m.is_out(into), "left the overview of {was:?} for tab {main}, not {into}");
+            ensure!(main == into, "left the overview of {was:?} for tab {main}, not {into}");
         }
         // Only the user's own act opens Decisions: ⌘J, or Done (its key, the header's, or yes to its
         // question) that hid its workspace (#642: what needs you next shows instead).
@@ -5135,23 +5076,6 @@ impl Run {
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
             let collapses = rail_shown == Some(*item);
             ensure!(!collapses || m.drawer_collapsed(), "the user's click on the shown {item:?} left the drawer open");
-        }
-        // A fold out loses no tab of any space, and the main window keeps showing its space.
-        let folded = m.tabs_out().iter().any(|(tab, _)| !out_before.iter().any(|(was, _)| was == tab));
-        if matches!(action, Action::TabOut { .. }) && folded {
-            // But an empty stand-in, gone with the tab it stood for folding back in (a swap).
-            let kept = |(id, of): &(u32, Owner)| {
-                idle_before.contains(id) || m.tabs.iter().any(|tab| tab.id == *id && tab.space == *of)
-            };
-            let kept = spaced_before.iter().all(kept);
-            ensure!(kept, "a fold out lost a tab: {spaced_before:?}, then {:?}", m.tabs);
-            ensure!(*m.shown_space() == shown_before, "a fold out left {shown_before:?} for {:?}", m.shown_space());
-        }
-        // The same displays again move no tab: only a display plugged in takes one back.
-        if let (Action::SetDisplays { .. }, None) = (&action, &refused) {
-            let out = m.tabs_out();
-            m.update(action.clone().sent_by(Origin::System));
-            ensure!(m.tabs_out() == out, "the same displays again moved a tab: {out:?}, then {:?}", m.tabs_out());
         }
         // A pick is the user's own choice, or the one a restore kept for the pane, once its window came.
         let users_level =
@@ -5279,11 +5203,8 @@ impl Run {
         // Only the user puts the window over the menu bar and the Dock, now or in the run whose
         // layout is restored (a client's restore is refused); anyone's end of it tells the shell.
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
-        let fills = matches!(action, Action::FillDisplay | Action::FillWindow { .. }) && origin == Origin::User;
+        let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // So for a tab out's window, each its own.
-        let new = m.out.iter().find(|o| o.fill && !out_filled_before.contains(&o.tab));
-        ensure!(fills || new.is_none(), "{origin:?}'s {action:?} filled tab out {new:?}'s display");
         // A notice is said to the user: only their dismissal takes one off the bar, and only a
         // read of the settings (their line fixed or changed) puts one back. No input: one effect.
         let dismisses = matches!(action, Action::NoticeDismiss { .. });
@@ -5308,10 +5229,18 @@ impl Run {
         // line, its cursor and the keyboard; anyone else's waits. No click beside it loses the
         // line: it stays, or is put aside for the box's next opening.
         // A line of the user's put aside stays there until a box takes it back, or a later line
-        // of the user's is put aside: never for an empty line or a client's.
+        // of the user's is put aside: never for an empty line or a client's. That later line may be
+        // back in a box already: the empty place arrived at took it (seed 26).
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
-            ensure!(aside || m.compose.as_ref() == Some(&line), "{origin:?}'s {action:?} lost the line put aside");
+            let later = origin == Origin::User
+                && !m.compose_theirs
+                && line_before.as_ref().is_some_and(|l| !l.is_empty())
+                && m.compose_line() == line_before.as_ref();
+            ensure!(
+                aside || later || m.compose.as_ref() == Some(&line),
+                "{origin:?}'s {action:?} lost the line put aside"
+            );
         }
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
@@ -5538,7 +5467,7 @@ impl Run {
         // editor took the drawer from the transcript.
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
-            && m.shown_space() == of
+            && m.space() == of
             && m.rail().contains(item)
             && m.compose.is_none()
             && m.editing.is_none()
@@ -5721,7 +5650,7 @@ impl Run {
             for book in new {
                 let made = origin == Origin::User && book.tabs.is_empty() && book.live.is_empty();
                 ensure!(made, "{origin:?}'s + made workbook {:?} with {} tabs", book.name, book.tabs.len());
-                let shown = *m.shown_space() == Owner::Workbook { id: book.id } && m.layout.is_none();
+                let shown = *m.space() == Owner::Workbook { id: book.id } && m.layout.is_none();
                 ensure!(shown && !tabs_before.contains(&m.tabs[m.active].id), "+ did not show a new empty tab");
             }
         }
@@ -5763,7 +5692,7 @@ impl Run {
         ensure!(m.capture.is_none() || !m.compose_theirs, "a draft's title holds what a client wrote");
         // Only a move to a tab changes the tab on show, or its closing, or a pane put on Home:
         // the tab made for it is on show.
-        let tab_now = m.tabs[m.main_at()].id;
+        let tab_now = m.tabs[m.active].id;
         let left_home = tab_before == HOME_TAB && !tabs_before.contains(&tab_now);
         // "New window" for a new tab, asked from the tab on show: its window came, in the tab made for it.
         let asked_here = waited.as_ref().is_some_and(|wait| wait.tab_of.is_some() && wait.tab == tab_before);
@@ -6486,13 +6415,6 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
-                Effect::FillOut { tab, on } => {
-                    self.shell.filled_out.retain(|t| t != tab);
-                    if *on {
-                        ensure!(m.is_out(*tab), "tab {tab}'s window fills its display, but it is not out");
-                        self.shell.filled_out.push(*tab);
-                    }
-                }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
                     ensure!(labelled.contains(&own), "a control with no label is activated: {id:?}");
@@ -7144,10 +7066,6 @@ impl Run {
             "the shell holds a pane the model closed without a word"
         );
         ensure!(self.shell.filled == m.fill_display, "the shell's window fills the display: {}", self.shell.filled);
-        let mut filled_out: Vec<u32> = m.out.iter().filter(|o| o.fill).map(|o| o.tab).collect();
-        let mut shell_out = self.shell.filled_out.clone();
-        (filled_out.sort(), shell_out.sort());
-        ensure!(shell_out == filled_out, "the shell fills tabs out {shell_out:?}; the model {filled_out:?}");
         ensure!(self.shell.live == m.live, "the shell's live pane is {:?}; the model's {:?}", self.shell.live, m.live);
         ensure!(
             self.shell.visual == m.visual,
@@ -8562,7 +8480,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["marks", "transcripts", "multi_monitor", "decisions", "code_city"]).sent_by(Origin::System),
+        set_features(&["marks", "transcripts", "decisions", "code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8577,48 +8495,6 @@ fn seed_249_the_quick_box_waits_for_visual_mode() {
         set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
-    ])
-    .unwrap();
-}
-
-/// Decisions' tab folded out to another display, the user's Start agent on its card's task: it
-/// moved the main window off its tab.
-#[test]
-fn seed_123_start_agent_from_a_tab_out_keeps_the_main_windows_tab() {
-    let empty = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let add = |title: &str, priority| {
-        Action::TaskAdd { title: title.into(), priority, state: State::Triaged, tab: None, assign: empty() }.into()
-    };
-    let display =
-        |uid: &str, x| Display { uid: uid.into(), frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 };
-    let asked = Said::Permission {
-        ticket: 1,
-        tool: "AskUserQuestion".into(),
-        label: "AskUserQuestion".into(),
-        detail: Text::new(""),
-        len: 0,
-        cut: false,
-        claim: Text::new(""),
-        questions: vec![crate::ask::tests::question(2, false)],
-    };
-    replay(&[
-        add("a", 2),
-        add("b", 1),
-        Action::TaskTalk { id: 2 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, asked], at: 5 }
-            .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        Action::WorkbookNew { uid: "00000000000000a2".into() }.into(),
-        Action::SetDisplays {
-            displays: vec![display("d1", 0.0), display("d2", 1728.0), display("d3", -1920.0)],
-            main: Some("d1".into()),
-        }
-        .sent_by(Origin::System),
-        Action::TabOut { tab: None }.into(),
-        Action::Focus { pane: 1 }.sent_by(Origin::System),
-        Action::TalkStart.into(),
     ])
     .unwrap();
 }
@@ -8753,45 +8629,6 @@ fn seed_19637_a_close_question_goes_with_the_undo_not_a_clients_step() {
     }
 }
 
-#[test]
-fn seed_2876_a_hidden_workspace_gives_way_to_home_not_to_a_tab_out() {
-    let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
-    replay(&[
-        Action::SetDisplays { displays: vec![d("d1", 0.), d("d2", 1728.)], main: Some("d1".into()) }
-            .sent_by(Origin::System),
-        Action::NewEmptyTab.into(),
-        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
-        Action::TabOut { tab: None }.into(),
-        // A second temporary workspace, on show in the main window, then closed with ⌘⌃W.
-        Action::EditSettings.into(),
-        Action::SpaceHide { index: None }.into(),
-    ])
-    .unwrap();
-}
-
-/// A pane dropped from a tab out into a closing workspace's tab brings that workspace back: the
-/// main window shows it before the closing is settled.
-#[test]
-fn seed_4686_a_drop_from_a_tab_out_into_a_closing_workspace_brings_it_back() {
-    replay(&[
-        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::Open { kind: Kind::App { window: 2, title: "general".into(), bundle: Some("com.slack".into()), name: "Slack".into() }, axis: Axis::Down, beside: Some(1) }.sent_by(Origin::User),
-        Action::Open { kind: Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::WorktreeAdded { repo: "/tmp".into(), path: "/Users/me/My Notes".into(), asked: "relative".into(), fresh: true, repos: vec![Repo { name: "Ottospace".into(), path: "/code/canvas".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "2048".into(), path: "/Users/me/My Notes".into(), branch: Some("fix/zoom".into()) }, Worktree { name: "My Project".into(), path: "/Users/me/My Notes".into(), branch: None }] }, Repo { name: "2048".into(), path: "🏳\u{fe0f}\u{200d}🌈\u{202e}abcp1".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "relative".into(), branch: None }, Worktree { name: "My Project".into(), path: "e\u{301}>".into(), branch: None }] }, Repo { name: "My Project".into(), path: "/code/app".into(), branch: None, worktrees: vec![Worktree { name: "'''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''".into(), path: "/tmp".into(), branch: None }, Worktree { name: "app".into(), path: "/code/canvas".into(), branch: None }] }] }.sent_by(Origin::User),
-        Action::Adopt { kind: Kind::Empty, beside: Some(1), seen: None }.sent_by(Origin::User),
-        Action::SpaceHide { index: None }.sent_by(Origin::User),
-        Action::NewEmptyTab.sent_by(Origin::System),
-        Action::SpaceHide { index: None }.sent_by(Origin::User),
-        Action::OpenRepo { path: "🏳\u{fe0f}\u{200d}🌈\u{202e}abcp1".into(), axis: Axis::Right }.sent_by(Origin::System),
-        Action::SetDisplays { displays: vec![Display { uid: "d1".into(), frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 }, Display { uid: "d2".into(), frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 }], main: Some("d2".into()) }.sent_by(Origin::System),
-        Action::TabOut { tab: None }.sent_by(Origin::User),
-        Action::DropPane { source: 8, target: 2, zone: Zone::Left }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
 /// An agent's exit ends its turn: a turn started in the same batch, after the exit, starts none.
 #[test]
 fn seed_59164_a_turn_after_the_agent_exited_is_none() {
@@ -8817,62 +8654,6 @@ fn seed_59164_a_turn_after_the_agent_exited_is_none() {
     .unwrap();
 }
 
-/// The capture key on a pane out is dropped before any step: the Apps filter keeps its place.
-#[test]
-fn seed_8444_a_capture_of_a_pane_out_changes_nothing() {
-    let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
-    replay(&[
-        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
-        Action::SetDisplays { displays: vec![d("d1", 0.), d("d2", 1728.)], main: Some("d1".into()) }
-            .sent_by(Origin::System),
-        Action::TabOut { tab: None }.into(),
-        Action::ToggleSection { section: Section::Apps }.into(),
-        Action::AppsFilter { on: true }.into(),
-        Action::CaptureStart { pane: Some(1), draft: "@z".into(), word: "$s/".into(), facts: vec![], images: false }
-            .into(),
-    ])
-    .unwrap();
-}
-
-/// A system's step into a closing workspace leaves it closing: the main window gives way to its
-/// own tab before, not to the keyboard's tab out.
-#[test]
-fn seed_43608_a_closing_workspace_gives_way_to_the_main_windows_tab() {
-    let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
-    let app = |window: u32| Kind::App { window, title: format!("w{window}"), bundle: None, name: "app".into() };
-    replay(&[
-        Action::Open { kind: app(9), axis: Axis::Right, beside: None }.into(),
-        Action::Open { kind: app(12), axis: Axis::Right, beside: None }.into(),
-        Action::SetDisplays { displays: vec![d("d1", 0.), d("d2", 1728.)], main: Some("d1".into()) }
-            .sent_by(Origin::System),
-        Action::SpaceHide { index: Some(1) }.into(),
-        Action::EditSettings.into(),
-        Action::NewTab.into(),
-        Action::TabOut { tab: None }.into(),
-        Action::Enter { pane: 2 }.sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// A client's close of the main window's last tab here (its other one out) waits while the user
-/// types in the chat: the main window would show another space.
-#[test]
-fn seed_49498_a_clients_close_of_the_last_tab_here_waits_for_the_chat() {
-    let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
-    let known =
-        Known { names: Names { agents: vec!["claude".into()], skills: vec![] }, paths: vec![], entries: vec![] };
-    replay(&[
-        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
-        Action::NewTab.into(),
-        Action::SetDisplays { displays: vec![d("d1", 0.), d("d2", 1728.)], main: Some("d1".into()) }
-            .sent_by(Origin::System),
-        Action::TabOut { tab: Some(2) }.into(),
-        Action::TaskFromLine { line: "fix it @claude".into(), known, open: true }.into(),
-        Action::CloseTabAsked { index: None, running: vec![] }.sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
-
 /// A task's runner restored as Codex while its Claude agent's btw is open: the btw goes, as it is
 /// offered no more.
 #[test]
@@ -8894,21 +8675,6 @@ fn seed_83240_a_refused_inspector_filter_changes_nothing() {
     replay(&[Action::InspectorFilter { on: false }.sent_by(Origin::Socket)]).unwrap();
 }
 
-/// A mark's tab made and closed again in one step under a tab out: the selection history never
-/// names the tab out.
-#[test]
-fn seed_60520_the_selection_history_never_names_a_tab_out() {
-    replay(&[
-        restore_marks("[{\"id\":\"u2\",\"name\":\"\",\"key\":\"b\",\"target\":{\"tab\":{\"title\":\"app\",\"focused\":1,\"layout\":null,\"panes\":[],\"future\":1,\"x\":1}},\"future\":1,\"x\":1}]", "{\"z\":{\"a\":[1,null],\"b\":{\"c\":true}}}").sent_by(Origin::System),
-        Action::NewEmptyTab.sent_by(Origin::Socket),
-        Action::SetDisplays { displays: vec![Display { uid: "d1".into(), frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 }, Display { uid: "d2".into(), frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 }], main: Some("d1".into()) }.sent_by(Origin::System),
-        Action::TabOut { tab: None }.sent_by(Origin::User),
-        Action::NewTab.sent_by(Origin::Socket),
-        Action::MarkGo { mark: MarkRef::Place(0), axis: Axis::Right }.sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
 /// git's answer to a + opens the checkout as the user's click would, but leaves the task in front
 /// of a workspace as it was: only the user's step says who is in front. Fails on main too.
 #[test]
@@ -8920,45 +8686,6 @@ fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
         Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
         Action::WorktreeAdded { repo: "relative".into(), path: "/code/app".into(), asked: "/code/app-2".into(), fresh: true, repos: vec![Repo { name: "canvas".into(), path: "relative".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "/code/app".into(), branch: None }] }, Repo { name: "app".into(), path: "/tmp".into(), branch: Some("main".into()), worktrees: vec![] }, Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "canvas".into(), path: "/Users/me/My Notes".into(), branch: None }, Worktree { name: "$#".into(), path: "İ#".into(), branch: Some("fix/zoom".into()) }] }] }.sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-#[test]
-fn seed_2676_no_capture_of_a_pane_out() {
-    let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
-    replay(&[
-        Action::SetDisplays { displays: vec![d("d1", 0.), d("d2", 1728.)], main: Some("d1".into()) }
-            .sent_by(Origin::System),
-        Action::Adopt { kind: Kind::Terminal, beside: Some(7), seen: None }.into(),
-        Action::TabOut { tab: Some(1) }.into(),
-        // The capture would annotate a pane the main window does not show.
-        Action::CaptureStart {
-            pane: None,
-            draft: "u1".into(),
-            word: "k3f9a2c41b7d".into(),
-            facts: vec![],
-            images: true,
-        }
-        .into(),
-    ])
-    .unwrap();
-}
-
-#[test]
-fn seed_1400_the_keyboards_tab_out_closed_leaves_the_main_windows_tab() {
-    let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
-    let displays = vec![d("d1", 0.), d("d2", 1728.), d("d3", -1920.)];
-    replay(&[
-        Action::SetDisplays { displays, main: Some("d3".into()) }.sent_by(Origin::System),
-        Action::EditSettings.into(),
-        Action::Close { pane: Some(1) }.sent_by(Origin::System),
-        Action::NewTab.sent_by(Origin::Socket),
-        Action::WorkbookKeep { workbook: 1 }.into(),
-        Action::Adopt { kind: Kind::Terminal, beside: Some(1), seen: None }.into(),
-        Action::TabOut { tab: Some(1) }.into(),
-        // Tab 1, empty, closes with its workspace: the main window still shows tab 2.
-        restore_workbooks("[]").sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -10665,7 +10392,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots", "multi_monitor"]).into(),
+        set_features(&["slots"]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])
@@ -10745,71 +10472,6 @@ fn seed_33152_a_new_window_for_a_new_tab_shows_its_tab() {
     .unwrap();
 }
 
-/// A client's jump to a mark while a tab is out: the main window's tab moved when the tabs out
-/// settled, after its space took the tab before as its last. The next step, refused, put it right.
-#[test]
-fn seed_37143_the_main_windows_space_keeps_the_tab_it_shows_after_a_tab_out_settles() {
-    let marks = "[{\"id\":\"name:flicker\",\"name\":\"flicker\",\"target\":{\"tab\":{\"title\":\"app\",\"task\":3,\"focused\":4,\"layout\":null,\"panes\":[]}}}]";
-    let display =
-        |uid: &str, x| Display { uid: uid.into(), frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 };
-    replay(&[
-        restore_marks(marks, "{}").into(),
-        Action::SetDisplays { displays: vec![display("d1", 0.0), display("d2", 1728.0)], main: Some("d2".into()) }
-            .sent_by(Origin::System),
-        Action::NewTab.into(),
-        Action::EditSettings.into(),
-        Action::NewTab.into(),
-        Action::TabOut { tab: None }.into(),
-        Action::MarkGo { mark: MarkRef::Place(0), axis: Axis::Down }.sent_by(Origin::Socket),
-        Action::CalendarJoin { id: 9 }.sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// A tab out, a worktree made meanwhile, ⌘T, then ⌘⇧O again on the new tab: a fold out keeps the
-/// main window on its space.
-#[test]
-fn seed_914_a_second_fold_out_keeps_the_main_windows_space() {
-    let display =
-        |uid: &str, x| Display { uid: uid.into(), frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 };
-    let worktree = |name: &str, path: &str, branch: &str| Worktree {
-        name: name.into(),
-        path: path.into(),
-        branch: Some(branch.into()),
-    };
-    let repos = vec![
-        Repo {
-            name: "#x>y🏳\u{fe0f}\u{200d}🌈🏳\u{fe0f}\u{200d}🌈".into(),
-            path: "/code/app-2".into(),
-            branch: None,
-            worktrees: vec![],
-        },
-        Repo {
-            name: "My Project".into(),
-            path: "/code/app".into(),
-            branch: Some("fix/zoom".into()),
-            worktrees: vec![worktree("  ", "/code/canvas", "fix/zoom"), worktree("2048", "/tmp", "main")],
-        },
-    ];
-    replay(&[
-        Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::User),
-        Action::SetDisplays { displays: vec![display("d1", 0.0), display("d2", 1728.0)], main: Some("d1".into()) }
-            .sent_by(Origin::User),
-        Action::TabOut { tab: None }.sent_by(Origin::User),
-        Action::WorktreeAdded {
-            repo: "@\\".into(),
-            path: "/tmp".into(),
-            asked: "/code/app-2".into(),
-            fresh: true,
-            repos,
-        }
-        .sent_by(Origin::System),
-        Action::NewTab.sent_by(Origin::User),
-        Action::TabOut { tab: None }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
 /// A client's Adopt with no pane beside it, while a temporary workspace closes: its pane went
 /// into the closing workspace's tab.
 #[test]
@@ -10851,11 +10513,9 @@ fn seed_3397_a_clients_adopt_adds_nothing_to_a_closing_workspace() {
             main: Some("d1".into()),
         }
         .sent_by(Origin::User),
-        Action::TabOut { tab: None }.sent_by(Origin::User),
         Action::NewEmptyTab.sent_by(Origin::System),
         Action::Close { pane: Some(3) }.sent_by(Origin::Socket),
         Action::SpaceHide { index: None }.sent_by(Origin::User),
-        Action::KeyWindow { tab: 2 }.sent_by(Origin::User),
         Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: Some(1) }.sent_by(Origin::User),
         Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.sent_by(Origin::Socket),
     ])
@@ -11378,6 +11038,39 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
     .unwrap();
 }
 
+/// Decisions, opened from a temporary workspace the user then closed, ended (its flag off) and went
+/// back to that workspace's tab: closing, it was on the row again.
+#[test]
+fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SettingPropose {
+            key: "tasks_view".into(),
+            value: "\"project\"".into(),
+            why: "$'\u{202e}abc\0".into(),
+            current: None,
+            now: 1000001,
+        }
+        .sent_by(Origin::User),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
+        set_features(&[
+            "apps_section",
+            "transcripts",
+            "session_waits",
+            "projects",
+            "terminal_tasks",
+            "zoom_out",
+            "decision_sources",
+            "city_live_layer",
+            "city_kinds",
+            "ax_mode",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A session looked at in place (`terminal_tasks`), the flag turned off, then Resume: it went
 /// on in a tab of its own, changing the tab on show.
 #[test]
@@ -11462,6 +11155,86 @@ fn seed_171_a_hide_after_decisions_lost_its_question_ends_only_the_card() {
             Action::TaskGo { id: None }.sent_by(Origin::User),
             restore_tasks("[{\"id\":1000000000,\"title\":\"fix\",\"state\":\"review\",\"priority\":3,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":null,\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"code-review\"],\"created\":18446744073709551615,\"session\":null,\"title_generated\":true,\"materials\":[],\"refs\":[],\"started_at\":1},{\"id\":0,\"title\":\"\\\\ \",\"state\":\"stale\",\"priority\":200,\"snoozed_until\":null,\"dismissed\":true,\"project\":\"שלום\\\"👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":null,\"folder\":\"/tmp\",\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"deploy\",\"path\":\"/code/app\",\"asked\":\"/code/app\",\"root\":\"/w\",\"removed\":false},\"agent\":\"Claude Code\",\"paths\":[\"/Users/me/My Notes\"],\"resolved\":[\"/Users/me/My Notes\",\"/tmp\"],\"skills\":[\"deploy\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"مرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبا\"],\"refs\":[],\"started_at\":1},{\"id\":2,\"title\":\"zoom\",\"state\":\"done\",\"priority\":3,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\u{202e}abcS>y\",\"agent\":\"Claude Code\",\"paths\":[\"relative\",\"/code/app-2\"],\"resolved\":[],\"skills\":[\"deploy\",\"deploy\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"1-k3f9a2c41b7d/x.json\",\"2-k3f9a2c41b7d/1.json\",\"1-k3f9a2c41b7d/1.json\"],\"refs\":[],\"work\":[{\"runner\":\"\u{202e}abca\u{300}\u{301}\u{302}\\\\مرحبا\",\"session\":\"8f14e45f-ceea-467f-a8d3-0242ac130004\",\"clock\":{\"ms\":1,\"last\":1,\"day\":200000000,\"day_ms\":0},\"tokens\":[{\"model\":\"$a\u{300}\u{301}\u{302}~/\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null},{\"runner\":\"codex\",\"session\":\"ǅ\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":0,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"\",\"sub\":true,\"input\":18446744073709551615,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":0}],\"colour\":255,\"routine\":\"routine-2\"}]", 5).sent_by(Origin::System),
             Action::SpaceHide { index: Some(99) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The user's hide of Decisions with a new line in the box, an older one put aside: the new one
+/// is put aside over it, then the empty place arrived at opens its box with it.
+#[test]
+fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
+        set_features(&[
+            "marks",
+            "apps_section",
+            "transcripts",
+            "slots",
+            "agent_mode",
+            "decisions",
+            "session_waits",
+            "projects",
+            "zoom_out",
+            "decision_sources",
+            "city_live_layer",
+            "review",
+            "city_wall_names",
+            "city_kinds",
+            "web_panes",
+            "system_usage",
+            "place_box",
+        ])
+        .sent_by(Origin::System),
+        Action::Focus { pane: 3 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
+        Action::SpaceHideAsked {
+            index: None,
+            running: vec![
+                Running { pane: 1, program: None, background: false },
+                Running { pane: 2, program: None, background: false },
+                Running { pane: 5, program: None, background: false },
+                Running { pane: 6, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }

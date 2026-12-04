@@ -40,7 +40,6 @@ pub enum Binding {
     TabNumber,
     NextTab,
     CloseTab,
-    FoldTab,
     /// ⌘⇧\, every tab at once (`zoom_out`).
     ZoomOut,
     SaveWorkbook,
@@ -100,7 +99,6 @@ pub const ALL: &[Binding] = &[
     Binding::TabNumber,
     Binding::NextTab,
     Binding::CloseTab,
-    Binding::FoldTab,
     Binding::ZoomOut,
     Binding::SaveWorkbook,
     Binding::NewTask,
@@ -154,7 +152,6 @@ impl Binding {
             Binding::NewTab => &[C::NewTab],
             Binding::NextTab => &[C::NextTab, C::PrevTab],
             Binding::CloseTab => &[C::CloseTab],
-            Binding::FoldTab => &[C::FoldTab],
             Binding::ZoomOut => &[C::ZoomOut],
             Binding::SaveWorkbook => &[C::SaveWorkbook],
             Binding::NewTask => &[C::NewTask],
@@ -223,7 +220,6 @@ impl Binding {
             | B::TabNumber
             | B::NextTab
             | B::CloseTab
-            | B::FoldTab
             | B::ZoomOut
             | B::SaveWorkbook
             | B::MarkJump
@@ -267,7 +263,6 @@ impl Binding {
             B::TabNumber => "Go to tab",
             B::NextTab => "Next / previous tab",
             B::CloseTab => "Close tab",
-            B::FoldTab => "Tab out to another display / back in",
             B::ZoomOut => "Every tab at once / back in",
             B::SaveWorkbook => "Save tab as workspace",
             B::MarkJump => "Go to mark by letter",
