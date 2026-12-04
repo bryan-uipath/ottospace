@@ -1153,6 +1153,8 @@ export interface TaskRow {
   pending: ({ kind: "question"; shown: number; of: number } | { kind: "permission" })[];
   /** The waiting cards past those lines (`+N more`). */
   more: number;
+  /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
+  needs: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */
