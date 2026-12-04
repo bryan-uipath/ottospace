@@ -552,15 +552,17 @@ impl Workspace {
         let (mut brief, name) = (brief.clone(), name.to_string());
         let work = cx.background_executor().spawn(async move {
             for kept in &mut brief.materials {
-                let job = jobs.iter().find(|job| job.0 == kept.n);
-                let png = job.and_then(|(_, png, pixels, scale)| {
-                    let png =
-                        png.as_ref().map(|image| image.bytes.clone()).or_else(|| encode(pixels.as_ref()?, *scale))?;
-                    let drawn = image::annotate(&png, &kept.annotations, theme::SNEAK, *scale)?;
-                    Some((png, drawn))
-                });
-                // Named in the brief: both files are written, or neither is named.
+                // Named in the brief: both files are written, or neither is named. Drawn only then.
                 if kept.image.is_some() {
+                    let job = jobs.iter().find(|job| job.0 == kept.n).filter(|_| dir.is_some());
+                    let png = job.and_then(|(_, png, pixels, scale)| {
+                        let png = png
+                            .as_ref()
+                            .map(|image| image.bytes.clone())
+                            .or_else(|| encode(pixels.as_ref()?, *scale))?;
+                        let drawn = image::annotate(&png, &kept.annotations, theme::SNEAK, *scale)?;
+                        Some((png, drawn))
+                    });
                     let n = kept.n;
                     let written = dir.as_ref().zip(png.as_ref()).is_some_and(|(dir, (png, drawn))| {
                         let taken = config::write_private(dir, &format!("{n}.png"), png);
