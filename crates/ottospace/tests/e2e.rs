@@ -15949,7 +15949,7 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another
-/// workspace is not read; with no pass, no app pane is read.
+/// workspace is not read; `tasks` lists the inbox; with no pass, no app pane is read.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
@@ -16009,6 +16009,7 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
             ("app_read", json!({"pane": mail})),
             ("type", json!({"pane": 1, "text": "ls\r"})),
             ("capture", json!({"pane": theirs})),
+            ("tasks", json!({})),
         ],
     );
     assert!(replies[0]["result"]["instructions"].as_str().is_some_and(|i| i.contains("`workspace`")));
@@ -16026,6 +16027,10 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     assert!(text(&replies[3]).contains("no window"), "granted, read, and no window: {}", text(&replies[3]));
     assert_eq!(replies[4]["error"]["message"], "no tool type", "no tool types into a terminal");
     assert!(text(&replies[5]).contains("not in task 1's workspace"), "{}", text(&replies[5]));
+    // The inbox, as `task_list`: the task with its group.
+    let inbox: Value = serde_json::from_str(&text(&replies[6])).expect("the inbox");
+    assert_eq!((&inbox["inbox"][0]["id"], &inbox["inbox"][0]["title"]), (&json!(1), &json!("first")), "{inbox}");
+    assert!(inbox["inbox"][0]["group"].is_string(), "{inbox}");
     // No pass: nothing read, and `workspace` only of a pane named.
     let anyone = talk(None, &[("app_read", json!({"pane": mail})), ("workspace", json!({"pane": mail}))]);
     assert!(text(&anyone[1]).contains("only a task's agent"), "{}", text(&anyone[1]));
