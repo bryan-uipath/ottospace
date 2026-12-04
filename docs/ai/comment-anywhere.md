@@ -32,14 +32,18 @@ captured … never the screen, never a window it does not host". Capture itself 
 
 ## The box rules (`ottospace_core::block`, built)
 
-Over the chain from the window to the deepest node holding the point (deepest, then smallest):
+Over the chain from the window to the deepest node whose own frame holds the point (deepest,
+then smallest; a node with no frame is passed through, never chosen):
 
 1. Never a block: text runs, images, `AXUnknown`, the window, a web area, a scroll area, anything
    under 16×12 points.
-2. A control or a header is taken as it is.
-3. A cell gives its row.
-4. A list, table or outline item beats its parts, up to 4 levels up.
-5. A container's own blank space gives nothing.
+2. From the deepest block up, within 4 levels: a cell (not a header) gives its row, also from a
+   field inside it (Finder's name).
+3. Else the nearest control (a text area too), header (`AXSortButton` cells too) or list, table or
+   outline item.
+4. Else the deepest block, unless the point is on a container's own blank space: nothing.
+
+A `Pick` is a value of the tree it came from: a tree read again is picked again.
 
 Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 `AXRangeForPosition`), and the picture fallback for apps that expose no tree.

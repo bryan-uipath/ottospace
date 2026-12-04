@@ -5,10 +5,10 @@
 use crate::ax::{Frame, Node};
 
 /// The smallest block, in points: anything smaller is a part of one (an icon, a line's run).
-pub const MIN_W: f64 = 16.0;
-pub const MIN_H: f64 = 12.0;
+pub(crate) const MIN_W: f64 = 16.0;
+pub(crate) const MIN_H: f64 = 12.0;
 /// How far above a part its list or table item may be and still be taken for it.
-pub const ITEM_REACH: usize = 4;
+pub(crate) const ITEM_REACH: usize = 4;
 
 /// Never a block: text runs and images are parts; the window, a web area or a scroll area is all
 /// of what shows.
@@ -19,6 +19,7 @@ const CONTROLS: &[&str] = &[
     "AXButton",
     "AXLink",
     "AXTextField",
+    "AXTextArea",
     "AXSearchField",
     "AXComboBox",
     "AXCheckBox",
@@ -32,19 +33,17 @@ const CONTROLS: &[&str] = &[
 /// The children of these are items: a message of a list, a row of a table.
 const LISTS: &[&str] = &["AXList", "AXTable", "AXOutline"];
 
-/// A pick at a point: the chain of nodes from the window down to the deepest one holding it, and
-/// the depths along it that can be a block. `at` is the one chosen.
+/// A pick at a point: the blocks along the chain from the window down to the deepest node
+/// holding it, outermost first, and the one chosen. A value of the tree it was made from: a tree
+/// read again is picked again (paths move when nodes come and go).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pick {
-    /// Child indices from the window to the deepest node holding the point.
-    pub path: Vec<usize>,
-    /// Depths along `path` (0: the window) that can be a block, outermost first.
-    pub depths: Vec<usize>,
-    /// Index into `depths`.
+    pub blocks: Vec<Block>,
+    /// Index into `blocks`.
     pub at: usize,
 }
 
-/// The block chosen: its path from the window, frame (global points, as read) and role.
+/// A block: its path from the window, frame (global points, as read) and role.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub path: Vec<usize>,
@@ -53,29 +52,35 @@ pub struct Block {
 }
 
 impl Pick {
-    /// What a click at `point` (global points) takes in the window `root`, by the box rules:
-    /// a control or a header as it is, a cell's row, a list item over its parts, else the deepest block.
-    /// `None`: nothing there is a block, or the point is on a container's own blank space.
+    /// What a click at `point` (global points) takes in the window `root`. From the deepest
+    /// block up, within `ITEM_REACH`: a cell gives its row; else the nearest control, header or
+    /// list item; else the deepest block. `None`: nothing there is a block, or the point is on
+    /// the blank space of a container that is none of those.
     pub fn at(root: &Node, point: [f64; 2]) -> Option<Pick> {
         let path = chain_at(root, point)?;
         let chain = nodes(root, &path)?;
-        let deepest = chain.last()?;
-        let blank = !deepest.children.is_empty() && !is_control(deepest) && !is_item(&chain, chain.len() - 1);
-        if blank {
-            return None;
-        }
         let depths: Vec<usize> = (0..chain.len()).filter(|&d| is_block(chain[d])).collect();
         let start = *depths.last()?;
-        let chosen = if is_control(chain[start]) || is_header(chain[start]) {
-            start
-        } else if let Some(row) = row_of_cell(&chain, start) {
-            row
-        } else {
-            let reach = start.saturating_sub(ITEM_REACH);
-            (reach..=start).rev().find(|&d| is_block(chain[d]) && is_item(&chain, d)).unwrap_or(start)
-        };
+        let near = (start.saturating_sub(ITEM_REACH)..=start).rev().filter(|&d| is_block(chain[d]));
+        let cell = near.clone().find(|&d| chain[d].role == "AXCell" && !is_header(chain[d]));
+        let row = cell.and_then(|d| d.checked_sub(1)).filter(|&r| chain[r].role == "AXRow" && is_block(chain[r]));
+        let taken = |d: &usize| is_control(chain[*d]) || is_header(chain[*d]) || is_item(&chain, *d);
+        let chosen = row.or_else(|| near.clone().find(taken));
+        // A container's own blank space: no child holds the point, and nothing round it is taken.
+        if chosen.is_none() && !chain[chain.len() - 1].children.is_empty() {
+            return None;
+        }
+        let chosen = chosen.unwrap_or(start);
+        let blocks: Vec<Block> = depths
+            .iter()
+            .map(|&d| Block {
+                path: path[..d].to_vec(),
+                frame: chain[d].frame.unwrap_or_default(),
+                role: chain[d].role.clone(),
+            })
+            .collect();
         let at = depths.iter().position(|&d| d == chosen)?;
-        Some(Pick { path, depths, at })
+        Some(Pick { blocks, at })
     }
 
     /// ↑: the next block round this one. False at the outermost.
@@ -87,42 +92,44 @@ impl Pick {
 
     /// ↓: the next block inside this one, towards the point. False at the deepest.
     pub fn narrow(&mut self) -> bool {
-        let narrower = self.at + 1 < self.depths.len();
+        let narrower = self.at + 1 < self.blocks.len();
         self.at += usize::from(narrower);
         narrower
     }
 
-    /// The block chosen, read from `root`. `None` if the tree no longer has it.
-    pub fn block(&self, root: &Node) -> Option<Block> {
-        let path = self.path.get(..*self.depths.get(self.at)?)?.to_vec();
-        let node = nodes(root, &path)?.pop()?;
-        Some(Block { path, frame: node.frame?, role: node.role.clone() })
+    /// The block chosen.
+    pub fn block(&self) -> &Block {
+        &self.blocks[self.at]
     }
 }
 
-/// The path to the deepest node whose frame holds `point`; of two as deep, the smaller. A node
-/// with no frame is passed through to its children. `None`: the window does not hold it.
-pub fn chain_at(root: &Node, point: [f64; 2]) -> Option<Vec<usize>> {
-    // (path, area of its last framed node) of the best found so far.
-    fn walk(node: &Node, point: [f64; 2], path: &mut Vec<usize>, area: f64, best: &mut Option<(Vec<usize>, f64)>) {
-        let area = match node.frame {
-            Some(f) if holds(&f, point) => f.w * f.h,
+/// The path to the deepest node whose own frame holds `point`; of two as deep, the smaller. A
+/// node with no frame is passed through to its children, never chosen. `None`: the window does
+/// not hold it.
+pub(crate) fn chain_at(root: &Node, point: [f64; 2]) -> Option<Vec<usize>> {
+    // (path, area) of the best found so far.
+    fn walk(node: &Node, point: [f64; 2], path: &mut Vec<usize>, best: &mut Option<(Vec<usize>, f64)>) {
+        match node.frame {
+            Some(f) if holds(&f, point) => {
+                let area = f.w * f.h;
+                let better =
+                    best.as_ref().is_none_or(|(p, a)| path.len() > p.len() || (path.len() == p.len() && area < *a));
+                if better {
+                    *best = Some((path.clone(), area));
+                }
+            }
             Some(_) => return,
-            None => area,
-        };
-        let better = best.as_ref().is_none_or(|(p, a)| path.len() > p.len() || (path.len() == p.len() && area < *a));
-        if better {
-            *best = Some((path.clone(), area));
+            None => {}
         }
         for (i, child) in node.children.iter().enumerate() {
             path.push(i);
-            walk(child, point, path, area, best);
+            walk(child, point, path, best);
             path.pop();
         }
     }
     root.frame.filter(|f| holds(f, point))?;
     let mut best = None;
-    walk(root, point, &mut Vec::new(), f64::INFINITY, &mut best);
+    walk(root, point, &mut Vec::new(), &mut best);
     best.map(|(path, _)| path)
 }
 
@@ -149,24 +156,15 @@ fn is_control(node: &Node) -> bool {
     CONTROLS.contains(&node.role.as_str())
 }
 
-/// e.g. `AXCell` with subrole `AXSortButton`... any header: a column's or a row's.
+/// A column's or a row's header: e.g. `AXColumnHeader`, or an `AXCell` with subrole `AXSortButton`.
 fn is_header(node: &Node) -> bool {
-    node.role.contains("Header") || node.subrole.as_deref().is_some_and(|s| s.contains("Header"))
+    let sub = node.subrole.as_deref().unwrap_or_default();
+    node.role.contains("Header") || sub.contains("Header") || sub == "AXSortButton"
 }
 
 /// The node at `depth` is an item of a list, a table or an outline: a row, or a list's child.
 fn is_item(chain: &[&Node], depth: usize) -> bool {
     chain[depth].role == "AXRow" || depth > 0 && LISTS.contains(&chain[depth - 1].role.as_str())
-}
-
-/// A cell (not a header) at `depth` gives the row just above it.
-fn row_of_cell(chain: &[&Node], depth: usize) -> Option<usize> {
-    let cell = chain[depth];
-    if cell.role != "AXCell" || is_header(cell) {
-        return None;
-    }
-    let row = depth.checked_sub(1)?;
-    (chain[row].role == "AXRow" && is_block(chain[row])).then_some(row)
 }
 
 #[cfg(test)]
@@ -187,7 +185,7 @@ mod tests {
     }
 
     fn picked(root: &Node, point: [f64; 2]) -> Option<(String, Vec<usize>)> {
-        let block = Pick::at(root, point)?.block(root)?;
+        let block = Pick::at(root, point)?.block().clone();
         Some((block.role, block.path))
     }
 
@@ -213,20 +211,22 @@ mod tests {
 
     #[test]
     fn a_point_in_a_message_picks_the_message_not_its_line() {
-        // The text's group is 3 levels under the message: the item beats its parts.
-        assert_eq!(picked(&chat(), [100., 130.]), Some(("AXGroup".into(), vec![0, 0, 1])));
+        // Inside the text's group, 2 levels under the message: the item beats its parts.
+        assert_eq!(picked(&chat(), [100., 140.]), Some(("AXGroup".into(), vec![0, 0, 1])));
+        // Below the text's one line, in its group's blank space: still the message.
+        assert_eq!(picked(&chat(), [100., 150.]), Some(("AXGroup".into(), vec![0, 0, 1])));
     }
 
     #[test]
     fn widen_and_narrow_walk_the_blocks_along_the_chain() {
         let root = chat();
         let mut pick = Pick::at(&root, [100., 140.]).unwrap();
-        assert_eq!(pick.block(&root).unwrap().path, vec![0, 0, 1]);
+        assert_eq!(pick.block().path, vec![0, 0, 1]);
         assert!(pick.narrow());
-        assert_eq!(pick.block(&root).unwrap().path, vec![0, 0, 1, 1]);
+        assert_eq!(pick.block().path, vec![0, 0, 1, 1]);
         assert!(!pick.narrow(), "the deepest block: the static text is a part");
         assert!(pick.widen() && pick.widen());
-        assert_eq!(pick.block(&root).unwrap().role, "AXList");
+        assert_eq!(pick.block().role, "AXList");
         assert!(!pick.widen(), "the web area and the window are never blocks");
     }
 
@@ -281,9 +281,45 @@ mod tests {
     }
 
     #[test]
-    fn a_block_gone_from_a_tree_read_again_is_none() {
-        let root = chat();
-        let pick = Pick::at(&root, [100., 130.]).unwrap();
-        assert_eq!(pick.block(&window(vec![])), None);
+    fn the_nearest_control_beats_the_item_round_it() {
+        // AXList > AXRow > AXButton > AXGroup > text: the button, not the row.
+        let inner = node("AXGroup", [20., 20., 60., 20.], vec![node("AXStaticText", [20., 20., 60., 14.], vec![])]);
+        let button = node("AXButton", [20., 20., 80., 30.], vec![inner]);
+        let row = node("AXRow", [0., 0., 300., 60.], vec![button]);
+        let root = window(vec![node("AXList", [0., 0., 300., 200.], vec![row])]);
+        assert_eq!(picked(&root, [30., 25.]), Some(("AXButton".into(), vec![0, 0, 0])));
+        // A text area in a row is taken as it is.
+        let area = node("AXTextArea", [10., 10., 100., 40.], vec![]);
+        let root =
+            window(vec![node("AXList", [0., 0., 300., 200.], vec![node("AXRow", [0., 0., 300., 60.], vec![area])])]);
+        assert_eq!(picked(&root, [20., 20.]), Some(("AXTextArea".into(), vec![0, 0, 0])));
+    }
+
+    #[test]
+    fn a_cell_gives_its_row_even_from_a_field_inside_it() {
+        // Finder's list view: the name is a text field in a cell.
+        let field = node("AXTextField", [20., 20., 80., 16.], vec![]);
+        let cell = node("AXCell", [0., 20., 120., 20.], vec![field]);
+        let row = node("AXRow", [0., 20., 300., 20.], vec![cell]);
+        let root = window(vec![node("AXTable", [0., 0., 300., 200.], vec![row])]);
+        assert_eq!(picked(&root, [30., 25.]), Some(("AXRow".into(), vec![0, 0])));
+    }
+
+    #[test]
+    fn a_sort_button_cell_is_a_header() {
+        let mut header = node("AXCell", [0., 0., 100., 20.], vec![]);
+        header.subrole = Some("AXSortButton".into());
+        let row = node("AXRow", [0., 0., 300., 20.], vec![header]);
+        let root = window(vec![node("AXTable", [0., 0., 300., 200.], vec![row])]);
+        assert_eq!(picked(&root, [10., 10.]), Some(("AXCell".into(), vec![0, 0, 0])));
+    }
+
+    #[test]
+    fn a_frameless_leaf_never_hides_what_holds_the_point() {
+        let mut empty = node("AXGroup", [0., 0., 0., 0.], vec![node("AXGroup", [0., 0., 0., 0.], vec![])]);
+        empty.frame = None;
+        empty.children[0].frame = None;
+        let root = window(vec![node("AXButton", [10., 10., 80., 20.], vec![]), empty]);
+        assert_eq!(picked(&root, [20., 20.]), Some(("AXButton".into(), vec![0])));
     }
 }
