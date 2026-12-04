@@ -7515,25 +7515,13 @@ impl Workspace {
             .child(body)
     }
 
-    /// A pane's header text: a terminal's directory and program, an app's window title, nothing
-    /// for an empty pane, `Slot · Zoom` for a slot that waits.
-    /// What names `pane` where a word must: its title, else its kind's (a drag's chip, a pane tab).
+    /// What names `pane` where a word must (a drag's chip, a pane tab): its title, else its kind's.
     pub(crate) fn pane_label(&self, pane: &Pane) -> SharedString {
-        let title = self.pane_title(pane);
-        match &pane.kind {
-            _ if !title.is_empty() => title.into(),
-            Kind::App { name, .. } => name.clone().into(),
-            Kind::Terminal => "Terminal".into(),
-            Kind::Empty => "Empty pane".into(),
-            Kind::Slot { name, .. } => format!("Slot · {name}").into(),
-            Kind::File { .. } => "File".into(),
-            Kind::Explorer { .. } => "Explorer".into(),
-            Kind::Review { .. } => "Review".into(),
-            Kind::Decision => ottospace_core::model::decisions::NAME.into(),
-            Kind::Web { .. } => "Web".into(),
-        }
+        label_of(&pane.kind, self.pane_title(pane))
     }
 
+    /// A pane's header text: a terminal's directory and program, an app's window title, nothing
+    /// for an empty pane, `Slot · Zoom` for a slot that waits.
     fn pane_title(&self, pane: &Pane) -> String {
         match &pane.kind {
             Kind::Empty => String::new(),
@@ -8493,7 +8481,7 @@ impl Workspace {
         let drawn_on = self.model.annotated().filter(|m| m.pane == id && self.shots.contains_key(&m.n));
         let strip = drawn_on.map(|material| self.annotate_strip(material, cx));
         // flex_none: a short pane must not squeeze the header, or a raised bar would overlap the pane above.
-        let label = self.pane_label(pane);
+        let label = label_of(&pane.kind, title.clone());
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
@@ -8511,16 +8499,9 @@ impl Workspace {
             None => (None, None),
         };
         // The header is the pane's handle: a drag of it carries the pane to a drop zone or a tab.
-        let workspace = cx.weak_entity();
         let header = div()
             .id(("header", id))
-            .on_drag(DraggedPane(id), move |_, offset, window, cx| {
-                // The move that starts the drag is already over a pane: `on_drag_move` saw it
-                // before the drag began, so note the drop zone here.
-                let at = window.mouse_position();
-                let _ = workspace.update(cx, |this, cx| this.pane_drag_move(id, at, window, cx));
-                cx.new(|_| DragChip { label: label.clone(), offset })
-            })
+            .on_drag(DraggedPane(id), pane_drag(cx.weak_entity(), id, label))
             .flex_none()
             .h(px(titlebar::header(bar, PANE_HEADER)))
             .px_2()
@@ -8552,6 +8533,16 @@ impl Workspace {
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
                     // A pane of several tabs (`pane_tabs`): their strip in the title's place.
                     .child(match (self.pane_tab_strip(id, cx), &pane.kind) {
+                        // A web page's address and buttons stay beside its strip.
+                        (Some(strip), Kind::Web { url, profile }) => div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .child(strip)
+                            .child(self.web_header(id, url, profile.as_deref(), cx))
+                            .into_any_element(),
                         (Some(strip), _) => strip,
                         (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
                         (None, _) => cut_text(title).into_any_element(),
@@ -9938,6 +9929,36 @@ fn mods(m: gpui::Modifiers) -> Mods {
 /// One line of `text`, cut with "…" where it does not fit. GPUI 0.2.2 keeps a text's first
 /// measure, which for a flex item has no width: laid over a box of the row's height, it has one.
 /// The box is as wide as the whole text, drawn clear, so it may shrink to fit as well as grow.
+/// `title`, else the word for `kind`: what names a pane where a word must.
+fn label_of(kind: &Kind, title: String) -> SharedString {
+    match kind {
+        _ if !title.is_empty() => title.into(),
+        Kind::App { name, .. } => name.clone().into(),
+        Kind::Terminal => "Terminal".into(),
+        Kind::Empty => "Empty pane".into(),
+        Kind::Slot { name, .. } => format!("Slot · {name}").into(),
+        Kind::File { .. } => "File".into(),
+        Kind::Explorer { .. } => "Explorer".into(),
+        Kind::Review { .. } => "Review".into(),
+        Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+        Kind::Web { .. } => "Web".into(),
+    }
+}
+
+/// A drag of pane `id` by its header or its tab: the drop zone it starts over noted (the move that
+/// starts it is already over a pane, and `on_drag_move` saw it before the drag began), its chip.
+pub(crate) fn pane_drag(
+    workspace: gpui::WeakEntity<Workspace>,
+    id: PaneId,
+    label: SharedString,
+) -> impl Fn(&DraggedPane, gpui::Point<Pixels>, &mut Window, &mut App) -> gpui::Entity<DragChip> + 'static {
+    move |_, offset, window, cx| {
+        let at = window.mouse_position();
+        let _ = workspace.update(cx, |this, cx| this.pane_drag_move(id, at, window, cx));
+        cx.new(|_| DragChip { label: label.clone(), offset })
+    }
+}
+
 pub(crate) fn cut_text(text: impl Into<SharedString>) -> Div {
     // One line, as the cut shows: a line break would make the box taller and hide what follows it.
     let text: SharedString = text.into();

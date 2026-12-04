@@ -991,6 +991,7 @@ pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'stati
         | Request::MarkRemove { .. }
         | Request::MarkRename { .. } => Feature::Marks,
         Request::ListenEnd { .. } => Feature::Transcripts,
+        Request::PaneTabNew => Feature::PaneTabs,
         Request::DecisionFile { .. }
         | Request::DecisionWithdraw { .. }
         | Request::Decision { .. }

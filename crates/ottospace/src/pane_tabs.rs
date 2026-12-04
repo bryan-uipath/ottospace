@@ -2,13 +2,13 @@
 //! tabs, each tab's title and ×, the shown one lifted. A click shows a tab, a drag carries it.
 
 use gpui::{
-    AnyElement, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, px, rgb,
 };
 use ottospace_core::model::{Action, PaneId};
 use ottospace_core::theme;
 
-use crate::{DragChip, DraggedPane, Workspace, cut_text};
+use crate::{DraggedPane, Workspace, cut_text, pane_drag};
 
 /// A tab never narrower: its title cut, its × still there.
 const TAB_MIN: f32 = 56.;
@@ -16,11 +16,10 @@ const TAB_MIN: f32 = 56.;
 impl Workspace {
     /// The strip of the stack `id` shows, if it shows one.
     pub(crate) fn pane_tab_strip(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let stack = self.model.stacks.iter().find(|stack| stack.shown == id)?;
+        let stack = self.model.stack_shown(id)?;
         let tabs = stack.tabs.iter().filter_map(|tab| self.model.pane(*tab)).map(|pane| {
             let (tab, shown, label) = (pane.id, pane.id == id, self.pane_label(pane));
-            let workspace = cx.weak_entity();
-            let drag = label.clone();
+            let drag = pane_drag(cx.weak_entity(), tab, label.clone());
             div()
                 .id(("pane-tab", tab))
                 .flex()
@@ -50,22 +49,19 @@ impl Workspace {
                         .on_click(cx.listener(move |this, _, window, cx| this.close_pane(tab, window, cx))),
                 )
                 .child(self.controls.mark(format!("pane-tab:{tab}")))
-                // The tab's own press: it is shown and focused, not the pane under the header.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.dispatch(Action::Focus { pane: tab }, this.input, window, cx);
-                    }),
-                )
+                // The press is the tab's, not the header's. Shown on the click, not the press: a
+                // press that showed it would draw the header again under a new id, and a drag
+                // begun with it would be lost.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    drop(this.dispatch(Action::Focus { pane: tab }, this.input, window, cx));
+                }))
                 // A tab dragged out goes where it is dropped, as its pane's header would.
-                .on_drag(DraggedPane(tab), move |_, offset, window, cx| {
-                    let at = window.mouse_position();
-                    let _ = workspace.update(cx, |this, cx| this.pane_drag_move(tab, at, window, cx));
-                    cx.new(|_| DragChip { label: drag.clone(), offset })
-                })
+                .on_drag(DraggedPane(tab), drag)
         });
-        let strip = div().flex().flex_1().min_w_0().gap_1().items_center().overflow_hidden().children(tabs);
+        // More tabs than fit scroll sideways.
+        let strip = div().id(("pane-tabs", id)).flex().flex_1().min_w_0().gap_1().items_center().overflow_x_scroll();
+        let strip = strip.children(tabs);
         Some(strip.into_any_element())
     }
 }

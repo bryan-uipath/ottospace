@@ -17,6 +17,11 @@ impl Model {
         self.stacks.iter().find(|stack| stack.tabs.contains(&pane))
     }
 
+    /// The stack whose shown tab is `id`, the one its leaf names.
+    pub fn stack_shown(&self, id: PaneId) -> Option<&Stack> {
+        self.stacks.iter().find(|stack| stack.shown == id)
+    }
+
     /// `pane` is a tab kept behind another: in no layout.
     pub fn stacked_behind(&self, pane: PaneId) -> bool {
         self.stack_of(pane).is_some_and(|stack| stack.shown != pane)
@@ -27,7 +32,7 @@ impl Model {
         if self.stacks.is_empty() {
             return leaves;
         }
-        let behind = leaves.iter().filter_map(|id| self.stacks.iter().find(|stack| stack.shown == *id));
+        let behind = leaves.iter().filter_map(|id| self.stack_shown(*id));
         let behind: Vec<PaneId> =
             behind.flat_map(|stack| stack.tabs.iter().filter(|id| **id != stack.shown)).copied().collect();
         leaves.into_iter().chain(behind).collect()
@@ -105,7 +110,7 @@ impl Model {
 
     /// The focused pane's tab `delta` on (wrapping), or tab `index`, shown and focused.
     pub(crate) fn pane_tab_go(&mut self, delta: Option<i32>, index: usize, effects: &mut Vec<Effect>) {
-        let Some(stack) = self.focused.and_then(|id| self.stacks.iter().find(|stack| stack.shown == id)) else {
+        let Some(stack) = self.focused.and_then(|id| self.stack_shown(id)) else {
             return;
         };
         let to = match delta {
