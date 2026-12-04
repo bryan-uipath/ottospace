@@ -1688,8 +1688,6 @@ export interface Model {
   capture: Draft | null;
   /** The app pane the capture key took the keyboard from, while the way back is offered. */
   back_to: PaneId | null;
-  /** The task whose brief the right bar shows. */
-  brief: TaskId | null;
   /**
    * The conversation the right drawer is on, or null. `open` false: closed.
    * `keys`: the keyboard is in it, and keys go to its agent.
@@ -2667,7 +2665,7 @@ export interface Snapshot {
   /** Test runs only: each scroll area laid out (not a terminal), also one that fits, and which edges fade:
    * `top`, `bottom` down a list, `left`, `right` across the tab row. Else null. */
   overflow: Record<string, Record<string, boolean>> | null;
-  /** The capture key, and what was drawn of the draft or the brief in the right bar. */
+  /** The capture key, and what was drawn of the draft in the right bar. */
   capture: {
     /** The registered capture key, or null. */
     key: string | null;
@@ -2680,7 +2678,6 @@ export interface Snapshot {
     encoded: number[];
     /** The draft's folder, or null when nothing is kept on disk. */
     dir: string | null;
-    brief: { task: TaskId; dir: string | null } | null;
   };
   /** The bug button and the report being made over a frozen picture of the window. */
   bug: {

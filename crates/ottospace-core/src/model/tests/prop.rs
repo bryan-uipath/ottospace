@@ -1883,8 +1883,6 @@ const MAKERS: &[Make] = &[
         let facts = RepoFacts { path, exists: !g.rng.one_in(4), git: !g.rng.one_in(4) };
         Action::BugRepo { facts: g.rng.one_in(5).then_some(()).map_or(Some(facts), |()| None) }
     },
-    |g| Action::BriefShow { id: g.task() },
-    |_| Action::BriefClose,
     |g| {
         // As the shell does: only what `workbook::parse` lets through, each under its own id.
         let kept: Vec<Workbook> = (0..g.rng.below(3)).map(|_| g.kept_workbook()).collect();
@@ -3558,10 +3556,10 @@ fn check(m: &Model) -> Result<(), String> {
         m.shown_space()
     );
     // The agent chip is there exactly while the selected space has a conversation and nothing
-    // is in the drawer's place: no conversation open, new task, draft, brief, inspector or
+    // is in the drawer's place: no conversation open, new task, draft, inspector or
     // transcript. It is that conversation's, and names its space's place on the row.
     let busy = m.talk.as_ref().is_some_and(|talk| talk.open) || m.compose.is_some() || m.capture.is_some();
-    let busy = busy || m.brief.is_some() || m.inspector.is_some() || m.listen.shown;
+    let busy = busy || m.inspector.is_some() || m.listen.shown;
     let chip = m.agent_chip();
     ensure!(
         chip.is_some() == (m.space_subject(m.shown_space()).is_some() && !busy),
@@ -4016,10 +4014,6 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(marked.iter().all(undone), "{of:?}'s item shows a done task: {marked:?}");
         ensure!((m.glyph(of) == Glyph::Tasks) == !m.space_badges(of).is_empty(), "{of:?}'s glyph: {:?}", m.glyph(of));
     }
-    let shown =
-        |id: TaskId| m.tab_task() == Some(id) || m.talk.as_ref().is_some_and(|talk| talk.task.task() == Some(id));
-    let briefed = |id: TaskId| shown(id) && m.tasks.get(id).is_some_and(|task| !task.materials.is_empty());
-    ensure!(m.brief.is_none_or(briefed), "the brief of task {:?} shows: not on show, or it has none", m.brief);
     for task in &m.tasks.list {
         let dir = task.materials_dir();
         let own = |file: &String| tasks::material_file(task.id, file).map(|(dir, _)| dir) == dir && dir.is_some();
@@ -5047,7 +5041,6 @@ impl Run {
         // Not while something over the workspace waits for the click (the palette, a question, a bug report).
         let over = m.confirm.is_some() || m.bug.is_some();
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
-        let brief_before = m.brief;
         let (sidebar_was, collapsed_was) = (m.sidebar.is_some(), m.drawer_collapsed());
         let decisions_before = m.decisions.is_some();
         let (spaced_before, shown_before, out_before) = (
@@ -5133,15 +5126,8 @@ impl Run {
         ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
-            // But over that task's brief: the click leaves the drawer open, the brief kept (#282).
-            let over_brief = matches!(item, RailItem::Task { id } if brief_before == Some(*id));
-            let collapses = rail_shown == Some(*item) && !over_brief;
+            let collapses = rail_shown == Some(*item);
             ensure!(!collapses || m.drawer_collapsed(), "the user's click on the shown {item:?} left the drawer open");
-            let kept = !m.drawer_collapsed() && m.brief == brief_before;
-            ensure!(
-                rail_shown != Some(*item) || !over_brief || kept,
-                "the user's click over the brief of {item:?} dropped it"
-            );
         }
         // A fold out loses no tab of any space, and the main window keeps showing its space.
         let folded = m.tabs_out().iter().any(|(tab, _)| !out_before.iter().any(|(was, _)| was == tab));
@@ -8760,31 +8746,6 @@ fn seed_19637_a_close_question_goes_with_the_undo_not_a_clients_step() {
     }
 }
 
-/// The user's click on the shown task, over its brief, leaves the drawer open: the check
-/// expected it to collapse, as without a brief.
-#[test]
-fn seed_1793_a_click_over_the_shown_tasks_brief_leaves_the_drawer_open() {
-    replay(&[
-        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::CaptureStart {
-            pane: None,
-            draft: "u1".into(),
-            word: "k3f9a2c41b7d".into(),
-            facts: vec![
-                Facts { pane: 7, cwd: None, program: None, title: Some(",ǅ".into()), ignored: false },
-                Facts { pane: 7, cwd: None, program: None, title: None, ignored: false },
-            ],
-            images: false,
-        }
-        .sent_by(Origin::User),
-        Action::RestoreTasks { tasks: vec![], floor: 5 }.sent_by(Origin::User),
-        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
-        Action::TaskGo { id: Some(6) }.sent_by(Origin::Socket),
-        Action::RailSelect { item: RailItem::Task { id: 6 } }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
 #[test]
 fn seed_2876_a_hidden_workspace_gives_way_to_home_not_to_a_tab_out() {
     let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
@@ -9693,25 +9654,6 @@ fn add_and_start_from_the_bar_waits_where_opening_a_task_waits() {
     .unwrap();
 }
 
-/// A task's brief stayed on show when the tasks were read again without its captures.
-#[test]
-fn a_brief_goes_when_its_task_no_longer_names_a_capture() {
-    let mut run = Run::default();
-    let steps = [
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None },
-        capture(None),
-        Action::AnnotateLeave { title: true },
-        Action::FieldEdit { edit: Edit::Insert("fix".into()) },
-        Action::ComposeSubmit { open: true },
-        Action::BriefShow { id: 1 },
-    ];
-    steps.into_iter().for_each(|action| run.step(action.into()).unwrap());
-    assert_eq!(run.m.brief, Some(1));
-    let bare = Task { materials: Vec::new(), ..run.m.tasks.list[0].clone() };
-    run.step(Action::RestoreTasks { tasks: vec![bare], floor: 0 }.into()).unwrap();
-    assert_eq!(run.m.brief, None);
-}
-
 /// → from the Apps list left the filter with the keyboard and no list.
 #[test]
 fn the_apps_filter_keeps_its_keys_when_focus_moves() {
@@ -9928,81 +9870,6 @@ fn an_ended_agent_lets_the_keyboard_go() {
         }
         .into(),
         by(Origin::System, Action::AgentExited { task: Subject::Task(3) }),
-    ])
-    .unwrap();
-}
-
-/// Seed 1627 (long run): the tab a brief showed with was closed by the system; the brief stayed.
-#[test]
-fn a_brief_goes_with_its_tab() {
-    replay(&[
-        Action::SetSessions {
-            found: vec![
-                Found {
-                    runner: "claude".into(),
-                    id: "s1".into(),
-                    cwd: "/code/app".into(),
-                    repo: "/code/app".into(),
-                    started: Some(1),
-                    len: None,
-                    last_activity: Some(999000),
-                    active: true,
-                    station: None,
-                    label: None,
-                    title: None,
-                    model: None,
-                    held: false,
-                    subagents: 0,
-                    sub_files: Vec::new(),
-                },
-                Found {
-                    runner: "claude".into(),
-                    id: "s2".into(),
-                    cwd: "/code/app".into(),
-                    repo: "/code/app".into(),
-                    started: Some(1),
-                    len: None,
-                    last_activity: Some(5),
-                    active: false,
-                    station: None,
-                    label: None,
-                    title: None,
-                    model: None,
-                    held: false,
-                    subagents: 0,
-                    sub_files: Vec::new(),
-                },
-            ],
-            day: 0,
-        }
-        .sent_by(Origin::User),
-        Action::Open {
-            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .sent_by(Origin::User),
-        Action::CaptureStart {
-            pane: None,
-            draft: "u3".into(),
-            word: "w0rdw0rdw0rd".into(),
-            facts: vec![
-                Facts { pane: 3, cwd: None, program: Some("".into()), title: Some("".into()), ignored: false },
-                Facts {
-                    pane: 2,
-                    cwd: Some("S".repeat(657)),
-                    program: Some("/p#../..p1".into()),
-                    title: None,
-                    ignored: false,
-                },
-            ],
-            images: true,
-        }
-        .sent_by(Origin::User),
-        Action::ComposeEnter.sent_by(Origin::User),
-        Action::SessionAdopt { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
-        Action::TaskGo { id: Some(1) }.sent_by(Origin::User),
-        Action::CloseTab { index: None }.sent_by(Origin::System),
     ])
     .unwrap();
 }

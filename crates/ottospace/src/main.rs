@@ -2502,10 +2502,6 @@ impl Workspace {
         // New marks need looking for; what was found is believed a while, so this is cheap.
         self.check_marks(cx);
         self.load_icons(cx);
-        // A brief that shows is read from its task's folder, once.
-        if let Some(task) = self.model.brief {
-            self.brief_of(task);
-        }
         let held = std::mem::take(&mut self.held_effects);
         if !held.is_empty() {
             self.with_origin(Origin::System, |this| this.carry_out(&held, window, cx));

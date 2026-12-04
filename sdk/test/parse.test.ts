@@ -51,7 +51,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       mark_input: null,
       capture: null,
       back_to: null,
-      brief: null,
       talk: null,
       talk_width: 480,
       talk_wide: false,
@@ -197,7 +196,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     row_menu: null,
     scrollbars: {},
     overflow: null,
-    capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null, brief: null },
+    capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null },
     bug: { icon: false, report: null, blanked: null, pixels: null, controls: null },
     spaces: [
       { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },

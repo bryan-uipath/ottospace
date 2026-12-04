@@ -1783,11 +1783,6 @@ pub enum Action {
     CaptureTitle,
     /// Back to the app the capture key took the keyboard from.
     CaptureBack,
-    /// Show a task's brief in the right bar, or hide it.
-    BriefShow {
-        id: TaskId,
-    },
-    BriefClose,
     /// Replace the workbooks with those kept on disk, at start.
     RestoreWorkbooks {
         workbooks: Vec<Workbook>,
@@ -2885,12 +2880,11 @@ struct DrawerView {
     talk: Option<(Subject, bool)>,
     compose: Option<bool>,
     capture: Option<bool>,
-    brief: Option<TaskId>,
 }
 
 impl DrawerView {
     fn shows(&self) -> bool {
-        self.talk.is_some() || self.compose.is_some() || self.capture.is_some() || self.brief.is_some()
+        self.talk.is_some() || self.compose.is_some() || self.capture.is_some()
     }
 }
 
@@ -3324,8 +3318,6 @@ impl Action {
             | Action::CaptureRemove { .. }
             | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
-            | Action::BriefShow { .. }
-            | Action::BriefClose
             | Action::RestoreWorkbooks { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
@@ -3902,8 +3894,6 @@ impl Action {
             | Action::CaptureDiscard { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
-            | Action::BriefShow { .. }
-            | Action::BriefClose
             | Action::RestoreWorkbooks { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
@@ -5100,8 +5090,6 @@ pub struct Model {
     pub bug_repo: Option<String>,
     /// The app pane the capture key took the keyboard from: the way back is offered.
     pub back_to: Option<PaneId>,
-    /// The task whose brief the right bar shows.
-    pub brief: Option<TaskId>,
     /// The conversation the right drawer is on. `None`: no drawer.
     pub talk: Option<Talk>,
     /// The drawer's width in points, and whether it is pulled out over the panes (`talk_pulled`).
@@ -5449,7 +5437,6 @@ impl Default for Model {
             bug: None,
             bug_repo: None,
             back_to: None,
-            brief: None,
             talk: None,
             talk_width: talk::WIDTH,
             talk_wide: false,
@@ -5592,7 +5579,6 @@ impl Model {
             talk: self.talk.as_ref().filter(|talk| talk.open).map(|talk| (talk.task.clone(), talk.keys)),
             compose: self.compose.is_some().then(|| self.compose_keys()),
             capture: self.capture.as_ref().map(|draft| draft.typing),
-            brief: self.brief,
         }
     }
 
@@ -6584,7 +6570,6 @@ impl Model {
         self.settle_confirm();
         self.settle_left();
         self.follow_space(origin, drawer_keys);
-        self.settle_brief();
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
@@ -6632,13 +6617,9 @@ impl Model {
         let Envelope { action, origin } = sent;
         let user = origin == Origin::User;
         // The user's click on the rail item the drawer shows is ⌘⇧R, as the left rail's open cell. Asked
-        // before the box's line is put aside, which would show the item under it; not over that
-        // item's own brief (another task's brief under the transcript is not on show).
-        let over_brief = |item: &rail::RailItem| matches!(item, rail::RailItem::Task { id } if self.brief == Some(*id));
+        // before the box's line is put aside, which would show the item under it.
         let action = match action {
-            Action::RailSelect { item } if user && !over_brief(&item) && self.rail_shown() == Some(item) => {
-                Action::TalkToggle
-            }
+            Action::RailSelect { item } if user && self.rail_shown() == Some(item) => Action::TalkToggle,
             action => action,
         };
         let mut effects = Vec::new();
@@ -7269,11 +7250,6 @@ impl Model {
                     if self.by_user {
                         self.set_front(id);
                     }
-                }
-                // What was captured for it comes up with it.
-                if let Some(id) = task.filter(|id| self.tab_task() == Some(*id)) {
-                    let briefed = self.tasks.get(id).is_some_and(|task| !task.materials.is_empty());
-                    self.brief = Some(id).filter(|_| briefed);
                 }
             }
             Action::SelectVisibleTab { index } => {
@@ -8781,13 +8757,6 @@ impl Model {
                     self.act(Action::Enter { pane }, effects);
                 }
             }
-            Action::BriefShow { id } => {
-                let briefed = self.tasks.get(id).is_some_and(|task| !task.materials.is_empty());
-                let shown =
-                    self.tab_task() == Some(id) || self.talk.as_ref().is_some_and(|talk| talk.task.task() == Some(id));
-                self.brief = Some(id).filter(|_| briefed && shown);
-            }
-            Action::BriefClose => self.brief = None,
             Action::SetAgents { claude, codex, default, shows } => {
                 self.models = agents::Models { claude, codex };
                 self.default_agent = default;
@@ -10794,7 +10763,6 @@ impl Model {
         self.opened.retain(live);
         if self.talk.as_ref().is_some_and(|talk| !live(&talk.task)) {
             self.talk = None;
-            self.brief = None;
         }
     }
 
@@ -13233,8 +13201,6 @@ mod tests {
         Action::CaptureDiscard { .. },
         Action::CaptureTitle,
         Action::CaptureBack,
-        Action::BriefShow { .. },
-        Action::BriefClose,
         Action::RestoreWorkbooks { .. },
         Action::RestoreLayout { .. },
         Action::StartFresh,
@@ -13720,8 +13686,6 @@ mod tests {
             Action::CaptureDiscard { yes: true },
             Action::CaptureTitle,
             Action::CaptureBack,
-            Action::BriefShow { id: 1 },
-            Action::BriefClose,
             Action::RestoreWorkbooks { workbooks: Vec::new() },
             Action::RestoreLayout {
                 layout: Box::new(Model::default().layout_file(&[], &[], 0)),
