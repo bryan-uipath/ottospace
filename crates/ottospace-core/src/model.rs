@@ -11138,7 +11138,11 @@ impl Model {
             title: task.title.clone(),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            state: task.group().map_or("Not listed", tasks::Group::title),
+            state: if task.snoozed_until.is_some() {
+                "Snoozed"
+            } else {
+                task.group().map_or("Not listed", tasks::Group::title)
+            },
             group: task.group(),
             live: session.and_then(Found::doing),
             model: session.and_then(|s| s.model.clone()),

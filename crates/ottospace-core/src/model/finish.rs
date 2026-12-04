@@ -846,6 +846,9 @@ mod tests {
         m.update(Action::RowSnooze { id: 2, until: 3_600_000 });
         let snoozed = vec![(1, Some("on reply".to_string())), (2, Some("in 1h".to_string()))];
         assert_eq!((shown(&m, 0), m.needs_you(), m.agents().needs_you), ([(Heading::Snoozed, snoozed)].to_vec(), 0, 0));
+        // ⌘J opens neither; the card says where it is.
+        let card = m.card(2, 0).map(|c| c.state);
+        assert_eq!((m.next_task(), card), (None, Some("Snoozed")));
         replied(&mut m);
         let needs = |id| (Heading::NeedsYou, vec![(id, None)]);
         assert_eq!(shown(&m, 0), [needs(1), (Heading::Snoozed, vec![(2, Some("in 1h".to_string()))])]);

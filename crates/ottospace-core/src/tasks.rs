@@ -178,15 +178,10 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
 
 /// A snoozed row's fact: when it is back. `until` its time (ms since 1970), `in 52m`; none: at
 /// its agent's next news (its turn ends, it asks, it exits).
-pub fn back(until: Option<u64>, now: u64) -> String {
+pub(crate) fn back(until: Option<u64>, now: u64) -> String {
     let Some(until) = until else { return "on reply".into() };
-    // Rounded up: a minute left says `in 1m`, never `in now`.
-    let minutes = until.saturating_sub(now).div_ceil(60_000).max(1);
-    match minutes {
-        ..60 => format!("in {minutes}m"),
-        60..1440 => format!("in {}h", minutes.div_ceil(60)),
-        _ => format!("in {}d", minutes.div_ceil(1440)),
-    }
+    // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
+    format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
 }
 
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
@@ -1150,7 +1145,7 @@ mod tests {
         let at = |until| back(Some(until), 0);
         assert_eq!(
             [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
-            ["in 1m", "in 1m", "in 50m", "in 1h", "in 2d"]
+            ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
         );
         assert_eq!(back(None, 0), "on reply");
     }

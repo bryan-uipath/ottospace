@@ -2981,7 +2981,9 @@ fn check_cards(m: &Model) -> Result<(), String> {
         ensure!(rows == drawn + elsewhere, "{rows} list rows for {drawn} drawn and {elsewhere} Elsewhere's");
     }
     let count = |state| cards.iter().filter(|c| c.state == state).count();
-    ensure!(m.needs_you() == m.tasks.needs_you() + count(CardState::NeedsYou), "needs you is not tasks + cards");
+    let tasks = m.tasks.needs_you() - m.snoozed_needing();
+    ensure!(m.needs_you() == tasks + count(CardState::NeedsYou), "needs you is not tasks + cards");
+    ensure!(m.agents().needs_you >= tasks, "the status bar counts {} of {tasks} tasks", m.agents().needs_you);
     if m.features.on(Feature::TerminalTasks) {
         let agents = m.agents();
         ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
