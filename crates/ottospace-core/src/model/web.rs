@@ -354,6 +354,12 @@ mod tests {
         let page = web(&mut m);
         let tools = Kind::WebTools { of: page };
         assert_eq!(m.refusal(&Action::WebTools { axis: Axis::Down }, Origin::Socket), Some(USERS_ALONE));
+        // The key reference has the keyboard: nothing opens under it.
+        let before = m.panes.len();
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Down });
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.panes.len(), before);
         m.update(Action::WebTools { axis: Axis::Down });
         let open = m.focused.unwrap_or_default();
         assert_eq!(m.pane(open).map(|p| &p.kind), Some(&tools));

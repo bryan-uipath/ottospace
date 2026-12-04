@@ -2967,6 +2967,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }

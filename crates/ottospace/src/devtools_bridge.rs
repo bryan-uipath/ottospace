@@ -1,33 +1,45 @@
 //! A web pane's DevTools (`Kind::WebTools`): CEF draws no DevTools offscreen, so Chromium's own
 //! DevTools page is opened as a page, and speaks to the page it inspects over a WebSocket on
-//! 127.0.0.1 at a secret path, one connection per pane. Each message goes on to the page's own
-//! DevTools (`send_dev_tools_message`, in `web.rs`) and its answers come back.
+//! 127.0.0.1 at a secret path, one per link. Each message goes on to the page's own DevTools
+//! (`send_dev_tools_message`, in `web.rs`) and its answers come back.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ottospace_core::model::PaneId;
 use tungstenite::{Error, Message};
 
 /// How often a connection looks for answers to send while it waits for the page's DevTools.
 const POLL: Duration = Duration::from_millis(15);
+/// How long a connection may take to say its path: a silent one holds no thread for long.
+const HANDSHAKE: Duration = Duration::from_secs(5);
+
+/// One DevTools page's tie to one inspected page: a new one when either opens again.
+pub(crate) type Link = u64;
 
 #[derive(Default)]
 struct Shared {
-    /// Each pane's secret path, until its DevTools connect: once only.
-    waiting: HashMap<String, PaneId>,
-    /// What goes to each pane's DevTools. Removed: its connection ends.
-    outbound: HashMap<PaneId, Sender<String>>,
+    /// Each link's secret path, while the link lives: DevTools reloaded connect again.
+    secrets: HashMap<String, Link>,
+    /// What goes to each link's DevTools, by its connection's number. Removed: that connection ends.
+    outbound: HashMap<Link, (u64, Sender<String>)>,
 }
 
 pub(crate) struct Bridge {
     port: u16,
     shared: Arc<Mutex<Shared>>,
-    inbound: Receiver<(PaneId, String)>,
+    inbound: Receiver<(Link, String)>,
+}
+
+/// The next link, and the next connection.
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Bridge {
@@ -52,46 +64,44 @@ impl Bridge {
         Some(Bridge { port, shared, inbound })
     }
 
-    /// Where pane `pane`'s DevTools connect, once: `127.0.0.1:<port>/<secret>`.
-    pub(crate) fn address(&self, pane: PaneId) -> Option<String> {
-        let mut bytes = [0u8; 16];
-        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).ok()?;
-        let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        self.lock().waiting.insert(secret.clone(), pane);
-        Some(format!("127.0.0.1:{}/{secret}", self.port))
+    /// A new link, and where its DevTools connect: `127.0.0.1:<port>/<secret>`.
+    pub(crate) fn link(&self) -> Option<(Link, String)> {
+        let secret = crate::collect::new_word()?;
+        let link = NEXT.fetch_add(1, Ordering::Relaxed);
+        lock(&self.shared).secrets.insert(secret.clone(), link);
+        Some((link, format!("127.0.0.1:{}/{secret}", self.port)))
     }
 
-    /// Pane `pane`'s DevTools closed: its path, if unused, and its connection end.
-    pub(crate) fn forget(&self, pane: PaneId) {
-        let mut shared = self.lock();
-        shared.waiting.retain(|_, of| *of != pane);
-        shared.outbound.remove(&pane);
+    /// Link `link` ended: its secret and its connection too.
+    pub(crate) fn forget(&self, link: Link) {
+        let mut shared = lock(&self.shared);
+        shared.secrets.retain(|_, of| *of != link);
+        shared.outbound.remove(&link);
     }
 
-    /// The messages pane DevTools sent since the last look, by pane.
-    pub(crate) fn take(&self) -> Vec<(PaneId, String)> {
+    /// The messages DevTools sent since the last look, by link.
+    pub(crate) fn take(&self) -> Vec<(Link, String)> {
         self.inbound.try_iter().collect()
     }
 
-    /// `text` to pane `pane`'s DevTools, if connected.
-    pub(crate) fn send(&self, pane: PaneId, text: String) {
-        if let Some(out) = self.lock().outbound.get(&pane) {
+    /// `text` to link `link`'s DevTools, if connected.
+    pub(crate) fn send(&self, link: Link, text: String) {
+        if let Some((_, out)) = lock(&self.shared).outbound.get(&link) {
             let _ = out.send(text);
         }
     }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
-/// One DevTools page's connection: refused unless its path is a pane's secret.
-fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(PaneId, String)>, wake: fn()) {
-    let lock = || shared.lock().unwrap_or_else(PoisonError::into_inner);
+/// One DevTools page's connection: refused unless its path is a live link's secret. A second
+/// connection of a link (DevTools reloaded) replaces the first.
+fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link, String)>, wake: fn()) {
+    if stream.set_read_timeout(Some(HANDSHAKE)).is_err() {
+        return;
+    }
     let found = std::cell::Cell::new(None);
     let accepted = tungstenite::accept_hdr(stream, |request: &tungstenite::handshake::server::Request, response| {
         let secret = request.uri().path().trim_start_matches('/');
-        found.set(lock().waiting.remove(secret));
+        found.set(lock(shared).secrets.get(secret).copied());
         match found.get() {
             Some(_) => Ok(response),
             None => {
@@ -101,16 +111,24 @@ fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(PaneI
             }
         }
     });
-    let (Ok(mut socket), Some(pane)) = (accepted, found.get()) else { return };
-    let (out, outbound) = channel();
-    lock().outbound.insert(pane, out);
+    let (Ok(mut socket), Some(link)) = (accepted, found.get()) else { return };
     if socket.get_ref().set_read_timeout(Some(POLL)).is_err() {
         return;
+    }
+    let (out, outbound) = channel();
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut shared = lock(shared);
+        // Its link forgotten during the handshake: nothing to connect to.
+        if !shared.secrets.values().any(|of| *of == link) {
+            return;
+        }
+        shared.outbound.insert(link, (number, out));
     }
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let _ = to_main.send((pane, text.to_string()));
+                let _ = to_main.send((link, text.to_string()));
                 wake();
             }
             Ok(Message::Close(_)) => break,
@@ -130,6 +148,61 @@ fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(PaneI
             }
         }
     }
-    // Closed from its side: its answers have nowhere to go.
-    lock().outbound.remove(&pane);
+    // Closed from its side: its answers have nowhere to go, unless a newer connection took over.
+    let mut shared = lock(shared);
+    if shared.outbound.get(&link).is_some_and(|(of, _)| *of == number) {
+        shared.outbound.remove(&link);
+    }
+}
+
+/// Where the top-level `"id"` of a DevTools message is, and its value: found without parsing
+/// the rest, which may nest deeper than a parser allows (a whole DOM's tree).
+pub(crate) fn top_id(text: &str) -> Option<(std::ops::Range<usize>, i64)> {
+    let bytes = text.as_bytes();
+    let (mut depth, mut i, mut key) = (0usize, 0usize, true);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let start = i + 1;
+                i = start;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                // `"id":` at the top: its number follows.
+                if depth == 1 && key && text.get(start..i) == Some("id") {
+                    let rest = &text[i + 1..];
+                    let colon = rest.find(':')?;
+                    let from = i + 1 + colon + 1 + (rest[colon + 1..].len() - rest[colon + 1..].trim_start().len());
+                    let len =
+                        text[from..].find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(text.len() - from);
+                    return Some((from..from + len, text[from..from + len].parse().ok()?));
+                }
+            }
+            b'{' => (depth, key) = (depth + 1, true),
+            b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            // In the top object: a key after each comma, a value after each colon.
+            b',' if depth == 1 => key = true,
+            b':' => key = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::top_id;
+
+    #[test]
+    fn the_top_level_id_is_found_however_deep_the_rest() {
+        let find = |text: &str| top_id(text).map(|(at, id)| (text[at].to_string(), id));
+        assert_eq!(find(r#"{"id":7,"result":{}}"#), Some(("7".to_string(), 7)));
+        assert_eq!(find(r#"{"result":{"id":3,"x":"\"id\":9"}, "id" : 12}"#), Some(("12".to_string(), 12)));
+        assert_eq!(find(r#"{"method":"DOM.childNodeInserted","params":{"id":1}}"#), None);
+        assert_eq!(find(r#"{"x":["id",{"id":2}],"id":-1}"#), Some(("-1".to_string(), -1)));
+        let deep = format!(r#"{{"id":5,"result":{}{}}}"#, "[".repeat(5000), "]".repeat(5000));
+        assert_eq!(find(&deep), Some(("5".to_string(), 5)));
+    }
 }
