@@ -871,6 +871,7 @@ impl Gen<'_> {
             session: self.rng.one_in(4).then(|| self.link()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
+            name: self.rng.one_in(4).then(|| self.name(WORDS)),
             started_at: self.rng.coin().then(|| self.time()),
             finished_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
@@ -1882,8 +1883,6 @@ const MAKERS: &[Make] = &[
         let facts = RepoFacts { path, exists: !g.rng.one_in(4), git: !g.rng.one_in(4) };
         Action::BugRepo { facts: g.rng.one_in(5).then_some(()).map_or(Some(facts), |()| None) }
     },
-    |g| Action::BriefShow { id: g.task() },
-    |_| Action::BriefClose,
     |g| {
         // As the shell does: only what `workbook::parse` lets through, each under its own id.
         let kept: Vec<Workbook> = (0..g.rng.below(3)).map(|_| g.kept_workbook()).collect();
@@ -2283,6 +2282,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkInterrupt,
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
+    |_| Action::TalkRestart,
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -2553,6 +2553,12 @@ const MAKERS: &[Make] = &[
         let answers = [r#"{"command":"git status","risk":"read"}"#, r#"{"command":"rm -rf x","risk":"delete"}"#, "no"];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
         Action::DictateTranslated { pane, card, answer }
+    },
+    |g| {
+        let answers =
+            ["Snooze loses focus", "\"Made-up words.\"\n", "", "a name far too long to be kept as a name at all"];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::TaskNamed { id: g.task(), answer }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -2981,7 +2987,9 @@ fn check_cards(m: &Model) -> Result<(), String> {
         ensure!(rows == drawn + elsewhere, "{rows} list rows for {drawn} drawn and {elsewhere} Elsewhere's");
     }
     let count = |state| cards.iter().filter(|c| c.state == state).count();
-    ensure!(m.needs_you() == m.tasks.needs_you() + count(CardState::NeedsYou), "needs you is not tasks + cards");
+    let tasks = m.tasks.needs_you() - m.snoozed_needing();
+    ensure!(m.needs_you() == tasks + count(CardState::NeedsYou), "needs you is not tasks + cards");
+    ensure!(m.agents().needs_you >= tasks, "the status bar counts {} of {tasks} tasks", m.agents().needs_you);
     if m.features.on(Feature::TerminalTasks) {
         let agents = m.agents();
         ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
@@ -3548,10 +3556,10 @@ fn check(m: &Model) -> Result<(), String> {
         m.shown_space()
     );
     // The agent chip is there exactly while the selected space has a conversation and nothing
-    // is in the drawer's place: no conversation open, new task, draft, brief, inspector or
+    // is in the drawer's place: no conversation open, new task, draft, inspector or
     // transcript. It is that conversation's, and names its space's place on the row.
     let busy = m.talk.as_ref().is_some_and(|talk| talk.open) || m.compose.is_some() || m.capture.is_some();
-    let busy = busy || m.brief.is_some() || m.inspector.is_some() || m.listen.shown;
+    let busy = busy || m.inspector.is_some() || m.listen.shown;
     let chip = m.agent_chip();
     ensure!(
         chip.is_some() == (m.space_subject(m.shown_space()).is_some() && !busy),
@@ -4006,10 +4014,6 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(marked.iter().all(undone), "{of:?}'s item shows a done task: {marked:?}");
         ensure!((m.glyph(of) == Glyph::Tasks) == !m.space_badges(of).is_empty(), "{of:?}'s glyph: {:?}", m.glyph(of));
     }
-    let shown =
-        |id: TaskId| m.tab_task() == Some(id) || m.talk.as_ref().is_some_and(|talk| talk.task.task() == Some(id));
-    let briefed = |id: TaskId| shown(id) && m.tasks.get(id).is_some_and(|task| !task.materials.is_empty());
-    ensure!(m.brief.is_none_or(briefed), "the brief of task {:?} shows: not on show, or it has none", m.brief);
     for task in &m.tasks.list {
         let dir = task.materials_dir();
         let own = |file: &String| tasks::material_file(task.id, file).map(|(dir, _)| dir) == dir && dir.is_some();
@@ -4497,9 +4501,13 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids.sort_unstable();
         ids
     };
-    for view in [TasksView::State, TasksView::Project] {
+    // The State view also lists the tasks snoozed for a time, under Snoozed.
+    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone() && t.state.group().is_some());
+    let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
+    state.sort_unstable();
+    for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox)] {
         // As if nothing were folded: every task shows.
-        ensure!(ids(&m.task_list_rows(view, true)) == inbox, "the {view:?} view does not list each task once");
+        ensure!(ids(&m.task_list_rows(view, true)) == *want, "the {view:?} view does not list each task once");
     }
     let groups = m.project_groups(0);
     let mut seen: Vec<&Option<String>> = Vec::new();
@@ -5033,7 +5041,6 @@ impl Run {
         // Not while something over the workspace waits for the click (the palette, a question, a bug report).
         let over = m.confirm.is_some() || m.bug.is_some();
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
-        let brief_before = m.brief;
         let (sidebar_was, collapsed_was) = (m.sidebar.is_some(), m.drawer_collapsed());
         let decisions_before = m.decisions.is_some();
         let (spaced_before, shown_before, out_before) = (
@@ -5119,15 +5126,8 @@ impl Run {
         ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
-            // But over that task's brief: the click leaves the drawer open, the brief kept (#282).
-            let over_brief = matches!(item, RailItem::Task { id } if brief_before == Some(*id));
-            let collapses = rail_shown == Some(*item) && !over_brief;
+            let collapses = rail_shown == Some(*item);
             ensure!(!collapses || m.drawer_collapsed(), "the user's click on the shown {item:?} left the drawer open");
-            let kept = !m.drawer_collapsed() && m.brief == brief_before;
-            ensure!(
-                rail_shown != Some(*item) || !over_brief || kept,
-                "the user's click over the brief of {item:?} dropped it"
-            );
         }
         // A fold out loses no tab of any space, and the main window keeps showing its space.
         let folded = m.tabs_out().iter().any(|(tab, _)| !out_before.iter().any(|(was, _)| was == tab));
@@ -6232,6 +6232,13 @@ impl Run {
                 Effect::SaveTranslate { .. } => {
                     let user = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
                     ensure!(user, "{origin:?}'s {action:?} answered the card's question");
+                }
+                // A name is asked for only of a task whose title is too long and that has none.
+                Effect::NameTask { id, title } => {
+                    let task = m.tasks.get(*id);
+                    let wants =
+                        task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
+                    ensure!(wants && m.features.on(Feature::TaskNames), "{action:?} asked to name {id} ({title:?})");
                 }
                 // Words go to the translator only while a card translates them.
                 Effect::Translate { .. } => {
@@ -8739,31 +8746,6 @@ fn seed_19637_a_close_question_goes_with_the_undo_not_a_clients_step() {
     }
 }
 
-/// The user's click on the shown task, over its brief, leaves the drawer open: the check
-/// expected it to collapse, as without a brief.
-#[test]
-fn seed_1793_a_click_over_the_shown_tasks_brief_leaves_the_drawer_open() {
-    replay(&[
-        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::CaptureStart {
-            pane: None,
-            draft: "u1".into(),
-            word: "k3f9a2c41b7d".into(),
-            facts: vec![
-                Facts { pane: 7, cwd: None, program: None, title: Some(",ǅ".into()), ignored: false },
-                Facts { pane: 7, cwd: None, program: None, title: None, ignored: false },
-            ],
-            images: false,
-        }
-        .sent_by(Origin::User),
-        Action::RestoreTasks { tasks: vec![], floor: 5 }.sent_by(Origin::User),
-        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
-        Action::TaskGo { id: Some(6) }.sent_by(Origin::Socket),
-        Action::RailSelect { item: RailItem::Task { id: 6 } }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
 #[test]
 fn seed_2876_a_hidden_workspace_gives_way_to_home_not_to_a_tab_out() {
     let d = |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
@@ -9672,25 +9654,6 @@ fn add_and_start_from_the_bar_waits_where_opening_a_task_waits() {
     .unwrap();
 }
 
-/// A task's brief stayed on show when the tasks were read again without its captures.
-#[test]
-fn a_brief_goes_when_its_task_no_longer_names_a_capture() {
-    let mut run = Run::default();
-    let steps = [
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None },
-        capture(None),
-        Action::AnnotateLeave { title: true },
-        Action::FieldEdit { edit: Edit::Insert("fix".into()) },
-        Action::ComposeSubmit { open: true },
-        Action::BriefShow { id: 1 },
-    ];
-    steps.into_iter().for_each(|action| run.step(action.into()).unwrap());
-    assert_eq!(run.m.brief, Some(1));
-    let bare = Task { materials: Vec::new(), ..run.m.tasks.list[0].clone() };
-    run.step(Action::RestoreTasks { tasks: vec![bare], floor: 0 }.into()).unwrap();
-    assert_eq!(run.m.brief, None);
-}
-
 /// → from the Apps list left the filter with the keyboard and no list.
 #[test]
 fn the_apps_filter_keeps_its_keys_when_focus_moves() {
@@ -9907,81 +9870,6 @@ fn an_ended_agent_lets_the_keyboard_go() {
         }
         .into(),
         by(Origin::System, Action::AgentExited { task: Subject::Task(3) }),
-    ])
-    .unwrap();
-}
-
-/// Seed 1627 (long run): the tab a brief showed with was closed by the system; the brief stayed.
-#[test]
-fn a_brief_goes_with_its_tab() {
-    replay(&[
-        Action::SetSessions {
-            found: vec![
-                Found {
-                    runner: "claude".into(),
-                    id: "s1".into(),
-                    cwd: "/code/app".into(),
-                    repo: "/code/app".into(),
-                    started: Some(1),
-                    len: None,
-                    last_activity: Some(999000),
-                    active: true,
-                    station: None,
-                    label: None,
-                    title: None,
-                    model: None,
-                    held: false,
-                    subagents: 0,
-                    sub_files: Vec::new(),
-                },
-                Found {
-                    runner: "claude".into(),
-                    id: "s2".into(),
-                    cwd: "/code/app".into(),
-                    repo: "/code/app".into(),
-                    started: Some(1),
-                    len: None,
-                    last_activity: Some(5),
-                    active: false,
-                    station: None,
-                    label: None,
-                    title: None,
-                    model: None,
-                    held: false,
-                    subagents: 0,
-                    sub_files: Vec::new(),
-                },
-            ],
-            day: 0,
-        }
-        .sent_by(Origin::User),
-        Action::Open {
-            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .sent_by(Origin::User),
-        Action::CaptureStart {
-            pane: None,
-            draft: "u3".into(),
-            word: "w0rdw0rdw0rd".into(),
-            facts: vec![
-                Facts { pane: 3, cwd: None, program: Some("".into()), title: Some("".into()), ignored: false },
-                Facts {
-                    pane: 2,
-                    cwd: Some("S".repeat(657)),
-                    program: Some("/p#../..p1".into()),
-                    title: None,
-                    ignored: false,
-                },
-            ],
-            images: true,
-        }
-        .sent_by(Origin::User),
-        Action::ComposeEnter.sent_by(Origin::User),
-        Action::SessionAdopt { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
-        Action::TaskGo { id: Some(1) }.sent_by(Origin::User),
-        Action::CloseTab { index: None }.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -11479,6 +11367,75 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
         Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A session looked at in place (`terminal_tasks`), the flag turned off, then Resume: it went
+/// on in a tab of its own, changing the tab on show.
+#[test]
+fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab() {
+    replay(&[
+        Action::SetSessions {
+            found: vec![
+                Found {
+                    runner: "claude".into(),
+                    id: "s1".into(),
+                    cwd: "/code/app".into(),
+                    repo: "/code/app".into(),
+                    started: Some(1),
+                    last_activity: Some(999000),
+                    len: None,
+                    active: true,
+                    station: None,
+                    label: None,
+                    title: None,
+                    model: None,
+                    held: false,
+                    subagents: 0,
+                    sub_files: vec![],
+                },
+                Found {
+                    runner: "claude".into(),
+                    id: "s2".into(),
+                    cwd: "/code/app".into(),
+                    repo: "/code/app".into(),
+                    started: Some(1),
+                    last_activity: Some(5),
+                    len: None,
+                    active: false,
+                    station: None,
+                    label: None,
+                    title: None,
+                    model: None,
+                    held: false,
+                    subagents: 0,
+                    sub_files: vec![],
+                },
+            ],
+            day: 0,
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
+        set_features(&[
+            "apps_section",
+            "transcripts",
+            "slots",
+            "agent_mode",
+            "decisions",
+            "code_city",
+            "session_waits",
+            "zoom_out",
+            "city_wall_names",
+            "city_kinds",
+            "dictation",
+            "system_usage",
+            "routines",
+            "place_box",
+        ])
+        .sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
 }
