@@ -628,7 +628,10 @@ impl Model {
             }
         }
         if self.tabs[self.active].space == Owner::Decisions && !added {
-            let back = from.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions));
+            // Not to a space no longer on the row: a workspace closing behind Decisions.
+            let shown = self.shown_spaces();
+            let on_row = |t: &super::Tab| t.space != Owner::Decisions && shown.iter().any(|s| s.of == t.space);
+            let back = from.and_then(|id| self.tabs.iter().position(|t| t.id == id && on_row(t)));
             let home = || self.tabs.iter().position(|t| t.id == super::HOME_TAB);
             if let Some(to) = back.or_else(|| self.space_after(&Owner::Decisions)).or_else(home) {
                 self.select_tab(to, effects);
