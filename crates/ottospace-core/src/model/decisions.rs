@@ -621,7 +621,10 @@ impl Model {
             }
         }
         if self.tabs[self.active].space == Owner::Decisions && !added {
-            let back = from.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions));
+            // Never back to a workspace the user closed meanwhile: it would be on the row again (seed 1752).
+            let back = from.and_then(|id| {
+                self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions && !self.closing(&t.space))
+            });
             let home = || self.tabs.iter().position(|t| t.id == super::HOME_TAB);
             if let Some(to) = back.or_else(|| self.space_after(&Owner::Decisions)).or_else(home) {
                 self.select_tab(to, effects);

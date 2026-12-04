@@ -11049,6 +11049,39 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
     .unwrap();
 }
 
+/// Decisions, opened from a temporary workspace the user then closed, ended (its flag off) and went
+/// back to that workspace's tab: closing, it was on the row again.
+#[test]
+fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SettingPropose {
+            key: "tasks_view".into(),
+            value: "\"project\"".into(),
+            why: "$'\u{202e}abc\0".into(),
+            current: None,
+            now: 1000001,
+        }
+        .sent_by(Origin::User),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
+        set_features(&[
+            "apps_section",
+            "transcripts",
+            "session_waits",
+            "projects",
+            "terminal_tasks",
+            "zoom_out",
+            "decision_sources",
+            "city_live_layer",
+            "city_kinds",
+            "ax_mode",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A session looked at in place (`terminal_tasks`), the flag turned off, then Resume: it went
 /// on in a tab of its own, changing the tab on show.
 #[test]
