@@ -5668,6 +5668,9 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
+            // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
+            // its section moves none.
+            _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
             // A timer's draft never opens the drawer the user folded: it waits behind the rail.
             Action::OpenCompose { .. } if origin == Origin::System && self.drawer_collapsed() => {
                 Some(rail::DRAWER_USERS)

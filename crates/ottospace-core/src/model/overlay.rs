@@ -139,6 +139,18 @@ impl Model {
         self.settle_app_filter();
     }
 
+    /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them.
+    pub fn moves_docked(&self, action: &Action) -> bool {
+        let open = self.sidebar.is_some();
+        self.sidebar_pinned
+            && match action {
+                Action::ToggleSection { section } => !open || self.sidebar == Some(*section),
+                Action::FocusList | Action::ListSection { .. } => !open,
+                Action::CloseSidebar => open,
+                _ => false,
+            }
+    }
+
     /// A restore of `layout.json` with the sidebar pinned: it opens again as the user left it.
     pub fn restores_pinned(&self, action: &Action) -> bool {
         self.sidebar_pinned && matches!(action, Action::RestoreLayout { .. })
@@ -337,8 +349,14 @@ mod tests {
             Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
         );
         assert_eq!((back.sidebar_pinned, back.sidebar), (true, Some(Section::Tasks)));
+        // A client's opening or closing of it is refused (the panes would move); its switch is not.
+        let refused = |m: &Model, a: Action| m.refusal(&a, Origin::Socket);
+        assert_eq!(refused(&m, Action::CloseSidebar), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(refused(&m, Action::ToggleSection { section: Section::Tasks }), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(refused(&m, Action::ToggleSection { section: Section::Repos }), None);
         // Its toggle and ← close it; unpinned, a click outside closes it again.
         m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!(refused(&m, Action::FocusList), Some(crate::sidebar::DOCKED_USERS));
         assert_eq!(m.sidebar, None);
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::CloseSidebar);

@@ -1507,8 +1507,10 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
 - The pin in the sidebar's header (or Pin or Float the Sidebar) docks it beside the panes, which
   make room for it: a click outside, a row chosen, Esc or the keyboard leaving it keeps it open; only
   ⌘⇧L, ← or its section's icon closes it. A client's step never opens it by the way (the panes would
-  move), but a restart opens it again as it was. Only the user pins it. `layout.json` keeps the pin;
-  the state's `sidebar_pinned` says it.
+  move), but a restart opens it again as it was (not Calendar, Projects or Routines, which no
+  restart opens). Only the user pins it. `layout.json` keeps the pin;
+  the state's `sidebar_pinned` says it, and `overlays.sidebar` is its rect beside the panes. A
+  client's opening or closing of it is refused: the panes would move.
 - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
   "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
   takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,

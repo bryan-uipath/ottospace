@@ -4518,11 +4518,17 @@ fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
     assert_eq!(otto.drawn()["state"]["sidebar_pinned"], false);
     let reply = otto.user_click(pin);
     assert_eq!((&reply["state"]["sidebar_pinned"], &reply["state"]["sidebar"]), (&json!(true), &json!("tasks")));
-    // Beside the panes: pane 1 starts at the bar's edge, and no overlay floats.
+    // A click in it is on the rails: its list keeps the keyboard.
+    assert_eq!(reply["mode"], "list");
+    // Beside the panes: pane 1 starts at the bar's edge, where the bar ends.
     let width = otto.drawn()["state"]["sidebar_width"].as_f64().unwrap_or_default();
     let docked = otto.bounds(&[1])[0];
+    let bar = rect(&otto.drawn()["overlays"]["sidebar"]);
     assert!((docked[0] - closed[0] - width).abs() < 1.5, "{closed:?} → {docked:?}, {width} wide");
-    assert_eq!(otto.drawn()["overlays"]["sidebar"], Value::Null);
+    assert!((bar[0] + bar[2] - docked[0]).abs() < 1.5, "the bar {bar:?} ends where pane 1 {docked:?} starts");
+    // A client's ⌘⇧L would move the panes: refused.
+    otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}));
+    assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
     // A click on the pane leaves it open.
     let reply = otto.user_click(middle(docked));
     assert_eq!(reply["state"]["sidebar"], "tasks");

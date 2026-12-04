@@ -865,7 +865,7 @@ enum Mark {
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
     ConfirmButton(u8),
-    /// A side overlay: the sidebar's (true) or the drawer's.
+    /// A side overlay: the sidebar's (true, also pinned beside the panes) or the drawer's.
     Overlay(bool),
     /// The new-task box centred over the panes.
     CentredBox,
@@ -10889,11 +10889,11 @@ impl Render for Workspace {
             None => 0.,
         };
         // Pinned and open: the bar beside the panes, which make room for it.
-        let docked = self
-            .model
-            .sidebar
-            .filter(|_| self.docked().is_some())
-            .map(|section| self.render_bar(section, cx).into_any_element());
+        let docked = self.model.sidebar.filter(|_| self.docked().is_some()).map(|section| {
+            let bar = self.render_bar(section, cx).into_any_element();
+            // Its bounds as the sidebar's (`Mark::Overlay`): a click there is on the rails.
+            div().h_full().flex_none().flex().child(bar).child(mark(&self.marks, Mark::Overlay(true)))
+        });
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;

@@ -5039,7 +5039,8 @@ impl Run {
         let over = m.confirm.is_some() || m.bug.is_some();
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let brief_before = m.brief;
-        let (sidebar_was, collapsed_was) = (m.sidebar.is_some(), m.drawer_collapsed());
+        let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
+        let section_was = m.sidebar;
         let decisions_before = m.decisions.is_some();
         let (spaced_before, shown_before, out_before) = (
             m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect::<Vec<_>>(),
@@ -5097,9 +5098,22 @@ impl Run {
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
         // No client or timer opens an overlay over the user's work by the way: only by asking for one.
-        if origin != Origin::User && !Model::opens_overlay(&action, origin) && !m.restores_pinned(&action) {
-            ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
+        if origin != Origin::User && !Model::opens_overlay(&action, origin) {
+            let restored = m.restores_pinned(&action);
+            ensure!(
+                sidebar_was || restored || m.sidebar.is_none(),
+                "{action:?} from {origin:?} opened the sidebar overlay"
+            );
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+        }
+        // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
+        // and a section gone (its flag off, no feed) closes it.
+        let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
+            ensure!(
+                sidebar_was == m.sidebar.is_some(),
+                "{action:?} from {origin:?} opened or closed the pinned sidebar"
+            );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
