@@ -472,8 +472,18 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written):
 /// what a runner lets run unasked.
-pub const MCP_TOOLS: [&str; 9] =
-    ["workspace", "app_read", "app_look", "capture", "wait", "task_brief", "settings", "settings_propose", "guide"];
+pub const MCP_TOOLS: [&str; 10] = [
+    "workspace",
+    "app_read",
+    "app_look",
+    "capture",
+    "wait",
+    "task_brief",
+    "tasks",
+    "settings",
+    "settings_propose",
+    "guide",
+];
 
 /// The tools that act on a web page (agent mode's See and act): served, never let run unasked, so
 /// the runner asks the user before each, as its own permission mode says.

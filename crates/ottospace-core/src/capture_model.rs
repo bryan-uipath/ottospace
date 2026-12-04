@@ -6,7 +6,6 @@ use serde::Serialize;
 use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Source};
 use crate::complete::Enter;
 use crate::edit::Field;
-use crate::layout::Node;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
 use crate::tasks::{MAX_TITLE, TaskId};
 
@@ -149,17 +148,13 @@ impl Model {
         // Home's own tab is no tab on the bar.
         let tabs = self.tabs.iter().filter(|tab| tab.id != crate::model::HOME_TAB).map(|tab| tab.title.clone());
         let tabs = tabs.collect();
-        let panes = self.shown().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
+        let panes = self.shown_panes().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
         Open { tabs, panes }
     }
 
     /// What the draft's task would note as open, by what the shell last read.
     pub fn open_windows(&self) -> Option<Open> {
         self.capture.as_ref().map(|bar| self.open_now(&bar.facts))
-    }
-
-    fn shown(&self) -> Vec<PaneId> {
-        self.layout.as_ref().map(Node::leaves).unwrap_or_default()
     }
 
     pub(crate) fn capture_start(
@@ -176,7 +171,7 @@ impl Model {
         }
         // The picture is drawn over its pane: a live window would cover it. The way back is kept.
         self.back_to = self.live.or(self.back_to);
-        let target = pane.or(self.live).or(self.focused).filter(|id| self.shown().contains(id));
+        let target = pane.or(self.live).or(self.focused).filter(|id| self.shown_panes().contains(id));
         let source = target.and_then(|id| self.source_of(self.pane(id)?, &facts));
         // The box's ✎: the draft is the box's, which stays as it was (where it goes, a quick note).
         let pen = std::mem::take(&mut self.compose_pen);
@@ -241,7 +236,7 @@ impl Model {
     }
 
     pub(crate) fn capture_edit(&mut self, material: u32, effects: &mut Vec<Effect>) {
-        let shown = self.shown();
+        let shown = self.shown_panes();
         let Some(bar) = &mut self.capture else { return };
         let Some(pane) = bar.material(material).map(|m| m.pane).filter(|pane| shown.contains(pane)) else { return };
         bar.stop_annotating();
@@ -357,10 +352,9 @@ impl Model {
     }
 
     /// What must hold after every action: a draft has its title; a picture is annotated only
-    /// while its pane is on show and not live; the way back leads to a pane that is there; a
-    /// brief shows only with its task's tabs.
+    /// while its pane is on show and not live; the way back leads to a pane that is there.
     pub(crate) fn settle_capture(&mut self, effects: &mut Vec<Effect>) {
-        let (shown, live) = (self.shown(), self.live);
+        let (shown, live) = (self.shown_panes(), self.live);
         if self.compose.is_none() {
             self.capture_drop(effects);
         }
@@ -384,16 +378,6 @@ impl Model {
             self.leave(effects);
         }
         self.back_to = self.back_to.filter(|pane| self.pane(*pane).is_some());
-        self.settle_brief();
-    }
-
-    /// A brief shows while its task has captures and is on show: its space, or its chat.
-    pub(crate) fn settle_brief(&mut self) {
-        let briefed = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| !task.materials.is_empty());
-        let shown = |id: &TaskId| {
-            self.tab_task() == Some(*id) || self.talk.as_ref().is_some_and(|talk| talk.task.task() == Some(*id))
-        };
-        self.brief = self.brief.filter(|id| shown(id) && briefed(id));
     }
 }
 
@@ -797,19 +781,6 @@ mod tests {
         assert_eq!(m.tasks.get(1).map(|task| task.materials.clone()), Some(vec!["1-k3f9a2c41b7d/1.json".to_string()]));
         assert_eq!((m.capture.is_none(), m.compose.is_none(), m.mode()), (true, true, Mode::Normal));
         assert_eq!(m.tasks.get(1).map(|task| task.title_generated), Some(false), "its title was typed");
-        // Going to the task's tab shows its brief; with no tab of it on show the brief goes too.
-        m.update(Action::TabPlace { tab: None, at: crate::model::TabAt::End(crate::model::Owner::Task { id: 1 }) });
-        m.update(Action::NewTab);
-        m.update(Action::TaskGo { id: Some(1) });
-        assert_eq!(m.brief, Some(1));
-        m.update(Action::BriefClose);
-        m.update(Action::BriefShow { id: 1 });
-        assert_eq!(m.brief, Some(1));
-        // To the workspace it came from: Home takes no tab.
-        m.update(Action::TabPlace { tab: None, at: crate::model::TabAt::End(crate::model::Owner::Workbook { id: 1 }) });
-        assert_eq!(m.brief, None);
-        m.update(Action::BriefShow { id: 1 });
-        assert_eq!(m.brief, None, "its tabs are not on show");
         // A draft with a title and no capture is a plain task: nothing to keep.
         start(&mut m, Some(99));
         typed(&mut m, "plain");

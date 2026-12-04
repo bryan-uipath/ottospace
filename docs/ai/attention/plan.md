@@ -273,8 +273,7 @@ Knows focus time from the calendar (focus blocks are already recognised and colo
   Decisions workspace on a where-next card: held messages and waiting decisions in one ranked
   list, the suggested next first. ⌘J again takes the first; the rest stay queued. During a block
   ⌘J stays inside the work and never surfaces what is held. This replaces a separate digest.
-- **Immersion.** The shown workspace, whole, on every display it spans (⌘⇧O folds a tab out,
-  behind `multi_monitor`, #261/#262). Everything outside it recedes: other workspaces' tabs, the
+- **Immersion.** The shown workspace, whole. Everything outside it recedes: other workspaces' tabs, the
   drawer and sidebar (into their rails, as ⌘⇧R and ⌘⇧L do today), notices, other apps. A quiet
   timer in the status bar.
 - **Decided (owner, 2026-11-19)**: displays the workspace does not use are left alone. Switching
