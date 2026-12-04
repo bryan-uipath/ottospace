@@ -68,7 +68,7 @@ One line of JSON, parsed in the core as `Proposal::parse` (`dictation.rs:185`):
  "artifacts":[{"kind":"pr","ref":"#712","url":"https://github.com/o/r/pull/712"}]}
 ```
 
-- Each text field one line, at most 240 characters; at most four artifacts; anything else, the
+- Each text field one line, at most 240 characters, no URL in it (`(link)`); the first four artifacts, one with no name dropped; anything else, the
   attempt failed.
 - **Links are checked, never trusted.** An artifact is a link only if its URL is `https`, passes
   `links::target` (`links.rs:21`), is on `github.com` or a host in `summaries.hosts`, and appears
