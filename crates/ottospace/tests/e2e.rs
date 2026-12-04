@@ -7933,7 +7933,7 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     // No id: the task on show, else the drawer's, where ↵ started it. A terminal opened in the
     // task names it, so an agent in it can ask.
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
-    otto.call(json!({"cmd": "task_open", "id": 1}));
+    let reply = otto.call(json!({"cmd": "task_open", "id": 1}));
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
     let pane = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
     otto.call(json!({"cmd": "type", "pane": pane, "text": "echo task-$OTTOSPACE_TASK\r"}));
