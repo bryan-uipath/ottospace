@@ -11,7 +11,8 @@ instead of sidebar right rails. This will affect our 'auto-close' behavior - we 
 auto-close a workspace if it was initiated as a task and then all panes closed. in addition,
 when starting a new task, we should animate the 'task' into a full pane". On the top row: "just
 show details about the current workspace (title, task icons, and maybe some contextual options
-on the right)".
+on the right)"; "this would also mean the right rail goes away. I'd like to move the 'tools'
+like transcribe over to the left rail, on the bottom (and they would slide out from the left)".
 
 ## Decisions (the owner, 2026-12-03)
 
@@ -25,6 +26,8 @@ on the right)".
   the task animates from the new-task box into that pane.
 - **Auto-close only a task's workspace.** A workspace closes by itself only when it was started
   as a task and its last pane closed.
+- **The right rail goes.** Tasks are panes; tools (for now the transcript) move to the foot of the
+  left rail, under a divider, and slide out from the left as its sections do.
 
 ## The model
 
@@ -42,6 +45,18 @@ on the right)".
   contents: tabs of one pane by default, split by the user. `Space::front` becomes the focused
   task content; the drawer rail goes.
 
+## Tools on the left rail
+
+- The drawer rail's `everywhere` part (`model/rail.rs`, now only the transcript) moves to the foot
+  of the left rail (`rail:transcript`), under a divider, always in view while the sections above
+  scroll. Its look as now: grey idle, the accent while on, a red dot while it records.
+- A click slides the tool out from the left as a section's overlay does (`overlays.rs`, its
+  slide, `counts.overlay_frames`); a click again, or Esc, slides it back. One overlay at a time:
+  a tool replaces an open section, as sections replace each other.
+- The transcript's view (idle: "Transcribe a window…" and Today) is drawn in that overlay. Its
+  status bar item opens it the same way.
+- Who: as now (`ListenShow` the user's alone).
+
 ## Keys
 
 | Key | Now | With `pane_tabs` |
@@ -52,7 +67,7 @@ on the right)".
 | ⌘⇧] / ⌘⇧[, ⌃Tab | next / previous tab | next / previous content in the focused pane |
 | ⌘⌃] / ⌘⌃[ | next / previous space | unchanged |
 | ⌘⌥] / ⌘⌥[ | cycle the rail | next / previous task content in the workspace |
-| ⌘⇧R | collapse the drawer | gone (no drawer for a task) |
+| ⌘⇧R | collapse the drawer | the transcript's overlay, open or closed |
 
 Drag a pane tab onto another pane: it joins that stack; onto a pane's edge: a split.
 
@@ -101,8 +116,8 @@ new task's animation, or moves a task content between workspaces.
 3. Shell: the pane's tab strip, its clicks and drags; state `panes[n].tabs`; e2e.
 4. Top row as the workspace header; `Tab` removed under the flag; `layout.json` version 2 and the
    version 1 migration.
-5. Task conversations as contents; the drawer rail removed under the flag; auto-close by
-   `from_task`.
+5. Task conversations as contents; the drawer and its rail removed under the flag, the
+   transcript at the left rail's foot; auto-close by `from_task`.
 6. The new task's animation.
 7. Flag on by default; the old top-row tabs and drawer deleted.
 
@@ -113,5 +128,3 @@ new task's animation, or moves a task content between workspaces.
   as now) to step through open ones. Or keep the workspace pills at the left of the header, the header for the
   selected one.
 - **Tear-off.** ⌘⇧O folds a tab out to another display today. Proposed: it folds out a pane.
-- **Transcript.** It lives in the drawer rail's foot today. Proposed: a content too (a pane tab),
-  opened by its status bar item.
