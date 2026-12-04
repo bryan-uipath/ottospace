@@ -54,10 +54,11 @@ pub enum Feature {
     PlaceBox,
     AxMode,
     TaskNames,
+    PaneTabs,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 25] = [
+pub const ALL: [Feature; 26] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -83,6 +84,7 @@ pub const ALL: [Feature; 25] = [
     Feature::PlaceBox,
     Feature::AxMode,
     Feature::TaskNames,
+    Feature::PaneTabs,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -120,6 +122,7 @@ impl Feature {
             Feature::PlaceBox => "place_box",
             Feature::AxMode => "ax_mode",
             Feature::TaskNames => "task_names",
+            Feature::PaneTabs => "pane_tabs",
         }
     }
 
@@ -148,7 +151,8 @@ impl Feature {
             | Feature::SystemUsage
             | Feature::Routines
             | Feature::AxMode
-            | Feature::TaskNames => Stage::Experimental,
+            | Feature::TaskNames
+            | Feature::PaneTabs => Stage::Experimental,
             Feature::PlaceBox => Stage::Preview,
         }
     }
@@ -186,6 +190,7 @@ impl Feature {
             Feature::PlaceBox => "New task in an empty place",
             Feature::AxMode => "Fuller accessibility trees",
             Feature::TaskNames => "Short task names",
+            Feature::PaneTabs => "Tabs in panes",
         }
     }
 
@@ -265,6 +270,9 @@ impl Feature {
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
             }
+            Feature::PaneTabs => {
+                "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
+            }
         }
     }
 
@@ -300,6 +308,7 @@ impl Feature {
             Feature::PlaceBox => "feature off: place_box",
             Feature::AxMode => "feature off: ax_mode",
             Feature::TaskNames => "feature off: task_names",
+            Feature::PaneTabs => "feature off: pane_tabs",
         }
     }
 }
@@ -453,7 +462,8 @@ mod tests {
                 Feature::Routines,
                 Feature::PlaceBox,
                 Feature::AxMode,
-                Feature::TaskNames
+                Feature::TaskNames,
+                Feature::PaneTabs
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -481,10 +491,11 @@ mod tests {
                 .with(Feature::Routines, true)
                 .with(Feature::PlaceBox, true)
                 .with(Feature::AxMode, true)
-                .with(Feature::TaskNames, true),
+                .with(Feature::TaskNames, true)
+                .with(Feature::PaneTabs, true),
             Features::all()
         );
-        let list = " task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " pane_tabs,task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -609,7 +620,8 @@ mod tests {
                     ("routines", false),
                     ("place_box", true),
                     ("ax_mode", false),
-                    ("task_names", false)
+                    ("task_names", false),
+                    ("pane_tabs", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -634,7 +646,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names, pane_tabs"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
