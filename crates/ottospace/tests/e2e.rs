@@ -23449,3 +23449,42 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
     assert_eq!(sent.matches("<reply>").count(), 1, "{sent}");
     assert!(sent.contains(&format!("<reply>{reply}</reply>")), "{sent}");
 }
+
+#[test]
+fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
+    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // The brief's stand-in: keeps what it was given, answers one line of JSON.
+    let (given, brief) = (root.join("given"), root.join("brief"));
+    let answer = r#"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[]}"#;
+    let body = format!("#!/bin/sh\ncat >> '{}'\necho '{answer}'\n", given.display());
+    std::fs::write(&brief, body).unwrap();
+    std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("brief", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let sections = reply["tasks_bar"]["sections"].clone();
+        let rows =
+            sections.as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().cloned().unwrap_or_default());
+        (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
+    };
+    otto.start_task(1);
+    let (shown, state) = otto.wait_for("the brief's line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    assert_eq!(shown["group"], "needs_you", "{shown}");
+    assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
+    // One call, the task fenced: its title and the reply.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
+    assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
+}

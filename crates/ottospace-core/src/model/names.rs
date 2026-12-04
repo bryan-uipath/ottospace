@@ -1,6 +1,8 @@
 //! Short task names (`task_names` flag): a title too long for its row is named in a few words by
 //! the summarizer, once; the row draws the name, its card the title. And under a task that needs
 //! you with no card waiting, a line of what its agent's last reply asks of you, once a reply.
+//! With `task_summaries`, that one call is a brief instead (`summary`, `docs/ai/task-summaries.md`):
+//! where it is, what is next, its links; its `needs_you` is the line.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -12,6 +14,10 @@ use crate::transcript::{Entry, View};
 
 /// The most of a reply sent to the summarizer: its end, where an agent asks.
 pub(crate) const REPLY_MOST: usize = 4000;
+/// The most messages a brief reads: three exchanges.
+const BRIEF_TURNS: usize = 6;
+/// The most bytes of messages a brief reads.
+const BRIEF_MOST: usize = 12_000;
 
 impl Model {
     /// Each task on show whose title is too long for its row, not yet asked for this run: what
@@ -78,7 +84,7 @@ impl Model {
 
     /// Each reply a needs line is wanted for, not yet asked this run: task, key, its end.
     pub(super) fn needs_wanted(&self) -> impl Iterator<Item = (TaskId, u64, String)> {
-        let ids: Vec<TaskId> = match self.features.on(Feature::TaskNames) {
+        let ids: Vec<TaskId> = match self.needs_on() {
             true => self
                 .tasks
                 .list
@@ -97,9 +103,18 @@ impl Model {
         wanted.into_iter()
     }
 
-    /// On a tick, as `settle_names`: asks once a reply. The flag off: lines and asks are forgotten.
+    /// Whether a needs line is wanted: by `task_names`, or as a brief's (`task_summaries`).
+    fn needs_on(&self) -> bool {
+        self.features.on(Feature::TaskNames) || self.features.on(Feature::TaskSummaries)
+    }
+
+    /// On a tick, as `settle_names`: asks once a reply, for a brief with `task_summaries`, else a
+    /// line. A flag off: what it made and asked is forgotten.
     pub(super) fn settle_needs(&mut self, ticked: bool, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::TaskNames) {
+        if !self.features.on(Feature::TaskSummaries) {
+            (self.brief_urls, self.briefs) = (Vec::new(), Vec::new());
+        }
+        if !self.needs_on() {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
             return;
         }
@@ -108,8 +123,72 @@ impl Model {
         }
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
             self.needs_asked.push((id, item));
-            effects.push(Effect::SummarizeNeeds { id, item, reply });
+            if !self.features.on(Feature::TaskSummaries) {
+                effects.push(Effect::SummarizeNeeds { id, item, reply });
+                continue;
+            }
+            let input = self.brief_input(id);
+            // A newer reply's brief replaces the older's.
+            self.brief_urls.retain(|(task, _, _)| *task != id);
+            self.briefs.retain(|(task, _, _)| *task != id);
+            self.brief_urls.push((id, item, crate::summary::urls(&input)));
+            effects.push(Effect::SummarizeTask { id, item, input });
         }
+    }
+
+    /// What a brief of task `id` reads, each part fenced as data with its own `&`, `<`, `>`
+    /// escaped: its title, its last exchanges (at most `BRIEF_TURNS` messages, `BRIEF_MOST` bytes
+    /// in all, the newest kept), and its checkout's pull request.
+    pub(super) fn brief_input(&self, id: TaskId) -> String {
+        let fence = |tag: &str, text: &str| {
+            let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            format!("<{tag}>{text}</{tag}>\n")
+        };
+        let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
+        let mut turns: Vec<String> = Vec::new();
+        let mut room = BRIEF_MOST;
+        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev().collect::<Vec<_>>());
+        for item in items.unwrap_or_default() {
+            let (tag, text) = match &item.entry {
+                Entry::User { text } => ("user", text.text()),
+                Entry::Assistant { text, streaming: false } => ("agent", text.text()),
+                _ => continue,
+            };
+            let turn = fence(tag, tail(text, REPLY_MOST.min(room)));
+            room = room.saturating_sub(turn.len());
+            turns.push(turn);
+            if turns.len() == BRIEF_TURNS || room == 0 {
+                break;
+            }
+        }
+        turns.reverse();
+        let pr = self.task_worktree(id).and_then(|path| self.checkout_pr(path)).and_then(|pr| pr.url.as_deref());
+        let mut input = fence("title", title) + &turns.concat();
+        if let Some(url) = pr {
+            input += &fence("pr", url);
+        }
+        format!("<task>\n{input}</task>\n")
+    }
+
+    /// The summarizer's brief for reply `item` of task `id`, if it reads as one
+    /// (`Summary::parse`: its links only those its input held, on GitHub or `hosts`). Its
+    /// `needs_you` is the task's needs line.
+    pub(super) fn task_summarized(&mut self, id: TaskId, item: u64, answer: Result<String, String>, hosts: &[String]) {
+        let seen = self.brief_urls.iter().find(|(task, at, _)| (*task, *at) == (id, item)).map(|(_, _, urls)| urls);
+        let Some(seen) = seen else { return };
+        let Ok(brief) = answer.and_then(|answer| crate::summary::Summary::parse(&answer, seen, hosts)) else { return };
+        let line = brief.needs_you.as_deref().and_then(tasks::needs_from);
+        self.needs_lines.retain(|(task, _, _)| *task != id);
+        self.needs_lines.extend(line.map(|line| (id, item, line)));
+        self.briefs.retain(|(task, _, _)| *task != id);
+        self.briefs.push((id, item, brief));
+    }
+
+    /// Task `id`'s brief, while it needs you for the reply that brief read. Model text: drawn
+    /// only, never in the state.
+    pub fn brief(&self, id: TaskId) -> Option<&crate::summary::Summary> {
+        let (item, _) = self.last_reply(id)?;
+        self.briefs.iter().find(|(task, at, _)| (*task, *at) == (id, item)).map(|(_, _, brief)| brief)
     }
 
     /// The summarizer's line for reply `item` of task `id`, if it reads as one.
@@ -237,9 +316,15 @@ mod tests {
         asked.collect()
     }
 
+    /// `task_names` alone: a line, no brief.
+    fn lines_only() -> Features {
+        Features::all().with(Feature::TaskSummaries, false)
+    }
+
     #[test]
     fn a_reply_that_needs_you_gets_one_line_until_the_next_reply() {
         let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::SetFeatures { features: lines_only() });
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Done. Shall I merge #12, or keep the made-up flag?");
         assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(crate::tasks::Group::NeedsYou));
@@ -272,7 +357,7 @@ mod tests {
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Shall I merge?");
         assert!(needs_asked(&m.update(Action::Tick { now: 6 })).is_empty());
-        m.update(Action::SetFeatures { features: Features::all() });
+        m.update(Action::SetFeatures { features: lines_only() });
         m.update(Action::TaskSetState { id, state: State::Running }.sent_by(Origin::System));
         assert!(needs_asked(&m.update(Action::Tick { now: 7 })).iter().all(|(task, _)| *task != id));
     }
@@ -303,5 +388,83 @@ mod tests {
         let events = vec![Event::UserText { text: Text::new("yes") }];
         m.update(Action::AgentEvents { task: crate::talk::Subject::Task(id), events, at: 6 }.sent_by(Origin::System));
         assert_eq!(m.needs_line(id), None);
+    }
+
+    fn brief_asked(effects: &[Effect]) -> Vec<(u32, u64, String)> {
+        let asked = effects.iter().filter_map(|e| match e {
+            Effect::SummarizeTask { id, item, input } => Some((*id, *item, input.clone())),
+            _ => None,
+        });
+        asked.collect()
+    }
+
+    fn summarized(m: &mut Model, id: u32, item: u64, answer: &str, hosts: &[&str], origin: Origin) {
+        let hosts = hosts.iter().map(|host| host.to_string()).collect();
+        m.update(Action::TaskSummarized { id, item, answer: Ok(answer.into()), hosts }.sent_by(origin));
+    }
+
+    const PR: &str = "https://github.com/o/r/pull/12";
+    const JIRA: &str = "https://made-up.atlassian.net/browse/APP-4";
+
+    /// With `task_summaries`, the one call per reply is a brief: the title and the last exchanges
+    /// fenced, escaped; its `needs_you` is the row's line, its links only those the input held.
+    #[test]
+    fn a_reply_that_needs_you_is_briefed_once_and_its_needs_is_the_line() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, &format!("Opened {PR} for <b>APP-4</b> ({JIRA}). Merge?"));
+        let asked = brief_asked(&m.update(Action::Tick { now: 6 }));
+        let Some((_, item, input)) = asked.into_iter().find(|(task, _, _)| *task == id) else { panic!("not asked") };
+        assert!(input.starts_with("<task>\n<title>") && input.contains("<agent>Opened "), "{input}");
+        assert!(input.contains("&lt;b&gt;APP-4&lt;/b&gt;") && !input.contains("<b>"), "{input}");
+        assert!(needs_asked(&m.update(Action::Tick { now: 7 })).is_empty(), "no line asked as well");
+        assert!(brief_asked(&m.update(Action::Tick { now: 7 })).is_empty(), "once a reply");
+        let answer = format!(
+            r##"{{"status":"PR open","next":"Merge","needs_you":"Approve the merge","artifacts":[
+            {{"kind":"pr","ref":"#99","url":"{PR}"}},{{"kind":"ticket","ref":"APP-4","url":"{JIRA}"}},
+            {{"kind":"url","ref":"made up","url":"https://github.com/o/r/pull/13"}}]}}"##
+        );
+        // A client's brief is refused; the shell's is kept, its Jira link only with its host listed.
+        summarized(&mut m, id, item, &answer, &[], Origin::Socket);
+        assert_eq!(m.brief(id), None);
+        summarized(&mut m, id, item, &answer, &[], Origin::System);
+        let urls = |m: &Model| m.brief(id).map(|b| b.artifacts.iter().map(|a| a.url.clone()).collect::<Vec<_>>());
+        assert_eq!(urls(&m), Some(vec![Some(PR.to_string()), None, None]));
+        assert_eq!(m.brief(id).map(|b| b.artifacts[0].label.as_str()), Some("#12"));
+        summarized(&mut m, id, item, &answer, &["made-up.atlassian.net"], Origin::System);
+        assert_eq!(urls(&m), Some(vec![Some(PR.to_string()), Some(JIRA.to_string()), None]));
+        assert_eq!(m.needs_line(id), Some("Approve the merge"));
+        assert!(!serde_json::to_string(&m).unwrap_or_default().contains("Approve the merge"), "never in the state");
+        // An answer that does not read keeps what was there; an old reply's is dropped.
+        summarized(&mut m, id, item, "Sure! Here is a brief", &[], Origin::System);
+        assert_eq!(m.needs_line(id), Some("Approve the merge"));
+        said(&mut m, id, "Merged. Anything else?");
+        assert_eq!((m.brief(id), m.needs_line(id)), (None, None));
+        summarized(&mut m, id, item, &answer, &[], Origin::System);
+        assert_eq!(m.brief(id), None);
+        assert_eq!(brief_asked(&m.update(Action::Tick { now: 8 })).iter().filter(|(t, _, _)| *t == id).count(), 1);
+        // The flag off forgets them; `task_names` alone asks for a line again.
+        m.update(Action::SetFeatures { features: lines_only() });
+        assert!(m.briefs.is_empty() && m.brief_urls.is_empty());
+    }
+
+    /// A brief reads at most three exchanges, the newest, and `BRIEF_MOST` bytes of them.
+    #[test]
+    fn a_brief_reads_the_last_three_exchanges_at_most() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        let turns = |input: &str| input.matches("<agent>").count() + input.matches("<user>").count();
+        for n in 0..8 {
+            said(&mut m, id, &format!("reply {n}"));
+        }
+        let input = m.brief_input(id);
+        assert_eq!(turns(&input), super::BRIEF_TURNS);
+        assert!(input.contains("reply 7") && !input.contains("reply 1"), "the newest kept: {input}");
+        for n in 0..4 {
+            said(&mut m, id, &format!("{} long {n}", "x".repeat(super::REPLY_MOST)));
+        }
+        let input = m.brief_input(id);
+        assert!(input.contains("long 3") && input.len() <= super::BRIEF_MOST + 200, "{}", input.len());
+        assert_eq!(turns(&input), 3, "three messages' ends fill it");
     }
 }

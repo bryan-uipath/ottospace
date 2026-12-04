@@ -2722,6 +2722,14 @@ pub enum Action {
         item: u64,
         answer: Result<String, String>,
     },
+    /// The shell's: the summarizer's brief of task `id` at the reply keyed `item`
+    /// (`Effect::SummarizeTask`), or why there is none; `hosts`, `summarize.hosts` now.
+    TaskSummarized {
+        id: TaskId,
+        item: u64,
+        answer: Result<String, String>,
+        hosts: Vec<String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -3543,7 +3551,8 @@ impl Action {
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }
             | Action::TaskNamed { .. }
-            | Action::TaskNeeds { .. } => false,
+            | Action::TaskNeeds { .. }
+            | Action::TaskSummarized { .. } => false,
         }
     }
 
@@ -3645,6 +3654,7 @@ impl Action {
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
+            Action::TaskSummarized { .. } => Some(Feature::TaskSummaries),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -4360,6 +4370,13 @@ pub enum Effect {
         item: u64,
         reply: String,
     },
+    /// Ask the summarizer for task `id`'s brief at its reply keyed `item` (`task_summaries`): `input`
+    /// is ready to send, fenced (`Model::brief_input`). `TaskSummarized` with the answer.
+    SummarizeTask {
+        id: TaskId,
+        item: u64,
+        input: String,
+    },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
@@ -4962,6 +4979,13 @@ pub struct Model {
     /// Each needs line answered, by task and the reply it read: drawn only, never in the state.
     #[serde(skip)]
     needs_lines: Vec<(TaskId, u64, String)>,
+    /// The URLs each brief asked for read (`summary::urls` of its input), by task and reply: the
+    /// links its answer may keep.
+    #[serde(skip)]
+    brief_urls: Vec<(TaskId, u64, Vec<String>)>,
+    /// Each brief answered, by task and the reply it read: never in the state.
+    #[serde(skip)]
+    briefs: Vec<(TaskId, u64, crate::summary::Summary)>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5387,6 +5411,8 @@ impl Default for Model {
             naming: Vec::new(),
             needs_asked: Vec::new(),
             needs_lines: Vec::new(),
+            brief_urls: Vec::new(),
+            briefs: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5700,7 +5726,9 @@ impl Model {
                 Some(crate::dictation::SHELLS_ALONE)
             }
             // A task's name is the summarizer's: no client writes one.
-            Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(tasks::NAMES_SHELLS)
             }
             // Only the user opens their microphone, ends what they are saying, or takes a command.
@@ -9149,6 +9177,7 @@ impl Model {
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             Action::TaskNamed { id, answer } => self.task_named(id, answer),
             Action::TaskNeeds { id, item, answer } => self.task_needs(id, item, answer),
+            Action::TaskSummarized { id, item, answer, hosts } => self.task_summarized(id, item, answer, &hosts),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -13434,6 +13463,7 @@ mod tests {
         Action::DictateTranslated { .. },
         Action::TaskNamed { .. },
         Action::TaskNeeds { .. },
+        Action::TaskSummarized { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13936,6 +13966,7 @@ mod tests {
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
             Action::TaskNamed { id: 1, answer: Err(text()) },
             Action::TaskNeeds { id: 1, item: 0, answer: Err(text()) },
+            Action::TaskSummarized { id: 1, item: 0, answer: Err(text()), hosts: Vec::new() },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -14500,7 +14531,9 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
-                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(tasks::NAMES_SHELLS)
                     }
                     _ if origin == Origin::User => None,
@@ -22645,7 +22678,9 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
-                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(tasks::NAMES_SHELLS)
                     }
                     _ if user => None,

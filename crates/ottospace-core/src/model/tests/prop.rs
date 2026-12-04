@@ -2577,6 +2577,16 @@ const MAKERS: &[Make] = &[
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
         Action::TaskNeeds { id: g.task(), item: g.rng.below(40) as u64, answer }
     },
+    |g| {
+        let answers = [
+            r##"{"status":"Fix committed","next":"Merge","needs_you":"Approve the merge","artifacts":[{"kind":"pr","ref":"#12","url":"https://github.com/o/r/pull/12"}]}"##,
+            r#"{"status":""}"#,
+            "not a brief",
+        ];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        let hosts = if g.rng.coin() { vec!["uipath.atlassian.net".to_string()] } else { Vec::new() };
+        Action::TaskSummarized { id: g.task(), item: g.rng.below(40) as u64, answer, hosts }
+    },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },
@@ -2827,6 +2837,19 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
     }
     for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
         ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");
+    }
+    Ok(())
+}
+
+/// A brief is kept only with `task_summaries` on, of a reply it was asked for, its links among
+/// those its input held.
+fn check_briefs(m: &Model) -> Result<(), String> {
+    for (task, item, brief) in &m.briefs {
+        ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
+        let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
+        let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
+        let linked = brief.artifacts.iter().filter_map(|a| a.url.as_ref());
+        ensure!(linked.into_iter().all(|url| urls.contains(url)), "task {task}'s brief links what it never read");
     }
     Ok(())
 }
@@ -3170,6 +3193,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_ax_mode(m)?;
+    check_briefs(m)?;
     check_decisions(m)?;
     check_focus(m)?;
     check_filed(m)?;
@@ -6093,12 +6117,10 @@ impl Run {
                     "a line with no title filed a task, or closed the box"
                 );
             } else {
-                ensure!(
-                    filed.len() == 1 && m.compose.is_none(),
-                    "{line:?} filed {} tasks; the box is {:?}",
-                    filed.len(),
-                    m.compose
-                );
+                // Closed, or `place_box`'s fresh box at the empty place it arrived at.
+                let closed =
+                    m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(|l| l.is_empty()));
+                ensure!(filed.len() == 1 && closed, "{line:?} filed {} tasks; the box is {:?}", filed.len(), m.compose);
                 ensure!(!filed[0].title_generated, "a title that was typed is marked as made up");
                 let task = filed[0];
                 // Started in a workspace with a default, naming no folder: it works there.
@@ -6204,9 +6226,21 @@ impl Run {
                     let asked = m.needs_asked.contains(&(*id, *item));
                     // Its key is the reply the task needs you for now, read apart from what was asked.
                     let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
+                    let line = m.features.on(Feature::TaskNames) && !m.features.on(Feature::TaskSummaries);
+                    ensure!(asked && !wants && last && line, "{action:?} asked what {id} needs");
+                }
+                // A brief likewise, with `task_summaries`, its input's links kept to judge its answer.
+                Effect::SummarizeTask { id, item, input } => {
+                    let wants = m.needs_wanted().any(|(task, at, _)| (task, at) == (*id, *item));
+                    let asked = m.needs_asked.contains(&(*id, *item));
+                    let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
+                    let urls = m
+                        .brief_urls
+                        .iter()
+                        .any(|(task, at, urls)| (*task, *at) == (*id, *item) && *urls == crate::summary::urls(input));
                     ensure!(
-                        asked && !wants && last && m.features.on(Feature::TaskNames),
-                        "{action:?} asked what {id} needs"
+                        asked && !wants && last && urls && m.features.on(Feature::TaskSummaries),
+                        "{action:?} asked for {id}'s brief"
                     );
                 }
                 // Words go to the translator only while a card translates them.
@@ -8189,6 +8223,23 @@ fn random_actions_keep_the_model_sound_for_long() {
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
 /// A picture zoomed from a fit of 0 (a pane with no size yet) zoomed to 0, under `MIN_ZOOM`.
+#[test]
+fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::SetAgents {
+            claude: vec![],
+            codex: vec![],
+            default: Some(">\u{feff}\0\u{7f}".into()),
+            shows: View::Native,
+        }
+        .sent_by(Origin::Socket),
+        set_features(&["place_box"]).sent_by(Origin::User),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 #[test]
 fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
     let app = Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() };
