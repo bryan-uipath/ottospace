@@ -2720,6 +2720,11 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::SaveRoutineArms { arms } => {
+                    if let Err(err) = config::save_routine_arms(arms) {
+                        self.error = Some(format!("routines.json: {err}"));
+                    }
+                }
                 Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
