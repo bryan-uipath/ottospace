@@ -114,17 +114,13 @@ pub fn loads(runner: Option<crate::runner::RunnerId>, group: Group) -> bool {
 impl crate::model::Model {
     /// The runner the line in the new-task box starts (its `@agent`, else the default): whose
     /// skills `$skill` offers. None: a saved agent.
-    pub fn compose_runner(&self) -> Option<crate::runner::RunnerId> {
-        self.agent_runner(self.compose_draft().and_then(|draft| draft.agent))
+    pub(crate) fn compose_runner(&self) -> Option<crate::runner::RunnerId> {
+        self.agent_runner(self.compose_draft().and_then(|draft| draft.agent).as_deref())
     }
 
-    /// As `compose_runner`, for a line given outright (the socket's `task_new`).
-    pub fn draft_runner(&self, line: &str) -> Option<crate::runner::RunnerId> {
-        self.agent_runner(self.draft(line).agent)
-    }
-
-    fn agent_runner(&self, agent: Option<String>) -> Option<crate::runner::RunnerId> {
-        crate::agents::read(agent.as_deref().unwrap_or(self.default_agent()), &self.models).runner
+    /// The runner `agent` starts, none named: the default's. None: a saved agent.
+    pub fn agent_runner(&self, agent: Option<&str>) -> Option<crate::runner::RunnerId> {
+        crate::agents::read(agent.unwrap_or(self.default_agent()), &self.models).runner
     }
 
     /// The folder whose skills the section lists as the workspace's: the shown tab's checkout,
@@ -224,15 +220,30 @@ mod tests {
         assert!(loads(codex, Group::Codex) && loads(codex, Group::Agents) && !loads(codex, Group::Claude));
         // A saved agent's runner is unknown: any skill.
         assert!(loads(None, Group::Codex));
+        // Claude's `tidy`, Codex's `notes`, the shared `review`; read before the box ever opened.
+        let skill = |name: &str, runner| crate::compose::SkillName { name: name.into(), runner };
+        let skills = vec![skill("tidy", Group::Claude), skill("notes", Group::Codex), skill("review", Group::Agents)];
+        let names = crate::compose::Names { agents: vec!["claude".into(), "codex".into()], skills };
+        let known = crate::compose::Known { names, ..Default::default() };
         let mut m = Model::default();
-        let line = "fix @codex ".to_string();
-        m.update(Action::OpenCompose { text: line.clone() });
-        let names = crate::compose::Names { agents: vec!["claude".into(), "codex".into()], skills: Vec::new() };
-        let (paths, entries) = (Vec::new(), Vec::new());
-        m.update(Action::SetKnown { line, typing: None, names: Some(names), paths, entries });
-        assert_eq!(m.compose_runner(), codex);
-        assert_eq!(m.draft_runner("fix"), claude, "no agent: the default's");
-        assert_eq!(m.draft_runner("x @claude"), claude);
+        let file = |m: &mut Model, line: &str| {
+            m.update(Action::TaskFromLine { line: line.into(), known: known.clone(), open: false });
+            let task = m.tasks.list.last().expect("filed");
+            (task.title.clone(), task.skills.clone())
+        };
+        // A skill the line's runner does not load is no tag: it stays in the title.
+        assert_eq!(file(&mut m, "fix @codex $tidy"), ("fix $tidy".into(), vec![]));
+        assert_eq!(file(&mut m, "fix @codex $review"), ("fix".into(), vec!["review".into()]));
+        assert_eq!(file(&mut m, "fix $tidy"), ("fix".into(), vec!["tidy".into()]), "no agent: the default's");
+        // The box offers its runner's, at once when the line's agent changes.
+        let names = Some(known.names.clone());
+        m.update(Action::OpenCompose { text: "fix $".into() });
+        m.update(Action::SetKnown { line: "fix $".into(), typing: None, names, paths: vec![], entries: vec![] });
+        let offered =
+            |m: &Model| m.dropdown().map(|menu| menu.rows.into_iter().map(|row| row.name).collect::<Vec<_>>());
+        assert_eq!(offered(&m), Some(vec!["tidy".to_string()]));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "fix @codex $".into() } });
+        assert_eq!((m.compose_runner(), offered(&m)), (codex, Some(vec!["notes".to_string(), "review".to_string()])));
     }
 
     #[test]

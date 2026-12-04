@@ -4633,6 +4633,15 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     }
     let otto = Otto::launch_with("skill-runner", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
+    // Filed before the box ever opened: `@codex` is read with the names read for it. A skill
+    // its runner does not load is no tag: it stays in the title.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix @codex $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix $made-up-tidy"), &json!([])));
+    // `task_add`'s skills are its `agent`'s runner's.
+    let added = otto.call(json!({"cmd": "task_add", "title": "a", "agent": "codex", "skills": ["made-up-review"]}));
+    assert_eq!(added["task"]["skills"], json!(["made-up-review"]));
+    let refused = otto.call(json!({"cmd": "task_add", "title": "b", "skills": ["made-up-review"]}));
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("made-up-review")), "{refused}");
     let offered = |text: &str| {
         otto.call(json!({"cmd": "compose", "text": text}));
         let names = otto.wait_for("the dropdown", |o| {
@@ -4645,9 +4654,7 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     // No agent: the default, Claude, loads its own alone. `@codex`: its own and the shared one.
     assert_eq!(offered("fix $made"), ["made-up-tidy"]);
     assert_eq!(offered("fix @codex $made"), ["made-up-notes", "made-up-review"]);
-    // A skill the line's runner does not load is no tag: it stays in the title.
-    let filed = otto.call(json!({"cmd": "task_new", "line": "fix @codex $made-up-tidy"}));
-    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix $made-up-tidy"), &json!([])));
+    // No agent: Claude's own is a tag.
     let filed = otto.call(json!({"cmd": "task_new", "line": "fix $made-up-tidy"}));
     assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix"), &json!(["made-up-tidy"])));
     drop(otto);

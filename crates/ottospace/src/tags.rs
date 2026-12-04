@@ -9,8 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use ottospace_core::agents::{self, Models};
-use ottospace_core::compose::{self, Names, PathFound};
-use ottospace_core::runner::RunnerId;
+use ottospace_core::compose::{self, Names, PathFound, SkillName};
 use ottospace_routines::skills::Globals;
 
 use crate::config;
@@ -29,8 +28,6 @@ pub struct Job {
     /// The repository the line names with `>name`: a `./path` is inside it, and its skills
     /// folders count.
     pub repo: Option<String>,
-    /// The runner the line starts: only the skills it loads are offered. None: a saved agent, any.
-    pub runner: Option<RunnerId>,
     /// Read the agents and skills too. They change seldom: once when the box opens, and when
     /// the repository changes.
     pub names: bool,
@@ -99,8 +96,7 @@ impl Reader {
 fn read(job: Job, models: &Models, agents_dir: Option<&Path>, globals: Option<&Globals>) -> Read {
     let asked = job.repo.clone();
     let repo = job.repo.as_deref().map(Path::new);
-    let skills = || skills(globals, repo, job.runner);
-    let names = job.names.then(|| Names { agents: agents(models, agents_dir), skills: skills() });
+    let names = job.names.then(|| Names { agents: agents(models, agents_dir), skills: skills(globals, repo) });
     let roots = Roots::now();
     let paths = paths(&compose::path_words(&job.line), repo, &roots);
     // The folder, with where it is: a folder taken from it is there, with no second read.
@@ -174,13 +170,13 @@ fn dir_names(dir: Option<&Path>, keep: impl Fn(&Path) -> bool) -> Vec<String> {
     names.filter_map(|entry| entry.file_name().into_string().ok()).collect()
 }
 
-/// The names of the skills `runner` loads, global and the repository's: the Skills section's
-/// folders (`ottospace_routines::skills`), as `skills::loads` says. No globals: the repository's alone.
-fn skills(globals: Option<&Globals>, repo: Option<&Path>, runner: Option<RunnerId>) -> Vec<String> {
+/// The skills, global and the repository's, each with its folders' group (whose runner loads it,
+/// the core says): the Skills section's folders (`ottospace_routines::skills`). No globals: the repository's alone.
+fn skills(globals: Option<&Globals>, repo: Option<&Path>) -> Vec<SkillName> {
     let listed = ottospace_routines::skills::read(globals.unwrap_or(&Globals::default()), repo);
-    let loaded = listed.into_iter().filter(|skill| ottospace_core::skills::loads(runner, skill.runner));
-    let mut names: Vec<String> = loaded.map(|skill| skill.name).collect();
-    names.sort();
+    let mut names: Vec<SkillName> =
+        listed.into_iter().map(|skill| SkillName { name: skill.name, runner: skill.runner }).collect();
+    names.sort_by(|a, b| (&a.name, a.runner).cmp(&(&b.name, b.runner)));
     names.dedup();
     names
 }
@@ -306,13 +302,21 @@ mod tests {
         std::fs::create_dir_all(dir.join("claude/skills/empty")).unwrap();
         let globals =
             Globals { home: Some(dir.join("home")), claude: vec![dir.join("claude")], codex: Some(dir.join("codex")) };
-        let (claude, codex) = (Some(RunnerId::Claude), Some(RunnerId::Codex));
-        assert_eq!(skills(Some(&globals), None, claude), ["deploy"]);
-        assert_eq!(skills(Some(&globals), None, codex), ["code-review", "deploy", "notes"]);
-        assert_eq!(skills(Some(&globals), Some(&dir.join("repo")), claude), ["deploy", "release"]);
-        // A saved agent: every skill, each once.
-        assert_eq!(skills(Some(&globals), None, None), ["code-review", "deploy", "notes"]);
-        assert_eq!(skills(None, None, claude), Vec::<String>::new());
+        use ottospace_core::skills::Group;
+        let of = |pairs: &[(&str, Group)]| {
+            pairs.iter().map(|(name, runner)| SkillName { name: name.to_string(), runner: *runner }).collect::<Vec<_>>()
+        };
+        // Each with its group, each pair once: which runner loads it the core says.
+        let all = of(&[
+            ("code-review", Group::Codex),
+            ("deploy", Group::Claude),
+            ("deploy", Group::Codex),
+            ("notes", Group::Agents),
+        ]);
+        assert_eq!(skills(Some(&globals), None), all);
+        let repo = skills(Some(&globals), Some(&dir.join("repo")));
+        assert!(repo.contains(&of(&[("release", Group::Claude)])[0]) && repo.len() == 5);
+        assert_eq!(skills(None, None), Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
