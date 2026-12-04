@@ -60,7 +60,13 @@ impl Workspace {
         let named = |dir: &PathBuf| dir.to_string_lossy().into_owned();
         if of != self.skills.of || of.is_some() != self.model.skills.on {
             let dir = of.as_ref().and_then(|(_, dir)| dir.as_ref().map(named));
-            let set = Action::SetSkills { on: of.is_some(), dir, listed: Vec::new() };
+            // Another workspace, the same home: its global skills stay while the read runs.
+            let home = |of: &Option<Ask>| of.as_ref().map(|(home, _)| home.clone());
+            let kept = match home(&of).is_some() && home(&of) == home(&self.skills.of) {
+                true => self.model.skills.listed.iter().filter(|s| s.scope == Scope::Global).cloned().collect(),
+                false => Vec::new(),
+            };
+            let set = Action::SetSkills { on: of.is_some(), dir, listed: kept };
             self.dispatch(set, Origin::System, window, cx);
             (self.skills.last, self.skills.of) = (None, of.clone());
         }
@@ -167,7 +173,8 @@ fn heading(runner: Group, count: usize) -> impl IntoElement {
 
 /// A skill's hover: its description, where it really is when linked, why it did not read, its file.
 fn tip(skill: &Skill, home: &str) -> String {
-    let short = |path: &str| match path.strip_prefix(home).filter(|_| !home.is_empty()) {
+    // Only at a `/`: home `/Users/ann` does not shorten `/Users/anna/x`.
+    let short = |path: &str| match path.strip_prefix(home).filter(|rest| !home.is_empty() && rest.starts_with('/')) {
         Some(rest) => format!("~{rest}"),
         None => path.to_string(),
     };

@@ -2431,6 +2431,7 @@ const MAKERS: &[Make] = &[
             description: g.text(),
             runner: [Group::Agents, Group::Claude, Group::Codex, Group::Plugins][g.rng.below(4)],
             scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global },
+            at: format!("/listed/{}", g.rng.below(6)),
             file: format!("/skills/{}/SKILL.md", g.rng.below(6)),
             source: g.rng.coin().then(|| "/elsewhere".to_string()),
             why: g.rng.coin().then(|| g.text()),

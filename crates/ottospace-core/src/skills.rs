@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 /// The most skills listed: folders are input.
-pub const MAX_SKILLS: usize = 600;
+pub const MAX_SKILLS: usize = 1000;
 /// The longest name or description kept, in characters.
 const MAX_TEXT: usize = 300;
 
@@ -51,6 +51,9 @@ pub struct Skill {
     /// Whose folder it is in.
     pub runner: Group,
     pub scope: Scope,
+    /// Its folder as listed, links not resolved: the row's identity (a linked skill is listed
+    /// under each runner that sees it, one file).
+    pub at: String,
     /// Its `SKILL.md`, absolute, links resolved: what a row opens.
     pub file: String,
     /// The folder it really is in, when it is listed through a link: `~/.agents/skills/archify`.
@@ -90,7 +93,7 @@ impl Skills {
             skill.why = skill.why.as_deref().map(clean);
         }
         // Group, then the workspace's before the global ones, then by name.
-        listed.sort_by_key(|s| (s.runner, s.scope, s.name.to_lowercase(), s.file.clone()));
+        listed.sort_by_key(|s| (s.runner, s.scope, s.name.to_lowercase(), s.at.clone()));
         listed.truncate(MAX_SKILLS);
         (self.dir, self.listed) = (dir, listed);
     }
@@ -115,8 +118,7 @@ impl crate::model::Model {
 
 /// Text read from a file, for a row: no control characters, at most `MAX_TEXT`.
 fn clean(text: &str) -> String {
-    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    crate::ax::truncate(text.split_whitespace().collect::<Vec<_>>().join(" ").as_str(), MAX_TEXT)
+    crate::ax::truncate(&crate::spoken::one_line(text), MAX_TEXT)
 }
 
 #[cfg(test)]
@@ -124,8 +126,8 @@ mod tests {
     use super::*;
 
     pub(crate) fn skill(name: &str, runner: Group, scope: Scope) -> Skill {
-        let file = format!("/s/{name}/SKILL.md");
-        Skill { name: name.into(), description: String::new(), runner, scope, file, source: None, why: None }
+        let (at, file) = (format!("/{runner:?}/{name}"), format!("/s/{name}/SKILL.md"));
+        Skill { name: name.into(), description: String::new(), runner, scope, at, file, source: None, why: None }
     }
 
     #[test]
@@ -174,7 +176,7 @@ mod tests {
         m.update(set(vec![skill("b", Group::Codex, Scope::Global), skill("a", Group::Claude, Scope::Global)]));
         m.update(open.clone());
         assert_eq!(m.sidebar, Some(Section::Skills));
-        assert_eq!(m.list_rows(), [ListRow::Skill("/s/a/SKILL.md".into()), ListRow::Skill("/s/b/SKILL.md".into())]);
+        assert_eq!(m.list_rows(), [ListRow::Skill("/Claude/a".into()), ListRow::Skill("/Codex/b".into())]);
         // ↵ opens the row's SKILL.md in a viewer: the second row's.
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::ListChoose { axis: crate::Axis::Right });
@@ -190,5 +192,21 @@ mod tests {
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         m.update(open);
         assert!(!m.sections().contains(&Section::Skills) && m.sidebar.is_none());
+    }
+
+    #[test]
+    fn the_cursor_stays_on_a_linked_skill_through_a_read() {
+        use crate::model::{Action, Model, Origin, Section};
+        // One file, listed under Agents and, through a link, under Claude.
+        let shared = skill("shared", Group::Agents, Scope::Global);
+        let linked = Skill { source: Some("/s/shared".into()), ..skill("shared", Group::Claude, Scope::Global) };
+        let set = || Action::SetSkills { on: true, dir: None, listed: vec![linked.clone(), shared.clone()] };
+        let mut m = Model::default();
+        m.update(set().sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Skills });
+        m.update(Action::ListMove { delta: 1 });
+        assert_eq!(m.list, Some(1));
+        m.update(set().sent_by(Origin::System));
+        assert_eq!(m.list, Some(1), "still on Claude's row");
     }
 }

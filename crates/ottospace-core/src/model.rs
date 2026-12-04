@@ -8019,8 +8019,10 @@ impl Model {
                 // ↵ on a routine shows its latest run, as a click does.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
-                Some(ListRow::Skill(path)) => {
-                    self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                Some(ListRow::Skill(at)) => {
+                    if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
+                        self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                    }
                 }
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
@@ -11779,7 +11781,7 @@ impl Model {
                 };
                 self.routines.ordered().into_iter().map(row).collect()
             }
-            Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.file.clone())).collect(),
+            Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
             // Each workbook, and the tabs of an unfolded one under it.
             Some(Section::Workbook) => {
                 let mut rows = Vec::new();

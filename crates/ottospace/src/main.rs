@@ -6750,6 +6750,13 @@ impl Workspace {
             Some(Section::Apps) => return Some(self.apps_child(at)),
             // The offer to put a mark back, if it shows, is above the rows.
             Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
+            // A heading over each runner's skills, drawn among the rows.
+            Some(Section::Skills) => {
+                let listed = &self.model.skills.listed;
+                let headings = listed.iter().take(at + 1).enumerate();
+                let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
+                return Some(at + headings);
+            }
             _ => return Some(at),
         }
         // The offer to undo, if it shows; how to add a task, if none is listed; then the headings

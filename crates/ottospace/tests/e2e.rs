@@ -75,6 +75,8 @@ impl Otto {
             .env_remove("OTTOSPACE_HOME")
             // Every feature as by default, unless the test names its flags.
             .env_remove("OTTOSPACE_FEATURES")
+            // Never read skills unless the test names a home of its own.
+            .env_remove("OTTOSPACE_SKILLS_HOME")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");

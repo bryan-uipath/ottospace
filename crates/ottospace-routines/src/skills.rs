@@ -4,13 +4,15 @@
 
 use std::path::{Path, PathBuf};
 
-use ottospace_core::skills::{Group, MAX_SKILLS, Scope, Skill};
+use ottospace_core::skills::{Group, Scope, Skill};
 use serde::Deserialize;
 
 use crate::{frontmatter, plain};
 
-/// The most entries looked at in one skills folder: a folder is input.
-const MAX_ENTRIES: usize = 4 * MAX_SKILLS;
+/// The most skills listed from one folder, and entries looked at in it: a folder is input. Per
+/// folder, so one full folder never hides another runner's.
+const MAX_PER_FOLDER: usize = 250;
+const MAX_ENTRIES: usize = 4 * MAX_PER_FOLDER;
 
 /// Each runner's skills folder, in a home or a workspace.
 const FOLDERS: [(Group, &str); 3] =
@@ -51,9 +53,6 @@ pub fn read(home: Option<&Path>, workspace: Option<&Path>) -> Vec<Skill> {
     let mut listed = Vec::new();
     for root in roots {
         list(&root, &mut listed);
-        if listed.len() >= MAX_SKILLS {
-            break;
-        }
     }
     listed
 }
@@ -94,21 +93,27 @@ fn plugins(home: &Path, workspace: Option<&Path>) -> Vec<Root> {
 /// The skills in one folder: each folder in it with a `SKILL.md`, past hidden names.
 fn list(root: &Root, listed: &mut Vec<Skill>) {
     let Ok(entries) = std::fs::read_dir(&root.dir) else { return };
-    let Ok(real_root) = root.dir.canonicalize() else { return };
+    let is_link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink());
+    // The runner's folder itself a link (`~/.codex/skills` → `~/.agents/skills`): each of its skills is.
+    let root_linked = is_link(&root.dir);
+    let start = listed.len();
     let mut names: Vec<String> =
         entries.flatten().take(MAX_ENTRIES).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     for name in names.into_iter().filter(|name| !name.starts_with('.')) {
-        if listed.len() >= MAX_SKILLS {
+        if listed.len() - start >= MAX_PER_FOLDER {
             return;
         }
-        // A link is followed: its skill is listed here, and where it really is said.
-        let Ok(real) = root.dir.join(&name).canonicalize() else { continue };
-        let file = real.join("SKILL.md");
+        // A link is followed: its skill is listed here, and where it really is said. So is a
+        // `SKILL.md` that is a link (read plain, never through one).
+        let at = root.dir.join(&name);
+        let Ok(real) = at.canonicalize() else { continue };
+        let Ok(file) = real.join("SKILL.md").canonicalize() else { continue };
         if !real.is_dir() || !file.is_file() {
             continue;
         }
-        let source = (real != real_root.join(&name)).then(|| real.to_string_lossy().into_owned());
+        let linked = root_linked || is_link(&at);
+        let source = linked.then(|| real.to_string_lossy().into_owned());
         let (front, why) = match plain(&file) {
             Ok(text) => (front(&text), None),
             Err(why) => (Front { name: None, description: None }, Some(why)),
@@ -123,6 +128,7 @@ fn list(root: &Root, listed: &mut Vec<Skill>) {
             description: front.description.unwrap_or_default(),
             runner: root.runner,
             scope: root.scope,
+            at: at.to_string_lossy().into_owned(),
             file: file.to_string_lossy().into_owned(),
             source,
             why,
@@ -188,6 +194,10 @@ mod tests {
         std::fs::create_dir_all(home.join(".claude/skills/empty")).unwrap();
         skill(&home.join(".claude/skills/.hidden"), "---\nname: h\n---\n");
         skill(&home.join(".codex/skills/.system/creator"), "---\nname: creator\n---\n");
+        // A SKILL.md that is itself a link (stow) reads as the file it points to.
+        std::fs::create_dir_all(home.join(".codex/skills/stowed")).unwrap();
+        std::fs::write(dir.0.join("stowed.md"), "---\nname: stowed\n---\n").unwrap();
+        std::os::unix::fs::symlink(dir.0.join("stowed.md"), home.join(".codex/skills/stowed/SKILL.md")).unwrap();
         skill(&ws.join(".claude/skills/repo-only"), "no frontmatter");
         let plugin = dir.0.join("cache/tools");
         skill(&plugin.join("skills/lint"), "---\nname: lint\n---\n");
@@ -210,6 +220,7 @@ mod tests {
                 ("repo-only", Group::Claude, Scope::Workspace, false),
                 ("own-name", Group::Claude, Scope::Global, false),
                 ("shared", Group::Claude, Scope::Global, true),
+                ("stowed", Group::Codex, Scope::Global, false),
                 ("creator", Group::Codex, Scope::Global, false),
                 ("tools:lint", Group::Plugins, Scope::Global, false),
             ]
@@ -218,6 +229,15 @@ mod tests {
         assert_eq!(linked.source.as_deref(), Some(home.join(".agents/skills/shared").to_str().unwrap()));
         assert_eq!(linked.file, home.join(".agents/skills/shared/SKILL.md").to_str().unwrap());
         assert_eq!(listed[0].description, "Any agent's.");
+        assert!(listed[4].why.is_none());
+        assert_eq!(linked.at, home.join(".claude/skills/shared").to_str().unwrap());
+
+        // A runner's whole folder a link: each of its skills is linked.
+        std::fs::remove_dir_all(home.join(".codex/skills")).unwrap();
+        std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".codex/skills")).unwrap();
+        let codex: Vec<bool> =
+            read(Some(&home), None).iter().filter(|s| s.runner == Group::Codex).map(|s| s.source.is_some()).collect();
+        assert_eq!(codex, [true]);
         // Nothing to read: nothing listed.
         assert!(read(None, None).is_empty());
         assert!(read(Some(&dir.0.join("none")), None).is_empty());
