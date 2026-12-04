@@ -11199,6 +11199,12 @@ impl Model {
                 Some(_) => sessions::waiting(link.state, task.state)?,
                 None => sessions::follow(active, *last, link.state, task.state, self.now, self.session_quiet_ms)?,
             };
+            // Its native agent's events say when it works (`chat_state`); its file only that an
+            // idle one (a resume with nothing sent) went quiet. Not a long background run's quiet.
+            let native = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript).filter(|t| t.live);
+            if native.is_some_and(|t| next != State::NeedsYou || t.turn.is_some() || t.waits_on_subtasks()) {
+                return None;
+            }
             Some((task.id, next))
         };
         let moves: Vec<(TaskId, State)> = self.tasks.list.iter().filter_map(follows).collect();
