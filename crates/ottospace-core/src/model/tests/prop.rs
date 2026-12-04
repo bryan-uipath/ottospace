@@ -4815,6 +4815,9 @@ impl Run {
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
+        // A card held while the person typed moves at their next own step: Decisions may end, its tab with it.
+        let released = origin == Origin::User && m.decision_held();
+        let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
         let talks = matches!(
             action,
             Action::TaskTalk { .. }
@@ -5704,7 +5707,7 @@ impl Run {
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         let made: Vec<u32> = tabs_now.iter().copied().filter(|id| !tabs_before.contains(id)).collect();
-        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id));
+        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id) && !(released && decisions_tabs.contains(id)));
         let first =
             |id: &u32| m.tabs.iter().find(|tab| tab.id == *id).is_some_and(|tab| !spaces_before.contains(&tab.space));
         ensure!(!talks || (!closed && made.len() <= 1 && made.iter().all(first)), "{action:?} changed the tabs");
@@ -11032,6 +11035,25 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
 }
 
 /// Decisions, opened from a temporary workspace the user then closed, ended (its flag off) and went
+/// A card held while the user typed to its task (its question gone by a client's restore) moves at
+/// the user's next step, an adopt here: Decisions ends and its tab closes. Allowed, as held.
+#[test]
+fn a_held_card_moved_by_the_users_next_step_may_close_decisions() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, Said::Permission { ticket: 1, tool: "AskUserQuestion".into(), label: "AskUserQuestion".into(), detail: Text::new(&"x".repeat(0)), len: 0, cut: false, claim: Text::new(&"x".repeat(0)), questions: vec![crate::ask::tests::question(2, false)] }], at: 5 }.sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":2,\"title\":\">y\",\"state\":\"needs_you\",\"priority\":9,\"snoozed_until\":18446744073709551615,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"#\\\\#\",\"worktree\":\"/code/app\",\"agent\":\"\\\"/\u{feff} \",\"paths\":[\"relative\",\"ǅ@z\"],\"resolved\":[\"/Users/me/My Notes\"],\"skills\":[],\"created\":0,\"session\":{\"runner\":\"claude\",\"id\":\"s3\",\"state\":null},\"title_generated\":false,\"materials\":[\"1/1.json\"],\"note\":\"../x\",\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"s1\",\"clock\":{\"ms\":59999,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"not a model\",\"sub\":false,\"input\":0,\"output\":7,\"cached\":30000}],\"context\":60000,\"window\":200000000}],\"colour\":7},{\"id\":1000000001,\"title\":\"zoom\",\"state\":\"captured\",\"priority\":3,\"snoozed_until\":0,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":\"/code/canvas\",\"worktree\":\"/tmp\",\"agent\":\"codex-gpt-6-astra\",\"paths\":[\"p1\\t\",\"\\r\\n@שלום>\"],\"resolved\":[],\"skills\":[\"deploy\",\"code-review\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"'مرحبا\",\"2-k3f9a2c41b7d/1.json\"],\"refs\":[],\"started_at\":200000000,\"work\":[{\"runner\":\"codex\",\"session\":\"s2\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[],\"context\":200000000,\"window\":null}],\"routine\":\"routine-3\",\"tabs\":[1]},{\"id\":2,\"title\":\"fix\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":null,\"agent\":\"codex-gpt-6-astra\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"claude\",\"session\":\"8f14e45f-ceea-467f-a8d3-0242ac130004\",\"clock\":{\"ms\":0,\"last\":null,\"day\":0,\"day_ms\":0},\"tokens\":[],\"context\":60000,\"window\":null},{\"runner\":\"../..qשלום\\u0000\",\"session\":\"s3\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":6000}],\"colour\":255}]", 5).sent_by(Origin::Socket),
+        Action::SessionAdopt { runner: "\u{202e}abc/src/export,$\u{1b}[31m".into(), id: "s1".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// back to that workspace's tab: closing, it was on the row again.
 #[test]
 fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
