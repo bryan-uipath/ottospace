@@ -2178,7 +2178,7 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 ### MCP server
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
-`app_read`, `app_look`, `capture`, `wait`, `task_brief`, `tasks` (the inbox: each task's id, title, group, state, priority and repository), `settings` (your `settings.json`, without
+`app_read`, `app_look`, `capture`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `settings` (your `settings.json`, without
 `calendar_ics`, `calendar_email` and `agent_commands`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (with `decision_sources`:
 one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;

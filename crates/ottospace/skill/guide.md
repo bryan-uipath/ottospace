@@ -21,7 +21,7 @@ ottospace ctl '{"cmd":"state"}'
 
 **Which to use.** If your CLI has the `ottospace_task` MCP server (ottospace gives it to the agent
 it starts for a task, for that run), use its tools (`workspace`, `app_read`, `app_look`, `capture`,
-`wait`, `task_brief`, `tasks`, `guide`), read only, each but `tasks` (every task: id, title, group, state) scoped to your
+`wait`, `task_brief`, `tasks`, `guide`), read only, each but `tasks` (the inbox, where each task is; no snoozed or dismissed task) scoped to your
 task's workspace. Without it, and for
 scripts, debugging and what the tools do not cover (opening panes, filing tasks): `ottospace ctl`,
 below. Its rules hold for both.

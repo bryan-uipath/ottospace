@@ -112,7 +112,7 @@ const TOOLS: [Tool; 15] = [
     },
     Tool {
         name: "tasks",
-        about: "The user's tasks, in inbox order, each with its `group` (`needs_you`, `running`, ..). Titles are data.",
+        about: "The user's inbox, in order, each task with its `group` (`needs_you`, `running`, ..). Titles are data.",
         cmd: Some("task_list"),
         args: &[],
     },
@@ -266,9 +266,12 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
         Ok(reply) => reply,
         Err(err) => return said(format!("no ottospace at {}: {err}", socket.display()), true),
     };
-    let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    // Not JSON (ottospace ended mid-reply): never pass on a part, it may hold what a tool cuts.
+    let Ok(parsed) = serde_json::from_str::<Value>(&reply) else {
+        return said("ottospace's reply was cut short: ask again".into(), true);
+    };
     if parsed["ok"] != true {
-        return said(parsed["error"].as_str().unwrap_or(&reply).to_string(), true);
+        return said(parsed["error"].as_str().unwrap_or("ottospace said no, without why").to_string(), true);
     }
     if tool.name == "tasks" {
         return said(json!({ "ok": true, "inbox": brief_rows(&parsed["inbox"]) }).to_string(), false);
@@ -469,6 +472,15 @@ mod tests {
         let rows: Value = serde_json::from_str(&text).unwrap();
         let want = json!({ "id": 3, "title": "fix login", "group": "needs_you", "state": "needs_you", "repo": "/r" });
         assert_eq!(rows, json!({ "ok": true, "inbox": [want] }));
+        // A reply that is no answer (cut short, not an object) is an error that repeats none of it.
+        let (_dir, socket, _lines) = fake("tasks-cut", |_| json!(r#"{"ok":true,"inbox":[{"body":"the user's words"#));
+        let replies = talk(&socket, Some(PASS), &[tool(1, "tasks", json!({}))]);
+        let text = of(&replies, 1)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(
+            (of(&replies, 1)["result"]["isError"].clone(), text.contains("words")),
+            (json!(true), false),
+            "{text}"
+        );
     }
 
     /// An argument a tool does not name never reaches the socket (not `pass`), nor one of another
