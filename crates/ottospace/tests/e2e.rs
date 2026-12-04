@@ -6459,7 +6459,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
         assert_eq!((&row["group_rect"], &row["stage"]), (&Value::Null, &json!(flag.stage().label())), "{row}");
         assert!(!row["name"].as_str().unwrap_or("").contains('_'), "{row}");
     }
-    assert_eq!((&rows[7]["name"], &rows[7]["on"]), (&json!("Code city"), &json!(false)));
+    assert_eq!((&rows[6]["name"], &rows[6]["on"]), (&json!("Code city"), &json!(false)));
     // A filter typed and cleared: the first row whole again.
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
