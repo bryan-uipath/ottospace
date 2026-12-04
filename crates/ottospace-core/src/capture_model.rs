@@ -227,10 +227,9 @@ impl Model {
                     bar.round = bar.round.or(Some(n));
                 }
                 let marks = Marks::default();
-                let pane_of = Some(pane);
                 bar.materials.push(Material {
                     n,
-                    pane: pane_of,
+                    pane: Some(pane),
                     source,
                     marks,
                     content: None,
@@ -267,10 +266,14 @@ impl Model {
         if !named || self.bar_draft().is_some() || w.w <= 0.0 || w.h <= 0.0 {
             return;
         }
-        if self.compose.is_none() {
-            self.open_box(String::new(), true, effects);
-            // The user's click asked for it: centred over the panes, as their ⌘N.
-            self.compose_centred = !self.welcome();
+        // The box opens, or starts empty if someone else wrote in it: a brief's ask is the user's.
+        if self.compose.is_none() || (self.capture.is_none() && self.compose_theirs) {
+            self.open_box(String::new(), false, effects);
+            self.compose_theirs = false;
+        }
+        // A ✎ round still marking ends as ↵ ends it, with what it marked.
+        if self.pen_marking() {
+            self.pen_done(true, effects);
         }
         let at = self.now;
         let bar = self.capture.get_or_insert_with(|| Collection {
@@ -291,13 +294,11 @@ impl Model {
         }
         bar.next += 1;
         let n = bar.next;
-        // The block in 0..1 of the window's picture, cut to it.
-        let b = taken.block;
-        let (x, y) = (((b.x - w.x) / w.w).clamp(0.0, 1.0), ((b.y - w.y) / w.h).clamp(0.0, 1.0));
-        let (r, d) = (((b.x + b.w - w.x) / w.w).clamp(0.0, 1.0), ((b.y + b.h - w.y) / w.h).clamp(0.0, 1.0));
-        let mut marks = Marks::default();
-        marks.shapes.push(Shape::Box { rect: [x, y, r - x, d - y] });
         let shot = Shot { window: w, crop: 0.0, shown: [w.w, w.h] };
+        // The block in 0..1 of the window's picture, cut to it.
+        let Some(b) = capture::in_picture(&taken.block, &shot) else { return };
+        let mut marks = Marks::default();
+        marks.shapes.push(Shape::Box { rect: [b.x, b.y, b.w, b.h] });
         let content = Content::App { root: taken.root, shot, truncated: taken.truncated };
         let (source, window) = (taken.under.source, taken.under.id);
         let material =
@@ -473,16 +474,6 @@ pub(crate) struct BlockTaken {
     pub(crate) truncated: bool,
     /// Global points.
     pub(crate) block: Frame,
-}
-
-/// How a capture's text shows in the state: its kind, not the text.
-pub(crate) fn content_word<S: serde::Serializer>(content: &Option<Content>, serializer: S) -> Result<S::Ok, S::Error> {
-    let word = content.as_ref().map(|content| match content {
-        Content::App { .. } => "app",
-        Content::Terminal { .. } => "terminal",
-        Content::Missing(_) => "missing",
-    });
-    word.serialize(serializer)
 }
 
 #[cfg(test)]

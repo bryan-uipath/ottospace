@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Action, Effect, Model};
 use crate::ax::{Frame, Node};
 use crate::block::Pick;
-use crate::capture::Source;
+use crate::capture::{MAX_MATERIALS, Source};
 use crate::features::Feature;
 
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
@@ -54,6 +54,9 @@ pub struct Comment {
     point: Option<[f64; 2]>,
     #[serde(skip)]
     pick: Option<Pick>,
+    /// The read asked last: only its answer is taken (an older one may come after it).
+    #[serde(skip)]
+    pub(crate) read: u64,
     /// The draft's name and word, made by the shell, for a box that has no draft yet.
     #[serde(skip)]
     pub(crate) draft: String,
@@ -86,8 +89,10 @@ impl Model {
         }
         match action {
             Action::CommentStart { draft, word, images } => {
-                // One draft at a time: the bar's is the capture key's.
-                if self.comment.is_some() || self.bar_draft().is_some() {
+                // One draft at a time: the bar's is the capture key's; a ✎ round marks the box's;
+                // a full one takes no more.
+                let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
+                if self.comment.is_some() || self.bar_draft().is_some() || self.pen_marking() || full {
                     return;
                 }
                 self.comment = Some(Comment { draft, word, images, ..Comment::default() });
@@ -96,21 +101,23 @@ impl Model {
             Action::CommentPoint { at, window } => {
                 let Some(comment) = &mut self.comment else { return };
                 comment.point = Some(at);
-                let same = comment.under.as_ref().map(|u| u.id) == window.as_ref().map(|w| w.id);
-                if !same {
+                // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
+                let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
+                if comment.under.as_ref().map(key) != window.as_ref().map(key) {
                     comment.tree = None;
                     comment.reading = window.as_ref().is_some_and(|w| !w.ignored);
                     if let Some(w) = window.as_ref().filter(|w| !w.ignored) {
-                        effects.push(Effect::CommentRead { window: w.id, pid: w.pid });
+                        comment.read += 1;
+                        effects.push(Effect::CommentRead { window: w.id, pid: w.pid, read: comment.read });
                     }
                 }
-                // The same window may have moved: its frame and title are the latest.
                 comment.under = window;
                 comment.repick();
             }
-            Action::CommentTree { window, root, truncated } => {
+            Action::CommentTree { window, read, root, truncated } => {
                 let Some(comment) = &mut self.comment else { return };
-                if comment.under.as_ref().is_some_and(|under| under.id == window && !under.ignored) {
+                let asked = comment.reading && comment.read == read;
+                if asked && comment.under.as_ref().is_some_and(|under| under.id == window && !under.ignored) {
                     (comment.tree, comment.reading) = (Some((root, truncated)), false);
                     comment.repick();
                 }
@@ -132,6 +139,8 @@ impl Model {
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
         let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else { return };
         effects.push(Effect::CommentOverlay { on: false });
+        // The box comes forward: what lies over the workspace gives way, as for the capture key.
+        self.clear_overlays();
         let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
         else {
             return;
@@ -184,8 +193,10 @@ mod tests {
         m.update(Action::CommentPoint { at, window })
     }
 
+    /// The answer to the read asked last.
     fn tree_of(m: &mut Model, window: u32) {
-        m.update(Action::CommentTree { window, root: tree(), truncated: false }.sent_by(Origin::System));
+        let read = m.comment.as_ref().map_or(0, |c| c.read);
+        m.update(Action::CommentTree { window, read, root: tree(), truncated: false }.sent_by(Origin::System));
     }
 
     fn outlined(m: &Model) -> Option<(u32, String, Frame)> {
@@ -196,7 +207,10 @@ mod tests {
     #[test]
     fn a_point_reads_the_window_once_and_outlines_the_message_under_it() {
         let mut m = start();
-        assert_eq!(point(&mut m, [150., 120.], Some(window(7, false))), [Effect::CommentRead { window: 7, pid: 501 }]);
+        assert_eq!(
+            point(&mut m, [150., 120.], Some(window(7, false))),
+            [Effect::CommentRead { window: 7, pid: 501, read: 1 }]
+        );
         assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.outline.is_none()));
         tree_of(&mut m, 7);
         assert_eq!(outlined(&m), Some((7, "AXGroup".into(), Frame::new(110., 110., 400., 40.))));
@@ -269,7 +283,7 @@ mod tests {
         }
         let mut m = self::start();
         point(&mut m, [150., 120.], Some(window(7, false)));
-        let tree = Action::CommentTree { window: 7, root: tree(), truncated: false };
+        let tree = Action::CommentTree { window: 7, read: 1, root: tree(), truncated: false };
         assert_eq!(m.refusal(&tree, Origin::Socket), Some(SHELLS_ALONE));
         m.update(tree.clone().sent_by(Origin::Socket));
         // Nor the user's hand: a tree is the shell's news.
@@ -288,9 +302,44 @@ mod tests {
         let mut m = start();
         point(&mut m, [150., 120.], Some(window(7, false)));
         tree_of(&mut m, 7);
-        let state = serde_json::to_string(&m.comment).unwrap();
+        let state = serde_json::to_string(&m).unwrap();
         assert!(state.contains("AXGroup"), "{state}");
-        assert!(!state.contains("secret") && !state.contains("general"), "{state}");
+        assert!(!state.contains("secret") && !state.contains("general"));
+        // Taken: the pill's source names the app, not its window.
+        m.update(Action::CommentTake);
+        let state = serde_json::to_string(&m).unwrap();
+        assert!(state.contains("Chat"));
+        assert!(!state.contains("secret") && !state.contains("general"));
+    }
+
+    #[test]
+    fn a_moved_window_is_read_again_and_a_late_read_is_dropped() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        let mut moved = window(7, false);
+        moved.frame.x += 500.;
+        assert_eq!(point(&mut m, [650., 120.], Some(moved)), [Effect::CommentRead { window: 7, pid: 501, read: 2 }]);
+        // The first read's answer comes last: not taken.
+        m.update(Action::CommentTree { window: 7, read: 1, root: tree(), truncated: false }.sent_by(Origin::System));
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none()));
+    }
+
+    #[test]
+    fn a_take_over_a_clients_line_starts_the_box_empty_and_closes_the_picker() {
+        for picker in [false, true] {
+            let mut m = Model::default();
+            m.update(Action::OpenCompose { text: "review payroll".into() }.sent_by(Origin::Socket));
+            m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+            point(&mut m, [150., 120.], Some(window(7, false)));
+            tree_of(&mut m, 7);
+            if picker {
+                m.update(Action::OpenPicker { axis: crate::layout::Axis::Right, new_tab: false, items: Vec::new() });
+            }
+            m.update(Action::CommentTake);
+            assert_eq!(m.compose.as_ref().map(|line| line.text()), Some(""));
+            assert!(m.picker.is_none() && m.compose_keys(), "picker: {picker}");
+            assert_eq!(m.capture.as_ref().map(|bar| bar.materials.len()), Some(1));
+        }
     }
 
     #[test]

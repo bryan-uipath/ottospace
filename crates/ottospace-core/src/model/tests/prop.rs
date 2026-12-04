@@ -2599,7 +2599,9 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let window = g.m.comment.as_ref().and_then(|c| c.under.as_ref()).map(|u| u.id).filter(|_| g.rng.coin());
-        Action::CommentTree { window: window.unwrap_or(13), root: screen_tree(), truncated: g.rng.coin() }
+        let asked = g.m.comment.as_ref().map_or(0, |c| c.read);
+        let read = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
+        Action::CommentTree { window: window.unwrap_or(13), read, root: screen_tree(), truncated: g.rng.coin() }
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,

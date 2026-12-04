@@ -1867,13 +1867,13 @@ export interface AgentMode {
   menu: { pane: PaneId; selected: number | null } | null;
 }
 
-/** The extended accessibility mode of each app ottospace has a reason for. */
 /** Comment mode, while on. */
 export interface Comment {
   outline: { window: number; frame: Frame; role: string } | null;
   reading: boolean;
 }
 
+/** The extended accessibility mode of each app ottospace has a reason for. */
 export interface AxMode {
   apps: AxModeApp[];
 }

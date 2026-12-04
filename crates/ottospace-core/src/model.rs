@@ -2774,6 +2774,8 @@ pub enum Action {
     /// The shell's answer to `Effect::CommentRead`: `window`'s tree, read with the read-only reader.
     CommentTree {
         window: u32,
+        /// The read it answers (`Effect::CommentRead`'s): only the last one asked is taken.
+        read: u64,
         root: crate::ax::Node,
         truncated: bool,
     },
@@ -4558,6 +4560,7 @@ pub enum Effect {
     CommentRead {
         window: u32,
         pid: i32,
+        read: u64,
     },
     /// Take a picture of window `window` (`size` in points) as capture `material` of `draft`;
     /// answer with `Action::CaptureTaken`.
@@ -13936,7 +13939,7 @@ mod tests {
             Action::AxModeOff { pane: 1 },
             Action::CommentStart { draft: text(), word: text(), images: true },
             Action::CommentPoint { at: [0.0, 0.0], window: None },
-            Action::CommentTree { window: 1, root: crate::ax::Node::default(), truncated: false },
+            Action::CommentTree { window: 1, read: 1, root: crate::ax::Node::default(), truncated: false },
             Action::CommentWiden,
             Action::CommentNarrow,
             Action::CommentTake,
