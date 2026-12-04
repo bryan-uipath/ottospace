@@ -104,7 +104,8 @@ The core picks the destination; the shell animates to it.
 | ⌘⇧R | toggle the drawer (transcript, box line, conversation) | the transcript's overlay, open or closed |
 | ⌘L, ⌘⌥R, ⌘↵, ⌘⇧A | the drawer's composer, wide, go, dial | the front conversation's, wherever it is shown; ⌘⌥R fills its stack (as ⌘⌃F) |
 | ⌘⇧S | save the tab into the workspace | save the space's layout into it |
-| ⌘⇧B | mark the tab | mark the stack |
+| ⌘⇧B | a web page below (#690) | unchanged |
+| Mark Tab (menu, no key) | mark the tab | mark the stack |
 | ⌘\| | zoom out to every tab | zoom out to every space |
 
 Drag: the header drag (`Action::MovePane`) gains tabs. Onto a stack's edge: a split, as now. Onto
