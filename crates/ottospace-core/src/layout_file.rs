@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::marks::{self, Extra, RecordKind, TabRecord, Target};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
+use crate::sidebar;
 use crate::talk::{self, Talk};
 use crate::tasks::TaskId;
 use crate::workbook::{self, History};
@@ -41,6 +42,9 @@ pub struct Layout {
     pub section: Option<Section>,
     #[serde(default)]
     pub drawer: Drawer,
+    /// The sidebar's width in points, as last dragged.
+    #[serde(default = "sidebar_width")]
+    pub sidebar_width: f32,
     /// The tabs, in row order. A task with no tab has none here: that is normal.
     #[serde(default)]
     pub tabs: Vec<SavedTab>,
@@ -140,6 +144,15 @@ pub struct Drawer {
 
 fn width() -> f32 {
     talk::WIDTH
+}
+
+fn sidebar_width() -> f32 {
+    sidebar::WIDTH
+}
+
+/// A width asked for (a drag, `layout.json`) within `min..=max`; not a number: `default`.
+pub(crate) fn bounded(asked: f32, min: f32, max: f32, default: f32) -> f32 {
+    if asked.is_finite() { asked.clamp(min, max) } else { default }
 }
 
 impl Default for Drawer {
@@ -467,6 +480,7 @@ impl Model {
             home,
             section,
             drawer,
+            sidebar_width: self.sidebar_width,
             tabs,
             spaces,
             repos_folded,
@@ -679,6 +693,7 @@ impl Model {
         // Not a section that is not on the rail: Calendar with no feed, one behind a flag that is off.
         self.sidebar = layout.section.filter(|s| self.sections().contains(s));
         self.talk_width = talk::width(layout.drawer.width);
+        self.sidebar_width = sidebar::width(layout.sidebar_width);
         self.talk_wide = layout.drawer.wide;
         let live = |task: &TaskId| self.tasks.live(*task).is_some();
         let views = layout.drawer.views.iter().filter(|(task, _)| live(task)).map(|(task, view)| (*task, *view));

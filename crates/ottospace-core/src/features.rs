@@ -254,7 +254,7 @@ impl Feature {
                 "The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high"
             }
             Feature::Routines => {
-                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task"
+                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself"
             }
             Feature::PlaceBox => {
                 "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
@@ -263,7 +263,7 @@ impl Feature {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
             }
             Feature::TaskNames => {
-                "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default); its card keeps the title"
+                "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
             }
         }
     }

@@ -484,6 +484,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 
@@ -550,6 +551,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
+  if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -1779,6 +1781,8 @@ function routineRow(value: unknown, at: string): RoutineRow {
     kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
     next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
     bypass: bool(o.bypass, `${at}.bypass`),
+    armed: oneOf(["off", "on", "changed"] as const, "a routine's arming")(o.armed, `${at}.armed`),
+    missed: bool(o.missed, `${at}.missed`),
     run: orNull(routineRun)(o.run, `${at}.run`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
@@ -2302,6 +2306,7 @@ function model(value: unknown, at: string): Model {
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
+    sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
