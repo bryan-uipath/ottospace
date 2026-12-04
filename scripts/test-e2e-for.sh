@@ -24,7 +24,8 @@ case "$*" in
   *--no-run*) echo "build ${FAKE_NAME:-run}" >>"$FAKE_LOG"; exit 0 ;;
 esac
 echo "start ${FAKE_NAME:-run} $*" >>"$FAKE_LOG"
-sleep "${FAKE_SECS:-0}"
+# Held until the test lets it end.
+if [ -n "${FAKE_UNTIL:-}" ]; then while [ ! -e "$FAKE_UNTIL" ]; do sleep 0.1; done; fi
 echo "end ${FAKE_NAME:-run}" >>"$FAKE_LOG"
 echo "     Summary [   0.100s] 5 tests run: 5 passed, 0 skipped"
 EOF
@@ -184,11 +185,15 @@ bg() {
   shift 3
   (cd "$dir" && FAKE_NAME="$name" "$for_" "$@" >"$o" 2>&1; echo $? >"$o.rc") &
 }
-# Waits up to 10 s for a line in cargo's log.
-logged() { for _ in $(seq 100); do grep -q "$1" "$FAKE_LOG" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+# Waits up to 30 s for a line in cargo's log, or (said <file> <text>) in a run's output.
+said() { for _ in $(seq 300); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+logged() { said "$FAKE_LOG" "$1"; }
 # before <a> <b>: a's line comes before b's in cargo's log.
 before() { [ "$(grep -n "$1" "$FAKE_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n "$2" "$FAKE_LOG" | head -1 | cut -d: -f1)" ]; }
-fresh() { : >"$FAKE_LOG"; }
+fresh() {
+  : >"$FAKE_LOG"
+  rm -f "$work/go"
+}
 
 echo "# --run, the slot free"
 git -C "$repo" checkout -q case-docs
@@ -210,28 +215,31 @@ check "says so" says "the full suite ("
 echo "# another e2e-for holds the slot"
 git -C "$repo" checkout -q case-docs
 fresh
-FAKE_SECS=2 bg a "$work/a.out" "$repo" main --run
+FAKE_UNTIL="$work/go" bg a "$work/a.out" "$repo" main --run
 logged "^start a"
 run "$for_" main --run
 check "without --wait: exits 2" [ "$status" = 2 ]
 check "says what holds it" says "another e2e run is on, one at a time (5 tests, pid"
 check "and builds nothing" sh -c "! grep -q '^build run' '$FAKE_LOG'"
-FAKE_NAME=b run "$for_" main --run --wait
+bg b "$work/b.out" "$repo" main --run --wait
+said "$work/b.out" "waiting:"
+touch "$work/go"
 wait
-check "--wait: exits 0" [ "$status" = 0 ]
+check "--wait: exits 0" [ "$(cat "$work/b.out.rc")" = 0 ]
 check "after the holder ends" before "^end a" "^start b"
-check "says it waits, once" [ "$(printf '%s\n' "$out" | grep -c 'waiting:')" = 1 ]
+check "says it waits, once" [ "$(grep -c 'waiting:' "$work/b.out")" = 1 ]
 
 echo "# waiters: the smallest selection first, unless one has waited too long"
 git -C "$repo" worktree add -q "$work/repo2" case-unknown
 for age in "" 0; do
   fresh
-  E2E_FOR_AGE=$age FAKE_SECS=1 bg a "$work/a.out" "$repo" main --run
+  E2E_FOR_AGE=$age FAKE_UNTIL="$work/go" bg a "$work/a.out" "$repo" main --run
   logged "^start a"
   E2E_FOR_AGE=$age bg big "$work/big.out" "$work/repo2" main --run --wait
-  logged "^build big"
-  sleep 0.5
+  said "$work/big.out" "waiting:"
   E2E_FOR_AGE=$age bg small "$work/small.out" "$repo" main --run --wait
+  said "$work/small.out" "waiting:"
+  touch "$work/go"
   wait
   out="$(cat "$work/big.out" "$work/small.out")"
   check "both ran (age ${age:-default})" [ "$(cat "$work/big.out.rc")$(cat "$work/small.out.rc")" = 00 ]
@@ -250,9 +258,10 @@ mkdir -p "$E2E_FOR_LOCK_DIR/queue"
 fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)
 fcntl.flock(fd, fcntl.LOCK_EX)
 os.ftruncate(fd, 0)
-time.sleep(60)' "$E2E_FOR_LOCK_DIR/lock" &
+open(sys.argv[2], "w").write("held")
+time.sleep(60)' "$E2E_FOR_LOCK_DIR/lock" "$work/held" &
 holder=$!
-sleep 0.5
+said "$work/held" held
 run "$for_" main --run
 check "a live holder: exits 2" [ "$status" = 2 ]
 kill -9 "$holder"
@@ -267,16 +276,18 @@ check "the dead ticket is gone" [ ! -e "$E2E_FOR_LOCK_DIR/queue/$dead" ]
 
 echo "# an e2e run outside e2e-for"
 fresh
-printf '#!/bin/sh\nsleep 2\n' >"$work/$E2E_FOR_RUNNING"
+printf '#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.1; done\n' "$work/go" >"$work/$E2E_FOR_RUNNING"
 chmod +x "$work/$E2E_FOR_RUNNING"
 "$work/$E2E_FOR_RUNNING" &
-sleep 0.3
 run "$for_" main --run
 check "without --wait: exits 2" [ "$status" = 2 ]
 check "says so" says "outside e2e-for"
-FAKE_NAME=after run "$for_" main --run --wait
+bg after "$work/after.out" "$repo" main --run --wait
+said "$work/after.out" "waiting:"
+check "--wait: has not run yet" sh -c "! grep -q '^start after' '$FAKE_LOG'"
+touch "$work/go"
 wait
-check "--wait: runs once it ends" [ "$status" = 0 ]
+check "--wait: runs once it ends" [ "$(cat "$work/after.out.rc")" = 0 ]
 
 echo "# a locked screen"
 fresh
@@ -285,7 +296,7 @@ run "$for_" main --run
 check "without --wait: exits 2" [ "$status" = 2 ]
 check "says so" says "the screen is locked"
 bg unlocked "$work/u.out" "$repo" main --run --wait
-sleep 1
+said "$work/u.out" "waiting:"
 check "--wait: has not run yet" sh -c "! grep -q '^start unlocked' '$FAKE_LOG'"
 rm "$work/locked"
 wait
