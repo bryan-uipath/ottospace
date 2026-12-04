@@ -54,6 +54,7 @@ impl RepoEntry {
 ///   "session_quiet_minutes": 3,
 ///   "agent_models": { "claude": ["claude-opus-5-5"], "codex": ["gpt-6-astra"] },
 ///   "agent_commands": { "claude": "ja claude" },
+///   "account_switch": { "claude": "ja" },
 ///   "conversation_view": "native",
 ///   "capture_key": "ctrl-alt-cmd-space",
 ///   "return_double_cmd": true,
@@ -133,6 +134,11 @@ pub struct Settings {
     /// `{"claude": "ja claude"}`. Shell text, so an alias works. Only this file sets it.
     #[serde(default)]
     pub agent_commands: Option<std::collections::BTreeMap<String, String>>,
+    /// What picks the account a runner's agent starts on: shell text put before its command at
+    /// every start, `{"claude": "ja"}` (`ja claude`). Set, a turn its account's limit refused
+    /// offers Try another account. Only this file sets it.
+    #[serde(default)]
+    pub account_switch: Option<std::collections::BTreeMap<String, String>>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
@@ -436,13 +442,16 @@ impl Settings {
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
             return Err(not_a_model(&format!("{id:?}")));
         }
-        for (runner, command) in settings.agent_commands.iter().flatten() {
+        let commands = settings.agent_commands.iter().flatten().map(|(runner, text)| (runner, text, " {runner}"));
+        let switches = settings.account_switch.iter().flatten().map(|(runner, text)| (runner, text, ""));
+        for (runner, command, after) in commands.chain(switches) {
             if crate::runner::RunnerId::named(runner).is_none() {
                 return Err(format!("{runner:?} is not `claude` or `codex`"));
             }
             // On one line: the arguments follow it on the same line, or they are lost.
             if command.trim().is_empty() || command.chars().any(char::is_control) {
-                return Err(format!("{runner}'s command must be one line, as \"ja {runner}\""));
+                let example = format!("ja{}", after.replace("{runner}", runner));
+                return Err(format!("{runner}'s command must be one line, as \"{example}\""));
             }
         }
         // Never names the link: it may hold a secret.
@@ -536,10 +545,14 @@ impl Settings {
             });
         }
         // Its text may be private: a wrong shape is said without it.
-        let commands = keys.get("agent_commands");
-        if commands.is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string))) {
-            keys.remove("agent_commands");
-            wrong.push("agent_commands: each runner's command as text: { \"claude\": \"ja claude\" }".into());
+        for (key, example) in [("agent_commands", "ja claude"), ("account_switch", "ja")] {
+            let commands = keys.get(key);
+            if commands
+                .is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string)))
+            {
+                keys.remove(key);
+                wrong.push(format!("{key}: each runner's command as text: {{ \"claude\": \"{example}\" }}"));
+            }
         }
         // So does a flag that is wrong: the other flags stay. A retired one is dropped, and only
         // warned of (`retired_flags`): it is no mistake.
@@ -759,6 +772,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_models,
         // Told to the core again on each good read.
         agent_commands: _,
+        account_switch: _,
         default_agent: _,
         conversation_view: _,
         // Read each time a card translates.
@@ -965,7 +979,7 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one.
-pub const WITHHELD: [&str; 3] = ["calendar_ics", "calendar_email", "agent_commands"];
+pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
 
 /// The file as the `settings` request gives it: `values` (its keys, those of `WITHHELD` left
 /// out), `withheld` (those of them it sets) and `wrong` (what is wrong, `Settings::read`'s lines;
@@ -1113,10 +1127,11 @@ mod tests {
     #[test]
     fn a_client_sees_the_settings_without_their_secrets() {
         let text = r#"{"calendar_ics": "https://cal.example/s3cret.ics", "calendar_email": 7,
-            "agent_commands": {"claude": "ja claude"}, "opacity": 0.8, "nope": 1}"#;
+            "agent_commands": {"claude": "ja claude"}, "account_switch": {"claude": "ja"}, "opacity": 0.8, "nope": 1}"#;
         let seen = for_clients(text);
         assert_eq!(seen["values"], serde_json::json!({ "opacity": 0.8, "nope": 1 }));
-        assert_eq!(seen["withheld"], serde_json::json!(["calendar_ics", "calendar_email", "agent_commands"]));
+        let withheld = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
+        assert_eq!(seen["withheld"], serde_json::json!(withheld));
         let wrong: Vec<&str> = seen["wrong"].as_array().unwrap().iter().filter_map(|l| l.as_str()).collect();
         assert!(wrong.contains(&"calendar_email: not as it should be (its value is withheld)"), "{wrong:?}");
         assert!(wrong.iter().any(|l| l.starts_with("nope:")), "{wrong:?}");
@@ -1250,6 +1265,22 @@ mod tests {
             assert_eq!((settings.agent_commands, settings.sessions, wrong.len()), (None, Some(false), 1), "{text}");
             assert!(wrong[0].starts_with("agent_commands: ") && wrong[0].contains(said), "{wrong:?}");
             assert!(!wrong[0].contains("private"), "its text is never said: {wrong:?}");
+        }
+    }
+
+    #[test]
+    fn account_switch_names_a_runner_and_one_line_each() {
+        let (settings, wrong) = Settings::read(r#"{ "account_switch": { "claude": "ja" } }"#);
+        assert_eq!((settings.account_switch.unwrap().get("claude").map(String::as_str), wrong.len()), (Some("ja"), 0));
+        for (text, said) in [
+            (r#"{ "account_switch": { "gemini": "ja" } }"#, r#""gemini" is not `claude`"#),
+            (r#"{ "account_switch": { "claude": "ja\nx" } }"#, r#"as "ja""#),
+            (r#"{ "account_switch": "TOKEN=private" }"#, "as text"),
+        ] {
+            let (settings, wrong) = Settings::read(text);
+            assert_eq!((settings.account_switch, wrong.len()), (None, 1), "{text}");
+            assert!(wrong[0].starts_with("account_switch: ") && wrong[0].contains(said), "{wrong:?}");
+            assert!(!wrong[0].contains("private"), "{wrong:?}");
         }
     }
 

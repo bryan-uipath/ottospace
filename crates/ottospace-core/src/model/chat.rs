@@ -410,10 +410,10 @@ impl Model {
         self.drawable(subject) && !busy && !self.is_ending(subject)
     }
 
-    /// "↻ Restart" under a turn that failed on its account's limit (`Structured::limited`): its
-    /// agent runs here, natively, and idles, with no subtask or side question open; its session is
-    /// known; nothing was said since. A new process runs `agent_commands` again, so a command that
-    /// picks an account (`ja claude`) can go on with another.
+    /// "Try another account" under a turn that failed on its account's limit (`Structured::limited`):
+    /// its agent runs here, natively, and idles, with no subtask or side question open; its session
+    /// is known; nothing was said since; and `account_switch` names its runner: only a command of
+    /// the user's (`ja`) picks an account, run again by the new process. None: one account.
     pub fn restart_offered(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
@@ -431,11 +431,15 @@ impl Model {
             )
         };
         let codes = runner.spec().structured.limited;
-        let limited =
-            |entry: &Entry| matches!(entry, Entry::Notice(Notice::Failed { kind }) if codes.contains(&kind.as_str()));
-        let failed = t.items().rev().take_while(|item| !mark(&item.entry)).any(|item| limited(&item.entry));
+        // The last turn's failure, if any, was the limit's.
+        let last = t.items().rev().take_while(|item| !mark(&item.entry)).find_map(|item| match &item.entry {
+            Entry::Notice(Notice::Failed { kind }) => Some(kind.as_str()),
+            _ => None,
+        });
+        let failed = last.is_some_and(|kind| codes.contains(&kind));
         let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
-        idle && failed && free && self.session_of(subject).is_some()
+        let picks = self.account_switch.contains_key(&runner);
+        idle && failed && free && picks && self.session_of(subject).is_some()
     }
 
     /// An agent started: drawn natively, its conversation gets a live transcript (kept from
@@ -2638,6 +2642,9 @@ pub(in crate::model) mod tests {
         let link = crate::sessions::Link { runner: "claude".into(), id: id.into(), state: None };
         m.tasks.link(one.task().unwrap_or_default(), link);
         let fail = |kind: &str| vec![Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } }];
+        events(&mut m, &one, fail("rate_limit"));
+        assert!(!m.restart_offered(&one), "one account: nothing to switch to");
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
         events(&mut m, &one, fail("overloaded"));
         assert!(!m.restart_offered(&one), "not the account's limit");
         assert_eq!(m.update(Action::TalkRestart), []);
@@ -2649,7 +2656,7 @@ pub(in crate::model) mod tests {
         assert!(!m.restart_offered(&one), "once");
         assert_eq!(m.update(Action::TalkRestart), []);
         let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
-        let again = matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, .. }] if session == id);
+        let again = matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, command: Some(command), .. }] if session == id && command == "ja claude");
         assert!(again, "{resumed:?}");
         assert_eq!(m.talk_view(&one), View::Native, "in the same view");
         m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
@@ -2677,6 +2684,7 @@ pub(in crate::model) mod tests {
             state: None,
         };
         m.tasks.link(one.task().unwrap_or_default(), link);
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
         events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } }]);
         assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
         typed(&mut m, "go on");

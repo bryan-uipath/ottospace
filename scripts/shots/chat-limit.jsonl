@@ -1,4 +1,4 @@
-# Native chat after a turn the account's usage limit refused: "Hit a usage limit · ↻ Restart"
+# Native chat after a turn the account's usage limit refused: "Hit a usage limit · Try another account"
 # under it, before Snooze and ✓ Done.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}

@@ -16517,8 +16517,8 @@ fn a_message_right_after_stop_resumes_once_and_nothing_says_it_cannot() {
 }
 
 /// A turn the account's limit refused (SYNTHETIC: the headless docs' `rate_limit`, no recording):
-/// "Hit a usage limit · ↻ Restart" under it. The user's click ends the process and goes on with the
-/// session in a new one, `agent_commands` run again (`ja claude` would pick another account); then
+/// "Hit a usage limit · Try another account" under it. The user's click ends the process and goes on with the
+/// session in a new one, `account_switch` run again (`ja` would pick another account); then
 /// the offer is gone.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -16533,10 +16533,10 @@ fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
     ];
     let (root, record, mut env) = native_setup("limit-restart", &[("turn1.jsonl", limited.join("\n"))], &[]);
     env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
-    // The user's command, as `ja claude` is: each run of it is counted.
+    // The user's switch, as `ja` is: each run of it is counted.
     let settings = root.join("home/settings.json");
     let mut written: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
-    written["agent_commands"] = json!({ "claude": r#"echo picked >> "$FAKE_DIR/picks"; claude"# });
+    written["account_switch"] = json!({ "claude": r#"echo picked >> "$FAKE_DIR/picks";"# });
     std::fs::write(&settings, written.to_string()).unwrap();
     let otto = launch_env("limit-restart", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -16557,7 +16557,7 @@ fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
     let argv = read("argv");
     let resumed = argv.lines().skip_while(|a| *a != "--resume").nth(1);
     assert_eq!(resumed, Some(session.as_str()), "{argv}");
-    assert_eq!(read("picks").lines().count(), 2, "the command ran again");
+    assert_eq!(read("picks").lines().count(), 2, "the switch ran again");
     assert_eq!(finish(&otto)["restart"], false, "a new process has not failed");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

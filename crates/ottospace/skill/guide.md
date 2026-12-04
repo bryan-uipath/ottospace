@@ -608,7 +608,7 @@ ottospace ctl '{"cmd":"settings"}'
 
 It replies `{"ok":true,"values":{..},"withheld":[..],"wrong":[..]}`, not the state. Read-only.
 `values`: the file's keys as written (none: every default applies). `withheld`: the private keys it
-sets (`calendar_ics`, `calendar_email`, `agent_commands`), named, never their values. `wrong`: what
+sets (`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`), named, never their values. `wrong`: what
 is wrong in it, one line a key, as the user's toast says it. What each key means and its default
 is the MCP `guide` topic `settings` (`docs/reference.md`, Settings). Only the user changes the
 file.

@@ -13,8 +13,8 @@ use crate::{Tooltip, Workspace};
 pub(crate) const DONE: u32 = 0x34c38f;
 /// Snooze's tooltip: what it does, and when the task is back.
 const SNOOZE_TIP: &str = "Keep working; back when it needs you";
-/// Restart's tooltip: a new process runs `agent_commands` again (`ja claude` picks an account).
-const RESTART_TIP: &str = "Go on in a new process: your agent command runs again";
+/// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
+const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 
 impl Workspace {
     /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
@@ -35,7 +35,7 @@ impl Workspace {
 
     /// "Got what you needed? Snooze · ✓ Done" under the last reply, while the core offers it: the
     /// header's buttons, in its order. After a turn the account's limit refused, "Hit a usage
-    /// limit · ↻ Restart" first: the session in a new process (`TalkRestart`).
+    /// limit · Try another account" first: the session in a new process (`TalkRestart`).
     pub(crate) fn done_offer_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         let restart = self.model.restart_offered(subject);
         let id = subject.task().filter(|_| self.model.done_offered(subject));
@@ -57,12 +57,12 @@ impl Workspace {
         let line = match restart {
             true => {
                 let tip = |_: &mut Window, cx: &mut gpui::App| AnyView::from(cx.new(|_| Tooltip(RESTART_TIP.into())));
-                let again = link("offer-restart", "↻ Restart", theme::PRIMARY).tooltip(tip).on_click(cx.listener(
-                    |this, _, window, cx| {
+                let again = link("offer-restart", "Try another account", theme::PRIMARY).tooltip(tip).on_click(
+                    cx.listener(|this, _, window, cx| {
                         this.dispatch(Action::TalkRestart, this.input, window, cx);
                         cx.notify();
-                    },
-                ));
+                    }),
+                );
                 line.child("Hit a usage limit").child("·").child(again)
             }
             false => line.child("Got what you needed?"),
