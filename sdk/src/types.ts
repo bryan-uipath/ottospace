@@ -1691,6 +1691,8 @@ export interface Model {
   talk: { task: Subject; open: boolean; keys: boolean } | null;
   /** The drawer's width in points. */
   talk_width: number;
+  /** The sidebar's width in points, as dragged. */
+  sidebar_width: number;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */

@@ -7,7 +7,7 @@ pub const MAX_WIDTH: f32 = 600.;
 
 /// The width asked for (a drag, `layout.json`), within bounds; not a number: the default.
 pub fn width(asked: f32) -> f32 {
-    if asked.is_finite() { asked.clamp(MIN_WIDTH, MAX_WIDTH) } else { WIDTH }
+    crate::layout_file::bounded(asked, MIN_WIDTH, MAX_WIDTH, WIDTH)
 }
 
 #[cfg(test)]

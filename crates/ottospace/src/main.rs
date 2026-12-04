@@ -7585,7 +7585,7 @@ impl Workspace {
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
-        let width = self.model.sidebar_width;
+        let width = self.slides.sidebar;
         div()
             .id("bar")
             .w(px(width))
@@ -10841,6 +10841,9 @@ impl Render for Workspace {
         // The sidebar and the drawer are overlays: the panes lie as with both collapsed.
         let left = RAIL;
         let half = f32::from(window.viewport_size().width) / 2.;
+        // A width dragged in a wider window leaves the panes and its edge in reach in this one.
+        let widest = ((f32::from(window.viewport_size().width) - RAIL) / 2.).max(ottospace_core::sidebar::MIN_WIDTH);
+        self.slides.sidebar = self.model.sidebar_width.min(widest);
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
@@ -10854,7 +10857,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() { self.model.sidebar_width } else { 0. };
+        let shown_left = left + if self.model.sidebar.is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
@@ -10874,7 +10877,7 @@ impl Render for Workspace {
         // one, as clear as of the drawer at its own width.
         let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
-        let toast_left = if bar_over.is_some() { self.model.sidebar_width * left_in } else { 0. };
+        let toast_left = if bar_over.is_some() { self.slides.sidebar * left_in } else { 0. };
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;

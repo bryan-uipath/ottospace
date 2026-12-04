@@ -72,6 +72,8 @@ pub(crate) struct Slides {
     grow: Option<(f32, Instant)>,
     pulled: bool,
     drawn_width: f32,
+    /// The sidebar's width this frame: as dragged, but never over half the window past the rail.
+    pub(crate) sidebar: f32,
 }
 
 impl Slides {
@@ -140,7 +142,7 @@ impl Workspace {
         }
         let bar = section.or(self.slides.section.filter(|_| left_moves)).map(|section| {
             let bar = self.render_bar(section, cx).into_any_element();
-            self.overlay(bar, true, self.model.sidebar_width, (crate::TOP_BAR, crate::RAIL, l), cx)
+            self.overlay(bar, true, self.slides.sidebar, (crate::TOP_BAR, crate::RAIL, l), cx)
         });
         // The folded drawer: its conversation or transcript again, as the model still holds it.
         let drawer = drawer.or_else(|| {

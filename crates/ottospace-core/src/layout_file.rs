@@ -150,6 +150,11 @@ fn sidebar_width() -> f32 {
     sidebar::WIDTH
 }
 
+/// A width asked for (a drag, `layout.json`) within `min..=max`; not a number: `default`.
+pub(crate) fn bounded(asked: f32, min: f32, max: f32, default: f32) -> f32 {
+    if asked.is_finite() { asked.clamp(min, max) } else { default }
+}
+
 impl Default for Drawer {
     fn default() -> Self {
         Drawer {
