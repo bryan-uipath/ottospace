@@ -1,5 +1,5 @@
-# Short task names (`task_names`): long titles named by the summarizer's stand-in, short ones as typed.
-{"env":{"OTTOSPACE_FEATURES":"task_names","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize"}}
+# Short task names (`task_names`, on in home/settings.json): long titles named by the summarizer's stand-in, short ones as typed.
+{"env":{"OTTOSPACE_SUMMARIZE":"{ROOT}/summarize"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_add","title":"hi, can you help me investigate why the snooze button loses focus after a click","state":"needs_you"}
 {"cmd":"task_add","title":"can you help me debug why the coded functions in the solution don't deploy","state":"needs_you"}
