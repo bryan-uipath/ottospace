@@ -28,7 +28,7 @@ use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Broken, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::sneak_apps;
@@ -2409,10 +2409,13 @@ const MAKERS: &[Make] = &[
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },
                 false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
             },
+            last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
+            // Two versions of a file: an arm of one is changed by the other.
+            hash: format!("h{}", g.rng.below(2)),
         };
         let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
         let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
@@ -2421,6 +2424,17 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
+    |g| {
+        let arm = |g: &mut Gen| crate::routines::Arm {
+            name: format!("routine-{}", g.rng.below(4)),
+            hash: format!("h{}", g.rng.below(2)),
+            at: g.time(),
+            fired: g.rng.coin().then(|| g.time()),
+            missed: g.rng.coin(),
+        };
+        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
+    },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -3349,6 +3363,8 @@ fn check(m: &Model) -> Result<(), String> {
     let rows = m.routines.listed.len() + m.routines.broken.len();
     let drawn = m.routines.rows(|name| m.routine_run_of(name)).len();
     ensure!(drawn == rows, "routine rows {drawn} of {rows}");
+    let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
+    ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
@@ -6435,8 +6451,19 @@ impl Run {
                         && matches!(&action, Action::WorktreeAdded { fresh: false, .. })
                         && subject.task().is_some_and(|id| resume_before.contains(&id));
                     let made = made || back;
+                    // And ottospace's clock firing a routine the user armed, its file as armed: a new run.
+                    let fired = origin == Origin::System
+                        && matches!(action, Action::Tick { .. })
+                        && !resumes
+                        && subject
+                            .task()
+                            .and_then(|id| m.tasks.get(id))
+                            .and_then(|t| t.routine.as_deref())
+                            .is_some_and(|name| {
+                                m.routines.listed.iter().any(|r| r.name == name && m.routines.armed(r) == Armed::On)
+                            });
                     ensure!(
-                        user || made || ((asked || switched) && resumes),
+                        user || made || fired || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
                     );
                     ensure!(!gone(subject) && m.agent_runs(subject), "an agent starts for nothing: {subject:?}");
@@ -6563,6 +6590,13 @@ impl Run {
                     ensure!(labelled.contains(&format!("{source:?}")), "an element with no label is pressed: {path:?}");
                     let key = format!("{pane} {path:?} {role}");
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
+                }
+                // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
+                Effect::SaveRoutineArms { arms } => {
+                    let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
+                    let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
+                    ensure!(armed || fired, "{origin:?}'s {action:?} wrote the armed routines");
+                    ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -7489,6 +7523,7 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "Arm",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("verb", "Verb"),
