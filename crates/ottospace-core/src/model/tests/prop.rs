@@ -5301,10 +5301,17 @@ impl Run {
         // line, its cursor and the keyboard; anyone else's waits. No click beside it loses the
         // line: it stays, or is put aside for the box's next opening.
         // A line of the user's put aside stays there until a box takes it back, or a later line
-        // of the user's is put aside: never for an empty line or a client's.
+        // of the user's is put aside: never for an empty line or a client's. That later line may be
+        // back in a box already: the empty place arrived at took it (seed 26).
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
-            ensure!(aside || m.compose.as_ref() == Some(&line), "{origin:?}'s {action:?} lost the line put aside");
+            let later = origin == Origin::User
+                && !m.compose_theirs
+                && m.compose_line().is_some_and(|l| line_before.as_ref() == Some(l));
+            ensure!(
+                aside || later || m.compose.as_ref() == Some(&line),
+                "{origin:?}'s {action:?} lost the line put aside"
+            );
         }
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
@@ -11479,6 +11486,85 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
         Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+/// The user's hide of Decisions with a new line in the box, an older one put aside: the new one
+/// is put aside over it, then the empty place arrived at opens its box with it.
+#[test]
+fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
+        set_features(&[
+            "marks",
+            "apps_section",
+            "transcripts",
+            "slots",
+            "agent_mode",
+            "decisions",
+            "session_waits",
+            "projects",
+            "zoom_out",
+            "decision_sources",
+            "city_live_layer",
+            "review",
+            "city_wall_names",
+            "city_kinds",
+            "web_panes",
+            "system_usage",
+            "place_box",
+        ])
+        .sent_by(Origin::System),
+        Action::Focus { pane: 3 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
+        Action::SpaceHideAsked {
+            index: None,
+            running: vec![
+                Running { pane: 1, program: None, background: false },
+                Running { pane: 2, program: None, background: false },
+                Running { pane: 5, program: None, background: false },
+                Running { pane: 6, program: None, background: false },
+            ],
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }
