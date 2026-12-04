@@ -2283,6 +2283,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkInterrupt,
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
+    |_| Action::TalkRestart,
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
