@@ -83,11 +83,13 @@ pub fn address(typed: &str) -> Option<String> {
 }
 
 impl Model {
-    /// The user's ⌘B (or the picker's Web page, `axis` its way): a web pane beside the focused
-    /// one, its address to type. On a web pane: that pane's address.
+    /// The user's ⌘B or ⌘⇧B (`axis` its way): a web pane beside the focused one, its address to
+    /// type. ⌘B on a web pane: that pane's address.
     pub(crate) fn web_new(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if let Some(id) = web(self) {
+        if axis == crate::layout::Axis::Right
+            && let Some(id) = web(self)
+        {
             return self.web_address_edit(id, effects);
         }
         self.web_beside(axis, effects);
@@ -304,20 +306,27 @@ mod tests {
         m.update(Action::PickerChoose { index: Some(0) });
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
         m.update(Action::MarkCancel);
+        // ⌘⇧B on a web pane: a page below it, not its address.
+        let on = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let new = m.focused.unwrap_or_default();
+        let below = |tree: &crate::layout::Node| on.is_some_and(|on| tree.is_split(on, new, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(below)), (before + 3, true));
+        m.update(Action::MarkCancel);
         // ⌘⇧B on another pane: a web pane below it.
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let term = m.focused;
         m.update(Action::WebNew { axis: Axis::Down });
         let below = m.focused.unwrap_or_default();
         let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
-        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 4, true));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
         m.update(Action::MarkCancel);
         // Off: none.
         let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
         m.update(Action::SetFeatures { features: off });
         m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
         m.update(Action::WebNew { axis: Axis::Right });
-        assert_eq!(m.panes.len(), before + 4);
+        assert_eq!(m.panes.len(), before + 5);
     }
 
     #[test]

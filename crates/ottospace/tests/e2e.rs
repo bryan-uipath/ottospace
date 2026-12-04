@@ -19541,8 +19541,7 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     let opened = |keys: &str| {
         otto.call(json!({"cmd": "focus", "pane": term}));
         otto.user_key(keys);
-        otto.user_key("escape");
-        let reply = otto.call(json!({"cmd": "state"}));
+        let reply = otto.user_key("escape");
         let web = reply["state"]["focused"].as_u64().unwrap();
         let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
         assert_eq!(kind, json!({"type": "web"}), "{keys}");

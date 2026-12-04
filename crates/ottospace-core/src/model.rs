@@ -1094,7 +1094,7 @@ pub enum Action {
         pane: PaneId,
     },
     /// The user's ⌘B (`Right`) or ⌘⇧B (`Down`): a web pane `axis` of the focused one, its address
-    /// to type; on a web pane, that pane's address (`WebAddressEdit`).
+    /// to type. ⌘B on a web pane: that pane's address (`WebAddressEdit`).
     WebNew {
         axis: Axis,
     },
