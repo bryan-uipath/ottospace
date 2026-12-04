@@ -1361,8 +1361,8 @@ struct Workspace {
     minute: u64,
     /// Reads what tags may name, on a thread of its own.
     tags: Option<tags::Reader>,
-    /// The repository the agents and skills were last asked for, while the new-task box is open.
-    tags_repo: Option<Option<String>>,
+    /// The repository and runner the agents and skills were last asked for, while the new-task box is open.
+    tags_repo: Option<(Option<String>, Option<ottospace_core::runner::RunnerId>)>,
     /// Worktrees asked for (`Effect::AddWorktree`) and made, or not, off the main thread.
     worktrees: (Sender<worktree::Made>, Receiver<worktree::Made>),
     /// The local day's start last told to the core (`LocalDay`).
@@ -2488,9 +2488,10 @@ impl Workspace {
         // The line in the new-task box changed: ask what its tags may name. The answer comes
         // later (`take_tags`): reading it is disk I/O, never done here.
         // Also when the cursor moved into another path: what finishes it is listed for it.
-        // And when its repository picker chose another: its skills are read from there.
+        // And when its repository or runner changed: its skills are read from there, for it.
+        let of = (self.model.compose_repo(), self.model.compose_runner());
         match self.model.compose_line().cloned().map(|line| (line, self.model.compose_typing())) {
-            Some(now) if line.as_ref() != Some(&now) || self.tags_repo != Some(self.model.compose_repo()) => {
+            Some(now) if line.as_ref() != Some(&now) || self.tags_repo.as_ref() != Some(&of) => {
                 self.ask_tags(now.0, now.1)
             }
             Some(_) => {}
@@ -2923,13 +2924,14 @@ impl Workspace {
     }
 
     /// Asks the reader what the tags of the line in the new-task box may name. Agents and skills
-    /// are read when the box opens and when the line's `>repo` changes; paths for every line.
+    /// are read when the box opens and when the line's `>repo` or runner changes; paths for every line.
     fn ask_tags(&mut self, line: String, typing: Option<String>) {
-        let repo = self.model.compose_repo();
-        let names = self.tags_repo.as_ref() != Some(&repo);
-        self.tags_repo = Some(repo.clone());
+        let of = (self.model.compose_repo(), self.model.compose_runner());
+        let names = self.tags_repo.as_ref() != Some(&of);
+        self.tags_repo = Some(of.clone());
+        let (repo, runner) = of;
         if let Some(reader) = &self.tags {
-            reader.ask(tags::Job { call: 0, line, typing, repo, names });
+            reader.ask(tags::Job { call: 0, line, typing, repo, runner, names });
         }
     }
 
@@ -3011,8 +3013,8 @@ impl Workspace {
             return drop(reply.send(control::error("tags cannot be read: the reader did not start")));
         };
         self.calls += 1;
-        let repo = self.model.draft_repo(&line);
-        reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
+        let (repo, runner) = (self.model.draft_repo(&line), self.model.draft_runner(&line));
+        reader.ask(tags::Job { call: self.calls, line, typing: None, repo, runner, names: true });
         self.filing.push((self.calls, filing, reply));
     }
 

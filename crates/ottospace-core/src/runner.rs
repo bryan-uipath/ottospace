@@ -68,6 +68,8 @@ pub struct RunnerSpec {
     /// How a task's agent is given ottospace's MCP server for its run, never through its config
     /// files (`agents::mcp_args`). None: not given; its guidance goes where `introduced` says.
     pub mcp: Option<McpAttach>,
+    /// The skills folders it loads (`skills::Group`): what `$skill` offers for it.
+    pub skills: &'static [crate::skills::Group],
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -254,6 +256,8 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     introduced: Introduced::SystemPrompt { flag: "--append-system-prompt" },
     // Read from `claude --help` (2.1.331): `--mcp-config <configs...>` "JSON files or strings".
     mcp: Some(McpAttach::ConfigJson),
+    // `.claude/skills` and its plugins' skills; not `.agents/skills`.
+    skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
 };
 
 const CODEX: RunnerSpec = RunnerSpec {
@@ -303,6 +307,8 @@ const CODEX: RunnerSpec = RunnerSpec {
     // `-c` overrides any config key (`codex --help`); `codex -c 'mcp_servers.x.command=..' mcp
     // list` lists it (0.171.0, 2026-11-23). A run with it is not probed.
     mcp: Some(McpAttach::Overrides),
+    // `$CODEX_HOME/skills` and the shared `.agents/skills`.
+    skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
 };
 
 #[cfg(test)]

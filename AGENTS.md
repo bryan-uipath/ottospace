@@ -163,7 +163,7 @@ Design note: `docs/ai/attention/plan.md`.
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
-  section reads, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
+  section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).

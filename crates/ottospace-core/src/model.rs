@@ -5135,7 +5135,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) glance: Option<(Owner, Subject)>,
     #[serde(skip)]
-    models: agents::Models,
+    pub(crate) models: agents::Models,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -9546,7 +9546,7 @@ impl Model {
     }
 
     /// The agent a task with no `@agent` starts: the settings', else the default runner.
-    fn default_agent(&self) -> &str {
+    pub(crate) fn default_agent(&self) -> &str {
         self.default_agent.as_deref().unwrap_or(RunnerId::DEFAULT.name())
     }
 
