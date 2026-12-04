@@ -9721,7 +9721,7 @@ impl Model {
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
-        if let Some(line) = line.filter(|_| !(users && self.compose_theirs)) {
+        if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let theirs = self.compose_theirs;
             self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked });
         }
@@ -18262,6 +18262,19 @@ mod tests {
         m.put_compose_aside();
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_choices().map(|c| c.agent), Some("codex".into()));
+    }
+
+    /// A box of a choice and no words takes no line of the user's put aside: the line stays
+    /// (seed 26's review: the empty place's box reopened with the choice, the line lost).
+    #[test]
+    fn a_choice_with_no_words_takes_no_line_the_user_put_aside() {
+        let mut m = composing();
+        keys(&mut m, "mine");
+        m.put_compose_aside();
+        m.compose = Some(Field::default());
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        m.put_compose_aside();
+        assert_eq!(m.compose_kept.as_ref().map(|kept| kept.line.text()), Some("mine"));
     }
 
     /// Another repository picked: what was read for the line is no longer known, until read there.

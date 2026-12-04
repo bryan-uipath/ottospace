@@ -5307,7 +5307,8 @@ impl Run {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
             let later = origin == Origin::User
                 && !m.compose_theirs
-                && m.compose_line().is_some_and(|l| line_before.as_ref() == Some(l));
+                && line_before.as_ref().is_some_and(|l| !l.is_empty())
+                && m.compose_line() == line_before.as_ref();
             ensure!(
                 aside || later || m.compose.as_ref() == Some(&line),
                 "{origin:?}'s {action:?} lost the line put aside"
