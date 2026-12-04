@@ -1040,6 +1040,10 @@ export interface RoutineRow {
   next_fire: number | null;
   /** It runs with `bypassPermissions`. */
   bypass: boolean;
+  /** Whether it fires by itself: `changed`, armed but its file changed since (fires nothing). */
+  armed: "off" | "on" | "changed";
+  /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
+  missed: boolean;
   /** Its latest run's task, or null: none yet. */
   run: { task: number; state: TaskState } | null;
   /** Where it was drawn, while the section shows it. */

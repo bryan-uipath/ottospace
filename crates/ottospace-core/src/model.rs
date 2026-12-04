@@ -2492,6 +2492,16 @@ pub enum Action {
     RoutineOpen {
         name: String,
     },
+    /// Arm the listed cron routine `name` as its file is now (`on`): it fires by itself while the
+    /// file stays so. Or disarm it. Only the user's.
+    RoutineArm {
+        name: String,
+        on: bool,
+    },
+    /// `routines.json` read at start: the routines armed. The shell's alone.
+    SetRoutineArms {
+        arms: Vec<crate::routines::Arm>,
+    },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
         placed: Vec<String>,
@@ -3353,6 +3363,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetRoutineArms { .. }
             | Action::RestoreProjects { .. }
             | Action::SetCalendar { .. }
             | Action::CalendarRead { .. }
@@ -3445,6 +3456,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineArm { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRead { .. }
@@ -3543,7 +3555,8 @@ impl Action {
             Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. } => Some(Feature::Routines),
+            | Action::RoutineOpen { .. }
+            | Action::RoutineArm { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Apps }
             | Action::AppPin { .. }
             | Action::AppHide { .. }
@@ -3950,6 +3963,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetRoutineArms { .. }
             | Action::RestoreProjects { .. }
             | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
@@ -4283,6 +4297,10 @@ pub enum Effect {
     /// Write the hidden sessions to their file (`terminal_tasks`): the whole list, replacing it.
     SaveHiddenSessions {
         hidden: Vec<sessions::Hidden>,
+    },
+    /// Write the armed routines to `routines.json`: the whole list, replacing it.
+    SaveRoutineArms {
+        arms: Vec<crate::routines::Arm>,
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
@@ -5800,8 +5818,11 @@ impl Model {
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-            // A run starts an agent: the user's alone until a routine is armed. ↵ on a row opens its run.
-            Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+            // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
+            Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
+                Some(crate::routines::USERS_ALONE)
+            }
+            Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -6841,6 +6862,10 @@ impl Model {
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
         self.act(action, &mut effects);
+        // Only ottospace's own clock fires a routine.
+        if tick && origin == Origin::System {
+            self.routine_fires(&mut effects);
+        }
         self.settle_placed(&held, placed);
         // A temporary workspace the user took off the row closes; one whose Undo ran out goes.
         self.settle_closing(user, tick, (&temporary, on_show), &mut effects);
@@ -9003,6 +9028,12 @@ impl Model {
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
+            Action::RoutineArm { name, on } => {
+                if self.routines.arm(&name, on, self.now) {
+                    effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+                }
+            }
+            Action::SetRoutineArms { arms } => self.routines.set_arms(arms),
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
@@ -10466,16 +10497,68 @@ impl Model {
         if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
             return self.talk_to(at_work, false, effects);
         }
-        let unstarted = |task: &&Task| task.state == State::Captured && task.session.is_none() && !task.dismissed;
-        if let Some(id) = self.routine_last(name).filter(unstarted).map(|task| task.id) {
+        if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
             return self.talk_to(Subject::Task(id), true, effects);
         }
-        let id = self.file(routine.name.clone(), 3, State::Captured);
-        self.tasks.set_routine(id, name);
-        self.tasks.set_folder(id, Some(dir));
-        self.tasks.set_body(id, Some(routine.instructions()));
-        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        let id = self.routine_file(&routine, dir, "the user");
         self.talk_to(Subject::Task(id), true, effects);
+    }
+
+    /// A run of `routine` filed as a task, not started: `by` says who started it.
+    fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
+        let id = self.file(routine.name.clone(), 3, State::Captured);
+        self.tasks.set_routine(id, &routine.name);
+        self.tasks.set_folder(id, Some(dir));
+        self.tasks.set_body(id, Some(routine.instructions(by)));
+        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        id
+    }
+
+    /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
+    /// start of a task's agent that is not the user's. Its run is filed and started where it is,
+    /// never shown: what it needs of the user, it asks as any task does. A run still at work
+    /// passes the time over.
+    fn routine_fires(&mut self, effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::Routines) {
+            return;
+        }
+        let Some(dir) = self.routines.dir.clone() else { return };
+        let due = self.routines.due(self.now);
+        for (name, at, missed) in &due {
+            self.routines.fired(name, *at, *missed);
+        }
+        // Kept before any start: a crash or a quit after it never fires the time again.
+        if !due.is_empty() {
+            effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+        }
+        for (name, _, _) in due.into_iter().filter(|(_, _, missed)| !missed) {
+            if self.routine_at_work(&name) {
+                continue;
+            }
+            // A run whose start failed is started again, never filed twice.
+            let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
+                Some(id) => id,
+                None => {
+                    let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
+                    self.routine_file(&routine, dir.clone(), "its schedule")
+                }
+            };
+            let subject = Subject::Task(id);
+            if let Some(start) = self.agent_start(&subject) {
+                let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+                self.launch(subject, start, brief, effects);
+            }
+        }
+    }
+
+    /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
+    /// asks the user). One whose turn ended, its process idle, is not.
+    fn routine_at_work(&self, name: &str) -> bool {
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
+            let run = Subject::Task(task.id);
+            let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
+            self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+        })
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -10537,6 +10620,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
+            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
             || self.names_wanted().next().is_some()
     }
 
@@ -10558,9 +10642,10 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
+        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         // A name wanted: due now.
         let names = self.names_wanted().next().map(|_| 0);
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, names]
+        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, routine, names]
             .into_iter()
             .flatten()
             .min()
@@ -12586,9 +12671,14 @@ fn agent_commands(settings: &crate::settings::Settings) -> (Commands, Commands) 
     (by_runner(&settings.agent_commands), by_runner(&settings.account_switch))
 }
 
+/// A routine's run whose agent never started (its start failed): started again, not filed twice.
+fn unstarted(task: &Task) -> bool {
+    task.state == State::Captured && task.session.is_none() && !task.dismissed
+}
+
 /// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
 fn routine_of(task: &Task, name: &str) -> bool {
-    task.routine.as_deref().is_some_and(|of| of.eq_ignore_ascii_case(name))
+    task.routine.as_deref().is_some_and(|of| of.to_lowercase() == name.to_lowercase())
 }
 
 #[cfg(test)]
@@ -13186,6 +13276,8 @@ mod tests {
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
+        Action::RoutineArm { .. },
+        Action::SetRoutineArms { .. },
         Action::SetCalendar { .. },
         Action::CalendarRead { .. },
         Action::CallSeen { .. },
@@ -13680,6 +13772,8 @@ mod tests {
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineArm { name: "ci".into(), on: true },
+            Action::SetRoutineArms { arms: Vec::new() },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14387,7 +14481,9 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
+                        Some(crate::routines::USERS_ALONE)
+                    }
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -14448,6 +14544,7 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
+                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -22527,7 +22624,9 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
+                        Some(crate::routines::USERS_ALONE)
+                    }
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -22588,6 +22687,7 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
+                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

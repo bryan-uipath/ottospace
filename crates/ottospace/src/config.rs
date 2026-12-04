@@ -523,6 +523,20 @@ pub fn save_focus(kept: &ottospace_core::focus::Kept) -> io::Result<()> {
     write_mode(home, "focus.json", text.as_bytes(), Some(0o600))
 }
 
+/// `routines.json`: the routines armed. Default: none, no file, or not a small plain file that reads.
+pub fn read_routine_arms() -> Vec<ottospace_core::routines::Arm> {
+    let file = get().home.as_ref().map(|home| home.join("routines.json"));
+    let bytes = file.and_then(|file| crate::collect::read_plain(&file, 256 * 1024));
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// Writes `routines.json` (0600), whole or not at all. Nothing in a test run that named no folder.
+pub fn save_routine_arms(arms: &[ottospace_core::routines::Arm]) -> io::Result<()> {
+    let Some(home) = get().home.as_ref() else { return Ok(()) };
+    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+    write_mode(home, "routines.json", text.as_bytes(), Some(0o600))
+}
+
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.
 pub fn save_keys(text: &str) -> io::Result<()> {
     let Some(home) = get().home.as_ref() else { return Ok(()) };
