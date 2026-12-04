@@ -48,9 +48,11 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # A fixture with a row of its own (below) is left to that row.
 ^crates/ottospace/tests/support/|^crates/ottospace/tests/fixtures/(?!mcp-tools\.json$)[^/]*$     ALL
 # ottospace-mac: build.rs and every module but those with a row below (ottospace-mac, by module).
-# What stays: the test window (window), its displays, the loop's wake, what runs in a terminal
-# (process), reduce motion (meeting), the time zone (time), and a module new to the table.
-^crates/ottospace-mac/build\.rs$|^crates/ottospace-mac/src/(?!(lib|thread|locale|pasteboard|image|ax|ax_mode|ax_tree|ax_press|capture|icon|recovery|dock|wheel|input|hotkey|context_menu|quit|speech|mic|app_audio|status_item|right_option|usage|oslog|live_layer|magnify|modifiers)\.rs$)   ALL
+# What stays: what every test run reaches. The test window (window), its displays, the loop's wake,
+# what runs in a terminal (process), reduce motion (meeting), the time zone (time), what the loop
+# polls each frame (hotkey, modifiers, right_option, magnify), what app panes and windows ask (ax,
+# capture, icon, recovery), and a module new to the table.
+^crates/ottospace-mac/build\.rs$|^crates/ottospace-mac/src/(?!(lib|thread|locale|pasteboard|image|ax_mode|ax_tree|ax_press|dock|wheel|input|context_menu|quit|speech|mic|app_audio|status_item|usage|oslog|live_layer)\.rs$)   ALL
 ^crates/ottospace-core/src/(lib|model|theme|keys|commands)\.rs$              BROAD
 ^crates/ottospace/src/(main|control|ui/.*|child|trace|running|signal_pipe|scratch|stall)\.rs$   BROAD
 ^crates/ottospace/assets/                                                    BROAD
@@ -118,22 +120,18 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(links|diff)(\.rs|/)                                              tool_rows|watched|cmd_click
 /src/(.*/)?runner(\.rs|/)                                                    native_conversation|codex|btw|agent_tag|real_cli
 
-# ottospace-mac, by module: the tests of the shell code that calls it. A test run (OTTOSPACE_E2E)
-# hosts no window, posts no input, registers no hot key and hears no audio: most of these run only
-# under `cargo e2e-apps`. A module missing from the ALL row's list above reaches every test.
+# ottospace-mac, by module: the tests of the shell code that calls it. Each is called only behind
+# hosting, a fixture or its own feature, off in a test run (OTTOSPACE_E2E) that does not ask for it.
 ^crates/ottospace-mac/src/lib\.rs$                                           BROAD
+# Only terminal.rs and clipboard.rs call them: as a change to those.
 ^crates/ottospace-mac/src/(thread|locale|pasteboard)\.rs$                    terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
-^crates/ottospace-mac/src/(dock|wheel|input|icon|image|capture|hotkey|ax|recovery)\.rs$   picker|apps_section|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
-^crates/ottospace-mac/src/(icon|capture|ax)\.rs$                             mark
-^crates/ottospace-mac/src/(image|capture|hotkey|ax)\.rs$                     capture|^bug_|records_its_own_window
-^crates/ottospace-mac/src/(ax|recovery)\.rs$                                 notice|undo|toast
-^crates/ottospace-mac/src/recovery\.rs$                                      display|folds|draws_on
-^crates/ottospace-mac/src/(ax|ax_mode|ax_tree|ax_press)\.rs$                 agent_mode|inspector|sneak_labels_an_apps|accessibility_mode
+^crates/ottospace-mac/src/(dock|wheel|input|image)\.rs$                      picker|apps_section|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
+^crates/ottospace-mac/src/dock\.rs$                                          dock_suggestions
+^crates/ottospace-mac/src/image\.rs$                                         capture|^bug_|records_its_own_window
+^crates/ottospace-mac/src/(ax_mode|ax_tree|ax_press)\.rs$                    agent_mode|inspector|sneak_labels_an_apps|accessibility_mode
 ^crates/ottospace-mac/src/ax_press\.rs$                                      sneak
 ^crates/ottospace-mac/src/(context_menu|quit)\.rs$                           web_pane
-^crates/ottospace-mac/src/(speech|mic|app_audio|status_item|right_option)\.rs$   transcript|hears|lost_stream|speaks|heard|dictat
+^crates/ottospace-mac/src/(speech|mic|app_audio|status_item)\.rs$            transcript|hears|lost_stream|speaks|heard|dictat
 ^crates/ottospace-mac/src/usage\.rs$                                         status_bar
 ^crates/ottospace-mac/src/oslog\.rs$                                         log_says
 ^crates/ottospace-mac/src/live_layer\.rs$                                    city|typing_is_timed
-^crates/ottospace-mac/src/magnify\.rs$                                       zoom|city
-^crates/ottospace-mac/src/modifiers\.rs$                                     double_tap_of_cmd

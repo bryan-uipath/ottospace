@@ -81,6 +81,17 @@ check "the smoke set" picks splits_are_drawn_where_the_layout_says
 check "says why" says "smoke"
 check "and the area's" picks the_calendar_says_it_loads_what_failed_and_tries_again
 
+echo "# built, though no test reads it: the smoke set"
+for f in crates/ottospace-mac/swift/listen/zz.swift docs/reference.md; do
+  git -C "$repo" checkout -q main
+  change "built-${f//\//-}" sh -c "mkdir -p '$repo/$(dirname "$f")'; echo x >>'$repo/$f'"
+  run "$for_" main
+  check "$f: the smoke set" picks splits_are_drawn_where_the_layout_says
+done
+git -C "$repo" checkout -q main
+run "$for_" main --head main
+check "no change: the smoke set" picks splits_are_drawn_where_the_layout_says
+
 echo "# a test changed in e2e.rs"
 git -C "$repo" checkout -q main
 change test edit "$e2e" 'fn terminal_runs_a_typed_command() {' $'fn terminal_runs_a_typed_command() {\n    let _ = 1;'
@@ -194,6 +205,14 @@ run "$for_" main --head case-area --run
 check "--run with --head is refused" [ "$status" = 2 ]
 run "$for_" --head
 check "--head with no revision is a usage error" [ "$status" = 2 ]
+
+echo "# an include_str! of a file outside crates/ that BUILT does not name"
+git -C "$repo" checkout -q main
+echo 'const X: &str = include_str!("../../../docs/zz-notes.md");' >"$repo/crates/ottospace/src/terminal.rs"
+run "$for_" --check
+check "fails" [ "$status" = 1 ]
+check "names it" says "includes docs/zz-notes.md, not in BUILT"
+git -C "$repo" checkout -q -- crates/ottospace/src/terminal.rs
 
 echo "# a table that names a test there is not"
 mkdir -p "$work/bad"
