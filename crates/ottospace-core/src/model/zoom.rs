@@ -50,7 +50,7 @@ pub fn between(a: Rect, b: Rect, t: f32) -> Rect {
 impl Model {
     /// The tiles, by tab id in tab order: the tabs of the main window's space, not Home's own.
     pub fn zoom_tabs(&self) -> Vec<u32> {
-        let tabs = self.space_tabs(self.shown_space()).into_iter().map(|at| self.tabs[at].id);
+        let tabs = self.space_tabs(self.space()).into_iter().map(|at| self.tabs[at].id);
         tabs.filter(|id| *id != HOME_TAB).collect()
     }
 
@@ -99,7 +99,7 @@ impl Model {
     /// The camera on show kept for the space, with the tabs it was left over.
     fn keep_camera(&mut self) {
         if let Some(zoom) = &self.zoom {
-            self.canvases.insert(self.shown_space().clone(), (zoom.camera, self.zoom_tabs()));
+            self.canvases.insert(self.space().clone(), (zoom.camera, self.zoom_tabs()));
         }
     }
 
@@ -113,7 +113,7 @@ impl Model {
         let tiles = self.zoom_tiles();
         // Kept over other tabs (one added, closed, joined or gone since): fitted again.
         let tabs = self.zoom_tabs();
-        let kept = self.canvases.get(self.shown_space()).filter(|(_, over)| *over == tabs);
+        let kept = self.canvases.get(self.space()).filter(|(_, over)| *over == tabs);
         kept.map_or_else(|| Camera::fit(canvas::extent(&tiles)), |(cam, _)| cam.clamped(&tiles))
     }
 
@@ -130,12 +130,8 @@ impl Model {
         if self.zoom.is_some() {
             return self.zoom_back(effects);
         }
-        // The keyboard in a tab out's window: the overview is the main window's.
-        if self.away.is_some() {
-            return;
-        }
-        let from = self.tabs[self.main_at()].id;
-        if *self.shown_space() == Owner::Home || !self.zoom_tabs().contains(&from) {
+        let from = self.tabs[self.active].id;
+        if *self.space() == Owner::Home || !self.zoom_tabs().contains(&from) {
             effects.push(Effect::Notice { text: HOME_NONE.into() });
             return;
         }
@@ -157,8 +153,8 @@ impl Model {
             self.select_tab(at, effects);
         }
         let app = |id: &PaneId| self.pane(*id).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
-        let shown = self.main_panes();
-        if let Some(pane) = zoom.live.filter(|id| app(id) && shown.contains(id) && self.away.is_none()) {
+        let shown = self.shown_panes();
+        if let Some(pane) = zoom.live.filter(|id| app(id) && shown.contains(id)) {
             self.live = Some(pane);
             self.focused = Some(pane);
             effects.push(Effect::Live(pane));
@@ -196,7 +192,7 @@ impl Model {
     }
 
     /// After every step: it closes with its flag, when no tile or the tab it came from is left,
-    /// or once an app is live or the keyboard is in a tab out's window. A tile gone: the selection
+    /// or once an app is live. A tile gone: the selection
     /// goes back to where it opened.
     pub(super) fn settle_zoom(&mut self) {
         // A tab gone takes its place with it.
@@ -213,7 +209,7 @@ impl Model {
         let (tiles, spots) = (self.zoom_tiles(), self.zoom_spots());
         let Some(zoom) = self.zoom.as_mut() else { return };
         zoom.camera = zoom.camera.clamped(&tiles);
-        if !on || !tabs.contains(&zoom.from) || self.live.is_some() || self.away.is_some() {
+        if !on || !tabs.contains(&zoom.from) || self.live.is_some() {
             self.zoom = None;
             return;
         }
