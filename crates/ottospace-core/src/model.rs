@@ -88,6 +88,9 @@ pub enum Kind {
         #[serde(skip_serializing, default)]
         profile: Option<String>,
     },
+    /// Chromium's DevTools of web pane `of`'s page (`web_panes`). Only the user's `WebTools` makes
+    /// one; a restart brings it back empty.
+    WebTools { of: PaneId },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1094,8 +1097,13 @@ pub enum Action {
         pane: PaneId,
     },
     /// The user's ⌘B (`Right`) or ⌘⇧B (`Down`): a web pane `axis` of the focused one, its address
-    /// to type; on a web pane, that pane's address (`WebAddressEdit`).
+    /// to type. ⌘B on a web pane: that pane's address (`WebAddressEdit`).
     WebNew {
+        axis: Axis,
+    },
+    /// The user's ⌥⌘I (`Right`) or ⌥⌘⇧I (`Down`) on a web pane: its page's DevTools in a pane
+    /// `axis` of it; one open already is focused. On a DevTools pane: its page, focused.
+    WebTools {
         axis: Axis,
     },
     /// The user's click on web pane `pane`'s address: its URL in a field there, all selected;
@@ -2912,7 +2920,8 @@ impl Action {
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
     /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens.
+    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens,
+    /// nor a page's DevTools, only `WebTools`'s.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
             Action::Split { kind, .. }
@@ -2922,7 +2931,7 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. }))
+        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. } | Kind::WebTools { .. }))
     }
 
     /// Whether it would put a file in a pane by a path the viewer does not open (`viewer::sound`).
@@ -2962,6 +2971,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
@@ -3102,6 +3112,7 @@ impl Action {
             | Action::DecisionsOpen
             | Action::FocusEditOpen { .. } => true,
             Action::Split { .. }
+            | Action::WebTools { .. }
             | Action::Open { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
@@ -3541,7 +3552,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::WebNew { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+            Action::WebNew { .. } | Action::WebTools { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Marks }
@@ -5617,7 +5628,7 @@ impl Model {
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
 
-    /// The focused web pane, while ottospace has the keyboard and nothing over it does (a box,
+    /// The focused web pane (or DevTools pane), while ottospace has the keyboard and nothing over it does (a box,
     /// a menu, a text field, the week's focus editor): its page takes the keys and shows its caret.
     pub fn keyboard_web(&self) -> Option<PaneId> {
         // An open text field (the slot dialog's title words, a mark's name) has the keys.
@@ -5627,7 +5638,7 @@ impl Model {
             && self.field().is_none();
         let menu = self.row_menu().is_some() || self.agent.menu.is_some();
         let id = self.focused.filter(|_| free && !menu)?;
-        matches!(self.pane(id)?.kind, Kind::Web { .. }).then_some(id)
+        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. }).then_some(id)
     }
 
     /// The new-task box, the picker, the key reference, the Apps section's filter, visual
@@ -5959,6 +5970,7 @@ impl Model {
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
             Action::WebNew { .. }
+            | Action::WebTools { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebAddressEdit { .. }
@@ -7085,6 +7097,7 @@ impl Model {
                 }
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
+            Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
@@ -9941,7 +9954,8 @@ impl Model {
                 | Kind::Explorer { .. }
                 | Kind::Review { .. }
                 | Kind::Decision
-                | Kind::Web { .. } => {}
+                | Kind::Web { .. }
+                | Kind::WebTools { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -12126,6 +12140,7 @@ impl Model {
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
             Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
+            Kind::WebTools { .. } => Some("a page's DevTools"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -13073,6 +13088,7 @@ mod tests {
         Action::WebProfile { .. },
         Action::WebPopOut { .. },
         Action::WebNew { .. },
+        Action::WebTools { .. },
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::WebAt { .. },
@@ -13557,6 +13573,7 @@ mod tests {
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
+            Action::WebTools { axis: Axis::Down },
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::WebAt { pane: 1, url: text() },
@@ -14592,6 +14609,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::WebNew { .. }
+                    | Action::WebTools { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
@@ -22736,6 +22754,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::WebNew { .. }
+                    | Action::WebTools { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }

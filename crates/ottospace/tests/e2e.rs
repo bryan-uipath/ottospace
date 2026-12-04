@@ -19366,8 +19366,7 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     let opened = |keys: &str| {
         otto.call(json!({"cmd": "focus", "pane": term}));
         otto.user_key(keys);
-        otto.user_key("escape");
-        let reply = otto.call(json!({"cmd": "state"}));
+        let reply = otto.user_key("escape");
         let web = reply["state"]["focused"].as_u64().unwrap();
         let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
         assert_eq!(kind, json!({"type": "web"}), "{keys}");
@@ -19376,6 +19375,34 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     };
     assert_eq!(opened("cmd-b"), (true, false), "right");
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
+}
+
+/// With `web_panes` the user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
+/// the page, and on the page again to the DevTools open, no second. A client's key opens none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_alt_i_opens_a_pages_devtools_once() {
+    let otto = Otto::launch_with("web-tools", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let page = otto.user_key("e x a m p l e . c o m enter")["state"]["focused"].as_u64().unwrap();
+    let tools = |reply: &Value| -> Vec<Value> {
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "web_tools").map(|p| p["id"].clone()).collect()
+    };
+    assert_eq!(tools(&otto.call(json!({"cmd": "key", "keys": "cmd-alt-i"}))), Vec::<Value>::new(), "a client's");
+    let reply = otto.user_key("cmd-alt-shift-i");
+    let open = reply["state"]["focused"].as_u64().unwrap();
+    assert_eq!(tools(&reply), [json!(open)]);
+    let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == open).unwrap()["kind"].clone();
+    assert_eq!(kind, json!({"type": "web_tools", "of": page}));
+    let [at, below] = otto.bounds(&[page, open])[..] else { panic!() };
+    assert!(below[1] > at[1] && below[0] == at[0], "below: {at:?} {below:?}");
+    assert_eq!(otto.drawn()["titles"][open.to_string()], "DevTools");
+    // Back to its page, then to the DevTools open.
+    assert_eq!(otto.user_key("cmd-alt-i")["state"]["focused"].as_u64(), Some(page));
+    let reply = otto.user_key("cmd-alt-i");
+    assert_eq!((reply["state"]["focused"].as_u64(), tools(&reply).len()), (Some(open), 1));
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's

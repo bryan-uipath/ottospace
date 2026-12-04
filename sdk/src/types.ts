@@ -306,7 +306,9 @@ export type PaneKind =
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page (the `web_panes` flag), read-only. Never its URL. */
-  | { type: "web" };
+  | { type: "web" }
+  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =

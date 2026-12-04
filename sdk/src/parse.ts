@@ -551,6 +551,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
+  if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
