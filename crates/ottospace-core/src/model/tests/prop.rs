@@ -4497,9 +4497,13 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids.sort_unstable();
         ids
     };
-    for view in [TasksView::State, TasksView::Project] {
+    // The State view also lists the tasks snoozed for a time, under Snoozed.
+    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone() && t.state.group().is_some());
+    let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
+    state.sort_unstable();
+    for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox)] {
         // As if nothing were folded: every task shows.
-        ensure!(ids(&m.task_list_rows(view, true)) == inbox, "the {view:?} view does not list each task once");
+        ensure!(ids(&m.task_list_rows(view, true)) == *want, "the {view:?} view does not list each task once");
     }
     let groups = m.project_groups(0);
     let mut seen: Vec<&Option<String>> = Vec::new();

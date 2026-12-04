@@ -10972,9 +10972,19 @@ impl Model {
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if today(task) => Heading::DoneToday,
+                // Snoozed in its header: off Needs you until its agent's news.
+                Heading::NeedsYou if self.snoozed(task.id) => Heading::Snoozed,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
+        }
+        // Snoozed for a time (its row's Snooze, `s`): out of the inbox, listed here, soonest back first.
+        let mut timed: Vec<&Task> =
+            self.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone()).collect();
+        timed.sort_by_key(|task| (task.snoozed_until, task.id));
+        for task in timed {
+            let Some(group) = task.state.group() else { continue };
+            places.push(TaskPlace { heading: Heading::Snoozed, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         places.sort_by_key(|place| place.heading);
@@ -11023,8 +11033,8 @@ impl Model {
         TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more }
     }
 
-    /// The Tasks section's State view as drawn: Needs you, Running, Later (captured and on hold),
-    /// Done (folded at first). A task is listed once. No empty headings.
+    /// The Tasks section's State view as drawn: Needs you, Running, Snoozed, Later (captured and
+    /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
         let mut sections: Vec<TaskSection> = Vec::new();
         for TaskPlace { heading, group, task } in self.task_places() {
@@ -11035,7 +11045,11 @@ impl Model {
             let Some(section) = sections.last_mut() else { continue };
             section.count += 1;
             if !section.collapsed {
-                section.rows.push(self.task_row(task, group, now));
+                let mut row = self.task_row(task, group, now);
+                if heading == Heading::Snoozed {
+                    row.fact = Some(tasks::back(task.snoozed_until, now));
+                }
+                section.rows.push(row);
             }
         }
         // The terminal sessions, after the tasks of their heading; an ended one counts nowhere.
@@ -17193,13 +17207,15 @@ mod tests {
         assert_eq!((m.list_rows(), m.list), (held.clone(), Some(2)));
         m.update(Action::ListSnooze { until: 9 });
         assert_eq!(m.list_rows(), held);
-        // Snooze it: gone with its heading, and the selection moves up to a row that is there.
+        // Snooze it: under Snoozed, Later's heading gone; the selection follows it.
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::ListSnooze { until: 9 });
-        assert_eq!((m.list_rows(), m.list), (vec![heading(Heading::NeedsYou), task(1)], Some(1)));
+        let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Snoozed), task(3)];
+        assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.
+        m.update(Action::ListMove { delta: -2 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
         let shown = (m.tab_task(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task()));
         assert_eq!(shown, (Some(1), Mode::Normal, Some(1)));
