@@ -192,6 +192,7 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "task_names"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -549,6 +550,8 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
+  /** A few words for a title too long for its row (`task_names`), the summarizer's: the row draws it. Absent: none. */
+  name?: string;
   /** What was captured for it: each capture's file inside the materials folder, e.g. `7-k3f9a2c41b7d/1.json`. */
   materials: string[];
   /** What was open that the task points at (`^name`), as it was when the task was added. Nothing acts on it yet. */

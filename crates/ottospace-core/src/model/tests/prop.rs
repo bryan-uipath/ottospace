@@ -871,6 +871,7 @@ impl Gen<'_> {
             session: self.rng.one_in(4).then(|| self.link()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
+            name: self.rng.one_in(4).then(|| self.name(WORDS)),
             started_at: self.rng.coin().then(|| self.time()),
             finished_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
@@ -2554,6 +2555,12 @@ const MAKERS: &[Make] = &[
         let answers = [r#"{"command":"git status","risk":"read"}"#, r#"{"command":"rm -rf x","risk":"delete"}"#, "no"];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
         Action::DictateTranslated { pane, card, answer }
+    },
+    |g| {
+        let answers =
+            ["Snooze loses focus", "\"Made-up words.\"\n", "", "a name far too long to be kept as a name at all"];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::TaskNamed { id: g.task(), answer }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -6239,6 +6246,13 @@ impl Run {
                 Effect::SaveTranslate { .. } => {
                     let user = matches!(action, Action::DictateCardKey { .. }) && origin == Origin::User;
                     ensure!(user, "{origin:?}'s {action:?} answered the card's question");
+                }
+                // A name is asked for only of a task whose title is too long and that has none.
+                Effect::NameTask { id, title } => {
+                    let task = m.tasks.get(*id);
+                    let wants =
+                        task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
+                    ensure!(wants && m.features.on(Feature::TaskNames), "{action:?} asked to name {id} ({title:?})");
                 }
                 // Words go to the translator only while a card translates them.
                 Effect::Translate { .. } => {
@@ -11486,6 +11500,75 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
         Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A session looked at in place (`terminal_tasks`), the flag turned off, then Resume: it went
+/// on in a tab of its own, changing the tab on show.
+#[test]
+fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab() {
+    replay(&[
+        Action::SetSessions {
+            found: vec![
+                Found {
+                    runner: "claude".into(),
+                    id: "s1".into(),
+                    cwd: "/code/app".into(),
+                    repo: "/code/app".into(),
+                    started: Some(1),
+                    last_activity: Some(999000),
+                    len: None,
+                    active: true,
+                    station: None,
+                    label: None,
+                    title: None,
+                    model: None,
+                    held: false,
+                    subagents: 0,
+                    sub_files: vec![],
+                },
+                Found {
+                    runner: "claude".into(),
+                    id: "s2".into(),
+                    cwd: "/code/app".into(),
+                    repo: "/code/app".into(),
+                    started: Some(1),
+                    last_activity: Some(5),
+                    len: None,
+                    active: false,
+                    station: None,
+                    label: None,
+                    title: None,
+                    model: None,
+                    held: false,
+                    subagents: 0,
+                    sub_files: vec![],
+                },
+            ],
+            day: 0,
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
+        set_features(&[
+            "apps_section",
+            "transcripts",
+            "slots",
+            "agent_mode",
+            "decisions",
+            "code_city",
+            "session_waits",
+            "zoom_out",
+            "city_wall_names",
+            "city_kinds",
+            "dictation",
+            "system_usage",
+            "routines",
+            "place_box",
+        ])
+        .sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
 }

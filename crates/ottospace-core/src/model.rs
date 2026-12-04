@@ -2714,6 +2714,12 @@ pub enum Action {
         card: u64,
         answer: Result<String, String>,
     },
+    /// The shell's: the summarizer's answer for task `id`'s name (`Effect::NameTask`), or why
+    /// there is none. Kept only as `tasks::name_from` reads it.
+    TaskNamed {
+        id: TaskId,
+        answer: Result<String, String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -3537,7 +3543,8 @@ impl Action {
             | Action::DictateCard { .. }
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
-            | Action::DictateTranslated { .. } => false,
+            | Action::DictateTranslated { .. }
+            | Action::TaskNamed { .. } => false,
         }
     }
 
@@ -3639,6 +3646,7 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
+            Action::TaskNamed { .. } => Some(Feature::TaskNames),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -4338,6 +4346,12 @@ pub enum Effect {
         /// Said with ⇧, or typed after the card: never to the translator.
         as_said: bool,
     },
+    /// Ask the summarizer for a few words naming task `id`, whose title is `title`: `TaskNamed`
+    /// with the answer.
+    NameTask {
+        id: TaskId,
+        title: String,
+    },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
@@ -4720,6 +4734,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+mod names;
 pub mod offers;
 pub mod overlay;
 mod pick;
@@ -4954,6 +4969,9 @@ pub struct Model {
     /// When the local day began (`LocalDay`): Done today's start. 0: not told.
     #[serde(skip)]
     pub(crate) local_day: u64,
+    /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
+    #[serde(skip)]
+    naming: Vec<TaskId>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5381,6 +5399,7 @@ impl Default for Model {
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
+            naming: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5697,6 +5716,8 @@ impl Model {
             {
                 Some(crate::dictation::SHELLS_ALONE)
             }
+            // A task's name is the summarizer's: no client writes one.
+            Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -6526,6 +6547,7 @@ impl Model {
         let out_from = self.out_from();
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
+        let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6587,6 +6609,7 @@ impl Model {
         self.settle_agent();
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
+        self.settle_names(ticked, &mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -9166,6 +9189,7 @@ impl Model {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
+            Action::TaskNamed { id, answer } => self.task_named(id, answer),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -9625,9 +9649,9 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
+        // One looked at so stays so, the flag turned off since (seed 65).
         let glance = matches!(subject, Subject::Session { .. })
-            && self.features.on(Feature::TerminalTasks)
-            && (fresh || self.glanced(&subject));
+            && ((self.features.on(Feature::TerminalTasks) && fresh) || self.glanced(&subject));
         if glance {
             self.glance = Some((self.shown_space().clone(), subject.clone()));
         } else if !card {
@@ -10623,6 +10647,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
+            || self.names_wanted().next().is_some()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -10643,7 +10668,9 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold]
+        // A name wanted: due now.
+        let names = self.names_wanted().next().map(|_| 0);
+        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, names]
             .into_iter()
             .flatten()
             .min()
@@ -13391,6 +13418,7 @@ mod tests {
         Action::DictateCardKey { .. },
         Action::DictateCardDrop,
         Action::DictateTranslated { .. },
+        Action::TaskNamed { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13893,6 +13921,7 @@ mod tests {
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
+            Action::TaskNamed { id: 1, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -14457,6 +14486,7 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -22585,6 +22615,7 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)

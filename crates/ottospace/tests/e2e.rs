@@ -23495,3 +23495,30 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = support::temp(&format!("ottospace-e2e-task-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The summarizer's stand-in: keeps each title it was given, answers one made-up name.
+    let given = dir.join("given");
+    let summarize = dir.join("summarize");
+    let body = format!("#!/bin/sh\ncat >> '{}'\necho '\"Snooze loses focus.\"'\n", given.display());
+    std::fs::write(&summarize, body).unwrap();
+    std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "task_names"), ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap())];
+    let otto = Otto::launch_with("task-names", &env);
+    let long = "hi, can you help me investigate why the made-up snooze button loses focus";
+    otto.call(json!({"cmd": "task_add", "title": long, "state": "needs_you"}));
+    otto.call(json!({"cmd": "task_add", "title": "Fix login", "state": "running"}));
+    let list = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let named = otto.wait_for("the name", |o| list(o)[0]["name"].as_str().map(String::from));
+    // Cleaned of its quotes and period; the title stays as typed.
+    assert_eq!((named.as_str(), list(&otto)[0]["title"].as_str()), ("Snooze loses focus", Some(long)));
+    assert!(list(&otto)[1]["name"].is_null());
+    // One call, for the long title alone, fenced.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent, format!("<title>{long}</title>\n"));
+}

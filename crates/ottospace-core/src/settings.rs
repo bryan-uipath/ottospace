@@ -149,6 +149,9 @@ pub struct Settings {
     /// Dictation's command card (`dictation` flag): `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
+    /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
+    #[serde(default)]
+    pub summarize: Option<Summarize>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane (`agent_mode` flag).
     #[serde(default)]
@@ -437,6 +440,14 @@ impl Settings {
             }
             if !crate::agents::is_name(dictation.model()) {
                 return Err(not_a_model(&format!("{:?}", dictation.model())));
+            }
+        }
+        if let Some(summarize) = &settings.summarize {
+            if summarize.runner.as_deref().is_some_and(|runner| runner != "claude") {
+                return Err("summarize.runner: only `claude` summarizes (it runs with no tools)".into());
+            }
+            if !crate::agents::is_name(summarize.model()) {
+                return Err(not_a_model(&format!("{:?}", summarize.model())));
             }
         }
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
@@ -739,6 +750,25 @@ pub struct Dictation {
     pub translate_model: Option<String>,
 }
 
+/// What names tasks (`task_names` flag): a few words for a long title.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Summarize {
+    /// The agent CLI: `claude` (default), the one that can run with no tools.
+    #[serde(default)]
+    pub runner: Option<String>,
+    /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+impl Summarize {
+    /// The model to name with.
+    pub fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or("haiku")
+    }
+}
+
 impl Dictation {
     /// The model to translate with.
     pub fn model(&self) -> &str {
@@ -777,6 +807,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         conversation_view: _,
         // Read each time a card translates.
         dictation: _,
+        // Read each time a task is named.
+        summarize: _,
         agent_mode: _,
         capture_key,
         return_double_cmd,
@@ -1643,7 +1675,7 @@ mod tests {
             wrong,
             [
                 "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode"
+                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
@@ -1678,7 +1710,8 @@ mod tests {
             .with(crate::features::Feature::Dictation, false)
             .with(crate::features::Feature::SystemUsage, false)
             .with(crate::features::Feature::Routines, false)
-            .with(crate::features::Feature::AxMode, false);
+            .with(crate::features::Feature::AxMode, false)
+            .with(crate::features::Feature::TaskNames, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
         assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));
