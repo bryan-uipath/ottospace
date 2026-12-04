@@ -1,7 +1,7 @@
-# What an agent does between calls (`code_city`, under Reduce Motion so the marks hold still):
+# What an agent does between calls (under Reduce Motion so the marks hold still):
 # thinking, dots over its icon (`thinking`); then its made-up reply streams, a bubble beside it
 # (`talking`). Waits by time: the base draws neither.
-{"env": {"OTTOSPACE_FEATURES": "code_city", "OTTOSPACE_REDUCE_MOTION": "1"}}
+{"env": {"OTTOSPACE_REDUCE_MOTION": "1"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}

@@ -1,7 +1,6 @@
 # A `claude` in the user's own terminal (a made-up session, no task's) reading a made-up file of the
-# checkout floats on the city of a task's space there (`code_city`), beside the task's own agent,
+# checkout floats on the city of a task's space there, beside the task's own agent,
 # at no file (`terminal`). Waits by time: a base without the session takes the same picture.
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}

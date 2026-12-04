@@ -359,7 +359,7 @@ impl Workspace {
         let place = div().absolute().top_0().left_0().w_full().h(relative(1. - FLOOR_ROOM));
         let place = place.px_4().flex().items_center().justify_center();
         let at = self.at_of(floor);
-        // With a folder and `code_city`: its city, where the lattice was.
+        // With a folder: its city, where the lattice was.
         let backdrop = self.render_city(floor, at, lines.absolute().size_full().into_any_element(), cx);
         let foot = self.place_box(floor, held, cx);
         let place = place.child(list);
@@ -622,7 +622,7 @@ impl Workspace {
                 paint_lattice(&shared, Floor::Main, (bounds, [panel, legend]), build, window);
             },
         );
-        // A task's empty tab, with the `code_city` flag and its files read: the city is the floor.
+        // A task's empty tab, its files read: the city is the floor.
         let tab = At::Tab(self.model.tabs[self.model.active].id);
         let floor = self.render_city(Floor::Main, tab, lines.absolute().size_full().into_any_element(), cx);
         div()

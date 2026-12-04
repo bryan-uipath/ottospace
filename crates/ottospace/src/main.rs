@@ -2627,7 +2627,7 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::SaveApps { changes } => self.save_apps(changes),
-                Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
+                Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -2797,7 +2797,7 @@ impl Workspace {
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ApplySettings { settings } => {
-                    self.apply_features(settings, cx);
+                    self.apply_features(settings);
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     config::set_live(settings.as_ref().clone())
                 }
@@ -5019,7 +5019,7 @@ impl Workspace {
                 "new_windows_open": self.new_window_asks[0],
                 "new_windows_tell": self.new_window_asks[1],
                 "new_windows_menu_item": self.new_window_asks[2],
-                // File lists the code city read (`code_city`): none with the flag off, none at rest.
+                // File lists the code city read: none at rest.
                 "city_reads": self.city_reads(),
                 // Frames the hovered beam's fade in the code city asked for: none under Reduce Motion.
                 "city_beam_frames": self.city_beam_frames(),
@@ -11016,7 +11016,7 @@ fn main() {
             cx.activate(true);
             ottospace_mac::window::show_about(env!("CARGO_PKG_VERSION"), &build_of(commit, date));
         });
-        cx.set_menus(menus::app_menus(&features::startup()));
+        cx.set_menus(menus::app_menus());
         let (width, height) = e2e_window().unwrap_or((1400., 900.));
         let mut bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         // A test run stays out of the user's way: a background app that never takes the keyboard,

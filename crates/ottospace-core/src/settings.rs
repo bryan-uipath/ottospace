@@ -1675,10 +1675,10 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are code_city, city_live_layer, review, city_behind, city_wall_names, city_kinds, city_goto, routines, place_box, ax_mode, task_names"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, task_names"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("code_city, city_live_layer"));
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
         assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
@@ -1688,15 +1688,7 @@ mod tests {
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
         let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
-        let both = crate::features::Features::all()
-            .with(crate::features::Feature::CodeCity, false)
-            .with(crate::features::Feature::CityLiveLayer, false)
-            .with(crate::features::Feature::Review, false)
-            .with(crate::features::Feature::CityBehind, false)
-            .with(crate::features::Feature::CityWallNames, false)
-            .with(crate::features::Feature::CityKinds, false)
-            .with(crate::features::Feature::CityGoto, false)
-            .with(crate::features::Feature::TaskNames, false);
+        let both = crate::features::Features::all().with(crate::features::Feature::TaskNames, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
             with_feature("", "routines", false).unwrap(),

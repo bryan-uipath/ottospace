@@ -1,4 +1,4 @@
-//! A code city building's roof cap by its file's kind (flag `city_kinds`): code, test, docs,
+//! A code city building's roof cap by its file's kind: code, test, docs,
 //! config or data, from its path by `RULES`, the first that matches; a file none match has no
 //! cap. Its walls keep its folder's colour (`city_colours`). Design: `docs/ai/code-city/kinds.md`.
 
