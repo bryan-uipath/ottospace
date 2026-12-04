@@ -1366,7 +1366,7 @@ struct Workspace {
     /// The status bar: the focused folder's checkout, read off the main thread; how its segments
     /// were last shortened; the meeting it last said (`id`, minutes to go, Join), to draw again on a change.
     status_git: status_bar::Reader,
-    /// The Mac's load as last sampled (`system_usage`), and its sampler while the flag is on.
+    /// The Mac's load as last sampled (`system_usage`), and its sampler (none in a test run).
     status_usage: ottospace_core::status_bar::Usage,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
@@ -10389,16 +10389,8 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &agent_mode::AgentAct, window, cx| {
                 this.agent_level(ottospace_core::agent_mode::Level::Act, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &listen::Transcribe, window, cx| match this.on(Feature::Transcripts) {
-                true => this.transcribe_key(window, cx),
-                false => cx.propagate(),
-            }))
-            .on_action(cx.listener(
-                |this, _: &listen::PauseTranscribing, window, cx| match this.on(Feature::Transcripts) {
-                    true => this.pause_key(window, cx),
-                    false => cx.propagate(),
-                },
-            ))
+            .on_action(cx.listener(|this, _: &listen::Transcribe, window, cx| this.transcribe_key(window, cx)))
+            .on_action(cx.listener(|this, _: &listen::PauseTranscribing, window, cx| this.pause_key(window, cx)))
             // With no bug button its key is no key of ottospace's: it goes on as unbound.
             .on_action(cx.listener(|this, _: &ReportBug, window, cx| match this.model.bug_icon() {
                 true => {

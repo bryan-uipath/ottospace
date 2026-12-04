@@ -22,9 +22,7 @@ impl Model {
 
     /// Whether the pane's header offers `Transcribe`: none is on, and it could start there.
     pub fn listen_offered(&self, pane: PaneId) -> bool {
-        self.features.on(crate::features::Feature::Transcripts)
-            && self.listen.on.is_none()
-            && self.listen_refusal(Some(pane)).is_none()
+        self.listen.on.is_none() && self.listen_refusal(Some(pane)).is_none()
     }
 
     /// What Pause or Resume (the palette, the menu bar's dot) does now: Pause while it runs,
@@ -37,11 +35,10 @@ impl Model {
         }
     }
 
-    /// Whether the rail holds the transcript, idle or on: the flag is on and something could be
-    /// heard (the recogniser is here, or a test run's fixture), or one is on.
+    /// Whether the rail holds the transcript, idle or on: something can be heard (the recogniser is
+    /// here, or a test run's fixture), or one is on.
     pub fn listen_item(&self) -> bool {
-        let here = self.listen.available || self.listen.fixture || self.listen.on.is_some();
-        self.features.on(crate::features::Feature::Transcripts) && here
+        self.listen.available || self.listen.fixture || self.listen.on.is_some()
     }
 
     /// The panes whose header shows the red dot: the source pane; for an app picked
@@ -97,9 +94,6 @@ impl Model {
         let listed = |name: &String| self.transcripts.today.iter().any(|past| past.name == *name);
         if !idle || !self.transcripts.open.as_ref().is_some_and(listed) {
             self.transcripts.open = None;
-        }
-        if !self.features.on(crate::features::Feature::Transcripts) {
-            self.transcripts.today.clear();
         }
     }
 
@@ -362,7 +356,6 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use crate::features::{Feature, Features};
     use crate::listen::{self, Ended, Heard, Record, Source, Speaker, Status};
     use crate::model::{Action, Effect, Kind, Model, Origin, PickItem};
     use crate::{Axis, Envelope};
@@ -619,10 +612,6 @@ mod tests {
         m.update(Action::ListenStop { at: 6_000 });
         let unlisted = Action::ListenStart { source: Source::App { pid: 99 }, mic: false, id: "u".into(), at: 7_000 };
         assert_eq!(m.update(unlisted), [Effect::Notice { text: listen::NOT_LISTED.into() }]);
-        // The flag off takes the picker with it: no pick could start one.
-        m.update(picker(vec![app(10, "Zoom", &[], true)]));
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Transcripts, false) });
-        assert!(m.picker.is_none() && m.listen.apps.is_empty());
     }
 
     /// Opened idle: today's finished transcripts (the shell's reading of the folder), and one
@@ -758,23 +747,6 @@ mod tests {
         m.update(Action::ListenEnded { id: "t2".into(), why: Ended::StreamFailed, at: 5_000 }.sent_by(Origin::System));
         m.update(Action::Close { pane: Some(2) });
         assert_eq!(m.listen.lost, None);
-    }
-
-    #[test]
-    fn the_flag_turned_off_ends_it() {
-        let mut m = model();
-        m.update(start(2));
-        let off = crate::features::Features::all().with(crate::features::Feature::Transcripts, false);
-        let effects = m.update(Action::SetFeatures { features: off.clone() }.sent_by(Origin::System));
-        assert_eq!(effects, ended("t2", Record::Failed));
-        assert!(m.update(start(2)).is_empty() && m.listen.on.is_none(), "off, it is absent");
-        assert!(!m.listen_offered(2));
-        // What the shell learnt with it off is kept for when it turns on.
-        let mut m = Model::default();
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        m.update(Action::ListenAvailable { on: true }.sent_by(Origin::System));
-        m.update(Action::SetFeatures { features: crate::features::Features::all() }.sent_by(Origin::System));
-        assert!(m.listen.available);
     }
 
     #[test]

@@ -9581,7 +9581,6 @@ fn the_rail_holds_the_tasks_then_the_transcript_always_and_only_the_user_switche
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("rail", &env);
@@ -9684,7 +9683,6 @@ fn the_drawer_collapses_into_the_rail_from_the_transcript_or_a_task_and_only_the
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
         // No slide: a drawer sliding in clips its header's buttons.
         OVERLAYS[0],
@@ -9760,7 +9758,6 @@ fn a_click_on_the_rails_item_shown_collapses_the_drawer_and_again_opens_it() {
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("rail-toggle", &env);
@@ -9813,7 +9810,6 @@ fn the_drawer_reopens_what_it_collapsed_and_a_clients_draft_opens_the_box() {
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("refold", &env);
@@ -12456,17 +12452,14 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// With `system_usage`, the status bar says the Mac's load (a made-up one: a test run samples none)
-/// left of the agents, and leaves it out first when the window is narrow. Off, nothing.
+/// The status bar says the Mac's load (a made-up one: a test run samples none) left of the
+/// agents, and leaves it out first when the window is narrow.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window() {
     let usage = r#"{"cpu":23,"gpu":8,"memory":91,"disk":[412000000000,994000000000]}"#;
     let bar = |o: &Otto| o.drawn()["status_bar"].clone();
-    let off = Otto::launch_with("usage-off", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
-    assert_eq!(bar(&off)["usage"], Value::Null, "flag off");
-    drop(off);
-    let otto = Otto::launch_with("usage", &[("OTTOSPACE_FEATURES", "system_usage"), ("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    let otto = Otto::launch_with("usage", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
     let shown = otto.wait_for("the load", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
     assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 91% · 412 GB free", "{shown}");
     let (load, agents) = (rect(&shown["usage"]["rect"]), rect(&shown["agents"]["rect"]));
@@ -17799,11 +17792,7 @@ fn listen_otto_with(name: &str, fixture_text: &str, settings: &str) -> Otto {
     let fixture = support::temp(&format!("ottospace-e2e-listen-fixture-{name}-{}", std::process::id()));
     std::fs::write(&fixture, fixture_text).unwrap();
     let home = user_folder(&format!("listen-{name}"), settings);
-    let env = [
-        ("OTTOSPACE_FEATURES", "transcripts"),
-        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
-        ("OTTOSPACE_HOME", home.to_str().unwrap()),
-    ];
+    let env = [("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     Otto::launch_with(&format!("listen-{name}"), &env)
 }
 
@@ -17951,7 +17940,6 @@ fn a_rail_of_many_tasks_scrolls_and_keeps_the_transcript_in_the_window() {
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("rail20", &env);
@@ -18062,18 +18050,9 @@ fn a_transcript_ends_when_its_app_quits_and_the_bar_says_so() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn transcripts_are_absent_with_the_flag_off_and_silent_with_no_source() {
-    // Off: no button, the key does nothing, the request answers `feature off`.
-    let off = Otto::launch("listen-off");
-    let split = off.call(json!({"cmd": "split"}));
-    assert_eq!((&split["state"]["listen"], &split["listen_rects"]), (&Value::Null, &json!({})), "{split}");
-    let key = off.user_key("cmd-ctrl-t");
-    assert_eq!((&key["state"]["listen"], &key["notice"]), (&Value::Null, &Value::Null), "{key}");
-    let end = off.raw(r#"{"cmd":"listen_end","why":"app_quit"}"#);
-    assert_eq!(end["error"], "feature off: transcripts");
-    drop(off);
-    // On with no fixture: nothing can be heard, so nothing offers a start, and the key says where to go.
-    let on = Otto::launch_with("listen-nosource", &[("OTTOSPACE_FEATURES", "transcripts")]);
+fn transcripts_are_silent_with_no_source() {
+    // No fixture: nothing can be heard, so nothing offers a start, and the key says where to go.
+    let on = Otto::launch("listen-nosource");
     let split = on.call(json!({"cmd": "split"}));
     assert_eq!(split["listen_rects"], json!({}), "{split}");
     let key = on.user_key("cmd-ctrl-t");
@@ -18142,7 +18121,6 @@ fn the_pane_heard_shows_a_red_dot_and_stop_until_it_ends() {
     std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
     std::fs::write(&apps, json!([{"pid": 102, "name": "Zoom", "playing": true}]).to_string()).unwrap();
     let env = [
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
         ("OTTOSPACE_LISTEN_APPS", apps.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
@@ -18242,7 +18220,6 @@ fn the_idle_transcript_lists_today_and_only_the_users_pick_starts_one_of_an_app(
     ]);
     std::fs::write(&apps, made_up.to_string()).unwrap();
     let env = [
-        ("OTTOSPACE_FEATURES", "transcripts"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
         ("OTTOSPACE_LISTEN_APPS", apps.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
@@ -22816,7 +22793,7 @@ const DICTATE_FIXTURE: &str =
 fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
     let fixture = support::temp(&format!("ottospace-e2e-dictate-fixture-{}", std::process::id()));
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
-    let env = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
+    let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
     let otto = Otto::launch_with("dictate", &env);
     assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
     otto.user_key("f i x");
@@ -22869,7 +22846,7 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
 fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     let fixture = support::temp(&format!("ottospace-e2e-dictate-mic-fixture-{}", std::process::id()));
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
-    let env = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
+    let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
     let otto = Otto::launch_with("dictate-mic", &env);
     assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
     otto.user_key("f i x");
@@ -22909,7 +22886,7 @@ fn dictating_a_reply_moves_nothing_in_its_composer_and_keeps_the_words_in_its_dr
     let words = support::temp(&format!("ottospace-e2e-dictate-reply-fixture-{}", std::process::id()));
     std::fs::write(&words, DICTATE_FIXTURE).unwrap();
     let fixtures = [("turn1.jsonl", recorded("real-2.1.325-turn.jsonl"))];
-    let extra = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", words.to_str().unwrap())];
+    let extra = [("OTTOSPACE_DICTATE_FIXTURE", words.to_str().unwrap())];
     let (root, _record, env) = native_setup("dictate-reply", &fixtures, &extra);
     let otto = launch_env("dictate-reply", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -22954,7 +22931,7 @@ fn dictating_a_reply_moves_nothing_in_its_composer_and_keeps_the_words_in_its_dr
 fn dictated_words_go_into_a_terminal_only_as_a_paste_it_asked_for_and_never_with_a_return() {
     let fixture = support::temp(&format!("ottospace-e2e-dictate-terminal-fixture-{}", std::process::id()));
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
-    let env = [("OTTOSPACE_FEATURES", "dictation"), ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
+    let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
     let otto = Otto::launch_with("dictate-terminal", &env);
     otto.call(json!({"cmd": "split"}));
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
@@ -23027,7 +23004,6 @@ fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_e
         ),
     );
     let env = [
-        ("OTTOSPACE_FEATURES", "dictation"),
         ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
         ("OTTOSPACE_SHELL", shell.as_str()),
         ("OTTOSPACE_TRANSLATE", translate.as_str()),

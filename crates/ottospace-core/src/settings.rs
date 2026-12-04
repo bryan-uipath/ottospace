@@ -146,7 +146,7 @@ pub struct Settings {
     /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
-    /// Dictation's command card (`dictation` flag): `{"translate": true, "translate_model": "haiku"}`.
+    /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
@@ -1675,10 +1675,10 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
+                "features: \"tabs\" is not a feature: the features are slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, routines, place_box, ax_mode, task_names"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("transcripts, slots"));
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("slots, agent_mode"));
         assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
@@ -1689,7 +1689,6 @@ mod tests {
         let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
-            .with(crate::features::Feature::Transcripts, false)
             .with(crate::features::Feature::Slots, false)
             .with(crate::features::Feature::AgentMode, false)
             .with(crate::features::Feature::Decisions, false)
@@ -1706,8 +1705,6 @@ mod tests {
             .with(crate::features::Feature::CityKinds, false)
             .with(crate::features::Feature::WebPanes, false)
             .with(crate::features::Feature::CityGoto, false)
-            .with(crate::features::Feature::Dictation, false)
-            .with(crate::features::Feature::SystemUsage, false)
             .with(crate::features::Feature::TaskNames, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(

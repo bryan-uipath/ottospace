@@ -1,5 +1,5 @@
-{"env":{"OTTOSPACE_FEATURES":"system_usage","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":88,\"disk\":[41200000000,994000000000]}"}}
-# The Mac's load (system_usage), made up: CPU and GPU calm, memory high (amber), the disk nearly full (red),
+{"env":{"OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":88,\"disk\":[41200000000,994000000000]}"}}
+# The Mac's load, made up: CPU and GPU calm, memory high (amber), the disk nearly full (red),
 # beside the status bar's segments.
 {"cmd":"split"}
 {"cmd":"task_add","title":"Port the parser","state":"running"}
