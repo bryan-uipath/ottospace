@@ -181,19 +181,13 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_off_files_nothing_and_a_kept_one_still_expires() {
+    fn a_kept_one_expires() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures {
-            features: crate::features::Features::all().with(crate::features::Feature::DecisionSources, false),
-        });
-        let filed = Box::new(filing());
-        assert!(m.update(Action::DecisionFile { filing: filed, now: 10 }.sent_by(Origin::Socket)).is_empty());
-        assert!(m.filed.list.is_empty());
         let mut kept = crate::filed::Filed::default();
         let ctx = crate::filed::Ctx { now: 10, live: &[], tasks: &[], checkouts: &[] };
         kept.file(&filing(), &ctx);
         m.update(Action::RestoreDecisions { kept: kept.list, trusted: Vec::new() }.sent_by(Origin::System));
-        assert_eq!(m.filed.list.len(), 1, "read at start whatever the flag");
+        assert_eq!(m.filed.list.len(), 1, "read at start");
         let effects = m.update(Action::Tick { now: 10 + crate::filed::DEFAULT_EXPIRY_MS }.sent_by(Origin::System));
         assert_eq!(m.filed.list[0].status, Status::Expired);
         assert!(effects.iter().any(|e| matches!(e, Effect::SaveDecision { .. })));

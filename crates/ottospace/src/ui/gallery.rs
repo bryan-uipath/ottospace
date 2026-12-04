@@ -98,7 +98,7 @@ fn rows() -> Div {
     div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(group("section heading", headings))
 }
 
-/// A filter list's rows (the palette's): one line, and a flag's two (on, with a key; off), at rest
+/// A filter list's rows (the palette's): one line, and a flag's two (on; off), at rest
 /// and highlighted. Then the stage's icon with its tooltip.
 fn filter_rows() -> Div {
     use ottospace_core::commands::FeatureChoice;
@@ -109,7 +109,7 @@ fn filter_rows() -> Div {
         let row = crate::dialog::filter_row(id(format!("filter-one-{name}")), selected);
         case(format!("one line {name}"), width(row.child(crate::cut_text("Terminal Right").flex_1()).child("⌘D")))
     });
-    let flags = [(Feature::Decisions, true), (Feature::Routines, false)];
+    let flags = [(Feature::CodeCity, true), (Feature::Routines, false)];
     let two = looks.into_iter().zip(flags).enumerate().map(|(at, ((selected, name), (feature, on)))| {
         let row = crate::dialog::filter_row(id(format!("filter-two-{name}")), selected);
         let row = crate::commands::flag_row(row, 1000 + at, &FeatureChoice { feature, on });

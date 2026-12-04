@@ -1,6 +1,5 @@
-# The week's focus (`decision_sources`): Tasks ▸ This Week's Focus… lists the made-up Projects
+# The week's focus: Tasks ▸ This Week's Focus… lists the made-up Projects
 # entries; the user ticks two (space), the cursor on a third, and sets them (↵).
-{"env":{"OTTOSPACE_FEATURES":"projects,decisions,decision_sources"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"key","keys":"cmd-shift-p","as":"user"}
 {"cmd":"key","keys":"w e e k space f o c u s enter","as":"user"}

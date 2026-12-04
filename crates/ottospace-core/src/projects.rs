@@ -1,4 +1,4 @@
-//! The Projects section (`projects` flag, `docs/ai/projects.md`): each project in the folder the
+//! The Projects section (`docs/ai/projects.md`): each project in the folder the
 //! settings' `projects_dir` names, as the shell last read it. ottospace only reads that folder.
 
 use std::collections::BTreeMap;
@@ -336,7 +336,6 @@ mod tests {
 
     #[test]
     fn the_section_shows_only_with_a_folder_set_and_the_flag_on() {
-        use crate::features::{Feature, Features};
         use crate::list::ListRow;
         use crate::model::{Action, Model, Origin, Section};
         let mut m = Model::default();
@@ -353,13 +352,6 @@ mod tests {
         // The setting gone: the section closes.
         m.update(Action::SetProjects { on: false, listed: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Projects));
-        // The flag off: no cell, and opening does nothing.
-        m.update(Action::SetProjects { on: true, listed: Vec::new() }.sent_by(Origin::System));
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::Projects, false) }.sent_by(Origin::System),
-        );
-        m.update(open);
-        assert!(!m.sections().contains(&Section::Projects) && m.sidebar.is_none());
     }
 
     #[test]
