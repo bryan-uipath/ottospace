@@ -359,8 +359,11 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    did not make are never touched. Done tasks are under Done today in Tasks, below the open
    ones; a click there makes it a task again and goes on with its session. Under the last reply,
    once the agent answered and idles, a quiet line offers the same: "Got what you needed?
-   Snooze · ✓ Done"; it goes once you type, or the agent starts again. Only yours: a socket
-   client's click, label or key on any of them is refused.
+   Snooze · ✓ Done"; it goes once you type, or the agent starts again. A turn your account's
+   usage limit refused ("You've hit your 5-hour limit") begins it "Hit a usage limit · ↻ Restart":
+   Restart ends the agent and goes on with the session in a new process, so an `agent_commands`
+   that picks an account (`ja claude`) runs again and can choose one with room. Only yours: a
+   socket client's click, label or key on any of them is refused.
 6. **Dismissing.** A dismissed task leaves the top row and the drawer (the drawer shows
    nothing, not another conversation); its tabs go to the workspace selected last. Dismissing a task whose agent
    runs asks first: Stop its agent and dismiss?

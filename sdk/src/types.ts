@@ -1490,6 +1490,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** "Hit a usage limit · ↻ Restart" shows: a turn failed on the account's limit; Restart goes on in a new process. */
+  restart: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -1497,6 +1499,7 @@ export interface Finish {
     snooze: Rect | null;
     offer_done: Rect | null;
     offer_snooze: Rect | null;
+    offer_restart: Rect | null;
   };
 }
 

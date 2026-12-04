@@ -410,6 +410,28 @@ impl Model {
         self.drawable(subject) && !busy && !self.is_ending(subject)
     }
 
+    /// "↻ Restart" under a turn that failed on `rate_limit`: its agent runs here, natively, and
+    /// idles; its session is known; nothing was said since. A new process runs `agent_commands`
+    /// again, so a command that picks an account (`ja claude`) can go on with another.
+    pub fn restart_offered(&self, subject: &Subject) -> bool {
+        use crate::transcript::{Entry, Notice};
+        let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
+        let t = &chat.transcript;
+        let idle = t.live && t.turn.is_none() && t.cards.is_empty();
+        // Since the user last wrote, or this process started.
+        let mark = |entry: &Entry| {
+            matches!(entry, Entry::User { .. } | Entry::Notice(Notice::Resumed { .. } | Notice::Ended { .. }))
+        };
+        let since = t.items().rev().take_while(|item| !mark(&item.entry));
+        let Some(runner) = self.runner_of(subject) else { return false };
+        let codes = runner.spec().structured.limited;
+        let limited =
+            |entry: &Entry| matches!(entry, Entry::Notice(Notice::Failed { kind }) if codes.contains(&kind.as_str()));
+        let failed = since.map(|item| &item.entry).any(limited);
+        let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
+        idle && failed && free && self.session_of(subject).is_some()
+    }
+
     /// An agent started: drawn natively, its conversation gets a live transcript (kept from
     /// before, if it had one), and the message that waited on it is sent. `resumed`: its
     /// session was gone on with.
@@ -1184,6 +1206,12 @@ impl Model {
                     _ => {}
                 }
                 effects.push(Effect::AgentSetModel { task: subject, model });
+            }
+            // The view's switch, to the same view: its process ends, then its session goes on.
+            Action::TalkRestart => {
+                let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
+                self.switching.push(subject.clone());
+                effects.push(Effect::StopAgent { task: subject });
             }
             Action::TalkView { shows } => {
                 let Some(subject) = shown.filter(|subject| self.talk_view(subject) != shows) else { return };
@@ -2586,6 +2614,40 @@ pub(in crate::model) mod tests {
         let sent = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));
         assert_eq!(sent, [Effect::AgentSend { task: one.clone(), text: "say hello".into() }]);
         assert!(m.chat(&one).is_some_and(|chat| chat.draft.text().is_empty() && chat.transcript.turn.is_some()));
+    }
+
+    /// A turn failed on the account's limit: Restart, the user's alone, ends the process, then the
+    /// session goes on in a new one (where `agent_commands` picks an account). Not offered for
+    /// another failure, once something was said since, nor while it stops.
+    #[test]
+    fn a_turn_failed_on_its_limit_restarts_its_session_in_a_new_process() {
+        let mut m = two_live();
+        let one = first(&m);
+        let id = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let link = crate::sessions::Link { runner: "claude".into(), id: id.into(), state: None };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        let fail = |kind: &str| vec![Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } }];
+        events(&mut m, &one, fail("overloaded"));
+        assert!(!m.restart_offered(&one), "not the account's limit");
+        assert_eq!(m.update(Action::TalkRestart), []);
+        events(&mut m, &one, fail("rate_limit"));
+        assert!(m.restart_offered(&one));
+        assert!(!m.restart_offered(&Subject::Task(m.tasks.list[1].id)), "only the one that failed");
+        assert_eq!(m.update(Action::TalkRestart.sent_by(Origin::Socket)), [], "the user's alone");
+        assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
+        assert!(!m.restart_offered(&one), "once");
+        assert_eq!(m.update(Action::TalkRestart), []);
+        let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        let again = matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, .. }] if session == id);
+        assert!(again, "{resumed:?}");
+        assert_eq!(m.talk_view(&one), View::Native, "in the same view");
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert!(!m.restart_offered(&one), "a new process has not failed");
+        // Failed again, then the user writes: the offer goes, the message is theirs to send.
+        events(&mut m, &one, fail("rate_limit"));
+        typed(&mut m, "go on");
+        m.update(Action::TalkSend);
+        assert!(!m.restart_offered(&one), "said since");
     }
 
     /// Stop while a switch waits for the process to end: nothing starts after.

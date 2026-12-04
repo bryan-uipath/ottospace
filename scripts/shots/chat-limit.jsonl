@@ -1,0 +1,12 @@
+# Native chat after a turn the account's usage limit refused: "Hit a usage limit · ↻ Restart"
+# under it, before Snooze and ✓ Done.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.finish.offered","is":true}
+{"click":"talk"}
+{"settle":800}
+{"shot":"limited"}

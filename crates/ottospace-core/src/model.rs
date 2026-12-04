@@ -2263,6 +2263,10 @@ pub enum Action {
     TalkView {
         shows: crate::transcript::View,
     },
+    /// The shown conversation's agent, stopped after a turn failed on `rate_limit`, goes on with
+    /// its session in a new process: `agent_commands` runs again (`ja` picks another account).
+    /// Only while offered (`restart_offered`). Only the user's.
+    TalkRestart,
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -3394,6 +3398,7 @@ impl Action {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
+            | Action::TalkRestart
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -3927,6 +3932,7 @@ impl Action {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
+            | Action::TalkRestart
             | Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -6133,7 +6139,8 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
-            | Action::TalkView { .. } => Some(chat::USERS_ALONE),
+            | Action::TalkView { .. }
+            | Action::TalkRestart => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -8774,7 +8781,8 @@ impl Model {
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
-            | Action::TalkView { .. }) => self.chat_act(action, effects),
+            | Action::TalkView { .. }
+            | Action::TalkRestart) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -13294,6 +13302,7 @@ mod tests {
         Action::TalkInterrupt,
         Action::TalkModel { .. },
         Action::TalkView { .. },
+        Action::TalkRestart,
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -13793,6 +13802,7 @@ mod tests {
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
+            Action::TalkRestart,
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -13897,6 +13907,7 @@ mod tests {
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
                 | Action::TalkView { .. }
+                | Action::TalkRestart
         )
     }
 
