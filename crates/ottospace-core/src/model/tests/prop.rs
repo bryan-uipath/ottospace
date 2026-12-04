@@ -2435,6 +2435,7 @@ const MAKERS: &[Make] = &[
             hash: format!("h{}", g.rng.below(2)),
             at: g.time(),
             fired: g.rng.coin().then(|| g.time()),
+            missed: g.rng.coin(),
         };
         Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
     },
@@ -3401,7 +3402,7 @@ fn check(m: &Model) -> Result<(), String> {
     let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
     ensure!(unique(&names), "routines named twice: {names:?}");
     let rows = m.routines.listed.len() + m.routines.broken.len();
-    let drawn = m.routines.rows(m.now, |name| m.routine_run_of(name)).len();
+    let drawn = m.routines.rows(|name| m.routine_run_of(name)).len();
     ensure!(drawn == rows, "routine rows {drawn} of {rows}");
     let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
     ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");

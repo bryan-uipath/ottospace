@@ -10560,8 +10560,7 @@ impl Model {
         if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
             return self.talk_to(at_work, false, effects);
         }
-        let unstarted = |task: &&Task| task.state == State::Captured && task.session.is_none() && !task.dismissed;
-        if let Some(id) = self.routine_last(name).filter(unstarted).map(|task| task.id) {
+        if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
             return self.talk_to(Subject::Task(id), true, effects);
         }
         let id = self.routine_file(&routine, dir, "the user");
@@ -10588,23 +10587,41 @@ impl Model {
         }
         let Some(dir) = self.routines.dir.clone() else { return };
         let due = self.routines.due(self.now);
-        for (name, at) in &due {
-            self.routines.fired(name, *at);
-            let runs = |task: &Task| routine_of(task, name) && self.agent_runs(&Subject::Task(task.id));
-            if self.tasks.list.iter().any(runs) {
+        for (name, at, missed) in &due {
+            self.routines.fired(name, *at, *missed);
+        }
+        // Kept before any start: a crash or a quit after it never fires the time again.
+        if !due.is_empty() {
+            effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+        }
+        for (name, _, _) in due.into_iter().filter(|(_, _, missed)| !missed) {
+            if self.routine_at_work(&name) {
                 continue;
             }
-            let Some(routine) = self.routines.listed.iter().find(|r| &r.name == name).cloned() else { continue };
-            let id = self.routine_file(&routine, dir.clone(), "its schedule");
+            // A run whose start failed is started again, never filed twice.
+            let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
+                Some(id) => id,
+                None => {
+                    let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
+                    self.routine_file(&routine, dir.clone(), "its schedule")
+                }
+            };
             let subject = Subject::Task(id);
             if let Some(start) = self.agent_start(&subject) {
                 let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
                 self.launch(subject, start, brief, effects);
             }
         }
-        if !due.is_empty() {
-            effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
-        }
+    }
+
+    /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
+    /// asks the user). One whose turn ended, its process idle, is not.
+    fn routine_at_work(&self, name: &str) -> bool {
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
+            let run = Subject::Task(task.id);
+            let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
+            self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+        })
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -10666,6 +10683,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
+            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -10686,7 +10704,8 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold]
+        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, routine]
             .into_iter()
             .flatten()
             .min()
@@ -12693,9 +12712,14 @@ fn agent_commands(settings: &crate::settings::Settings) -> std::collections::BTr
     commands.filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
 }
 
+/// A routine's run whose agent never started (its start failed): started again, not filed twice.
+fn unstarted(task: &Task) -> bool {
+    task.state == State::Captured && task.session.is_none() && !task.dismissed
+}
+
 /// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
 fn routine_of(task: &Task, name: &str) -> bool {
-    task.routine.as_deref().is_some_and(|of| of.eq_ignore_ascii_case(name))
+    task.routine.as_deref().is_some_and(|of| of.to_lowercase() == name.to_lowercase())
 }
 
 #[cfg(test)]

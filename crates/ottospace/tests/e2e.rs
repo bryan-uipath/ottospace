@@ -23419,7 +23419,7 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     });
     otto.user_click(arm);
     otto.wait_for("disarmed", |o| (row(o)["armed"] == "off").then_some(()));
-    assert_eq!(std::fs::read_to_string(home.join("routines.json")).unwrap(), "[]");
+    assert_eq!(std::fs::read_to_string(home.join("routines.json")).unwrap().trim(), "[]");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Arm, Armed, Broken, Entry, Routine, Trigger};
+use ottospace_core::routines::{Armed, Broken, Entry, Routine, Trigger};
 use ottospace_core::tasks::State;
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
@@ -63,7 +63,7 @@ impl Workspace {
     pub(crate) fn tick_routines(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         if !self.routines.arms_told {
             self.routines.arms_told = true;
-            let arms = arms_read();
+            let arms = config::read_routine_arms();
             if !arms.is_empty() {
                 self.dispatch(Action::SetRoutineArms { arms }, Origin::System, window, cx);
             }
@@ -125,7 +125,7 @@ impl Workspace {
                     let meta = match self.model.routine_run_of(&routine.name).map(|run| run.state) {
                         Some(State::Running) => row_meta("running").text_color(rgb(theme::PRIMARY)),
                         Some(State::NeedsYou) => row_meta("needs you").text_color(rgb(theme::SNEAK)),
-                        _ if self.model.routines.missed(routine, now) => {
+                        _ if self.model.routines.missed(routine) => {
                             row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
                         }
                         _ => row_meta(routine.when(now)),
@@ -153,8 +153,8 @@ impl Workspace {
                             .child(self.controls.mark(format!("routine-arm:{at}")))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                // A changed file is armed again as it is now; an armed one disarmed.
-                                let arm = Action::RoutineArm { name: name.clone(), on: armed != Armed::On };
+                                // Only ○ arms: a changed file is disarmed first, never armed unread.
+                                let arm = Action::RoutineArm { name: name.clone(), on: armed == Armed::Off };
                                 this.dispatch(arm, this.input, window, cx);
                             }))
                     });
@@ -203,7 +203,7 @@ impl Workspace {
             row
         };
         let on = self.on(Feature::Routines) && self.model.routines.on();
-        let rows = self.model.routines.rows(now_ms(), |name| self.model.routine_run_of(name)).into_iter().enumerate();
+        let rows = self.model.routines.rows(|name| self.model.routine_run_of(name)).into_iter().enumerate();
         let rows: Vec<serde_json::Value> = rows.filter(|_| on).map(row).collect();
         serde_json::json!({ "on": on, "rows": rows })
     }
@@ -220,7 +220,7 @@ fn tip(routine: &Routine, armed: Armed) -> String {
     let mode = format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks"));
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
         Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
-        Armed::Changed => "changed since armed: fires nothing until ◐ arms it again",
+        Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });
     let armed = armed.map(String::from);
@@ -229,21 +229,4 @@ fn tip(routine: &Routine, armed: Armed) -> String {
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-const ARMS: &str = "routines.json";
-
-/// The armed routines, as last written. None or unread: none armed.
-pub(crate) fn arms_read() -> Vec<Arm> {
-    let Some(home) = config::get().home.as_deref() else { return Vec::new() };
-    // Small by its own rule (`MAX_ROUTINES` arms): a larger file is not ours to read.
-    let small = std::fs::metadata(home.join(ARMS)).is_ok_and(|meta| meta.is_file() && meta.len() <= 256 << 10);
-    let text = small.then(|| std::fs::read_to_string(home.join(ARMS)).ok()).flatten();
-    text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
-}
-
-/// Replaces `routines.json` with `arms`. A test run that named no home writes none.
-pub(crate) fn arms_write(arms: &[Arm]) -> std::io::Result<()> {
-    let Some(home) = config::get().home.as_deref() else { return Ok(()) };
-    config::write_private(home, ARMS, serde_json::to_string(arms)?.as_bytes())
 }

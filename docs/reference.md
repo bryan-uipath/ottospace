@@ -1859,13 +1859,15 @@ with (Resume) in the routines folder, though it is no listed repository. Only yo
 client's click, ↵ or label runs nothing.
 
 A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
-armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions), and
-it fires nothing until you arm it again. Arming records the whole file's SHA-256 in
+armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
+fires nothing, a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
-(every run asks). Each scheduled time fires once, never twice after a restart; while a run of it
-is at work, a time is passed over. A time passed with ottospace closed or asleep (more than 2
-minutes late) is not made up: the row says `missed`. Only you arm or disarm: a client's click arms
+(every run asks). A fire waits for a read of the folder after its time (up to 30 s), so what runs
+is the file as it is then. Each scheduled time fires once, never twice after a restart, and a cron
+more often than the reads fires at most once a read. While a run of it is starting or in a turn
+(also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
+minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is

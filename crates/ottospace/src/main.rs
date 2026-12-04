@@ -2766,7 +2766,7 @@ impl Workspace {
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::SaveRoutineArms { arms } => {
-                    if let Err(err) = routines::arms_write(arms) {
+                    if let Err(err) = config::save_routine_arms(arms) {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }

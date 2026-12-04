@@ -64,7 +64,7 @@ pub struct Routine {
 }
 
 /// A routine the user armed: its file as it was then (`hash`), when (`at`), and the last
-/// scheduled time it fired or was passed over at (`fired`). Kept in `<home>/routines.json`.
+/// scheduled time it fired, was passed over or missed at (`fired`). Kept in `<home>/routines.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Arm {
     pub name: String,
@@ -72,6 +72,9 @@ pub struct Arm {
     pub at: u64,
     #[serde(default)]
     pub fired: Option<u64>,
+    /// The time last used was missed (the row says so until the next is used).
+    #[serde(default)]
+    pub missed: bool,
 }
 
 /// Whether a routine fires by itself, as its row says.
@@ -198,8 +201,8 @@ impl Routines {
         broken.into_iter().map(Entry::Broken).chain(listed.into_iter().map(Entry::Routine)).collect()
     }
 
-    /// The rows, each routine's latest run as `run` says it, missed fires as of `now`.
-    pub fn rows(&self, now: u64, run: impl Fn(&str) -> Option<Run>) -> Vec<Row> {
+    /// The rows, each routine's latest run as `run` says it.
+    pub fn rows(&self, run: impl Fn(&str) -> Option<Run>) -> Vec<Row> {
         let row = |entry: Entry| match entry {
             Entry::Broken(_) => {
                 Row { kind: "broken", next_fire: None, bypass: false, armed: Armed::Off, missed: false, run: None }
@@ -209,7 +212,7 @@ impl Routines {
                 next_fire: r.next_fire,
                 bypass: r.bypasses(),
                 armed: self.armed(r),
-                missed: self.missed(r, now),
+                missed: self.missed(r),
                 run: run(&r.name),
             },
         };
@@ -217,7 +220,7 @@ impl Routines {
     }
 
     fn arm_of(&self, name: &str) -> Option<&Arm> {
-        self.arms.iter().find(|arm| arm.name.eq_ignore_ascii_case(name))
+        self.arms.iter().find(|arm| same(&arm.name, name))
     }
 
     /// Whether `routine` fires by itself: armed, and its file as it was then.
@@ -234,11 +237,12 @@ impl Routines {
     pub fn arm(&mut self, name: &str, on: bool, now: u64) -> bool {
         let before = self.arms.clone();
         let kept = self.arm_of(name).and_then(|arm| arm.fired);
-        self.arms.retain(|arm| !arm.name.eq_ignore_ascii_case(name));
+        self.arms.retain(|arm| !same(&arm.name, name));
         let cron = self.listed.iter().find(|r| r.name == name && matches!(r.trigger, Trigger::Cron { .. }));
         if let Some(routine) = cron.filter(|_| on) {
             // Its last fire kept: arming again after a change never fires a time twice.
-            let arm = Arm { name: routine.name.clone(), hash: routine.hash.clone(), at: now, fired: kept };
+            let arm =
+                Arm { name: routine.name.clone(), hash: routine.hash.clone(), at: now, fired: kept, missed: false };
             // A full list first drops the arms of routines no longer listed.
             if self.arms.len() >= MAX_ROUTINES {
                 let listed = self.listed.iter().map(|r| r.name.to_lowercase()).collect::<Vec<_>>();
@@ -255,35 +259,43 @@ impl Routines {
         self.arms = arms.into_iter().filter(|arm| seen.insert(arm.name.to_lowercase())).take(MAX_ROUTINES).collect();
     }
 
-    /// The armed routines due at `now`, each with the scheduled time it fires for: a scheduled
-    /// time after it was armed and after its last fire, at most `GRACE_MS` ago.
-    pub fn due(&self, now: u64) -> Vec<(String, u64)> {
+    /// The armed routines due at `now`, each with the scheduled time it is for and whether that
+    /// time was missed: the last scheduled time of a read taken at or after it (so the file run,
+    /// and its hash, are no older than the time), after its arming and its last use. Missed: more
+    /// than `GRACE_MS` late (ottospace closed or asleep), never made up. A cron more often than
+    /// the reads fires at most once a read.
+    pub fn due(&self, now: u64) -> Vec<(String, u64, bool)> {
         let due = |routine: &Routine| {
-            let arm = self.arm_of(&routine.name).filter(|_| self.armed(routine) == Armed::On)?;
-            let fresh = |at: &u64| *at >= arm.at && arm.fired.is_none_or(|fired| fired < *at);
-            // The read's last fire too: a read just after a time may have moved `next_fire` past it.
-            let times = [routine.last_due, routine.next_fire].into_iter().flatten();
-            let at = times.filter(fresh).find(|at| *at <= now && now < at + GRACE_MS)?;
-            Some((routine.name.clone(), at))
+            let at = self.fresh(routine)?;
+            (at <= now).then(|| (routine.name.clone(), at, now - at >= GRACE_MS))
         };
-        self.listed.iter().filter(|r| matches!(r.trigger, Trigger::Cron { .. })).filter_map(due).collect()
+        self.listed.iter().filter_map(due).collect()
     }
 
-    /// The scheduled time `at` of `name` is used: fired, or passed over while a run was at work.
-    pub fn fired(&mut self, name: &str, at: u64) {
-        if let Some(arm) = self.arms.iter_mut().find(|arm| arm.name.eq_ignore_ascii_case(name)) {
+    /// The soonest time a routine comes due, of those the reads gave.
+    pub fn next_due(&self) -> Option<u64> {
+        self.listed.iter().filter_map(|routine| self.fresh(routine)).min()
+    }
+
+    /// An armed, unchanged cron routine's last scheduled time, if not used yet.
+    fn fresh(&self, routine: &Routine) -> Option<u64> {
+        let arm = self.arm_of(&routine.name).filter(|_| self.armed(routine) == Armed::On)?;
+        let at = routine.last_due.filter(|_| matches!(routine.trigger, Trigger::Cron { .. }))?;
+        (at >= arm.at && arm.fired.is_none_or(|fired| fired < at)).then_some(at)
+    }
+
+    /// The scheduled time `at` of `name` is used: fired, passed over while a run was at work, or
+    /// `missed`.
+    pub fn fired(&mut self, name: &str, at: u64, missed: bool) {
+        if let Some(arm) = self.arms.iter_mut().find(|arm| same(&arm.name, name)) {
             arm.fired = Some(arm.fired.map_or(at, |fired| fired.max(at)));
+            arm.missed = missed;
         }
     }
 
-    /// Armed, its last scheduled time past `GRACE_MS` and never fired: ottospace was closed or asleep.
-    pub fn missed(&self, routine: &Routine, now: u64) -> bool {
-        let Some(arm) = self.arm_of(&routine.name).filter(|_| self.armed(routine) == Armed::On) else {
-            return false;
-        };
-        routine.last_due.is_some_and(|at| {
-            at >= arm.at && arm.fired.is_none_or(|fired| fired < at) && now >= at.saturating_add(GRACE_MS)
-        })
+    /// Armed, and its last scheduled time was missed: ottospace was closed or asleep.
+    pub fn missed(&self, routine: &Routine) -> bool {
+        self.arm_of(&routine.name).is_some_and(|arm| arm.missed) && self.armed(routine) == Armed::On
     }
 }
 
@@ -345,6 +357,11 @@ impl Routine {
     }
 }
 
+/// One routine's name, in any case: the list keeps one routine a name so (`Routines::set`).
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// A span as a row says it: `40s`, `12m`, `3h`, `2d`.
 fn span(ms: u64) -> String {
     match ms {
@@ -390,7 +407,7 @@ mod tests {
         let broken = vec![Broken { file: "z.md".into(), why: "no trigger".into() }];
         routines.set(listed, broken);
         assert_eq!(names(&routines), ["!z.md", "soon", "late", "a", "b-watch", "gone"]);
-        let kinds: Vec<&str> = routines.rows(0, |_| None).iter().map(|r| r.kind).collect();
+        let kinds: Vec<&str> = routines.rows(|_| None).iter().map(|r| r.kind).collect();
         assert_eq!(kinds, ["broken", "cron", "cron", "event", "event", "cron"]);
     }
 
@@ -423,7 +440,7 @@ mod tests {
         let run = Some(Run { task: 4, state: crate::tasks::State::Running });
         let (armed, missed) = (Armed::Off, false);
         let row = Row { kind: "cron", next_fire: Some(3 * 3_600_000), bypass: true, armed, missed, run: run.clone() };
-        assert_eq!(routines.rows(0, |name| run.clone().filter(|_| name == "ci")), [row]);
+        assert_eq!(routines.rows(|name| run.clone().filter(|_| name == "ci")), [row]);
     }
 
     #[test]
@@ -512,7 +529,7 @@ mod tests {
         assert_eq!(m.tasks.list.len(), 1);
         let subject = Subject::Task(task.id);
         m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 5 }.sent_by(Origin::System));
-        let rows = m.routines.rows(0, |name| m.routine_run_of(name));
+        let rows = m.routines.rows(|name| m.routine_run_of(name));
         assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running }));
         m.update(run.clone());
         assert_eq!(m.tasks.list.len(), 1);
@@ -556,34 +573,42 @@ mod tests {
     fn an_armed_routine_is_due_once_per_scheduled_time_after_its_arming_and_never_once_changed() {
         let mut routines = Routines { dir: Some("/r".into()), ..Routines::default() };
         let ci = Routine { last_due: Some(1_000), ..cron("ci", Some(100_000)) };
+        let due = |name: &str, at, missed| vec![(name.to_string(), at, missed)];
         routines.set(vec![ci.clone(), event("e")], Vec::new());
         // Not armed: never due. An event trigger cannot be armed.
-        assert_eq!(routines.due(100_000), []);
+        assert_eq!((routines.due(100_000), routines.next_due()), (vec![], None));
         assert!(!routines.arm("e", true, 0) && routines.arms.is_empty());
-        // Armed after its last fire: that one is not made up; the next is due, through its grace.
+        // Armed after its last fire: that one is not made up.
         assert!(routines.arm("ci", true, 2_000));
         assert_eq!(routines.armed(&routines.listed[0]), Armed::On);
-        assert_eq!((routines.due(99_999), routines.due(100_000 + GRACE_MS)), (vec![], vec![]));
-        assert_eq!(routines.due(100_000), [("ci".to_string(), 100_000)]);
-        routines.fired("ci", 100_000);
-        assert_eq!(routines.due(100_001), []);
-        // A read just after it (its next fire moved on, its last the one fired): not again.
+        assert_eq!(routines.due(2_000), []);
+        // Its next time passed, but the read is older: not yet (the file may have changed since).
+        assert_eq!(routines.due(100_000), []);
+        // A read after it: due from then, missed past its grace.
         routines.set(vec![Routine { last_due: Some(100_000), ..cron("ci", Some(200_000)) }], Vec::new());
-        assert_eq!(routines.due(100_002), []);
-        // A read just after a time no tick saw: its last fire is due.
+        assert_eq!((routines.due(99_999), routines.next_due()), (vec![], Some(100_000)));
+        assert_eq!(routines.due(100_500), due("ci", 100_000, false));
+        assert_eq!(routines.due(u64::MAX), due("ci", 100_000, true));
+        routines.fired("ci", 100_000, false);
+        assert_eq!((routines.due(100_501), routines.next_due()), (vec![], None));
         routines.set(vec![Routine { last_due: Some(200_000), ..cron("ci", Some(300_000)) }], Vec::new());
-        assert_eq!(routines.due(200_500), [("ci".to_string(), 200_000)]);
+        assert_eq!(routines.due(200_500), due("ci", 200_000, false));
         // The file changed: nothing fires until armed again, which keeps its last fire.
         routines
             .set(vec![Routine { hash: "h2".into(), last_due: Some(200_000), ..cron("ci", Some(300_000)) }], Vec::new());
         assert_eq!((routines.armed(&routines.listed[0]), routines.due(200_500)), (Armed::Changed, vec![]));
-        routines.fired("ci", 200_000);
+        routines.fired("ci", 200_000, false);
         assert!(routines.arm("ci", true, 200_600));
         assert_eq!(routines.arms[0].fired, Some(200_000));
-        assert_eq!(routines.due(300_000), [("ci".to_string(), 300_000)]);
+        routines.set(vec![Routine { hash: "h2".into(), last_due: Some(300_000), ..cron("ci", None) }], Vec::new());
+        assert_eq!(routines.due(300_000), due("ci", 300_000, false));
         // Disarmed: off, and its arm gone.
         assert!(routines.arm("ci", false, 0) && routines.arms.is_empty());
         assert!(!routines.arm("ci", false, 0));
+        // One name in any case, as listed: `Équipe` armed is `équipe`'s arm.
+        routines.set(vec![cron("Équipe", None)], Vec::new());
+        routines.set_arms(vec![Arm { name: "équipe".into(), hash: "h1".into(), at: 0, fired: None, missed: false }]);
+        assert_eq!(routines.armed(&routines.listed[0]), Armed::On);
     }
 
     #[test]
@@ -591,18 +616,15 @@ mod tests {
         let mut routines = Routines { dir: Some("/r".into()), ..Routines::default() };
         routines.set(vec![cron("ci", Some(10_000))], Vec::new());
         routines.arm("ci", true, 0);
-        // Opened again after its time: the read's last fire is past its grace.
-        let late = 10_000 + GRACE_MS + 1;
-        routines.set(vec![Routine { last_due: Some(10_000), ..cron("ci", Some(late + 86_400_000)) }], Vec::new());
-        assert_eq!(routines.due(late), []);
-        assert!(routines.missed(&routines.listed[0], late));
-        assert!(routines.rows(late, |_| None)[0].missed);
-        // Within its grace it is due, not missed; once fired, neither.
-        assert!(!routines.missed(&routines.listed[0], 10_001));
-        routines.fired("ci", 10_000);
-        assert!(!routines.missed(&routines.listed[0], late));
+        // Opened again after its time: used as missed, said on its row until the next is used.
+        routines.set(vec![Routine { last_due: Some(10_000), ..cron("ci", Some(86_400_000)) }], Vec::new());
+        routines.fired("ci", 10_000, true);
+        assert!(routines.missed(&routines.listed[0]) && routines.rows(|_| None)[0].missed);
+        assert_eq!(routines.due(u64::MAX), []);
+        routines.fired("ci", 86_400_000, false);
+        assert!(!routines.missed(&routines.listed[0]));
         // Kept arms: one a name, at most `MAX_ROUTINES`.
-        let arm = |name: &str| Arm { name: name.into(), hash: "h1".into(), at: 0, fired: None };
+        let arm = |name: &str| Arm { name: name.into(), hash: "h1".into(), at: 0, fired: None, missed: false };
         routines.set_arms(vec![arm("a"), arm("A"), arm("b")]);
         assert_eq!(routines.arms.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
     }
@@ -611,6 +633,7 @@ mod tests {
     fn only_the_user_arms_and_only_ottospaces_clock_fires_a_run_in_place_never_shown() {
         use crate::model::{Action, Effect, Model, Origin};
         use crate::talk::Subject;
+        use crate::transcript::{Event, Outcome};
         let mut m = Model::default();
         let set = |last_due| Action::SetRoutines {
             dir: Some("/r".into()),
@@ -623,11 +646,14 @@ mod tests {
             assert_eq!(m.refusal(&arm, origin), Some(USERS_ALONE));
             m.update(arm.clone().sent_by(origin));
         }
-        let arms = vec![Arm { name: "ci".into(), hash: "h1".into(), at: 0, fired: None }];
+        let arms = vec![Arm { name: "ci".into(), hash: "h1".into(), at: 0, fired: None, missed: false }];
         let restore = Action::SetRoutineArms { arms: arms.clone() };
         assert_eq!(m.refusal(&restore, Origin::Socket), Some(SHELLS_ALONE));
         assert!(m.routines.arms.is_empty());
         assert_eq!(m.update(arm), [Effect::SaveRoutineArms { arms: arms.clone() }]);
+        // A read after its time: due, so the shell's loop ticks (`Model::due`).
+        m.update(set(Some(60_000)).sent_by(Origin::System));
+        assert!(m.due(60_000));
         // Due: a client's or the user's tick fires nothing; ottospace's files the run and starts it, out of sight.
         for origin in [Origin::Socket, Origin::User] {
             m.update(Action::Tick { now: 60_000 }.sent_by(origin));
@@ -642,14 +668,28 @@ mod tests {
         let fired = vec![Arm { fired: Some(60_000), ..arms[0].clone() }];
         assert!(effects.contains(&Effect::SaveRoutineArms { arms: fired }), "{effects:?}");
         assert_eq!((m.shown_space(), m.talk.is_none()), (&shown, true));
-        // Its next time while that run is at work: passed over, not filed.
-        m.update(
-            Action::AgentStarted { task: Subject::Task(task.id), session: None, at: 61_000 }.sent_by(Origin::System),
-        );
+        // Its next time while that run is in a turn: passed over, not filed.
+        let run = Subject::Task(task.id);
+        m.update(Action::AgentStarted { task: run.clone(), session: None, at: 61_000 }.sent_by(Origin::System));
+        let turn = |event| Action::AgentEvents { task: run.clone(), events: vec![event], at: 62_000 };
+        m.update(turn(Event::TurnStarted).sent_by(Origin::System));
         m.update(set(Some(120_000)).sent_by(Origin::System));
         m.update(Action::Tick { now: 120_000 }.sent_by(Origin::System));
-        assert_eq!(m.tasks.list.len(), 1);
-        assert_eq!(m.routines.arms[0].fired, Some(120_000));
+        assert_eq!((m.tasks.list.len(), m.routines.arms[0].fired), (1, Some(120_000)));
+        // Its turn ended, its process idle: the next time files a new run.
+        m.update(turn(Event::TurnFinished { outcome: Outcome::Completed }).sent_by(Origin::System));
+        m.update(set(Some(180_000)).sent_by(Origin::System));
+        m.update(Action::Tick { now: 180_000 }.sent_by(Origin::System));
+        let second = m.routine_last("ci").map(|t| t.id).expect("a second run");
+        assert_ne!(second, task.id);
+        // Its start failed (no session, it exited): the next time starts that run again, files none.
+        m.update(Action::AgentExited { task: Subject::Task(second) }.sent_by(Origin::System));
+        m.update(set(Some(240_000)).sent_by(Origin::System));
+        let effects = m.update(Action::Tick { now: 240_000 }.sent_by(Origin::System));
+        assert_eq!(m.tasks.list.len(), 2);
+        let again =
+            effects.iter().any(|e| matches!(e, Effect::StartAgent { task: Subject::Task(id), .. } if *id == second));
+        assert!(again, "{effects:?}");
     }
 
     #[test]

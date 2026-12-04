@@ -107,16 +107,17 @@ crate's stand-in `claude`); shots `routines` and `routines-run`.
 arms the routine as its file is now: `routines::Arm` keeps its name, the whole file's SHA-256
 (`ottospace-routines`, `sha2`), when, and the last scheduled time used, in `<home>/routines.json`
 (`Effect::SaveRoutineArms`; read at start, `SetRoutineArms`, which a client may not send). The row
-says ● armed, ◐ changed since (fires nothing until armed again, which keeps its last fire), ○ off.
+says ● armed, ◐ changed since (fires nothing; a click disarms it, never arms the unread file; arming
+again keeps its last fire), ○ off.
 Event and watch triggers are not armed.
 
 | Rule | As built |
 |---|---|
 | Who fires | Only ottospace's own clock: a `Tick` of `Origin::System` (`Model::routine_fires`, after the tick's other work). A client's or the user's tick fires nothing |
-| Due | `Routines::due`: armed and unchanged, a scheduled time (the read's `next_fire`, or its `last_due`: a read just after a time moved `next_fire` past it) at or after the arming, after the last fire, at most 2 minutes ago (`GRACE_MS`) |
-| Once | The time used is recorded and written at once: a time never fires twice, also after a restart |
-| At work | A run of it at work (or starting): the time is passed over, recorded as used |
-| Missed | Armed, the read's last time past its grace and never used: the row says `missed`. Not made up |
+| Due | `Routines::due`: armed and unchanged, the `last_due` of a read taken after that time (so the file run and its hash are no older than the time; a fire is up to a read late), at or after the arming, after the last fire, at most 2 minutes ago (`GRACE_MS`). `Model::due` asks the shell's loop for the tick. A cron more often than the reads fires at most once a read |
+| Once | The time used is recorded and its write comes before any start: a time never fires twice, also after a restart (a write that fails says so) |
+| At work | A run of it starting, or in a turn (also asking the user): the time is passed over, recorded as used. A run whose turn ended, its process idle, does not hold it. A run whose start failed is started again, not filed twice |
+| Missed | A time more than its grace late (ottospace closed or asleep) is used as missed (`Arm::missed`): never made up, also after a clock change, and the row says `missed` until the next time is used |
 | Shown | Never: the run is filed and started in place (`launch`), no space, tab or drawer changes. Its needs-you asks for the user, as any task's |
 | Reads | The folder is read every 30 s while the section is closed and a routine is armed (`routines::read_due`), so a fire runs, and checks the hash of, a file at most that old |
 | Permissions | Every run still asks, armed or not |
