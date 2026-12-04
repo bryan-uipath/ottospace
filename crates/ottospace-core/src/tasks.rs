@@ -453,15 +453,25 @@ pub const NAME_FITS: usize = 26;
 /// The longest name kept: a longer answer is no name.
 pub const NAME_MOST: usize = 40;
 
-/// The longest needs line kept (`line_from`): a longer answer is none.
-pub const NEEDS_MOST: usize = 80;
+/// A needs line is cut here (`needs_from`), never refused: the row cuts it shorter.
+pub const NEEDS_MOST: usize = 300;
 
-/// The summarizer's answer as a name (`NAME_MOST`) or a needs line (`NEEDS_MOST`): its first
-/// line, plain, without quotes or a closing period. `None`: empty, or longer than `most`.
+/// The summarizer's answer as a name: its first line (`first_line`). `None`: empty, or longer
+/// than `most`.
 pub(crate) fn line_from(answer: &str, most: usize) -> Option<String> {
-    let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, most + 8);
+    first_line(answer, most + 8).filter(|name| name.chars().count() <= most)
+}
+
+/// The summarizer's answer as a needs line: its first line, however long, cut at `NEEDS_MOST`.
+pub(crate) fn needs_from(answer: &str) -> Option<String> {
+    first_line(answer, NEEDS_MOST)
+}
+
+/// An answer's first line, plain, at most `max` characters, without quotes or a closing period.
+fn first_line(answer: &str, max: usize) -> Option<String> {
+    let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, max);
     let name = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '.') || c.is_whitespace());
-    Some(name.to_string()).filter(|name| !name.is_empty() && name.chars().count() <= most)
+    Some(name.to_string()).filter(|name| !name.is_empty())
 }
 
 /// How many identity colours there are: hues apart from each other and from the state colours.

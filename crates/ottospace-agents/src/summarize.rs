@@ -1,7 +1,7 @@
 //! The summarizer (`task_names` flag): a task's title, to a few words its row can show; an
 //! agent's last reply, to a line of what it needs from the person. By one call of Claude Code in
 //! print mode with no tools, as the translator runs (`translate`). The title and reply are data
-//! in the prompt; the answer is untrusted (`ottospace_core::tasks::line_from`).
+//! in the prompt; the answer is untrusted (`ottospace_core::tasks::line_from`, `needs_from`).
 
 use crate::Argv;
 

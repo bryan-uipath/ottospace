@@ -114,7 +114,7 @@ impl Model {
 
     /// The summarizer's line for reply `item` of task `id`, if it reads as one.
     pub(super) fn task_needs(&mut self, id: TaskId, item: u64, answer: Result<String, String>) {
-        let Some(line) = answer.ok().as_deref().and_then(|a| tasks::line_from(a, tasks::NEEDS_MOST)) else { return };
+        let Some(line) = answer.ok().as_deref().and_then(|a| tasks::needs_from(a)) else { return };
         self.needs_lines.retain(|(task, _, _)| *task != id);
         self.needs_lines.push((id, item, line));
     }
@@ -286,6 +286,15 @@ mod tests {
         let item = m.last_reply(id).map(|(item, _)| item).unwrap_or_default();
         m.update(Action::TaskNeeds { id, item, answer: Ok("Merge or not".into()) }.sent_by(Origin::System));
         assert_eq!(m.needs_line(id), Some("Merge or not"));
+        // A long line is kept, cut at NEEDS_MOST with an ellipsis: the row cuts it shorter.
+        let long = format!("Choose: {}", "rebase and fix comments ".repeat(20));
+        m.update(Action::TaskNeeds { id, item, answer: Ok(long.clone()) }.sent_by(Origin::System));
+        let kept = m.needs_line(id).unwrap_or_default();
+        assert!(
+            long.starts_with(kept.trim_end_matches('…')) && kept.chars().count() == crate::tasks::NEEDS_MOST + 1,
+            "{kept}"
+        );
+        m.update(Action::TaskNeeds { id, item, answer: Ok("Merge or not".into()) }.sent_by(Origin::System));
         // Its terminal's transcript is not kept up: no line.
         m.restore_views(vec![(id, View::Terminal)]);
         assert_eq!(m.needs_line(id), None);
