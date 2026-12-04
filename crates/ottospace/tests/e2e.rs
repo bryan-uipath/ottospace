@@ -23479,6 +23479,7 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
 }
 
 #[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
