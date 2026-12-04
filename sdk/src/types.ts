@@ -191,6 +191,7 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "task_names"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -548,6 +549,8 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
+  /** A few words for a title too long for its row (`task_names`), the summarizer's: the row draws it. Absent: none. */
+  name?: string;
   /** What was captured for it: each capture's file inside the materials folder, e.g. `7-k3f9a2c41b7d/1.json`. */
   materials: string[];
   /** What was open that the task points at (`^name`), as it was when the task was added. Nothing acts on it yet. */
@@ -1489,6 +1492,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
+  restart: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -1496,6 +1501,7 @@ export interface Finish {
     snooze: Rect | null;
     offer_done: Rect | null;
     offer_snooze: Rect | null;
+    offer_restart: Rect | null;
   };
 }
 
@@ -1681,8 +1687,6 @@ export interface Model {
   capture: Draft | null;
   /** The app pane the capture key took the keyboard from, while the way back is offered. */
   back_to: PaneId | null;
-  /** The task whose brief the right bar shows. */
-  brief: TaskId | null;
   /**
    * The conversation the right drawer is on, or null. `open` false: closed.
    * `keys`: the keyboard is in it, and keys go to its agent.
@@ -2632,7 +2636,7 @@ export interface Snapshot {
   /** Test runs only: each scroll area laid out (not a terminal), also one that fits, and which edges fade:
    * `top`, `bottom` down a list, `left`, `right` across the tab row. Else null. */
   overflow: Record<string, Record<string, boolean>> | null;
-  /** The capture key, and what was drawn of the draft or the brief in the right bar. */
+  /** The capture key, and what was drawn of the draft in the right bar. */
   capture: {
     /** The registered capture key, or null. */
     key: string | null;
@@ -2645,7 +2649,6 @@ export interface Snapshot {
     encoded: number[];
     /** The draft's folder, or null when nothing is kept on disk. */
     dir: string | null;
-    brief: { task: TaskId; dir: string | null } | null;
   };
   /** The bug button and the report being made over a frozen picture of the window. */
   bug: {

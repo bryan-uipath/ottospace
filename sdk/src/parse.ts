@@ -770,6 +770,7 @@ function task(value: unknown, at: string): Task {
     session: orNull(sessionLink)(o.session, `${at}.session`),
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
@@ -848,10 +849,6 @@ function draft(value: unknown, at: string): Draft {
 
 function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
   const o = fields(value, at);
-  const shown = (value: unknown, at: string) => {
-    const b = fields(value, at);
-    return { task: num(b.task, `${at}.task`), dir: orNull(str)(b.dir, `${at}.dir`) };
-  };
   return {
     key: orNull(str)(o.key, `${at}.key`),
     pending: num(o.pending, `${at}.pending`),
@@ -859,7 +856,6 @@ function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
     picture: orNull(rect)(o.picture, `${at}.picture`),
     encoded: list(num)(o.encoded, `${at}.encoded`),
     dir: orNull(str)(o.dir, `${at}.dir`),
-    brief: orNull(shown)(o.brief, `${at}.brief`),
   };
 }
 
@@ -1906,8 +1902,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode") return value;
+  if (value === value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
+  if (value === "ax_mode" || value === "task_names") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2083,12 +2079,14 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
       offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
+      offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
 }
@@ -2302,7 +2300,6 @@ function model(value: unknown, at: string): Model {
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
     capture: orNull(draft)(o.capture, `${at}.capture`),
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
-    brief: orNull(num)(o.brief, `${at}.brief`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),

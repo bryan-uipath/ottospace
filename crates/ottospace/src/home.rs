@@ -520,7 +520,7 @@ impl Workspace {
                     .on_click(open_task(task.id, cx))
                     .child(self.controls.mark(format!("home-row:{}", task.id)))
                     .child(dot(theme::task(Group::NeedsYou)))
-                    .children(task_title_cells(task))
+                    .children(task_title_cells(task, self.on(ottospace_core::features::Feature::TaskNames)))
                     .children(task_tags_cell(self.model.task_tags(task), 140.))
             })
             .collect();

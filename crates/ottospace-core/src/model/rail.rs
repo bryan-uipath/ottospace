@@ -21,7 +21,7 @@ pub enum Folded {
     Transcript,
     /// The new-task box: the user's line, put aside, or a fresh start's (`Model::welcome`).
     Box,
-    /// A conversation, a brief or the inspector.
+    /// A conversation or the inspector.
     Rest,
 }
 
@@ -83,11 +83,11 @@ impl Model {
     }
 
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
-    /// conversation, the new-task box, a brief, a capture's draft nor the inspector.
+    /// conversation, the new-task box, a capture's draft nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open);
         let boxed = self.compose.is_some() || self.welcome_shown();
-        let elsewhere = self.inspector.is_some() || self.bar_draft().is_some() || self.brief.is_some();
+        let elsewhere = self.inspector.is_some() || self.bar_draft().is_some();
         !(self.listen.shown || talk || boxed || elsewhere)
     }
 
@@ -339,11 +339,6 @@ mod tests {
             (m.rail_shown(), m.compose_kept.as_ref().map(|kept| kept.line.text())),
             (Some(task(1)), Some("later"))
         );
-        // Over its brief: the click leaves the drawer open.
-        m.tasks.list.iter_mut().for_each(|task| task.materials = vec!["shot.png".into()]);
-        m.update(Action::BriefShow { id: 1 });
-        m.update(Action::RailSelect { item: task(1) });
-        assert!(!m.drawer_collapsed());
     }
 
     /// The owner: reopening shows what was collapsed. The transcript collapsed beside a
@@ -439,8 +434,7 @@ mod tests {
         assert_eq!((m.compose.is_none(), m.rail_selected()), (true, Some(RailItem::Transcript)));
         assert!(m.compose_kept.as_ref().is_some_and(|kept| kept.line.text() == "later"));
         // Review: ⌘⇧R collapses the drawer whatever is in its place (the box, typed in, keeps it), and lifts nothing.
-        m.tasks.list.iter_mut().for_each(|task| task.materials = vec!["shot.png".into()]);
-        for open in [Action::InspectorOpen { pane: 1, app: "Notes".into() }, Action::BriefShow { id: 1 }] {
+        for open in [Action::InspectorOpen { pane: 1, app: "Notes".into() }] {
             m.update(Action::RailSelect { item: task(1) });
             m.update(Action::TalkToggle);
             m.update(open.clone());
