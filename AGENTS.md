@@ -221,6 +221,11 @@ Design note: `docs/ai/attention/plan.md`.
     drawn on its live layer under it, the pane's background at `opacity` over it (the
     `city-under` shot: text over the city); `"pane": null` ends it. Outside a test run the city
     behind panes is not built.
+  - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
+    windows on screen comment mode (`comment_anywhere`) finds, as if listed and read (a test run reads
+    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
+    user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
+    the user points at a window.
   - `sneak_app_tree`: a fixture tree as if read from the focused pane's window while sneak mode
     is on (a test run hosts no window), so its elements get labels. The state's `app_presses`
     (null outside a test run) lists each press a label asked for.

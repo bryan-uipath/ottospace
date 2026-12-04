@@ -134,6 +134,15 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       content: { x: 60, y: 40, w: 400, h: 272 },
       tree: { role: "AXWindow", children: [{ role: "AXButton", actions: ["AXPress"], frame: { x: 10, y: 40, w: 60, h: 24 } }] },
     }),
+  (c) =>
+    c.commentFixture({
+      windows: [
+        { id: 4242, frame: { x: 100, y: 100, w: 800, h: 600 }, app: "Made-up Mail", tree: { role: "AXWindow" } },
+      ],
+    }),
+  (c) => c.commentInput({ input: { at: [150, 210] } }),
+  (c) => c.commentInput({ input: { key: "up" } }),
+  (c) => c.commentInput({ input: { click: "left" } }),
   (c) => c.calendarCall({ in_call: false }),
   (c) => c.recordStart({ dir: "/tmp/rec" }),
   (c) => c.recordStop(),

@@ -93,6 +93,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::Decisions => Box::new(OpenDecisions),
         Command::WeekFocus => Box::new(crate::week_focus::WeekFocus),
         Command::CapturePane => Box::new(CapturePane),
+        Command::CommentAnywhere => Box::new(crate::comment::CommentAnywhere),
         Command::TalkFocus => Box::new(TalkFocus),
         Command::EditMessage => Box::new(EditMessage),
         Command::DrawerToggle => Box::new(TalkToggle),

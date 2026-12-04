@@ -167,6 +167,24 @@ fn is_item(chain: &[&Node], depth: usize) -> bool {
     chain[depth].role == "AXRow" || depth > 0 && LISTS.contains(&chain[depth - 1].role.as_str())
 }
 
+/// A window on screen as the window server lists it, frontmost first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Listed {
+    /// Its `CGWindowID`.
+    pub id: u32,
+    pub pid: i32,
+    /// 0 is an app's ordinary windows; menus, the Dock and overlays are above it.
+    pub layer: i64,
+    /// Global points.
+    pub frame: Frame,
+}
+
+/// The frontmost ordinary window (layer 0) holding `point` that is not process `own`'s (comment
+/// mode's overlay is ottospace's). `None`: the desktop.
+pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32) -> Option<Listed> {
+    windows.iter().find(|w| w.layer == 0 && w.pid != own && holds(&w.frame, point)).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +280,16 @@ mod tests {
         let icon = node("AXImage", [5., 5., 10., 10.], vec![]);
         let root = window(vec![node("AXGroup", [0., 0., 200., 30.], vec![icon])]);
         assert_eq!(picked(&root, [8., 8.]), Some(("AXGroup".into(), vec![0])));
+    }
+
+    #[test]
+    fn the_window_under_a_point_is_the_frontmost_ordinary_one_not_ours() {
+        let at = |id, pid, layer, x| Listed { id, pid, layer, frame: Frame::new(x, 0., 100., 100.) };
+        // Front to back: a menu (layer 25), ottospace's overlay, a chat, a browser behind it.
+        let windows = [at(1, 10, 25, 0.), at(2, 99, 0, 0.), at(3, 20, 0, 0.), at(4, 30, 0, 50.)];
+        assert_eq!(front_at(&windows, [60., 10.], 99).map(|w| w.id), Some(3));
+        assert_eq!(front_at(&windows, [120., 10.], 99).map(|w| w.id), Some(4));
+        assert_eq!(front_at(&windows, [500., 10.], 99), None);
     }
 
     #[test]

@@ -178,7 +178,7 @@ fn draft_pid(draft: &str) -> Option<i32> {
     if digits(pid) && digits(time) && rest.is_none() { pid.parse().ok() } else { None }
 }
 
-fn draft_dir(draft: &str) -> Option<PathBuf> {
+pub(crate) fn draft_dir(draft: &str) -> Option<PathBuf> {
     config::materials_dir().filter(|_| draft_pid(draft).is_some()).map(|dir| dir.join(draft))
 }
 
@@ -230,7 +230,7 @@ pub fn sweep_drafts() {
     }
 }
 
-fn png_image(png: Vec<u8>) -> Arc<gpui::Image> {
+pub(crate) fn png_image(png: Vec<u8>) -> Arc<gpui::Image> {
     Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
 }
 

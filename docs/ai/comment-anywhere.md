@@ -22,7 +22,7 @@ captured … never the screen, never a window it does not host". Capture itself 
    (`Origin::User`; the core refuses `Socket` and `System`, as `CaptureStart`).
 2. A clear overlay covers every display. A pill: "Comment · click a block · ↑↓ size · Esc".
 3. **Hover**: the frontmost window under the pointer (never the overlay) is found, its tree read
-   once (cached per window, read again after 2 s), and `ottospace_core::block::Pick::at` chooses
+   once (cached per window, read again when it moves or resizes), and `ottospace_core::block::Pick::at` chooses
    the block. Its outline is drawn. ↑/↓ widen or narrow it.
 4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id) cropped to the block,
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead.
@@ -61,7 +61,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 
 ## Slices
 
-1. **Core box rules** (`block.rs`). This one.
+1. **Core box rules** (`block.rs`). Built.
 2. **Core mode** (built): `comment_anywhere` flag (Experimental). `model::comment`:
    `CommentStart` (the shell's draft name and word), `CommentPoint { at, window }` (the window
    under the pointer; a new one asks `Effect::CommentRead`), `CommentTree` (the shell's answer,
@@ -71,7 +71,14 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    joins the box's ✎ draft (the box opens, centred) and asks `Effect::CommentShot`, answered by
    `CaptureTaken`. The state's `comment`: `outline` (window, frame, role) and `reading`, never
    text or a title. Drag-to-draw is not built yet.
-3. **Platform**: the overlay panel over every display, the window under a point, a cached tree
-   read per window.
-4. **Shell**: the buttons, the key, drawing, e2e with a fixture tree (`comment_tree`, test-only,
-   as `sneak_app_tree`), e2e-apps on the canary.
+3. **Platform** (built): `ottospace_mac::on_screen` (the windows on screen, the pointer),
+   `block::front_at` (the frontmost ordinary window under a point, never ottospace's own),
+   `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
+4. **Shell** (built): `comment.rs`. 💬 in the status bar and Tasks › Comment on Any Window (both
+   behind the flag); a clear non-activating panel over each display, the outline drawn on it; the
+   pointer polled each tick; the tree read off the main thread, once per window and frame; a
+   click takes it, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
+   window alone. A test run opens no panel and reads no window: `comment_fixture` and
+   `comment_input` (test-only) stand for the screen and the hand.
+5. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
+   on the canary.

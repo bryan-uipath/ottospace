@@ -33,6 +33,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
+    let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -160,8 +161,9 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 .chain([item("Quick Note", QuickNote)])
                 .chain(decisions.then(|| item("Decisions", OpenDecisions)))
                 .chain(sources.then(|| item("This Week's Focus…", crate::week_focus::WeekFocus)))
+                .chain([item("Capture the Pane", CapturePane)])
+                .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
                 .chain([
-                    item("Capture the Pane", CapturePane),
                     MenuItem::separator(),
                     // The conversation in the drawer.
                     item("Type in the Conversation", TalkFocus),
