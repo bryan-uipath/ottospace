@@ -126,6 +126,7 @@ mod menus;
 mod new_task;
 mod notices;
 mod overlays;
+mod pane_tabs;
 mod pass;
 mod pick;
 mod picture;
@@ -3432,6 +3433,7 @@ impl Workspace {
                     None
                 }
                 Request::NewTab => Some(Action::NewTab),
+                Request::PaneTabNew => Some(Action::PaneTabNew),
                 // Home has no tab on the bar: `select_space` 0 goes there.
                 Request::SelectTab { index } if index >= self.model.bar_tabs() => {
                     failure = Some(format!("no tab at place {index} on the tab bar"));
@@ -7515,6 +7517,23 @@ impl Workspace {
 
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
     /// for an empty pane, `Slot · Zoom` for a slot that waits.
+    /// What names `pane` where a word must: its title, else its kind's (a drag's chip, a pane tab).
+    pub(crate) fn pane_label(&self, pane: &Pane) -> SharedString {
+        let title = self.pane_title(pane);
+        match &pane.kind {
+            _ if !title.is_empty() => title.into(),
+            Kind::App { name, .. } => name.clone().into(),
+            Kind::Terminal => "Terminal".into(),
+            Kind::Empty => "Empty pane".into(),
+            Kind::Slot { name, .. } => format!("Slot · {name}").into(),
+            Kind::File { .. } => "File".into(),
+            Kind::Explorer { .. } => "Explorer".into(),
+            Kind::Review { .. } => "Review".into(),
+            Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+            Kind::Web { .. } => "Web".into(),
+        }
+    }
+
     fn pane_title(&self, pane: &Pane) -> String {
         match &pane.kind {
             Kind::Empty => String::new(),
@@ -8474,18 +8493,7 @@ impl Workspace {
         let drawn_on = self.model.annotated().filter(|m| m.pane == id && self.shots.contains_key(&m.n));
         let strip = drawn_on.map(|material| self.annotate_strip(material, cx));
         // flex_none: a short pane must not squeeze the header, or a raised bar would overlap the pane above.
-        let label: SharedString = match &pane.kind {
-            _ if !title.is_empty() => title.clone().into(),
-            Kind::App { name, .. } => name.clone().into(),
-            Kind::Terminal => "Terminal".into(),
-            Kind::Empty => "Empty pane".into(),
-            Kind::Slot { name, .. } => format!("Slot · {name}").into(),
-            Kind::File { .. } => "File".into(),
-            Kind::Explorer { .. } => "Explorer".into(),
-            Kind::Review { .. } => "Review".into(),
-            Kind::Decision => ottospace_core::model::decisions::NAME.into(),
-            Kind::Web { .. } => "Web".into(),
-        };
+        let label = self.pane_label(pane);
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
@@ -8542,9 +8550,11 @@ impl Workspace {
                     .overflow_hidden()
                     .items_center()
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
-                    .child(match &pane.kind {
-                        Kind::Web { url, profile } => self.web_header(id, url, profile.as_deref(), cx),
-                        _ => cut_text(title).into_any_element(),
+                    // A pane of several tabs (`pane_tabs`): their strip in the title's place.
+                    .child(match (self.pane_tab_strip(id, cx), &pane.kind) {
+                        (Some(strip), _) => strip,
+                        (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
+                        (None, _) => cut_text(title).into_any_element(),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
                     // A filled slot says so.

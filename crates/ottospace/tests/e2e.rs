@@ -225,6 +225,27 @@ fn splits_are_drawn_where_the_layout_says() {
     assert!(one[3] > two[3] * 1.8, "1 is full height: {one:?} {two:?}");
 }
 
+/// Pane tabs' strip (`pane_tabs`): a pane of several tabs draws them in its header; a click on
+/// one shows it, its × closes it. `pane_tab_new` is a client's ⌘T; with one tab left, no strip.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_panes_tab_strip_shows_and_closes_its_tabs() {
+    let otto = Otto::launch_with("pane-tab-strip", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let reply = otto.call(json!({"cmd": "pane_tab_new"}));
+    assert_eq!(reply["state"]["stacks"], json!([{"tabs": [1, 2], "shown": 2}]));
+    otto.bounds(&[2]);
+    // The strip names both: a click on the terminal's tab shows it in the pane's place.
+    let reply = otto.user_click(at(otto.control("pane-tab:1"), 0.3, 0.5));
+    assert_eq!((&reply["state"]["stacks"][0]["shown"], &reply["state"]["focused"]), (&json!(1), &json!(1)));
+    otto.bounds(&[1]);
+    // Its × closes the other, kept behind: one tab is a plain pane again, its strip gone.
+    let reply = otto.user_click(at(otto.control("pane-tab-close:2"), 0.5, 0.5));
+    assert_eq!((pane_ids(&reply), &reply["state"]["stacks"]), (vec![1], &json!([])));
+    assert_eq!(otto.control_opt("pane-tab:1"), None, "no strip");
+}
+
 /// Pane tabs (`pane_tabs`): ⌘T opens a tab in the focused pane, in its place; the one there is
 /// kept behind it, drawn nowhere. ⌘{ and ⌘1–9 show the pane's tabs, ⌘W the next.
 #[test]

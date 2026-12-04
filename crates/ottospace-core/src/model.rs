@@ -4757,7 +4757,6 @@ pub struct Model {
     /// Never empty.
     pub tabs: Vec<Tab>,
     /// Panes holding more than one content (`pane_tabs`), in any tab.
-    #[serde(skip)]
     pub stacks: Vec<stacks::Stack>,
     /// Index into `tabs`.
     pub active: usize,

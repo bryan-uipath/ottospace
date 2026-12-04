@@ -5,7 +5,7 @@ use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 
 /// A pane's tabs, in order; `shown` is the one its layout leaf names. Two or more: a pane of one
 /// content has no stack.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Stack {
     pub tabs: Vec<PaneId>,
     pub shown: PaneId,

@@ -461,6 +461,12 @@ export interface PaneFit {
   stuck?: "no_split" | "at_limit";
 }
 
+/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+export interface Stack {
+  tabs: PaneId[];
+  shown: PaneId;
+}
+
 export interface Tab {
   /** Stable. Requests take the index in `tabs`, not this. */
   id: number;
@@ -1641,6 +1647,8 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
+  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
   layout: Layout | null;
