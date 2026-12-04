@@ -100,7 +100,7 @@ impl Model {
         self.fold_drawer(effects);
     }
 
-    /// The drawer folds into its rail, whatever it shows (a brief, the inspector, the box's line put
+    /// The drawer folds into its rail, whatever it shows (the inspector, the box's line put
     /// aside), but a capture's draft: the user's work in progress. What the toggle opens again is kept.
     pub(super) fn fold_drawer(&mut self, effects: &mut Vec<Effect>) {
         // Nor while the user's editor writes the open box's line (⌃G): its save would find no box.
@@ -120,7 +120,7 @@ impl Model {
         if let Some(talk) = &mut self.talk {
             talk.open = false;
         }
-        (self.brief, self.inspector, self.drawer_open) = (None, None, false);
+        (self.inspector, self.drawer_open) = (None, false);
         if self.compose_host() == Some(super::Host::Drawer) {
             self.put_compose_aside();
         }

@@ -92,6 +92,8 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
+    /// Snoozed by the user: back under Needs you at its time, or at its agent's next news.
+    Snoozed,
     Later,
     /// Done since the local day began, under the active ones.
     DoneToday,
@@ -104,6 +106,7 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
+            Heading::Snoozed => "Snoozed",
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -173,6 +176,14 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     since.map(|at| age(at, now))
 }
 
+/// A snoozed row's fact: when it is back. `until` its time (ms since 1970), `in 52m`; none: at
+/// its agent's next news (its turn ends, it asks, it exits).
+pub(crate) fn back(until: Option<u64>, now: u64) -> String {
+    let Some(until) = until else { return "on reply".into() };
+    // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
+    format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TaskSection {
@@ -221,7 +232,7 @@ impl Segments {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
                 Heading::Done | Heading::DoneToday => s.done += 1,
-                Heading::Later | Heading::Sessions => s.later += 1,
+                Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
         s
@@ -392,6 +403,10 @@ pub struct Task {
     /// A reader of its brief is told so, and not that the user said it.
     #[serde(default)]
     pub title_generated: bool,
+    /// A few words for a title too long for its row (`task_names` flag), as the summarizer gave
+    /// them (`name_from`): drawn in place of the title on its row; its card keeps the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// What was captured for it: each capture's file, as a path inside the materials folder,
     /// e.g. `7-k3f9a2c41b7d/1.json`. Its brief is `brief.md` beside them. The folder is named by
     /// the task's number and a word made up for it: numbers start again in another tasks folder,
@@ -426,6 +441,23 @@ pub struct Task {
     pub extra: crate::marks::Extra,
 }
 
+/// Why a client's `TaskNamed` is refused.
+pub(crate) const NAMES_SHELLS: &str = "only ottospace names a task";
+
+/// The longest title a row shows whole (`Task::needs_name`): a longer one is named.
+pub const NAME_FITS: usize = 26;
+
+/// The longest name kept: a longer answer is no name.
+pub const NAME_MOST: usize = 40;
+
+/// The summarizer's answer as a name: its first line, plain, without quotes or a closing
+/// period. `None`: empty, or longer than `NAME_MOST`.
+pub(crate) fn name_from(answer: &str) -> Option<String> {
+    let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, NAME_MOST + 8);
+    let name = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '.') || c.is_whitespace());
+    Some(name.to_string()).filter(|name| !name.is_empty() && name.chars().count() <= NAME_MOST)
+}
+
 /// How many identity colours there are: hues apart from each other and from the state colours.
 pub const COLOURS: u8 = 8;
 
@@ -442,6 +474,16 @@ pub fn colour_for(tasks: &[Task]) -> u8 {
 }
 
 impl Task {
+    /// What its row says: its name, else its title.
+    pub fn row_title(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.title)
+    }
+
+    /// Its title is too long for its row, and it has no name yet.
+    pub fn needs_name(&self) -> bool {
+        self.name.is_none() && self.title.chars().count() > NAME_FITS
+    }
+
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.
     pub fn file_json(&self) -> serde_json::Value {
         let mut value = serde_json::to_value(self.for_file()).unwrap_or_default();
@@ -792,6 +834,7 @@ impl Tasks {
             materials: Vec::new(),
             note: None,
             title_generated: false,
+            name: None,
             started_at: None,
             finished_at: None,
             made: None,
@@ -1130,6 +1173,16 @@ mod tests {
     }
 
     #[test]
+    fn back_says_when_a_snoozed_task_returns() {
+        let at = |until| back(Some(until), 0);
+        assert_eq!(
+            [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
+            ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
+        );
+        assert_eq!(back(None, 0), "on reply");
+    }
+
+    #[test]
     fn a_snoozed_task_is_hidden_until_its_time() {
         let mut tasks = Tasks::default();
         let a = tasks.add("a".into(), 1, State::NeedsYou);
@@ -1274,6 +1327,7 @@ mod tests {
             materials: Vec::new(),
             note: None,
             title_generated: false,
+            name: None,
             started_at: None,
             finished_at: None,
             made: None,
