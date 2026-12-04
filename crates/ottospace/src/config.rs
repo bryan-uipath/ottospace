@@ -181,6 +181,16 @@ pub fn routines_dir() -> Option<PathBuf> {
     get().home.as_ref().and_then(|home| std::path::absolute(home.join("routines")).ok())
 }
 
+/// The home whose skills folders the Skills section reads: the user's; in a test run
+/// `$OTTOSPACE_SKILLS_HOME`, else none (a test never reads the user's skills).
+pub fn skills_home() -> Option<PathBuf> {
+    let home = match std::env::var_os("OTTOSPACE_E2E") {
+        Some(_) => std::env::var_os("OTTOSPACE_SKILLS_HOME").map(PathBuf::from),
+        None => Some(PathBuf::from(user_home())),
+    };
+    home.filter(|home| !home.as_os_str().is_empty())
+}
+
 /// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
 static NAMED: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
 

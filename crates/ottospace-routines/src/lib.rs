@@ -1,6 +1,6 @@
 //! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
 //! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the next cron fire
-//! after a time the caller passes. Read-only; never follows a link.
+//! after a time the caller passes. Read-only; never follows a link. Also reads skills (`skills`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -10,6 +10,8 @@ use jiff::{SignedDuration, Timestamp};
 use ottospace_core::projects::md_stem;
 use ottospace_core::routines::{Broken, MAX_ROUTINES, Routine, Trigger};
 use serde::Deserialize;
+
+pub mod skills;
 
 /// The largest routine file read; a larger one is broken.
 pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -131,7 +133,7 @@ fn duration(text: &str) -> Option<Duration> {
 }
 
 /// The frontmatter between a first line `---` and the next line `---`, and what follows it.
-fn frontmatter(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn frontmatter(text: &str) -> Option<(&str, &str)> {
     let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
     let end = rest.find("\n---")?;
     let after = rest[end + 4..].trim_start_matches('-');
@@ -162,7 +164,7 @@ fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mu
 
 /// A file's text, if it is small and UTF-8. Opened once, never through a link nor blocking on a
 /// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
-fn plain(path: &Path) -> Result<String, String> {
+pub(crate) fn plain(path: &Path) -> Result<String, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let mut open = std::fs::OpenOptions::new();

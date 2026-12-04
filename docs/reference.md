@@ -1717,6 +1717,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
+| `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 
 - `marks` off: no Marks cell or section, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,
@@ -1862,6 +1863,22 @@ folder only while the section is open (on opening, then every 10 s): no link is 
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire and
 `bypass`, never a name, file or model (design: [routines.md](ai/routines.md)).
+
+### Skills
+
+With `skills` on, Skills on the rail, under Repos, lists the skills your agents can load: each
+folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
+Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
+workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
+you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
+per runner (Agents, Claude, Codex, Claude plugins); in each, the workspace's first (`workspace` on
+the row), then the global ones, by name. A skill listed through a link (`~/.codex/skills/x` →
+`~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
+the description and file. A click or ↵ opens its `SKILL.md` in a viewer. Read only while the section
+is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 600
+skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a folder) and each row's
+`runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
+`OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
 ### Code city
 

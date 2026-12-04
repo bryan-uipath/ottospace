@@ -174,7 +174,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
+export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "marks"
@@ -200,7 +200,8 @@ export type Feature =
   | "web_panes"
   | "dictation"
   | "routines"
-  | "place_box";
+  | "place_box"
+  | "skills";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1038,6 +1039,26 @@ export interface RoutineRow {
   bypass: boolean;
   /** Its latest run's task, or null: none yet. */
   run: { task: number; state: TaskState } | null;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
+export interface SkillsBar {
+  /** There is a home to read and the flag is on. */
+  on: boolean;
+  /** The workspace on show has a folder: its skills are listed too. */
+  workspace: boolean;
+  /** By runner, the workspace's before the global ones, then by name. Never a name or path. */
+  rows: SkillRow[];
+}
+
+export interface SkillRow {
+  runner: "agents" | "claude" | "codex" | "plugins";
+  scope: "workspace" | "global";
+  /** Listed through a link: drawn dimmed. */
+  linked: boolean;
+  /** Its SKILL.md did not read. */
+  broken: boolean;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }
@@ -2596,6 +2617,7 @@ export interface Snapshot {
   repos_bar: ReposGroup[];
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
+  skills_bar: SkillsBar;
   /** Decisions filed from any source (`decision_sources`), null with the flag off. */
   filed: Filed | null;
   /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
