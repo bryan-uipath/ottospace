@@ -7,10 +7,8 @@ import type {
   ExplorerShape,
   ReviewRow,
   ReviewShape,
-  AppWindow,
   CloneDrawn,
   Display,
-  TabOut,
   BugMark,
   BugReport,
   AgentChip,
@@ -295,29 +293,9 @@ function display(value: unknown, at: string): Display {
   };
 }
 
-function appWindow(value: unknown, at: string): AppWindow {
-  const o = fields(value, at);
-  const out: AppWindow = {
-    main: bool(o.main, `${at}.main`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
-    display: orNull(num)(o.display, `${at}.display`),
-    key: bool(o.key, `${at}.key`),
-    fill: bool(o.fill, `${at}.fill`),
-  };
-  if ("frame" in o) out.frame = orNull(rect)(o.frame, `${at}.frame`);
-  if ("frames" in o) out.frames = orNull(num)(o.frames, `${at}.frames`);
-  if ("number" in o) out.number = orNull(num)(o.number, `${at}.number`);
-  return out;
-}
-
 function cutText(value: unknown, at: string): { room: Rect; drawn: number } {
   const o = fields(value, at);
   return { room: rect(o.room, `${at}.room`), drawn: num(o.drawn, `${at}.drawn`) };
-}
-
-function tabOut(value: unknown, at: string): TabOut {
-  const o = fields(value, at);
-  return { tab: num(o.tab, `${at}.tab`), display: num(o.display, `${at}.display`) };
 }
 
 function axis(value: unknown, at: string): Axis {
@@ -393,7 +371,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -792,6 +770,7 @@ function task(value: unknown, at: string): Task {
     session: orNull(sessionLink)(o.session, `${at}.session`),
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
@@ -870,10 +849,6 @@ function draft(value: unknown, at: string): Draft {
 
 function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
   const o = fields(value, at);
-  const shown = (value: unknown, at: string) => {
-    const b = fields(value, at);
-    return { task: num(b.task, `${at}.task`), dir: orNull(str)(b.dir, `${at}.dir`) };
-  };
   return {
     key: orNull(str)(o.key, `${at}.key`),
     pending: num(o.pending, `${at}.pending`),
@@ -881,7 +856,6 @@ function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
     picture: orNull(rect)(o.picture, `${at}.picture`),
     encoded: list(num)(o.encoded, `${at}.encoded`),
     dir: orNull(str)(o.dir, `${at}.dir`),
-    brief: orNull(shown)(o.brief, `${at}.brief`),
   };
 }
 
@@ -1928,8 +1902,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode") return value;
+  if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
+  if (value === "ax_mode" || value === "task_names") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2105,12 +2079,14 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
       offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
+      offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
 }
@@ -2241,7 +2217,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const kinds = [
       "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
-      "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
+      "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",
     ] as const;
     const known = kinds.find((k) => k === kind);
@@ -2324,7 +2300,6 @@ function model(value: unknown, at: string): Model {
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
     capture: orNull(draft)(o.capture, `${at}.capture`),
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
-    brief: orNull(num)(o.brief, `${at}.brief`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
@@ -2708,8 +2683,7 @@ function home(value: unknown, at: string): Home {
 function cityOn(value: unknown, at: string): CityOn {
   if (value === "tab") return value;
   const o = fields(value, at);
-  if ("pane" in o) return { pane: num(o.pane, `${at}.pane`) };
-  return { out: num(o.out, `${at}.out`) };
+  return { pane: num(o.pane, `${at}.pane`) };
 }
 
 function cityDrawn(value: unknown, at: string): CityDrawn {
@@ -3014,8 +2988,6 @@ export function snapshot(value: unknown): Snapshot {
     window: rect(o.window, "window"),
     window_active: bool(o.window_active, "window_active"),
     displays: list(display)(o.displays, "displays"),
-    out: list(tabOut)(o.out, "out"),
-    windows: list(appWindow)(o.windows, "windows"),
     parking: pair(o.parking, "parking"),
     return_key: orNull(str)(o.return_key, "return_key"),
     version: str(o.version, "version"),

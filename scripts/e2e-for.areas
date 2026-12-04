@@ -93,6 +93,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(status_bar|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 /src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat
+/src/(.*/)?(names|task_names|summarize)\.rs                                     task_title_is_named
 /src/(.*/)?dial(\.rs|/)                                                      dial
 /src/(.*/)?(capture|capture_model|collect|picture|gist|secrets)(\.rs|/)      capture
 /src/(.*/)?record(\.rs|/)                                                    records_its_own_window
@@ -101,7 +102,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
 /src/(.*/)?(viewer|viewer_picture|markdown|highlight|syntax|text_runs)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
-/src/(.*/)?(displays|out_window|display|fill)(\.rs|/)                        display|folds|draws_on
+/src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place
 /src/(.*/)?web(\.rs|/)|/src/bin/web_helper\.rs                                web_pane
 /src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review
