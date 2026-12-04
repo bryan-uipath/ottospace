@@ -38,6 +38,7 @@ ottospace            # opens on the Repos list
 | Start empty next time | File ▸ Start Fresh. Otherwise the tabs, splits, the tab on show and the drawer come back after quitting (`restore_layout`), and task agents that were running resume |
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
+| Inspect a web page (DevTools) right / below (`web_panes`, web bundle) | ⌥⌘I / ⌥⌘⇧I on the page; again goes back and forth |
 | Open a web page right / below (`web_panes`, web bundle) | ⌘B / ⌘⇧B, type its address, ↵. ‹ › ↻ in its header, ↗ opens it in your browser; click its address to type another; its profile chip picks whose logins |
 | Browse the checkout's files | ⌘⇧X: the File Explorer. `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff (`review` flag) | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |

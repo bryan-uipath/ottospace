@@ -109,6 +109,25 @@ impl Model {
         }
     }
 
+    /// The user's ⌥⌘I or ⌥⌘⇧I: the focused page's DevTools in a pane `axis` of it, or the one open
+    /// already focused. On a DevTools pane: its page, focused. A page with no address has none.
+    pub(crate) fn web_tools(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        let Some(focused) = self.focused else { return };
+        match self.pane(focused).map(|p| &p.kind) {
+            Some(Kind::WebTools { of }) => self.focus(*of, effects),
+            Some(Kind::Web { url, .. }) if !url.is_empty() => {
+                let tools = Kind::WebTools { of: focused };
+                match self.panes.iter().find(|p| p.kind == tools).map(|p| p.id) {
+                    Some(open) => self.focus(open, effects),
+                    None => {
+                        self.open(tools, axis, Some(focused), effects);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
     /// after ↵), its URL in a field there, all selected.
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
@@ -327,6 +346,34 @@ mod tests {
         m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
         m.update(Action::WebNew { axis: Axis::Right });
         assert_eq!(m.panes.len(), before + 5);
+    }
+
+    #[test]
+    fn the_users_key_opens_a_pages_devtools_beside_it_once() {
+        let mut m = Model::default();
+        let page = web(&mut m);
+        let tools = Kind::WebTools { of: page };
+        assert_eq!(m.refusal(&Action::WebTools { axis: Axis::Down }, Origin::Socket), Some(USERS_ALONE));
+        m.update(Action::WebTools { axis: Axis::Down });
+        let open = m.focused.unwrap_or_default();
+        assert_eq!(m.pane(open).map(|p| &p.kind), Some(&tools));
+        assert!(m.layout.as_ref().is_some_and(|tree| tree.is_split(page, open, Axis::Down, false)));
+        // Its id only in the state: never the page's address.
+        let state = serde_json::to_string(&m.pane(open).map(|p| &p.kind)).unwrap_or_default();
+        assert_eq!(state, format!(r#"{{"type":"web_tools","of":{page}}}"#));
+        // On DevTools: its page. On the page again: the DevTools open, no second.
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.focused, Some(page));
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!((m.focused, m.panes.iter().filter(|p| p.kind == tools).count()), (Some(open), 1));
+        // A page with no address yet, or no page: none.
+        m.update(Action::WebNew { axis: Axis::Right });
+        m.update(Action::MarkCancel);
+        let before = m.panes.len();
+        m.update(Action::WebTools { axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.panes.len(), before + 1);
     }
 
     #[test]

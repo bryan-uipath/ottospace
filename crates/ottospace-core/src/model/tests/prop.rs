@@ -1418,6 +1418,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::WebNew { axis: g.axis() },
+    |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);

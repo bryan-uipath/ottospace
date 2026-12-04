@@ -25,6 +25,8 @@ pub enum Binding {
     /// ⌘B, ⌘⇧B: a web page right or below, its address to type (`web_panes`). ⌘B was Mark Pane's:
     /// `mark_pane`'s count, of ⌘B and ⌘⇧B, is not read.
     NewWebPage,
+    /// ⌥⌘I, ⌥⌘⇧I: the page's DevTools right or below (`web_panes`).
+    WebTools,
     ClosePane,
     FocusNext,
     /// ⌘⌥ arrows. `focus_dir` was ⌘⌃'s: its count is of the old key, so it is not read.
@@ -88,6 +90,7 @@ pub const ALL: &[Binding] = &[
     Binding::PickPane,
     Binding::FileExplorer,
     Binding::NewWebPage,
+    Binding::WebTools,
     Binding::ClosePane,
     Binding::FocusNext,
     Binding::FocusWay,
@@ -144,6 +147,7 @@ impl Binding {
             Binding::PickPane => &[C::PickPane, C::PickPaneDown],
             Binding::FileExplorer => &[C::FileExplorer],
             Binding::NewWebPage => &[C::NewWebPage, C::NewWebPageBelow],
+            Binding::WebTools => &[C::WebTools, C::WebToolsBelow],
             Binding::ClosePane => &[C::ClosePane],
             Binding::FocusNext => &[C::FocusNext, C::FocusPrev],
             Binding::FocusWay => &[C::FocusLeft, C::FocusRight, C::FocusUp, C::FocusDown],
@@ -206,6 +210,7 @@ impl Binding {
             | B::PickPane
             | B::FileExplorer
             | B::NewWebPage
+            | B::WebTools
             | B::ClosePane
             | B::FocusNext
             | B::FocusWay
@@ -255,6 +260,7 @@ impl Binding {
             B::PickPane => "New pane, right / below",
             B::FileExplorer => "File explorer of the checkout",
             B::NewWebPage => "New web page, right / below",
+            B::WebTools => "Inspect page (DevTools), right / below",
             B::ClosePane => "Close pane",
             B::FocusNext => "Next / previous pane",
             B::FocusWay => "Focus that way",
@@ -748,6 +754,7 @@ mod tests {
                 "pick_pane",
                 "file_explorer",
                 "new_web_page",
+                "web_tools",
                 "focus_next",
                 "focus_way",
                 "resize_way",
