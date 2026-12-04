@@ -610,7 +610,7 @@ a space with one tab has no tab row, so it sits on the top row, left of the spli
   row; a click on another space only selects it. Its hover names the key.
 - It takes the room the row has left and moves nothing: short of room for the line it is the
   badge alone, and on a full tab row the badge lies over the row's end. It is not there while the drawer's place shows something else (a new task, a
-  draft, a brief, the inspector).
+  draft, the inspector).
 - Only your own click opens the conversation: a socket client's click on the chip or on the
   selected space does not. The state reply has it as `agent_chip`.
 
@@ -650,7 +650,7 @@ go, at a glance.
 
 Developer ▸ Accessibility Inspector, or "inspector" in the [command palette](#command-palette),
 with an app pane focused: that app's accessibility tree, as ottospace reads it, in the right
-drawer's place. The drawer (a conversation, the new-task box, a draft, a brief) is covered, not
+drawer's place. The drawer (a conversation, the new-task box, a draft) is covered, not
 closed, and comes back as it was when the inspector closes. Showing
 something in the drawer (⌘N, a conversation, a capture) closes the inspector.
 Again, ×, or closing the pane closes it. "Filter the Accessibility Inspector" and "Read the
@@ -763,7 +763,7 @@ was (an app's name, bundle id and window title; a terminal's directory and the p
 and the text under each annotation: for an app pane the labelled accessibility nodes there (read
 once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 
-- The task's row says how many materials it has. Opening the task shows its brief in the drawer; so does Brief in its conversation's header.
+- The task's row says how many materials it has.
 - The files are in `~/.ottospace/materials/<task id>-<a word of its own>/`, readable by you alone: `brief.md`,
   `brief.json`, and for each capture `1.png`, `1.annotated.png`, `1.json`. They are never in the
   tasks folder. A cancelled draft leaves nothing.

@@ -870,10 +870,6 @@ function draft(value: unknown, at: string): Draft {
 
 function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
   const o = fields(value, at);
-  const shown = (value: unknown, at: string) => {
-    const b = fields(value, at);
-    return { task: num(b.task, `${at}.task`), dir: orNull(str)(b.dir, `${at}.dir`) };
-  };
   return {
     key: orNull(str)(o.key, `${at}.key`),
     pending: num(o.pending, `${at}.pending`),
@@ -881,7 +877,6 @@ function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
     picture: orNull(rect)(o.picture, `${at}.picture`),
     encoded: list(num)(o.encoded, `${at}.encoded`),
     dir: orNull(str)(o.dir, `${at}.dir`),
-    brief: orNull(shown)(o.brief, `${at}.brief`),
   };
 }
 
@@ -2324,7 +2319,6 @@ function model(value: unknown, at: string): Model {
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
     capture: orNull(draft)(o.capture, `${at}.capture`),
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
-    brief: orNull(num)(o.brief, `${at}.brief`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),

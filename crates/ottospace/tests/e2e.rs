@@ -7930,11 +7930,10 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     // The markdown sends the reader to the picture first, by its whole path.
     let annotated = kept.join("1.annotated.png");
     assert!(text.contains(&format!("Look at the picture first: `{}`.", annotated.display())), "{text}");
-    // No id: the task on show, else the drawer's, where ↵ started it. Opening the task shows
-    // its brief in the bar; a terminal opened there names the task, so an agent in it can ask.
+    // No id: the task on show, else the drawer's, where ↵ started it. A terminal opened in the
+    // task names it, so an agent in it can ask.
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
-    let reply = otto.call(json!({"cmd": "task_open", "id": 1}));
-    assert_eq!((&reply["state"]["brief"], &reply["capture"]["brief"]["task"]), (&json!(1), &json!(1)));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
     let pane = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
     otto.call(json!({"cmd": "type", "pane": pane, "text": "echo task-$OTTOSPACE_TASK\r"}));
@@ -20179,11 +20178,8 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
         assert!(std::fs::read(dir.join("report.png")).unwrap().starts_with(b"\x89PNG"));
     }
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
-    // Brief in its conversation's header shows the report; `task_brief` names its file.
+    // `task_brief` names its file.
     let id = task["id"].clone();
-    otto.user_click(at(otto.control("talk:talk-brief"), 0.5, 0.5));
-    let shown = otto.call(json!({"cmd": "state"}));
-    assert_eq!((&shown["state"]["brief"], &shown["capture"]["brief"]["task"]), (&id, &id), "{}", shown["capture"]);
     let reply = otto.raw(&json!({"cmd": "task_brief", "id": id}).to_string());
     let said = reply["error"].as_str().unwrap_or_default();
     assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
