@@ -122,14 +122,14 @@ Design note: `docs/ai/attention/plan.md`.
   than the screen.
 - `scripts/e2e-for [<base>]` lists the e2e tests a change can affect, each with why: tests it
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
-  (`scripts/e2e-for.areas`), a smoke set. A path the table does not know prints the full suite
-  instead. `--run` runs them under nextest (the full suite there), `--ci-size` at CI's window. It
-  builds first, then takes the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every
-  checkout's) for the tests alone. It refuses a locked screen, a taken slot, or an e2e run started
-  without it; `--wait` waits instead, in line, smallest selection first (over 20 minutes waiting:
-  by arrival). Agents use `--wait`, never a loop of their own. It never runs `cargo e2e-apps`.
-  `scripts/test-e2e-for.sh` tests it; `scripts/e2e-for --check` fails on a source file the table
-  does not know.
+  (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
+  so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
+  (the full suite there), `--ci-size` at CI's window. It builds first, then takes the machine's one
+  e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
+  a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
+  smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
+  of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
+  `scripts/e2e-for --check` fails on a source file the table does not know.
 - **A pull request merged on local evidence** first runs `scripts/e2e-for --run --wait --ci-size`
   and pastes its summary in the pull request.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with

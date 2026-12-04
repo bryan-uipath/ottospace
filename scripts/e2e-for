@@ -15,7 +15,8 @@ usage: scripts/e2e-for [<base>] [--head <rev>] [--run [--wait]] [--ci-size]
               source file no row knows, fails.
 
 Picked: (a) tests the diff adds or changes in crates/ottospace/tests/e2e.rs; (b) tests of the
-areas the changed paths are in (scripts/e2e-for.areas); (c) a smoke set, always. A path the table
+areas the changed paths are in (scripts/e2e-for.areas); (c) a smoke set, unless no test reads any
+changed path and none is built (docs alone: no test, a summary saying so, with or without --run). A path the table
 does not know, or one that reaches every test, gives the full-suite command instead; `--run` then
 runs the full suite. Never `cargo e2e-apps` (CI's).
 
@@ -41,6 +42,9 @@ E2E = "crates/ottospace/tests/e2e.rs"
 CI_SIZE = "1024x674"
 FULL = "cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked"
 SRC = re.compile(r"^crates/[^/]+/src/")
+# Built into the app or its test, read by no test or not: a change to one still runs smoke (it
+# builds). Outside crates/, what an `include_str!` names (`--check` holds this to them).
+BUILT = re.compile(r"^crates/|^docs/reference\.md$|^docs/ai/agent-runners\.md$|^sdk/test/")
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The slot's lock and queue: per machine, not per checkout; not $TMPDIR, which tests must leave
 # empty. E2E_FOR_* are scripts/test-e2e-for.sh's.
@@ -139,10 +143,10 @@ def select(paths, diff, source, table):
     def pick(name, why):
         picked.setdefault(name, []).append(why)
 
-    for name in smoke:
-        pick(name, "smoke")
+    read = False  # a path some test reads: smoke runs
     for path in paths:
         if path == E2E:
+            read = True
             tests, helpers, stray = e2e_changes(diff, source)
             if stray:
                 everything.append(f"{E2E} (line {stray[0]}, in no item the script can read)")
@@ -176,7 +180,9 @@ def select(paths, diff, source, table):
                 pick(name, f"names {base}")
         hits = [(rx, what) for rx, what in rows if re.search(rx, path)]
         if any(what == "-" for _, what in hits):
+            read = read or bool(BUILT.search(path))
             continue
+        read = True
         if not hits:
             unknown.append(path)
         for rx, what in hits:
@@ -190,6 +196,11 @@ def select(paths, diff, source, table):
                     hit = re.search(what, name)
                     if hit:
                         pick(name, f"{path} (\"{hit.group(0)}\")")
+    # Smoke, unless every path is one no test reads and the build does not (`-`, not BUILT, named by
+    # no test): docs alone run none.
+    if picked or read or not paths:
+        for name in smoke:
+            picked[name] = ["smoke"] + picked.get(name, [])
     # Only tests that exist at the head (a removed one cannot run); a name the table keeps that no
     # test has is said, so the smoke set does not shrink unseen.
     for name in sorted(set(smoke + broad) - set(names)):
@@ -209,6 +220,11 @@ def check(table, source, files):
     for path in files:
         if SRC.search(path) and not any(re.search(rx, path) for rx, _ in rows):
             bad.append(f"no row knows {path}")
+        if path.startswith("crates/") and path.endswith(".rs") and os.path.isfile(path):
+            for m in re.finditer(r'include_(?:str|bytes)!\("([^"]+)"\)', open(path).read()):
+                named = os.path.normpath(os.path.join(os.path.dirname(path), m.group(1)))
+                if not BUILT.search(named):
+                    bad.append(f"{path} includes {named}, not in BUILT (scripts/e2e-for)")
     for line in bad:
         print(f"e2e-for --check: {line}")
     print(f"e2e-for --check: {len(names)} tests, {len(rows)} rows, {'ok' if not bad else f'{len(bad)} problems'}")
@@ -447,6 +463,9 @@ def main(argv):
         why = picked[name]
         print(f"  {name}\n      " + "; ".join(why[:3]) + (f" (+{len(why) - 3} more)" if len(why) > 3 else ""))
     print(f"e2e-for: {len(picked)} tests")
+    if not picked:
+        print(f"\n## e2e-for summary\nno e2e test is affected: no test reads the {len(paths)} changed paths, {where}")
+        return 0
     if not opts.run:
         return 0
     return run_and_sum(sorted(picked), f"{len(picked)} tests picked", source, where, head, opts)
