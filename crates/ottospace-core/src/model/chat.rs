@@ -2088,6 +2088,33 @@ pub(in crate::model) mod tests {
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));
     }
 
+    /// Its session's file going quiet, then busy again, never moves a task whose own agent runs:
+    /// a question it asks keeps it under Needs you (task 151: Running beside its question).
+    #[test]
+    fn a_running_agents_session_file_never_moves_its_task() {
+        const MINUTE: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) };
+        m.tasks.link(id, link);
+        let seen = |m: &mut Model, now: u64, ago: u64| {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+            let (runner, id) = ("claude".to_string(), "s1".to_string());
+            let seen = vec![crate::sessions::Seen { runner, id, last_activity: now - ago, active: ago <= 30_000 }];
+            m.update(Action::SessionsSeen { seen }.sent_by(Origin::System));
+        };
+        let state = |m: &Model| m.tasks.get(id).map(|t| t.state);
+        // A long background run: the turn goes on, the file quiet for four minutes.
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        seen(&mut m, 10 * MINUTE, 4 * MINUTE);
+        assert_eq!(state(&m), Some(State::Running), "its agent says it works");
+        // It asks: the user's, also while the file is written.
+        events(&mut m, &one, vec![card(1, false)]);
+        seen(&mut m, 11 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+    }
+
     /// A turn that ends with a background shell still running is not the user's yet: the agent
     /// goes on when the shell ends.
     #[test]

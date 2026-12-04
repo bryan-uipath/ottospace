@@ -11142,6 +11142,10 @@ impl Model {
     /// `Tick`. `seen`: (runner, id, at work, when its file last changed).
     fn follow_sessions(&mut self, seen: Vec<(String, String, bool, Option<u64>)>) {
         let follows = |task: &Task| {
+            // Its native agent runs: its events say (`chat_state`), not how its file was written.
+            if self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live) {
+                return None;
+            }
             let link = task.session.as_ref()?;
             let (.., active, last) = seen.iter().find(|(runner, id, ..)| (runner, id) == (&link.runner, &link.id))?;
             // Our own agent's last writes, just stopped, are no work of the session's.
