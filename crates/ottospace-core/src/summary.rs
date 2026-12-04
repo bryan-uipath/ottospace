@@ -92,10 +92,15 @@ impl Summary {
         let mut artifacts = Vec::new();
         for a in said.artifacts.into_iter().take(ARTIFACTS_MAX) {
             let url = a.url.filter(|url| link(url, a.kind, seen, hosts));
+            // A pull request's link names it: `#712` from the URL, never the model's word for it.
+            let pr = url.as_deref().filter(|url| crate::prs::openable(url)).and_then(|url| url.rsplit('/').next());
+            let (kind, label) = match pr {
+                Some(number) => (Kind::Pr, format!("#{number}")),
+                None => (a.kind, line(&a.label)?),
+            };
             // No name, nothing to show.
-            let label = line(&a.label)?;
             if !label.is_empty() {
-                artifacts.push(Artifact { kind: a.kind, label, url });
+                artifacts.push(Artifact { kind, label, url });
             }
         }
         Ok(Summary { status, next: line(&said.next)?, needs_you, artifacts })
@@ -256,7 +261,7 @@ mod tests {
         assert_eq!(Summary::parse(&answer(many.into()), &[], &[]).unwrap().artifacts.len(), ARTIFACTS_MAX);
         assert!(Summary::parse(&answer(serde_json::json!([{ "kind": "exe", "ref": "x" }])), &[], &[]).is_err());
         // An artifact with no name is dropped.
-        let unnamed = answer(serde_json::json!([{ "kind": "pr", "ref": " ", "url": PR }]));
+        let unnamed = answer(serde_json::json!([{ "kind": "ticket", "ref": " ", "url": JIRA }]));
         assert!(Summary::parse(&unnamed, &seen(), &[]).unwrap().artifacts.is_empty());
     }
 
@@ -276,6 +281,10 @@ mod tests {
         assert_eq!(url("pr", "https://github.com/o/r/pull/713", &[]), None);
         assert_eq!(url("url", "https://github.com/o/r?q=secret", &[]), None);
         assert_eq!(url("url", "http://github.com/o/r/pull/712", &[]), None);
+        // A pull request's link names it, whatever the model called it.
+        let said = answer(serde_json::json!([{ "kind": "ticket", "ref": "#999", "url": PR }]));
+        let named = &Summary::parse(&said, &seen(), &[]).unwrap().artifacts[0];
+        assert_eq!((named.kind, named.label.as_str()), (Kind::Pr, "#712"));
         // A PR's link must be a pull request's.
         let issue = "https://github.com/o/r/issues/9".to_string();
         let said = answer(serde_json::json!([{ "kind": "pr", "ref": "#9", "url": issue }]));
