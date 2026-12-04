@@ -1238,9 +1238,11 @@ export interface Worktree {
   name: string;
   path: string;
   branch: string | null;
+  /** `git worktree lock`ed: git refuses to remove it, so Delete worktree… says why instead. */
+  locked: boolean;
 }
 
-export interface Repo extends Worktree {
+export interface Repo extends Omit<Worktree, "locked"> {
   worktrees: Worktree[];
 }
 

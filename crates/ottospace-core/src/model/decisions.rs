@@ -1144,7 +1144,12 @@ mod tests {
             name: "app".into(),
             path: "/code/app".into(),
             branch: None,
-            worktrees: vec![crate::repos::Worktree { name: "w".into(), path: "/wt/app/w".into(), branch: None }],
+            worktrees: vec![crate::repos::Worktree {
+                name: "w".into(),
+                path: "/wt/app/w".into(),
+                branch: None,
+                locked: false,
+            }],
         }];
         if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == a) {
             task.repo = Some("/wt/app/w".into());

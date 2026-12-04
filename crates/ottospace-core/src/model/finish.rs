@@ -944,6 +944,7 @@ mod tests {
             name: "swift-robin".into(),
             path: path.to_string(),
             branch: Some("swift-robin".into()),
+            locked: false,
         };
         let worktrees = worktrees.iter().map(tree).collect();
         vec![crate::repos::Repo {
@@ -1772,6 +1773,17 @@ mod tests {
             (effects, m.confirm.is_none()),
             (vec![Effect::Notice { text: crate::repos::TERMINAL_IN.into() }], true)
         );
+    }
+
+    #[test]
+    fn a_locked_worktree_is_not_asked_about_and_the_item_says_why() {
+        let mut m = worktree_menu(WORKTREE);
+        let mut repos = m.repos.clone();
+        repos.iter_mut().flat_map(|r| r.worktrees.iter_mut()).for_each(|w| w.locked = w.path == WORKTREE);
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.row_menu_why(0), Some(crate::repos::LOCKED));
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::LOCKED.into() }], true));
     }
 
     #[test]

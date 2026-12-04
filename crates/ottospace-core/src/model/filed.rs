@@ -385,6 +385,7 @@ mod tests {
                 name: "w".into(),
                 path: "/Users/me/code/app-w".into(),
                 branch: None,
+                locked: false,
             }],
         }];
         let mut f = filing();
