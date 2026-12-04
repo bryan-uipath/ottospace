@@ -32,7 +32,7 @@ struct Shared {
 pub(crate) struct Bridge {
     port: u16,
     shared: Arc<Mutex<Shared>>,
-    inbound: Receiver<(Link, String)>,
+    inbound: Receiver<(Link, u64, String)>,
 }
 
 /// The next link, and the next connection.
@@ -79,14 +79,17 @@ impl Bridge {
         shared.outbound.remove(&link);
     }
 
-    /// The messages DevTools sent since the last look, by link.
-    pub(crate) fn take(&self) -> Vec<(Link, String)> {
+    /// The messages DevTools sent since the last look, by link and connection.
+    pub(crate) fn take(&self) -> Vec<(Link, u64, String)> {
         self.inbound.try_iter().collect()
     }
 
-    /// `text` to link `link`'s DevTools, if connected.
-    pub(crate) fn send(&self, link: Link, text: String) {
-        if let Some((_, out)) = lock(&self.shared).outbound.get(&link) {
+    /// `text` to link `link`'s DevTools, if connected; `to`: only while that connection is (an
+    /// answer, never to the DevTools reloaded since: they may use its id again).
+    pub(crate) fn send(&self, link: Link, to: Option<u64>, text: String) {
+        if let Some((number, out)) = lock(&self.shared).outbound.get(&link)
+            && to.is_none_or(|to| to == *number)
+        {
             let _ = out.send(text);
         }
     }
@@ -94,7 +97,7 @@ impl Bridge {
 
 /// One DevTools page's connection: refused unless its path is a live link's secret. A second
 /// connection of a link (DevTools reloaded) replaces the first.
-fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link, String)>, wake: fn()) {
+fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link, u64, String)>, wake: fn()) {
     if stream.set_read_timeout(Some(HANDSHAKE)).is_err() {
         return;
     }
@@ -128,7 +131,7 @@ fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link,
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let _ = to_main.send((link, text.to_string()));
+                let _ = to_main.send((link, number, text.to_string()));
                 wake();
             }
             Ok(Message::Close(_)) => break,
