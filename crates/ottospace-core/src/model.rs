@@ -1093,9 +1093,11 @@ pub enum Action {
     WebPopOut {
         pane: PaneId,
     },
-    /// The user's ⌘B: a web pane beside the focused one, its address to type; on a web pane, that
-    /// pane's address (`WebAddressEdit`).
-    WebNew,
+    /// The user's ⌘B (`Right`) or ⌘⇧B (`Down`): a web pane `axis` of the focused one, its address
+    /// to type; on a web pane, that pane's address (`WebAddressEdit`).
+    WebNew {
+        axis: Axis,
+    },
     /// The user's click on web pane `pane`'s address: its URL in a field there, all selected;
     /// ↵ (`MarkSubmit`) goes to a web address typed (`Effect::WebLoad`).
     WebAddressEdit {
@@ -3081,7 +3083,7 @@ impl Action {
             | Action::TabEdit { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
-            | Action::WebNew
+            | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
             // And the clone dialog's line.
             | Action::CloneOpen
@@ -3538,7 +3540,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::WebNew | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+            Action::WebNew { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Marks }
@@ -5946,7 +5948,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-            Action::WebNew
+            Action::WebNew { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebAddressEdit { .. }
@@ -7084,7 +7086,7 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            Action::WebNew => self.web_new(Axis::Right, effects),
+            Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
@@ -12992,7 +12994,7 @@ mod tests {
         Action::PrOpen { .. },
         Action::WebProfile { .. },
         Action::WebPopOut { .. },
-        Action::WebNew,
+        Action::WebNew { .. },
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::WebAt { .. },
@@ -13476,7 +13478,7 @@ mod tests {
             Action::PrOpen { path: text() },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::WebPopOut { pane: 1 },
-            Action::WebNew,
+            Action::WebNew { axis: Axis::Down },
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::WebAt { pane: 1, url: text() },
@@ -14507,7 +14509,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebNew
+                    Action::WebNew { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
@@ -22607,7 +22609,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebNew
+                    Action::WebNew { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }

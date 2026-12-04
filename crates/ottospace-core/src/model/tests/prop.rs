@@ -1417,7 +1417,7 @@ const MAKERS: &[Make] = &[
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
     },
     |g| Action::WebPopOut { pane: g.pane() },
-    |_| Action::WebNew,
+    |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
@@ -5879,7 +5879,7 @@ impl Run {
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
         // Or by their ⌘B, or the picker's Web page.
         let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
-        let picked = matches!(action, Action::WebNew | Action::PickerChoose { .. });
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         let back = webs(m) <= webs_before + waiting_webs;
         ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
@@ -6024,7 +6024,7 @@ impl Run {
                 | Action::WorktreeEdit { .. }
                 // And of a web pane's address (⌘B's too).
                 | Action::WebAddressEdit { .. }
-                | Action::WebNew
+                | Action::WebNew { .. }
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
