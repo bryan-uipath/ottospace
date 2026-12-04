@@ -410,24 +410,30 @@ impl Model {
         self.drawable(subject) && !busy && !self.is_ending(subject)
     }
 
-    /// "↻ Restart" under a turn that failed on `rate_limit`: its agent runs here, natively, and
-    /// idles; its session is known; nothing was said since. A new process runs `agent_commands`
-    /// again, so a command that picks an account (`ja claude`) can go on with another.
+    /// "↻ Restart" under a turn that failed on its account's limit (`Structured::limited`): its
+    /// agent runs here, natively, and idles, with no subtask or side question open; its session is
+    /// known; nothing was said since. A new process runs `agent_commands` again, so a command that
+    /// picks an account (`ja claude`) can go on with another.
     pub fn restart_offered(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
-        let t = &chat.transcript;
-        let idle = t.live && t.turn.is_none() && t.cards.is_empty();
-        // Since the user last wrote, or this process started.
-        let mark = |entry: &Entry| {
-            matches!(entry, Entry::User { .. } | Entry::Notice(Notice::Resumed { .. } | Notice::Ended { .. }))
-        };
-        let since = t.items().rev().take_while(|item| !mark(&item.entry));
         let Some(runner) = self.runner_of(subject) else { return false };
+        let t = &chat.transcript;
+        let idle =
+            t.live && !t.busy() && !t.waits_on_subtasks() && chat.btw.as_ref().is_none_or(|b| b.asking().is_none());
+        // The notices after the last words, either side's, or this process's start.
+        let mark = |entry: &Entry| {
+            matches!(
+                entry,
+                Entry::User { .. }
+                    | Entry::Assistant { .. }
+                    | Entry::Notice(Notice::Resumed { .. } | Notice::Ended { .. })
+            )
+        };
         let codes = runner.spec().structured.limited;
         let limited =
             |entry: &Entry| matches!(entry, Entry::Notice(Notice::Failed { kind }) if codes.contains(&kind.as_str()));
-        let failed = since.map(|item| &item.entry).any(limited);
+        let failed = t.items().rev().take_while(|item| !mark(&item.entry)).any(|item| limited(&item.entry));
         let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
         idle && failed && free && self.session_of(subject).is_some()
     }
@@ -1208,8 +1214,13 @@ impl Model {
                 effects.push(Effect::AgentSetModel { task: subject, model });
             }
             // The view's switch, to the same view: its process ends, then its session goes on.
+            // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
             Action::TalkRestart => {
                 let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
+                if let Some(chat) = self.chat_mut(&subject) {
+                    chat.transcript.stopping = true;
+                }
+                self.ending.push(subject.clone());
                 self.switching.push(subject.clone());
                 effects.push(Effect::StopAgent { task: subject });
             }
@@ -2643,11 +2654,39 @@ pub(in crate::model) mod tests {
         assert_eq!(m.talk_view(&one), View::Native, "in the same view");
         m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
         assert!(!m.restart_offered(&one), "a new process has not failed");
+        // A later turn that answered: no offer.
+        events(&mut m, &one, fail("rate_limit"));
+        let said = Event::Text { text: crate::transcript::Text::new("ok") };
+        events(&mut m, &one, vec![said, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(!m.restart_offered(&one), "answered since");
         // Failed again, then the user writes: the offer goes, the message is theirs to send.
         events(&mut m, &one, fail("rate_limit"));
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
         assert!(!m.restart_offered(&one), "said since");
+    }
+
+    /// A message written while Restart's process ends is the new process's, sent once.
+    #[test]
+    fn a_message_during_a_restart_goes_to_the_new_process_once() {
+        let mut m = two_live();
+        let one = first(&m);
+        let link = crate::sessions::Link {
+            runner: "claude".into(),
+            id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
+            state: None,
+        };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } }]);
+        assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
+        typed(&mut m, "go on");
+        assert_eq!(m.update(Action::TalkSend), [], "never to the process that stops");
+        let exited = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        let starts =
+            exited.iter().filter(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })).count();
+        assert_eq!(starts, 1, "{exited:?}");
+        let again = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(again, [Effect::AgentSend { task: one.clone(), text: "go on".into() }]);
     }
 
     /// Stop while a switch waits for the process to end: nothing starts after.

@@ -8924,9 +8924,10 @@ impl Model {
                 // Stopped with a message written meanwhile, on show: gone on with now that it is gone.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 let queued = self.chat(&subject).is_some_and(|chat| chat.queued.is_some());
-                let resume = shown && queued && self.ending.contains(&subject);
-                // A switch of view: the session goes on in the other once this one is gone.
+                // A switch of view (or a restart): the session goes on in the other once this one
+                // is gone, and a message written meanwhile with it, once.
                 let switched = self.chat_exited(&subject);
+                let resume = shown && queued && self.ending.contains(&subject) && !switched;
                 // What its session's file shows of the last moments is ours, not another terminal's.
                 if let Some((runner, id)) = self.session_of(&subject).filter(|_| ran) {
                     let now = self.now;
