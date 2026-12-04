@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tungstenite::{Error, Message};
@@ -38,10 +38,6 @@ pub(crate) struct Bridge {
 /// The next link, and the next connection.
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Bridge {
     /// Listens on 127.0.0.1, a port the system picks. `wake`: a message came in.
     pub(crate) fn start(wake: fn()) -> Option<Bridge> {
@@ -68,13 +64,13 @@ impl Bridge {
     pub(crate) fn link(&self) -> Option<(Link, String)> {
         let secret = crate::collect::new_word()?;
         let link = NEXT.fetch_add(1, Ordering::Relaxed);
-        lock(&self.shared).secrets.insert(secret.clone(), link);
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).secrets.insert(secret.clone(), link);
         Some((link, format!("127.0.0.1:{}/{secret}", self.port)))
     }
 
     /// Link `link` ended: its secret and its connection too.
     pub(crate) fn forget(&self, link: Link) {
-        let mut shared = lock(&self.shared);
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         shared.secrets.retain(|_, of| *of != link);
         shared.outbound.remove(&link);
     }
@@ -87,7 +83,7 @@ impl Bridge {
     /// `text` to link `link`'s DevTools, if connected; `to`: only while that connection is (an
     /// answer, never to the DevTools reloaded since: they may use its id again).
     pub(crate) fn send(&self, link: Link, to: Option<u64>, text: String) {
-        if let Some((number, out)) = lock(&self.shared).outbound.get(&link)
+        if let Some((number, out)) = self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbound.get(&link)
             && to.is_none_or(|to| to == *number)
         {
             let _ = out.send(text);
@@ -104,7 +100,7 @@ fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link,
     let found = std::cell::Cell::new(None);
     let accepted = tungstenite::accept_hdr(stream, |request: &tungstenite::handshake::server::Request, response| {
         let secret = request.uri().path().trim_start_matches('/');
-        found.set(lock(shared).secrets.get(secret).copied());
+        found.set(shared.lock().unwrap_or_else(PoisonError::into_inner).secrets.get(secret).copied());
         match found.get() {
             Some(_) => Ok(response),
             None => {
@@ -121,7 +117,7 @@ fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link,
     let (out, outbound) = channel();
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     {
-        let mut shared = lock(shared);
+        let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
         // Its link forgotten during the handshake: nothing to connect to.
         if !shared.secrets.values().any(|of| *of == link) {
             return;
@@ -152,7 +148,7 @@ fn connection(stream: TcpStream, shared: &Mutex<Shared>, to_main: &Sender<(Link,
         }
     }
     // Closed from its side: its answers have nowhere to go, unless a newer connection took over.
-    let mut shared = lock(shared);
+    let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
     if shared.outbound.get(&link).is_some_and(|(of, _)| *of == number) {
         shared.outbound.remove(&link);
     }
