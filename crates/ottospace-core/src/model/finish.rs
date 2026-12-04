@@ -358,7 +358,7 @@ impl Model {
         }
         let of = Owner::Task { id };
         let at = self.shown_spaces().iter().position(|space| space.of == of)?;
-        let shown = *self.shown_space() == of;
+        let shown = *self.space() == of;
         self.hide_space(Some(at), effects);
         // What was open in it ends with the task: asked first if a terminal ran something.
         while let Some(at) = (0..self.tabs.len()).find(|at| self.tabs[*at].space == of && *at != self.active) {

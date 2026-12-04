@@ -182,7 +182,6 @@ export type Feature =
   | "transcripts"
   | "slots"
   | "agent_mode"
-  | "multi_monitor"
   | "decisions"
   | "code_city"
   | "city_live_layer"
@@ -1550,7 +1549,7 @@ export interface RowMenu {
   worktree: string | null;
   /** An app pane's or a slot's ⋯ (`slots` on), by pane: Create slot…, or Edit slot… and Clear slot. */
   pane: PaneId | null;
-  /** A tab of the tab row, by its `id` (a right click opened it): Rename, Fold out (`multi_monitor` on), Close. */
+  /** A tab of the tab row, by its `id` (a right click opened it): Rename, Close. */
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
@@ -1560,7 +1559,7 @@ export interface RowMenu {
   items: {
     item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
-      | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
+      | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model";
     label: string;
     why: string | null;
@@ -1967,30 +1966,6 @@ export interface Display {
   main: boolean;
 }
 
-/** A tab folded out to its own window on another display. */
-export interface TabOut {
-  tab: number;
-  display: number;
-}
-
-/** An ottospace window: the main one (`main`), or a tab out's. */
-export interface AppWindow {
-  main: boolean;
-  /** The tab it shows; null for Home in the main window. */
-  tab: number | null;
-  /** Its display's place in `displays`, if known. */
-  display: number | null;
-  /** The keyboard is there. */
-  key: boolean;
-  /** It fills its display: the main one's `fill_display`, or a tab out's own. */
-  fill: boolean;
-  /** A tab out's window, once open: its frame and the frames it drew. Absent for the main one. */
-  frame?: Rect | null;
-  frames?: number | null;
-  /** Its window number, for `screencapture -l`. */
-  number?: number | null;
-}
-
 /** A display `displaysSet` makes up, in a test run. */
 export interface MadeUpDisplay {
   uid: string;
@@ -2116,8 +2091,8 @@ export interface Home {
   counts: Record<Group, number>;
 }
 
-/** Where a city is: the main window's empty tab, an empty pane, or a folded-out tab. */
-export type CityOn = "tab" | { pane: number } | { out: number };
+/** Where a city is: the empty tab on show, or an empty pane. */
+export type CityOn = "tab" | { pane: number };
 
 /** The code city of the first empty place on show that draws one (`code_city`): a picture
  * rendered on the GPU. Counts and rectangles, no name. */
@@ -2490,10 +2465,6 @@ export interface Snapshot {
   window_active: boolean;
   /** The displays, left to right: by place, never a uid or a name. */
   displays: Display[];
-  /** Each tab folded out to another display: its id, and its display's place in `displays`. */
-  out: TabOut[];
-  /** The main window first, then each tab out's. */
-  windows: AppWindow[];
   /** Where parked windows go: `[x, y]`. */
   parking: [number, number];
   return_key: string | null;
