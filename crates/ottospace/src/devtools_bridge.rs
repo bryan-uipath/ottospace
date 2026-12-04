@@ -168,14 +168,16 @@ pub(crate) fn top_id(text: &str) -> Option<(std::ops::Range<usize>, i64)> {
                 while i < bytes.len() && bytes[i] != b'"' {
                     i += if bytes[i] == b'\\' { 2 } else { 1 };
                 }
+                // An unclosed string: no message.
+                if i >= bytes.len() {
+                    return None;
+                }
                 // `"id":` at the top: its number follows.
                 if depth == 1 && key && text.get(start..i) == Some("id") {
-                    let rest = &text[i + 1..];
-                    let colon = rest.find(':')?;
-                    let from = i + 1 + colon + 1 + (rest[colon + 1..].len() - rest[colon + 1..].trim_start().len());
-                    let len =
-                        text[from..].find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(text.len() - from);
-                    return Some((from..from + len, text[from..from + len].parse().ok()?));
+                    let value = text.get(i + 1..)?.trim_start().strip_prefix(':')?.trim_start();
+                    let from = text.len() - value.len();
+                    let len = value.find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(value.len());
+                    return Some((from..from + len, value.get(..len)?.parse().ok()?));
                 }
             }
             b'{' => (depth, key) = (depth + 1, true),
@@ -202,6 +204,11 @@ mod tests {
         assert_eq!(find(r#"{"result":{"id":3,"x":"\"id\":9"}, "id" : 12}"#), Some(("12".to_string(), 12)));
         assert_eq!(find(r#"{"method":"DOM.childNodeInserted","params":{"id":1}}"#), None);
         assert_eq!(find(r#"{"x":["id",{"id":2}],"id":-1}"#), Some(("-1".to_string(), -1)));
+        // Cut short or odd: none, never a panic.
+        for odd in [r#"{"id"#, r#"{"id\"#, r#"{"id":"#, r#"{"id": x}"#, r#"{"id""#] {
+            assert_eq!(top_id(odd), None, "{odd}");
+        }
+        assert_eq!(find(r#"{"é":1,"id":3}"#), Some(("3".to_string(), 3)));
         let deep = format!(r#"{{"id":5,"result":{}{}}}"#, "[".repeat(5000), "]".repeat(5000));
         assert_eq!(find(&deep), Some(("5".to_string(), 5)));
     }
