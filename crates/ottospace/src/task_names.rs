@@ -5,6 +5,7 @@
 use std::process::Command;
 
 use gpui::{Context, Window};
+use ottospace_core::features::Feature;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, Origin};
 
@@ -36,6 +37,10 @@ impl Workspace {
 
     /// The next queued title to the summarizer, its answer to the core, then the one after.
     fn name_next(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The flag turned off: no title more goes out (the core asks again once it is on).
+        if !self.on(Feature::TaskNames) {
+            self.naming.clear();
+        }
         if self.naming.is_empty() {
             self.naming_busy = false;
             return;

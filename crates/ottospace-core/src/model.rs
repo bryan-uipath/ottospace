@@ -6532,6 +6532,7 @@ impl Model {
         let out_from = self.out_from();
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
+        let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6593,7 +6594,7 @@ impl Model {
         self.settle_agent();
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
-        self.settle_names(&mut effects);
+        self.settle_names(ticked, &mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -10623,6 +10624,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
+            || self.names_wanted().next().is_some()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -10643,7 +10645,9 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold]
+        // A name wanted: due now.
+        let names = self.names_wanted().next().map(|_| 0);
+        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, names]
             .into_iter()
             .flatten()
             .min()
@@ -14427,6 +14431,7 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -14504,7 +14509,6 @@ mod tests {
                     {
                         Some(crate::dictation::SHELLS_ALONE)
                     }
-                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -22528,6 +22532,7 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -22605,7 +22610,6 @@ mod tests {
                     {
                         Some(crate::dictation::SHELLS_ALONE)
                     }
-                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {

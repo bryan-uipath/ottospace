@@ -192,6 +192,7 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "task_names"
   | "session_waits"
   | "projects"
   | "terminal_tasks"

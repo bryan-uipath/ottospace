@@ -8009,7 +8009,7 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .when(row.current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .children(task_title_cells(task))
+                            .children(task_title_cells(task, self.on(Feature::TaskNames)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact))),
                     )
@@ -9824,11 +9824,12 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
     dir.into_iter().chain(program.map(str::to_string)).collect::<Vec<_>>().join(" · ")
 }
 
-/// A task's priority and title (its name, if it has one), as cells of a row.
-fn task_title_cells(task: &Task) -> impl Iterator<Item = Div> {
+/// A task's priority and title (its name, if it has one and `named`: `task_names` on), as cells of a row.
+fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
     // Only P1 is said: the other priorities are on the card.
     let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    priority.into_iter().chain([cut_text(task.row_title().to_string()).flex_1()])
+    let title = if named { task.row_title() } else { &task.title };
+    priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
 }
 
 /// A task's tags as a cell at the end of its row, no wider than `width`. No tags: no cell.

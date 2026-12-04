@@ -26,7 +26,7 @@ const ANSWER_MAX: u64 = 16 * 1024;
 pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
-    let mut child = command.spawn().map_err(|why| format!("the translator did not start: {why}"))?;
+    let mut child = command.spawn().map_err(|why| format!("the agent CLI did not start: {why}"))?;
     let group = child.id() as libc::pid_t;
     let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
     let input = input.to_string();
@@ -48,20 +48,20 @@ pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String
         Err(_) => {
             gone();
             let _ = child.wait();
-            return Err("the translator took too long".into());
+            return Err("the agent CLI took too long".into());
         }
     };
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(out),
-            Ok(Some(_)) => return Err("the translator failed".into()),
+            Ok(Some(_)) => return Err("the agent CLI failed".into()),
             Ok(None) if started.elapsed() > TIMEOUT => {
                 gone();
                 let _ = child.wait();
-                return Err("the translator took too long".into());
+                return Err("the agent CLI took too long".into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(why) => return Err(format!("the translator: {why}")),
+            Err(why) => return Err(format!("the agent CLI: {why}")),
         }
     }
 }

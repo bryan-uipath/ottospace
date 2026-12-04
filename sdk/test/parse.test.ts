@@ -392,6 +392,15 @@ test("a web pane parses, and its flag: never a URL", () => {
   assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
 });
 
+test("task_names parses as a flag, and a task's name as its row's words", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, snoozed_until: null, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
+  assert.deepEqual(parsed.state.features, ["task_names"]);
+  assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
+});
+
 test("a calendar reply parses whole, and with no feed says only that", () => {
   // `a_reply_serializes_as_the_sdk_fixture_says` (ottospace-core) holds this file to the Rust types.
   const fixture: Record<string, unknown> = JSON.parse(readFileSync(join(import.meta.dirname, "calendar.json"), "utf8"));

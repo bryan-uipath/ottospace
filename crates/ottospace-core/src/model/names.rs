@@ -6,21 +6,32 @@ use crate::features::Feature;
 use crate::tasks::{self, Heading, TaskId};
 
 impl Model {
-    /// Asks once a run for the name of each task on show whose title is too long for its row:
-    /// what needs you, runs, waits, or was done today (an older done task is not drawn).
-    pub(super) fn settle_names(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::TaskNames) {
-            return;
-        }
-        let asked = &self.naming;
-        let wanted: Vec<(TaskId, String)> = self
-            .task_places()
-            .into_iter()
-            .filter(|place| place.heading != Heading::Done && place.task.needs_name())
-            .filter(|place| !asked.contains(&place.task.id))
+    /// Each task on show whose title is too long for its row, not yet asked for this run: what
+    /// needs you, runs, waits, or was done today (an older done task is not drawn). None while
+    /// the flag is off.
+    pub(super) fn names_wanted(&self) -> impl Iterator<Item = (TaskId, String)> {
+        let on = self.features.on(Feature::TaskNames);
+        let places = if on { self.task_places() } else { Vec::new() };
+        let wanted = places.into_iter().filter(|place| place.heading != Heading::Done && place.task.needs_name());
+        let wanted: Vec<(TaskId, String)> = wanted
+            .filter(|place| !self.naming.contains(&place.task.id))
             .map(|place| (place.task.id, place.task.title.clone()))
             .collect();
-        for (id, title) in wanted {
+        wanted.into_iter()
+    }
+
+    /// On a tick, which every path carries out (`due` asks for one), asks once a run for each
+    /// wanted name. The flag off: what was asked and not answered may be asked again.
+    pub(super) fn settle_names(&mut self, ticked: bool, effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::TaskNames) {
+            let tasks = &self.tasks;
+            self.naming.retain(|id| tasks.get(*id).is_some_and(|task| task.name.is_some()));
+            return;
+        }
+        if !ticked {
+            return;
+        }
+        for (id, title) in self.names_wanted().collect::<Vec<_>>() {
             self.naming.push(id);
             effects.push(Effect::NameTask { id, title });
         }
@@ -56,17 +67,21 @@ mod tests {
         m.update(Action::TaskNamed { id, answer }.sent_by(Origin::System));
     }
 
+    fn tick(m: &mut Model) -> Vec<u32> {
+        asked(&m.update(Action::Tick { now: 5 }))
+    }
+
     #[test]
-    fn a_long_title_is_named_once_and_its_row_draws_the_name() {
+    fn a_long_title_is_named_once_at_the_next_tick_and_its_row_draws_the_name() {
         let mut m = Model::default();
-        let effects = add(&mut m, LONG, State::NeedsYou);
-        assert_eq!(
-            effects.iter().find(|e| matches!(e, Effect::NameTask { .. })),
-            Some(&Effect::NameTask { id: 1, title: LONG.into() })
-        );
-        // Asked: not again, answered or not.
-        assert!(asked(&m.update(Action::Tick { now: 5 })).is_empty());
-        named(&mut m, 1, Ok("\"Snooze loses focus.\"\n".into()));
+        // Asked only on a tick: every path carries a tick's effects out (a restore's at start too).
+        assert!(asked(&add(&mut m, LONG, State::NeedsYou)).is_empty());
+        assert!(m.due(5));
+        let effects = m.update(Action::Tick { now: 5 });
+        assert!(effects.contains(&Effect::NameTask { id: 1, title: LONG.into() }));
+        // Asked: not again, answered or not, and no tick is due for it.
+        assert!(!m.due(5) && tick(&mut m).is_empty());
+        named(&mut m, 1, Ok("\"Snooze loses focus\".\n".into()));
         let task = m.tasks.get(1).unwrap();
         assert_eq!((task.row_title(), task.title.as_str()), ("Snooze loses focus", LONG));
         assert_eq!(m.card(1, 0).map(|card| card.title), Some(LONG.to_string()));
@@ -78,14 +93,28 @@ mod tests {
     #[test]
     fn a_short_title_an_old_done_task_and_a_flag_off_ask_for_none() {
         let mut m = Model::default();
-        assert!(asked(&add(&mut m, "Fix login", State::NeedsYou)).is_empty());
-        assert!(asked(&add(&mut m, LONG, State::Done)).is_empty());
+        add(&mut m, "Fix login", State::NeedsYou);
+        add(&mut m, LONG, State::Done);
+        assert!(tick(&mut m).is_empty());
         m.update(Action::SetFeatures { features: Features::default() });
-        assert!(asked(&add(&mut m, LONG, State::Running)).is_empty());
+        add(&mut m, LONG, State::Running);
+        assert!(!m.due(5) && tick(&mut m).is_empty());
         // On again: the running one is asked for, the done one still not.
-        let effects = m.update(Action::SetFeatures { features: Features::all() });
+        m.update(Action::SetFeatures { features: Features::all() });
         assert!(m.features.on(Feature::TaskNames));
-        assert_eq!(asked(&effects), [3]);
+        assert_eq!(tick(&mut m), [3]);
+    }
+
+    #[test]
+    fn asked_then_off_and_on_again_is_asked_again() {
+        let mut m = Model::default();
+        add(&mut m, LONG, State::NeedsYou);
+        assert_eq!(tick(&mut m), [1]);
+        m.update(Action::SetFeatures { features: Features::default() });
+        // Its answer while off is dropped (the flag's action).
+        named(&mut m, 1, Ok("Snooze loses focus".into()));
+        m.update(Action::SetFeatures { features: Features::all() });
+        assert_eq!(tick(&mut m), [1]);
     }
 
     #[test]

@@ -431,7 +431,7 @@ pub struct Task {
 }
 
 /// Why a client's `TaskNamed` is refused.
-pub const NAMES_SHELLS: &str = "only ottospace names a task";
+pub(crate) const NAMES_SHELLS: &str = "only ottospace names a task";
 
 /// The longest title a row shows whole (`Task::needs_name`): a longer one is named.
 pub const NAME_FITS: usize = 26;
@@ -441,10 +441,9 @@ pub const NAME_MOST: usize = 40;
 
 /// The summarizer's answer as a name: its first line, plain, without quotes or a closing
 /// period. `None`: empty, or longer than `NAME_MOST`.
-pub fn name_from(answer: &str) -> Option<String> {
+pub(crate) fn name_from(answer: &str) -> Option<String> {
     let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, NAME_MOST + 8);
-    let name = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*') || c.is_whitespace());
-    let name = name.strip_suffix('.').unwrap_or(name).trim();
+    let name = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '.') || c.is_whitespace());
     Some(name.to_string()).filter(|name| !name.is_empty() && name.chars().count() <= NAME_MOST)
 }
 
