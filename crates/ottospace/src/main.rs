@@ -8942,7 +8942,9 @@ impl Workspace {
         // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
+        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        let header = self.on(Feature::PaneTabs);
+        let others = shown.iter().filter(|space| !header && space.of != selected && space.of != Owner::Home).count();
         let titled = usize::from(selected != Owner::Home);
         let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
         let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
@@ -8955,13 +8957,7 @@ impl Workspace {
         let selected_width = selected_width.max(share);
         let compact = share < MIN_SPACE;
         let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
-        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
-        let header = self.on(Feature::PaneTabs);
-        let badges = match header {
-            true => 0,
-            false if fits(others) => others,
-            false => (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0),
-        };
+        let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
         // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
         let titles: Vec<String> =
             shown.iter().filter(|_| compact).map(|space| self.model.space_title(&space.of)).collect();
@@ -8990,7 +8986,7 @@ impl Workspace {
                 _ => drawn.filter(|place| target.is_none_or(|at| *place < at)).last().map(|place| (place, true)),
             };
         }
-        let more = if header { 0 } else { others - badges };
+        let more = others - badges;
         let dots = self.model.listen_dots();
         // A working space's mark breathes, slowly and faintly; under Reduce Motion it stays lit.
         let breath = space_breath(dial::calm());
@@ -9006,8 +9002,9 @@ impl Workspace {
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
-            let heard = dots
-                .contains(&ottospace_core::listen::Dot::Space(of.clone()))
+            // As the header, Home's icon carries the dot of a space not drawn.
+            let heard = (dots.contains(&ottospace_core::listen::Dot::Space(of.clone()))
+                || (header && dot_in_more && of == Owner::Home))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
@@ -9157,8 +9154,8 @@ impl Workspace {
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed.
-                .when(of != Owner::Home && !renaming, |d| {
+                // Home's is not carried: nothing goes before it. Nor one whose name is typed, nor the header's.
+                .when(of != Owner::Home && !renaming && !header, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),

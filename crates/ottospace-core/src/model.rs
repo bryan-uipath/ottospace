@@ -11282,7 +11282,7 @@ impl Model {
         // ⌘⌥1–9 go to marks, and are no command's; ⌘⌃1–9 to workspaces, retired by tabs in panes.
         let (feature, retired) = match binding {
             Binding::MarkNumber => (Some(Feature::Marks), None),
-            Binding::SpaceNumber => (None, Some(Feature::PaneTabs)),
+            Binding::SpaceNumber => (None, Command::NextSpace.retired_by()),
             _ => (
                 binding.commands().iter().find_map(|command| command.feature()),
                 binding.commands().iter().find_map(|command| command.retired_by()),
