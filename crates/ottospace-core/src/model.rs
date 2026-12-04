@@ -11510,10 +11510,17 @@ impl Model {
         self.listed(runner, id).is_some_and(Self::found_runs) || self.pane_runs(runner, id)
     }
 
-    /// How many things need the user: the tasks, and with `terminal_tasks` the terminal sessions.
+    /// How many things need the user: the tasks (not those snoozed until their agent's news), and
+    /// with `terminal_tasks` the terminal sessions.
     pub fn needs_you(&self) -> usize {
         let cards = self.session_cards().into_iter().filter(|c| c.state == sessions::CardState::NeedsYou).count();
-        self.tasks.needs_you() + cards
+        self.tasks.needs_you() - self.snoozed_needing() + cards
+    }
+
+    /// Tasks under Needs you by state that the user snoozed in their header: listed under Snoozed.
+    pub(crate) fn snoozed_needing(&self) -> usize {
+        let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
+        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
     }
 
     /// The sessions in panes that need the user and are no task's nor hidden: each counts as a task would.
