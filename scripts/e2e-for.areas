@@ -34,7 +34,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^\.github/(dependabot\.yml|pull_request_template\.md)$                       -
 ^\.github/workflows/                                                         -
 ^sdk/                                                                        -
-^install\.sh$|^deny\.toml$                                                   -
+^install\.sh$|^deny\.toml$|^duped\.json$                                     -
 ^scripts/                                                                    -
 ^crates/ottospace/skill/                                                     -
 ^crates/ottospace/src/bin/                                                   -
