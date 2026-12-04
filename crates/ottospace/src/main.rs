@@ -92,6 +92,8 @@ mod confirm;
 mod control;
 mod conversation;
 mod decisions;
+#[cfg(feature = "web")]
+mod devtools_bridge;
 mod dial;
 mod dialog;
 mod dictate;
@@ -718,14 +720,15 @@ const HOME_SPACE: f32 = 41.;
 const TRAFFIC_LIGHTS: f32 = 80.;
 /// The narrowest a tab shrinks to when the strip is full: a few letters of its title and its ×.
 const MIN_TAB: f32 = 80.;
-/// The left rail's width, and the section list's beside it.
+/// The left rail's width.
 const RAIL: f32 = 56.;
-const SECTION: f32 = 260.;
 /// Height of every rail cell (left and right) and of the section panel's header: the open cell
 /// and the header end on one line.
 const RAIL_CELL: f32 = 40.;
 /// The drawer is never narrower than this, unless the window is.
 const MIN_DRAWER: f32 = ottospace_core::talk::MIN_WIDTH;
+/// What a drag of the sidebar's right edge carries.
+struct DraggedSidebarEdge;
 /// Height of a pane's header (label and close button).
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
@@ -1068,6 +1071,9 @@ fn keymap() -> Vec<KeyBinding> {
         // the menu and palette.
         KeyBinding::new("cmd-b", crate::commands::NewWebPage, None),
         KeyBinding::new("cmd-shift-b", crate::commands::NewWebPageBelow, None),
+        // The page's DevTools right or below: Chrome's ⌥⌘I.
+        KeyBinding::new("cmd-alt-i", crate::commands::WebTools, None),
+        KeyBinding::new("cmd-alt-shift-i", crate::commands::WebToolsBelow, None),
         KeyBinding::new("cmd-'", MarkJump, None),
         KeyBinding::new("cmd-h", Hide, None),
         // Asks first while a terminal runs (`ask_quit`): ⌘Q sits next to ⌘W.
@@ -1347,8 +1353,8 @@ struct Workspace {
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
-    /// Tasks waiting for the summarizer's name (`task_names`), and whether a call runs.
-    naming: Vec<(TaskId, String)>,
+    /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
+    naming: Vec<Effect>,
     naming_busy: bool,
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
@@ -2749,7 +2755,9 @@ impl Workspace {
                 Effect::Translate { pane, card, words } => {
                     self.dictate_translate(*pane, *card, words.clone(), window, cx)
                 }
-                Effect::NameTask { id, title } => self.name_task(*id, title.clone(), window, cx),
+                Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } | Effect::SummarizeTask { .. } => {
+                    self.summarize_effect(effect, window, cx)
+                }
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
@@ -7491,13 +7499,14 @@ impl Workspace {
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
+        let width = self.slides.sidebar;
         div()
             .id("bar")
-            .w(px(SECTION))
+            .w(px(width))
             // Min and max too: the layout first sizes a flex item by its content, ignoring `w`. Text
             // measured then with no width is never cut, and `truncate` shows no ellipsis.
-            .min_w(px(SECTION))
-            .max_w(px(SECTION))
+            .min_w(px(width))
+            .max_w(px(width))
             .h_full()
             .flex()
             .flex_col()
@@ -7518,6 +7527,11 @@ impl Workspace {
     /// What names `pane` where a word must (a drag's chip, a pane tab): its title, else its kind's.
     pub(crate) fn pane_label(&self, pane: &Pane) -> SharedString {
         label_of(&pane.kind, self.pane_title(pane))
+    }
+
+    /// The sidebar's edge dragged to `x` in the window: its width reaches from the rail to there.
+    fn sidebar_edge_moved(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
@@ -7542,6 +7556,7 @@ impl Workspace {
             Kind::Web { url, .. } => {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
+            Kind::WebTools { .. } => "DevTools".into(),
         }
     }
 
@@ -7922,7 +7937,11 @@ impl Workspace {
                         self.task_live(row)
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
-                    .children(self.task_pending(id, row, cx)),
+                    .children(self.task_pending(id, row, cx))
+                    // What its agent's last reply needs, summarized: the agent's words, drawn only.
+                    .children(
+                        self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                    ),
             )
             .child(actions)
             .child(self.controls.mark(format!("task:{id}")))
@@ -8663,6 +8682,11 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::WebTools { of } = &pane.kind {
+            match self.model.pane(*of) {
+                Some(_) => self.web_body(id, "", cx),
+                None => div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its page closed").into_any_element(),
+            }
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -9942,6 +9966,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Review { .. } => "Review".into(),
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
+        Kind::WebTools { .. } => "DevTools".into(),
     }
 }
 
@@ -10292,6 +10317,9 @@ impl Workspace {
             .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<talk::DraggedEdge>, window, cx| {
                 this.drawer_edge_moved(f32::from(e.event.position.x), window, cx);
             }))
+            .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<DraggedSidebarEdge>, window, cx| {
+                this.sidebar_edge_moved(f32::from(e.event.position.x), window, cx);
+            }))
             // A release ends the drag, so a later drag elsewhere does not extend this selection.
             // The user's release also ends a `mouse` request's hold.
             .on_mouse_up(
@@ -10576,6 +10604,18 @@ impl Workspace {
                     false => cx.propagate(),
                 }
             }))
+            .on_action(cx.listener(
+                |this, _: &crate::commands::WebTools, window, cx| match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Right }, this.input, window, cx)),
+                    false => cx.propagate(),
+                },
+            ))
+            .on_action(cx.listener(|this, _: &crate::commands::WebToolsBelow, window, cx| {
+                match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx)),
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))
@@ -10663,7 +10703,11 @@ impl Render for Workspace {
             }
             _ => None,
         });
-        self.web.sync(webs.collect());
+        let tools = self.model.panes.iter().filter_map(|p| match p.kind {
+            Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
+            _ => None,
+        });
+        self.web.sync(webs.collect(), tools.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -10754,6 +10798,9 @@ impl Render for Workspace {
         // The sidebar and the drawer are overlays: the panes lie as with both collapsed.
         let left = RAIL;
         let half = f32::from(window.viewport_size().width) / 2.;
+        // A width dragged in a wider window leaves the panes and its edge in reach in this one.
+        let widest = ((f32::from(window.viewport_size().width) - RAIL) / 2.).max(ottospace_core::sidebar::MIN_WIDTH);
+        self.slides.sidebar = self.model.sidebar_width.min(widest);
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
@@ -10767,7 +10814,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() { SECTION } else { 0. };
+        let shown_left = left + if self.model.sidebar.is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
@@ -10787,7 +10834,7 @@ impl Render for Workspace {
         // one, as clear as of the drawer at its own width.
         let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
-        let toast_left = if bar_over.is_some() { SECTION * left_in } else { 0. };
+        let toast_left = if bar_over.is_some() { self.slides.sidebar * left_in } else { 0. };
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
