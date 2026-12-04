@@ -1805,6 +1805,8 @@ function routineRow(value: unknown, at: string): RoutineRow {
     kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
     next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
     bypass: bool(o.bypass, `${at}.bypass`),
+    armed: oneOf(["off", "on", "changed"] as const, "a routine's arming")(o.armed, `${at}.armed`),
+    missed: bool(o.missed, `${at}.missed`),
     run: orNull(routineRun)(o.run, `${at}.run`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
