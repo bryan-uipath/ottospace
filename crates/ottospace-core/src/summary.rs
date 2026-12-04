@@ -177,6 +177,13 @@ fn text(text: &str) -> String {
     text.split(' ').map(word).collect::<Vec<_>>().join(" ")
 }
 
+/// `text` fenced as data for the summarizer: `<tag>…</tag>`, its own `&`, `<`, `>` escaped so it
+/// cannot close the fence.
+pub fn fence(tag: &str, text: &str) -> String {
+    let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<{tag}>{text}</{tag}>\n")
+}
+
 /// Markdown's own characters escaped, so the text stays text.
 fn escape(text: &str) -> String {
     text.chars().fold(String::new(), |mut out, c| {

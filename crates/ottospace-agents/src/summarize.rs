@@ -37,8 +37,7 @@ pub fn needs(model: &str) -> Option<Argv> {
 
 /// A needs line's input: the reply fenced, its own `&`, `<`, `>` escaped.
 pub fn reply_input(reply: &str) -> String {
-    let fenced = reply.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    format!("<reply>{fenced}</reply>\n")
+    ottospace_core::summary::fence("reply", reply)
 }
 
 /// What the summarizer is told for a task's brief (`task_summaries` flag): the task is data; one

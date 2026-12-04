@@ -8222,7 +8222,7 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
-/// A picture zoomed from a fit of 0 (a pane with no size yet) zoomed to 0, under `MIN_ZOOM`.
+/// Filing with `place_box` on and no agent to start arrives at the task's empty tab: its box opens there.
 #[test]
 fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
     replay(&[
@@ -8240,6 +8240,7 @@ fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
     .unwrap();
 }
 
+/// A picture zoomed from a fit of 0 (a pane with no size yet) zoomed to 0, under `MIN_ZOOM`.
 #[test]
 fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
     let app = Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() };

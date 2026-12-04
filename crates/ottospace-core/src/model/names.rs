@@ -18,6 +18,8 @@ pub(crate) const REPLY_MOST: usize = 4000;
 const BRIEF_TURNS: usize = 6;
 /// The most bytes of messages a brief reads.
 const BRIEF_MOST: usize = 12_000;
+/// The most characters of a title a brief reads, as a name's (`summarize::input`).
+const TITLE_MOST: usize = 2000;
 
 impl Model {
     /// Each task on show whose title is too long for its row, not yet asked for this run: what
@@ -112,7 +114,12 @@ impl Model {
     /// line. A flag off: what it made and asked is forgotten.
     pub(super) fn settle_needs(&mut self, ticked: bool, effects: &mut Vec<Effect>) {
         if !self.features.on(Feature::TaskSummaries) {
-            (self.brief_urls, self.briefs) = (Vec::new(), Vec::new());
+            // A brief asked and not answered: its reply may be asked for a line instead.
+            let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
+            let open = |at: &(TaskId, u64)| {
+                asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !briefs.iter().any(|(t, i, _)| (*t, *i) == *at)
+            };
+            self.needs_asked.retain(|at| !open(at));
         }
         if !self.needs_on() {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
@@ -127,47 +134,45 @@ impl Model {
                 effects.push(Effect::SummarizeNeeds { id, item, reply });
                 continue;
             }
-            let input = self.brief_input(id);
+            let (input, urls) = self.brief_input(id);
             // A newer reply's brief replaces the older's.
             self.brief_urls.retain(|(task, _, _)| *task != id);
             self.briefs.retain(|(task, _, _)| *task != id);
-            self.brief_urls.push((id, item, crate::summary::urls(&input)));
+            self.brief_urls.push((id, item, urls));
             effects.push(Effect::SummarizeTask { id, item, input });
         }
     }
 
-    /// What a brief of task `id` reads, each part fenced as data with its own `&`, `<`, `>`
-    /// escaped: its title, its last exchanges (at most `BRIEF_TURNS` messages, `BRIEF_MOST` bytes
-    /// in all, the newest kept), and its checkout's pull request.
-    pub(super) fn brief_input(&self, id: TaskId) -> String {
-        let fence = |tag: &str, text: &str| {
-            let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-            format!("<{tag}>{text}</{tag}>\n")
-        };
+    /// What a brief of task `id` reads, each part fenced as data (`summary::fence`): its title
+    /// (cut to `TITLE_MOST`), its last exchanges (at most `BRIEF_TURNS` messages, `BRIEF_MOST`
+    /// bytes in all once escaped, the newest kept), and its checkout's pull request. And the URLs
+    /// those parts hold, read before escaping: the links its answer may keep.
+    pub(super) fn brief_input(&self, id: TaskId) -> (String, Vec<String>) {
         let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
-        let mut turns: Vec<String> = Vec::new();
+        let title = title.char_indices().nth(TITLE_MOST).map_or(title, |(at, _)| &title[..at]);
+        let mut parts: Vec<(&str, &str)> = Vec::new();
         let mut room = BRIEF_MOST;
-        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev().collect::<Vec<_>>());
-        for item in items.unwrap_or_default() {
+        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
+        for item in items.into_iter().flatten() {
             let (tag, text) = match &item.entry {
                 Entry::User { text } => ("user", text.text()),
                 Entry::Assistant { text, streaming: false } => ("agent", text.text()),
                 _ => continue,
             };
-            let turn = fence(tag, tail(text, REPLY_MOST.min(room)));
-            room = room.saturating_sub(turn.len());
-            turns.push(turn);
-            if turns.len() == BRIEF_TURNS || room == 0 {
+            let kept = tail_escaped(text, REPLY_MOST.min(room));
+            room -= escaped_len(kept);
+            parts.push((tag, kept));
+            if parts.len() == BRIEF_TURNS || room == 0 {
                 break;
             }
         }
-        turns.reverse();
+        parts.push(("title", title));
+        parts.reverse();
         let pr = self.task_worktree(id).and_then(|path| self.checkout_pr(path)).and_then(|pr| pr.url.as_deref());
-        let mut input = fence("title", title) + &turns.concat();
-        if let Some(url) = pr {
-            input += &fence("pr", url);
-        }
-        format!("<task>\n{input}</task>\n")
+        parts.extend(pr.map(|url| ("pr", url)));
+        let input: String = parts.iter().map(|(tag, text)| crate::summary::fence(tag, text)).collect();
+        let urls = parts.iter().flat_map(|(_, text)| crate::summary::urls(text)).collect();
+        (format!("<task>\n{input}</task>\n"), urls)
     }
 
     /// The summarizer's brief for reply `item` of task `id`, if it reads as one
@@ -207,6 +212,31 @@ impl Model {
 }
 
 /// The last `most` bytes of `text`, cut at a character.
+/// `text`'s bytes once `summary::fence` escapes it.
+fn escaped_len(text: &str) -> usize {
+    text.chars()
+        .map(|c| match c {
+            '&' => 5,
+            '<' | '>' => 4,
+            c => c.len_utf8(),
+        })
+        .sum()
+}
+
+/// The end of `text` that takes at most `most` bytes once escaped.
+fn tail_escaped(text: &str, most: usize) -> &str {
+    let mut used = 0;
+    let mut at = text.len();
+    for (i, c) in text.char_indices().rev() {
+        used += escaped_len(&text[i..i + c.len_utf8()]);
+        if used > most {
+            break;
+        }
+        at = i;
+    }
+    &text[at..]
+}
+
 fn tail(text: &str, most: usize) -> &str {
     let mut at = text.len().saturating_sub(most);
     while !text.is_char_boundary(at) {
@@ -446,6 +476,23 @@ mod tests {
         // The flag off forgets them; `task_names` alone asks for a line again.
         m.update(Action::SetFeatures { features: lines_only() });
         assert!(m.briefs.is_empty() && m.brief_urls.is_empty());
+        // The brief of that reply was never answered: a line is asked for it.
+        assert_eq!(needs_asked(&m.update(Action::Tick { now: 9 })).iter().filter(|(t, _)| *t == id).count(), 1);
+    }
+
+    /// A link in `<…>` is the link, not its escape; an escaped reply keeps to `BRIEF_MOST`.
+    #[test]
+    fn a_brief_keeps_a_bracketed_link_and_its_budget_once_escaped() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, &format!("Opened <{PR}>. Merge?"));
+        let (input, urls) = m.brief_input(id);
+        assert!(input.contains(&format!("&lt;{PR}&gt;")) && urls == vec![PR.to_string()], "{urls:?}");
+        for _ in 0..4 {
+            said(&mut m, id, &"&<".repeat(super::REPLY_MOST));
+        }
+        let (input, _) = m.brief_input(id);
+        assert!(input.len() <= super::BRIEF_MOST + 200, "{}", input.len());
     }
 
     /// A brief reads at most three exchanges, the newest, and `BRIEF_MOST` bytes of them.
@@ -457,13 +504,13 @@ mod tests {
         for n in 0..8 {
             said(&mut m, id, &format!("reply {n}"));
         }
-        let input = m.brief_input(id);
+        let (input, _) = m.brief_input(id);
         assert_eq!(turns(&input), super::BRIEF_TURNS);
         assert!(input.contains("reply 7") && !input.contains("reply 1"), "the newest kept: {input}");
         for n in 0..4 {
             said(&mut m, id, &format!("{} long {n}", "x".repeat(super::REPLY_MOST)));
         }
-        let input = m.brief_input(id);
+        let (input, _) = m.brief_input(id);
         assert!(input.contains("long 3") && input.len() <= super::BRIEF_MOST + 200, "{}", input.len());
         assert_eq!(turns(&input), 3, "three messages' ends fill it");
     }
