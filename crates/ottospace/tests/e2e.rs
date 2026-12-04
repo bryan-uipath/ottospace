@@ -6523,9 +6523,9 @@ fn marks_are_a_way_back_to_a_pane_and_a_tab_and_are_kept_between_runs() {
         // By request, with a letter. The reply is the mark.
         let added = otto.call(json!({"cmd": "mark_add", "pane": 1, "key": "n"}));
         assert_eq!((&added["mark"]["name"], &added["mark"]["key"]), (&json!("notes"), &json!("n")));
-        // ⌘⇧B marks the tab on show, with both its panes.
+        // Mark Tab (the palette's; ⌘⇧B is New Web Page Below's) marks the tab on show, with both its panes.
         otto.call(json!({"cmd": "split", "axis": "down"}));
-        let both = key("cmd-shift-b");
+        let both = otto.user_key("cmd-shift-p m a r k space t a b enter");
         assert_eq!(mark_names(&both), ["notes", "Tab 1"]);
         let tab = mark_named(&both, "Tab 1");
         assert_eq!((&tab["kind"], &tab["open"], &tab["tab"]), (&json!("tab"), &json!(true), &json!(1)));
@@ -6700,7 +6700,7 @@ fn a_marks_wait_for_a_letter_is_the_users_and_a_mark_taken_off_by_mistake_comes_
     let on = mark_pane();
     let back = mark_named(&on, "build");
     assert_eq!((&back["key"], &back["pane"], &on["mark_removed"]), (&json!("b"), &json!(1), &Value::Null));
-    key("cmd-shift-b");
+    otto.user_key("cmd-shift-p m a r k space t a b enter");
     assert_eq!(mark_names(&otto.drawn()), ["build", "Tab 1"]);
 
     // While the prefix waits, a client's request runs underneath, but none takes the keyboard,
@@ -19529,6 +19529,28 @@ fn with_web_panes_a_cmd_shift_click_on_a_terminal_link_opens_a_web_pane() {
     otto.call(json!({"cmd": "focus", "pane": 1}));
     let reply = click_with(&otto, on, &["cmd", "shift"], true);
     assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
+}
+
+/// With `web_panes` the user's ⌘B opens a web page right of the focused pane, ⌘⇧B below it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
+    let otto = Otto::launch_with("web-new", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    // A terminal: ⌘B on an empty pane fills it.
+    let term = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].as_u64().unwrap();
+    let opened = |keys: &str| {
+        otto.call(json!({"cmd": "focus", "pane": term}));
+        otto.user_key(keys);
+        otto.user_key("escape");
+        let reply = otto.call(json!({"cmd": "state"}));
+        let web = reply["state"]["focused"].as_u64().unwrap();
+        let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
+        assert_eq!(kind, json!({"type": "web"}), "{keys}");
+        let [at, page] = otto.bounds(&[term, web])[..] else { panic!("{keys}") };
+        (page[0] > at[0], page[1] > at[1])
+    };
+    assert_eq!(opened("cmd-b"), (true, false), "right");
+    assert_eq!(opened("cmd-shift-b"), (false, true), "below");
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
