@@ -2400,6 +2400,12 @@ impl Workspace {
         if opens_repos && matches!(action, Action::ToggleSection { section: Section::Repos }) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
+        // A checkout's menu, and its Delete worktree…: read again, a lock taken or let go since counts.
+        let checkout =
+            matches!(&action, Action::RowMenu { row: MenuOf::Row(ottospace_core::list::ListRow::Repo(_)), .. });
+        if checkout || matches!(action, Action::WorktreeDelete { .. }) {
+            self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        }
         // Opening the Apps section too: apps start and quit, and the Dock changes.
         if self.model.sidebar != Some(Section::Apps)
             && matches!(action, Action::ToggleSection { section: Section::Apps })

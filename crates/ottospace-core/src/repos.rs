@@ -18,6 +18,9 @@ pub struct Worktree {
     pub name: String,
     pub path: String,
     pub branch: Option<String>,
+    /// `git worktree lock`ed (e.g. by another tool): git refuses to remove it.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl Worktree {
@@ -164,6 +167,7 @@ pub const DELETE_USERS: &str = "only the user deletes a worktree";
 /// Why a worktree is not deleted now.
 pub const TERMINAL_IN: &str = "A terminal is in it: close its panes first";
 pub const TASK_IN: &str = "A task works in it: mark it done or dismiss it first";
+pub const LOCKED: &str = "Locked (git worktree lock): unlock it first";
 /// Why the + makes none: no `worktrees_dir`, and no ottospace folder to put one in.
 pub const WORKTREES_NONE: &str = "No folder for worktrees in this run";
 
@@ -345,7 +349,8 @@ mod tests {
     use super::*;
 
     fn repo(name: &str, worktrees: &[&str]) -> Repo {
-        let worktree = |w: &&str| Worktree { name: w.to_string(), path: format!("/code/{w}"), branch: None };
+        let worktree =
+            |w: &&str| Worktree { name: w.to_string(), path: format!("/code/{w}"), branch: None, locked: false };
         let worktrees = worktrees.iter().map(worktree).collect();
         Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees }
     }

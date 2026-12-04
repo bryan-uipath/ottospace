@@ -498,6 +498,10 @@ impl Model {
     /// (not done, or its agent runs), as Done keeps one (`KEPT_TASK`): an adopted session's agent
     /// may run with no pane of ottospace's.
     pub fn worktree_busy(&self, path: &str) -> Option<&'static str> {
+        // Locked (e.g. by another tool's agent): git refuses to remove it, so never asked.
+        if self.linked_worktree(path).is_some_and(|(_, w)| w.locked) {
+            return Some(crate::repos::LOCKED);
+        }
         if self.terminal_in(path) {
             return Some(crate::repos::TERMINAL_IN);
         }

@@ -366,7 +366,7 @@ mod tests {
     fn changes_are_read_only_in_a_checkout_listed_in_repos() {
         use crate::repos::{Repo, Worktree};
         let mut m = Model::default();
-        let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
         let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![worktree] };
         m.update(Action::SetRepos { repos: vec![repo] });
         let roots = m.checkout_roots();
