@@ -23205,6 +23205,90 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
+    // A made-up routine due every second, run by the agents crate's stand-in `claude`, whose
+    // first turn asks: the run waits on the user, so later seconds pass over it.
+    let root = support::temp(&format!("ottospace-e2e-routine-arm-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let ask = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh run list","description":"List runs"},"tool_use_id":"toolu_r1"}}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), format!("{ask}\n")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-arm", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file =
+        "---\nname: made-up-tick\nmodel: claude\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-tick.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-arm", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let last = std::cell::Cell::new(None);
+    let arm = otto.wait_for("the arm control at rest", |o| {
+        let now = o.control_opt("routine-arm:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    let row = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0].clone();
+    assert_eq!(row(&otto)["armed"], "off");
+
+    // A client's click arms nothing, and nothing fires.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": arm[0], "y": arm[1]}));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(
+        (&state["routines_bar"]["rows"][0]["armed"], &state["state"]["tasks"]["list"]),
+        (&json!("off"), &json!([]))
+    );
+    assert!(!home.join("routines.json").exists());
+
+    // The user's: armed, kept, and within a second or two a run is filed and started where it is.
+    let talk = otto.call(json!({"cmd": "state"}))["state"]["talk"].clone();
+    otto.user_click(arm);
+    let run = otto.wait_for("a fired run needs the user", |o| {
+        let row = row(o);
+        (row["armed"] == "on" && row["run"]["state"] == "needs_you").then_some(row)
+    });
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap();
+    assert_eq!(kept[0]["name"], "made-up-tick", "{kept}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["talk"], talk, "a fire shows nothing");
+    let tasks = state["state"]["tasks"]["list"].as_array().unwrap().clone();
+    assert_eq!((tasks.len(), &tasks[0]["id"], &tasks[0]["routine"]), (1, &run["run"]["task"], &json!("made-up-tick")));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains("started by its schedule") && stdin.contains("Made-up instructions."), "{stdin}");
+
+    // While it waits, later seconds file no second run.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1));
+
+    // The user disarms it: off, and the file says so. Its row's text moved the control.
+    let arm = otto.wait_for("the arm control at rest again", |o| {
+        let now = o.control_opt("routine-arm:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(arm);
+    otto.wait_for("disarmed", |o| (row(o)["armed"] == "off").then_some(()));
+    assert_eq!(std::fs::read_to_string(home.join("routines.json")).unwrap().trim(), "[]");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
     // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
     // a command: the run asks by default, so it needs the user.

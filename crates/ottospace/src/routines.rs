@@ -1,15 +1,16 @@
 //! The Routines section in the shell (`routines` flag): `<home>/routines` read on a thread of its
-//! own while the section is open (`ottospace-routines`), and its rows drawn. Read-only: nothing
-//! here runs a routine or writes. What is listed, and in which order, is the core's.
+//! own while the section is open or a routine is armed (`ottospace-routines`), its rows drawn,
+//! and the armed routines kept in `<home>/routines.json`. Nothing here runs a routine: what is
+//! listed, in which order, and what fires, is the core's.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Broken, Entry, Routine, Trigger};
+use ottospace_core::routines::{Armed, Broken, Entry, Routine, Trigger};
 use ottospace_core::tasks::State;
-use ottospace_core::{Action, Origin, Section, projects, theme};
+use ottospace_core::{Action, Origin, Section, routines, theme};
 
 use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
 
@@ -28,6 +29,8 @@ pub struct Reader {
     open: bool,
     /// The folder the list is of: another one empties it.
     dir: Option<PathBuf>,
+    /// `routines.json` was read and told to the core: once, at start.
+    arms_told: bool,
     /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
     /// label runs the routine it was drawn on, not whatever a read moved there since.
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
@@ -50,14 +53,21 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, dir: None, drawn: Default::default() }
+        Self { asks, reads, last: None, open: false, dir: None, arms_told: false, drawn: Default::default() }
     }
 }
 
 impl Workspace {
-    /// The folder to the core, and a read of it while the section is open: on its opening, then
-    /// every 10 s (`projects::due`, the same rule).
+    /// The folder to the core, and a read of it while the section is open or a routine is armed
+    /// (`routines::read_due`).
     pub(crate) fn tick_routines(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        if !self.routines.arms_told {
+            self.routines.arms_told = true;
+            let arms = config::read_routine_arms();
+            if !arms.is_empty() {
+                self.dispatch(Action::SetRoutineArms { arms }, Origin::System, window, cx);
+            }
+        }
         let dir = config::routines_dir();
         let named = |dir: &PathBuf| dir.to_string_lossy().into_owned();
         if dir != self.routines.dir || dir.is_some() != self.model.routines.on() {
@@ -69,7 +79,8 @@ impl Workspace {
         let opened = open && !self.routines.open;
         self.routines.open = open;
         let now = now_ms();
-        if let Some(dir) = dir.clone().filter(|_| projects::due(open, opened, self.routines.last, now)) {
+        let armed = self.on(Feature::Routines) && !self.model.routines.arms.is_empty();
+        if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
             let _ = self.routines.asks.send(dir);
         }
@@ -114,8 +125,40 @@ impl Workspace {
                     let meta = match self.model.routine_run_of(&routine.name).map(|run| run.state) {
                         Some(State::Running) => row_meta("running").text_color(rgb(theme::PRIMARY)),
                         Some(State::NeedsYou) => row_meta("needs you").text_color(rgb(theme::SNEAK)),
+                        _ if self.model.routines.missed(routine) => {
+                            row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
+                        }
                         _ => row_meta(routine.when(now)),
                     };
+                    let armed = self.model.routines.armed(routine);
+                    let cron = matches!(routine.trigger, Trigger::Cron { .. });
+                    // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
+                    let (glyph, color) = match armed {
+                        Armed::On => ("●", theme::PRIMARY),
+                        Armed::Changed => ("◐", theme::SNEAK),
+                        Armed::Off => ("○", theme::MUTED),
+                    };
+                    let name = routine.name.clone();
+                    let arm = cron.then(|| {
+                        div()
+                            .id(("routine-arm", at))
+                            .relative()
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(color))
+                            .hover(|s| s.bg(rgb(theme::BACKGROUND)))
+                            .child(glyph)
+                            .child(self.controls.mark(format!("routine-arm:{at}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                // Only ○ arms: a changed file is disarmed first, never armed unread.
+                                let arm = Action::RoutineArm { name: name.clone(), on: armed == Armed::Off };
+                                this.dispatch(arm, this.input, window, cx);
+                            }))
+                    });
+                    let row = row.children(arm);
                     let (open, run) = (routine.name.clone(), routine.name.clone());
                     let play = div()
                         .id(("routine-run", at))
@@ -137,7 +180,7 @@ impl Workspace {
                         let open = Action::RoutineOpen { name: open.clone() };
                         this.dispatch(open, this.input, window, cx);
                     }));
-                    (row, tip(routine))
+                    (row, tip(routine, armed))
                 }
             };
             let row = row
@@ -166,8 +209,8 @@ impl Workspace {
     }
 }
 
-/// A routine's hover: its trigger, model, permission and file.
-fn tip(routine: &Routine) -> String {
+/// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
+fn tip(routine: &Routine, armed: Armed) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
         Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
@@ -175,5 +218,15 @@ fn tip(routine: &Routine) -> String {
     };
     let model = routine.model.as_deref().map(|model| format!("model {model}"));
     let mode = format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks"));
-    [Some(trigger), model, Some(mode), Some(routine.file.clone())].into_iter().flatten().collect::<Vec<_>>().join("\n")
+    let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
+        Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
+        Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",
+        Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
+    });
+    let armed = armed.map(String::from);
+    [armed, Some(trigger), model, Some(mode), Some(routine.file.clone())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
