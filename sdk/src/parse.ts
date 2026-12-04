@@ -2304,6 +2304,7 @@ function model(value: unknown, at: string): Model {
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
+    sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),

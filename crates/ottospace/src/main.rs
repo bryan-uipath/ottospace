@@ -717,14 +717,15 @@ const HOME_SPACE: f32 = 41.;
 const TRAFFIC_LIGHTS: f32 = 80.;
 /// The narrowest a tab shrinks to when the strip is full: a few letters of its title and its ×.
 const MIN_TAB: f32 = 80.;
-/// The left rail's width, and the section list's beside it.
+/// The left rail's width.
 const RAIL: f32 = 56.;
-const SECTION: f32 = 260.;
 /// Height of every rail cell (left and right) and of the section panel's header: the open cell
 /// and the header end on one line.
 const RAIL_CELL: f32 = 40.;
 /// The drawer is never narrower than this, unless the window is.
 const MIN_DRAWER: f32 = ottospace_core::talk::MIN_WIDTH;
+/// What a drag of the sidebar's right edge carries.
+struct DraggedSidebarEdge;
 /// Height of a pane's header (label and close button).
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
@@ -7485,13 +7486,14 @@ impl Workspace {
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
+        let width = self.slides.sidebar;
         div()
             .id("bar")
-            .w(px(SECTION))
+            .w(px(width))
             // Min and max too: the layout first sizes a flex item by its content, ignoring `w`. Text
             // measured then with no width is never cut, and `truncate` shows no ellipsis.
-            .min_w(px(SECTION))
-            .max_w(px(SECTION))
+            .min_w(px(width))
+            .max_w(px(width))
             .h_full()
             .flex()
             .flex_col()
@@ -7507,6 +7509,11 @@ impl Workspace {
             )
             .child(header)
             .child(body)
+    }
+
+    /// The sidebar's edge dragged to `x` in the window: its width reaches from the rail to there.
+    fn sidebar_edge_moved(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
@@ -10257,6 +10264,9 @@ impl Workspace {
             .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<talk::DraggedEdge>, window, cx| {
                 this.drawer_edge_moved(f32::from(e.event.position.x), window, cx);
             }))
+            .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<DraggedSidebarEdge>, window, cx| {
+                this.sidebar_edge_moved(f32::from(e.event.position.x), window, cx);
+            }))
             // A release ends the drag, so a later drag elsewhere does not extend this selection.
             // The user's release also ends a `mouse` request's hold.
             .on_mouse_up(
@@ -10718,6 +10728,9 @@ impl Render for Workspace {
         // The sidebar and the drawer are overlays: the panes lie as with both collapsed.
         let left = RAIL;
         let half = f32::from(window.viewport_size().width) / 2.;
+        // A width dragged in a wider window leaves the panes and its edge in reach in this one.
+        let widest = ((f32::from(window.viewport_size().width) - RAIL) / 2.).max(ottospace_core::sidebar::MIN_WIDTH);
+        self.slides.sidebar = self.model.sidebar_width.min(widest);
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
@@ -10731,7 +10744,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() { SECTION } else { 0. };
+        let shown_left = left + if self.model.sidebar.is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
@@ -10751,7 +10764,7 @@ impl Render for Workspace {
         // one, as clear as of the drawer at its own width.
         let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
-        let toast_left = if bar_over.is_some() { SECTION * left_in } else { 0. };
+        let toast_left = if bar_over.is_some() { self.slides.sidebar * left_in } else { 0. };
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;

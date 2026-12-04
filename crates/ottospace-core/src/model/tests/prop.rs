@@ -2381,6 +2381,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
+    |g| Action::SidebarResize { width: g.rng.pick(&[0., 320., 9e9, f32::NAN]) },
     |_| Action::TalkWide,
     |_| Action::DialToggle,
     |g| Action::TalkDrill { id: g.rng.pick(&["a", "b", "x"]).to_string() },
@@ -3597,6 +3598,9 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(!m.agents.iter().any(adopted), "an agent runs for a session a task owns: {:?}", m.agents);
     let width = m.talk_width;
     ensure!((talk::MIN_WIDTH..=talk::MAX_WIDTH).contains(&width), "the drawer is {width} wide");
+    let width = m.sidebar_width;
+    let bounds = crate::sidebar::MIN_WIDTH..=crate::sidebar::MAX_WIDTH;
+    ensure!(bounds.contains(&width), "the sidebar is {width} wide");
 
     // Who has the keyboard, and that what has it is there.
     // The new-task line in the right bar is no box; its title or a picture may have the keyboard.
@@ -4863,8 +4867,11 @@ impl Run {
                 | Action::SpaceOpen { .. }
         );
         // Hiding Decisions closes it (`settle_decisions`): it is never kept off the row.
+        // A Decisions card a system step held under the person (`decision_held`) goes at their next
+        // step, a hide too: that is Decisions settling, not the hide (seed 171).
         let hides = matches!(action, Action::SpaceHide { .. } | Action::SpaceHideAsked { .. })
-            && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) });
+            && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) })
+            && !m.decision_held();
         let owners_before: Vec<(u32, Owner)> = m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect();
         let books_before: Vec<String> = m.workbooks.list.iter().map(workbook::write).collect();
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
@@ -11167,6 +11174,26 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
     ])
     .unwrap();
 }
+
+/// Decisions' card on show, held while its question went with a restore, then a hide of no space:
+/// the card goes with its run at the person's step, which is Decisions settling, not the hide.
+#[test]
+fn seed_171_a_hide_after_decisions_lost_its_question_ends_only_the_card() {
+    replay(&[
+            Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+            Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+            Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+            Action::TalkStart.sent_by(Origin::User),
+            Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+            Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, Said::Permission { ticket: 1, tool: "AskUserQuestion".into(), label: "AskUserQuestion".into(), detail: Text::new(&"x".repeat(0)), len: 0, cut: false, claim: Text::new(&"x".repeat(0)), questions: vec![crate::ask::tests::question(2, false)] }], at: 5 }.sent_by(Origin::System),
+            Action::DecisionsOpen.sent_by(Origin::User),
+            Action::TaskGo { id: None }.sent_by(Origin::User),
+            restore_tasks("[{\"id\":1000000000,\"title\":\"fix\",\"state\":\"review\",\"priority\":3,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":null,\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"code-review\"],\"created\":18446744073709551615,\"session\":null,\"title_generated\":true,\"materials\":[],\"refs\":[],\"started_at\":1},{\"id\":0,\"title\":\"\\\\ \",\"state\":\"stale\",\"priority\":200,\"snoozed_until\":null,\"dismissed\":true,\"project\":\"שלום\\\"👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":null,\"folder\":\"/tmp\",\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"deploy\",\"path\":\"/code/app\",\"asked\":\"/code/app\",\"root\":\"/w\",\"removed\":false},\"agent\":\"Claude Code\",\"paths\":[\"/Users/me/My Notes\"],\"resolved\":[\"/Users/me/My Notes\",\"/tmp\"],\"skills\":[\"deploy\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"مرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبا\"],\"refs\":[],\"started_at\":1},{\"id\":2,\"title\":\"zoom\",\"state\":\"done\",\"priority\":3,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\u{202e}abcS>y\",\"agent\":\"Claude Code\",\"paths\":[\"relative\",\"/code/app-2\"],\"resolved\":[],\"skills\":[\"deploy\",\"deploy\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"1-k3f9a2c41b7d/x.json\",\"2-k3f9a2c41b7d/1.json\",\"1-k3f9a2c41b7d/1.json\"],\"refs\":[],\"work\":[{\"runner\":\"\u{202e}abca\u{300}\u{301}\u{302}\\\\مرحبا\",\"session\":\"8f14e45f-ceea-467f-a8d3-0242ac130004\",\"clock\":{\"ms\":1,\"last\":1,\"day\":200000000,\"day_ms\":0},\"tokens\":[{\"model\":\"$a\u{300}\u{301}\u{302}~/\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null},{\"runner\":\"codex\",\"session\":\"ǅ\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":0,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"\",\"sub\":true,\"input\":18446744073709551615,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":0}],\"colour\":255,\"routine\":\"routine-2\"}]", 5).sent_by(Origin::System),
+            Action::SpaceHide { index: Some(99) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// The user's hide of Decisions with a new line in the box, an older one put aside: the new one
 /// is put aside over it, then the empty place arrived at opens its box with it.
 #[test]
