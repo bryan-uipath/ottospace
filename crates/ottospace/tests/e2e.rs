@@ -1985,7 +1985,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 }
 
 /// The user's right click on a linked worktree's row: its menu, Delete worktree…, the question
-/// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said.
+/// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said; a locked one is never asked about.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_one() {
@@ -1995,9 +1995,11 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     let root = root.canonicalize().unwrap();
-    let (clean, dirty) = (root.join("app-clean"), root.join("app-dirty"));
+    let (clean, dirty, locked) = (root.join("app-clean"), root.join("app-dirty"), root.join("app-locked"));
     git(&app, &["worktree", "add", "-q", "-b", "clean", clean.to_str().unwrap()]);
     git(&app, &["worktree", "add", "-q", "-b", "dirty", dirty.to_str().unwrap()]);
+    git(&app, &["worktree", "add", "-q", "-b", "locked", locked.to_str().unwrap()]);
+    git(&app, &["worktree", "lock", "--reason", "another tool's", locked.to_str().unwrap()]);
     std::fs::write(dirty.join("notes.md"), "made-up").unwrap();
     let settings = json!({"repos": [root.join("app")], "restore_layout": false}).to_string();
     let home = user_folder("worktree-menu", &settings);
@@ -2110,6 +2112,17 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
     let state = otto.drawn();
     assert!(state["row_menu"].is_null(), "{}", state["row_menu"]);
     assert_eq!(state["notice"], "only the user deletes a worktree", "{}", state["notice"]);
+
+    // A locked one (another tool's agent): the item says why, and choosing it asks nothing.
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    let item = &state["row_menu"]["items"][0];
+    assert_eq!(
+        (&item["label"], &item["why"]),
+        (&json!("Delete worktree…"), &json!("Locked (git worktree lock): unlock it first"))
+    );
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(state["state"]["confirm"].is_null() && locked.exists(), "{}", state["state"]["confirm"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
