@@ -659,7 +659,7 @@ mod tests {
             m.update(Action::Tick { now: 60_000 }.sent_by(origin));
         }
         assert!(m.tasks.list.is_empty());
-        let shown = m.shown_space().clone();
+        let shown = m.space().clone();
         let effects = m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
         let task = m.routine_last("ci").cloned().expect("a fired run");
         assert!(task.body.as_deref().is_some_and(|b| b.contains("started by its schedule")), "{:?}", task.body);
@@ -667,7 +667,7 @@ mod tests {
         assert!(started, "{effects:?}");
         let fired = vec![Arm { fired: Some(60_000), ..arms[0].clone() }];
         assert!(effects.contains(&Effect::SaveRoutineArms { arms: fired }), "{effects:?}");
-        assert_eq!((m.shown_space(), m.talk.is_none()), (&shown, true));
+        assert_eq!((m.space(), m.talk.is_none()), (&shown, true));
         // Its next time while that run is in a turn: passed over, not filed.
         let run = Subject::Task(task.id);
         m.update(Action::AgentStarted { task: run.clone(), session: None, at: 61_000 }.sent_by(Origin::System));

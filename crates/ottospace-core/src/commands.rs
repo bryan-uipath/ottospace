@@ -68,7 +68,6 @@ macro_rules! commands {
                 match (self, self.group()) {
                     (_, Group::Marks) => Some(Feature::Marks),
                     (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
-                    (Command::FoldTab, _) => Some(Feature::MultiMonitor),
                     (Command::NewWebPage | Command::NewWebPageBelow, _) => Some(Feature::WebPanes),
                     (Command::ZoomOut, _) => Some(Feature::ZoomOut),
                     (Command::Decisions, _) => Some(Feature::Decisions),
@@ -116,7 +115,6 @@ commands! {
     RenameTab: "Rename Tab", Tabs;
     FileExplorer: "File Explorer", Panes;
     ReviewChanges: "Review Changes", Panes;
-    FoldTab: "Fold Tab Out or In", Tabs;
     ZoomOut: "Zoom Out or In", View;
     NewTask: "New Task", Tasks;
     QuickNote: "Quick Note", Tasks;

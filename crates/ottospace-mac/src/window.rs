@@ -359,7 +359,7 @@ pub fn take_zoom() -> Option<isize> {
 /// The part of the title bar the shell's own drags take (`x, y, w, h`, points from the view's
 /// top-left): a press there never moves the window.
 static HELD_TITLEBAR: std::sync::Mutex<[f64; 4]> = std::sync::Mutex::new([0.; 4]);
-/// The main window's view, the one `HELD_TITLEBAR` is of: a tab out's window (the same class) holds none.
+/// The main window's view, the one `HELD_TITLEBAR` is of.
 static HELD_VIEW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 /// `_opaqueRectForWindowMoveWhenInTitlebar`: `HELD_TITLEBAR`, in AppKit's bottom-left points.
