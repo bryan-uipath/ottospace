@@ -74,7 +74,12 @@ impl Summary {
         let answer = answer.trim();
         let answer = answer.strip_prefix("```json").or_else(|| answer.strip_prefix("```")).unwrap_or(answer);
         let answer = answer.strip_suffix("```").unwrap_or(answer).trim();
-        let said: Said = serde_json::from_str(answer).map_err(|_| "the summary does not read")?;
+        // An object, not an array serde would also read into `Said` by position.
+        let value: serde_json::Value = serde_json::from_str(answer).map_err(|_| "the summary does not read")?;
+        if !value.is_object() {
+            return Err("the summary does not read".into());
+        }
+        let said: Said = serde_json::from_value(value).map_err(|_| "the summary does not read")?;
         let line = |text: &str| -> Result<String, String> {
             let text = no_links(&crate::spoken::one_line(&crate::transcript::clean(text)));
             if text.chars().count() > TEXT_MAX { Err("the summary is too long".into()) } else { Ok(text) }
@@ -84,26 +89,29 @@ impl Summary {
             return Err("the summary has no status".into());
         }
         let needs_you = said.needs_you.as_deref().map(line).transpose()?.filter(|text| !text.is_empty());
-        let artifacts = (said.artifacts.into_iter().take(ARTIFACTS_MAX))
-            .map(|a| {
-                let url = a.url.filter(|url| link(url, a.kind, seen, hosts));
-                Ok(Artifact { kind: a.kind, label: line(&a.label)?, url })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let mut artifacts = Vec::new();
+        for a in said.artifacts.into_iter().take(ARTIFACTS_MAX) {
+            let url = a.url.filter(|url| link(url, a.kind, seen, hosts));
+            // No name, nothing to show.
+            let label = line(&a.label)?;
+            if !label.is_empty() {
+                artifacts.push(Artifact { kind: a.kind, label, url });
+            }
+        }
         Ok(Summary { status, next: line(&said.next)?, needs_you, artifacts })
     }
 
     /// The summary as Markdown, for the user to paste: text escaped, checked links as links.
     pub fn markdown(&self, title: &str) -> String {
-        let mut out = format!("**{}**\n\n{}", escape(title), escape(&self.status));
+        let mut out = format!("**{}**\n\n{}", text(title), text(&self.status));
         if !self.next.is_empty() {
-            out += &format!("\n\nNext: {}", escape(&self.next));
+            out += &format!("\n\nNext: {}", text(&self.next));
         }
         if let Some(needs) = &self.needs_you {
-            out += &format!("\n\nNeeds you: {}", escape(needs));
+            out += &format!("\n\nNeeds you: {}", text(needs));
         }
         for artifact in &self.artifacts {
-            let label = escape(&artifact.label);
+            let label = text(&artifact.label);
             out += &match &artifact.url {
                 Some(url) => format!("\n- [{label}]({url})"),
                 None => format!("\n- {label}"),
@@ -116,11 +124,12 @@ impl Summary {
 /// Whether `url` may be drawn as a link: in what the summarizer read, as written (so neither made
 /// up nor carrying the transcript out in its query), `https`, a web link to `links::target`, on
 /// GitHub or a host in `hosts`; a pull request's also `prs::openable`.
+/// No `&` or `\`: Markdown reads `&amp;` and `\_` in a link, and would open another address.
 fn link(url: &str, kind: Kind, seen: &[String], hosts: &[String]) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else { return false };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let Some(host) = crate::calendar::host(url).map(str::to_ascii_lowercase) else { return false };
     seen.iter().any(|known| known == url)
-        && links::target(url, None) == Some(Target::Web(url.to_string()))
+        && !url.contains(['&', '\\'])
+        && matches!(links::target(url, None), Some(Target::Web(_)))
         && (host == GITHUB || hosts.contains(&host))
         && (kind != Kind::Pr || crate::prs::openable(url))
 }
@@ -128,11 +137,7 @@ fn link(url: &str, kind: Kind, seen: &[String], hosts: &[String]) -> bool {
 /// The `https` URLs in `text`, as written, trailing punctuation taken off: what a summary may link.
 pub fn urls(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for word in
-        text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`' | '(' | ')' | '[' | ']'))
-    {
-        let Some(at) = word.find("https://") else { continue };
-        let url = word[at..].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    for url in crate::calendar::urls(text) {
         if url.len() > "https://".len() && !found.iter().any(|known| known == url) {
             found.push(url.to_string());
         }
@@ -149,6 +154,22 @@ fn no_links(text: &str) -> String {
     };
     let words: Vec<&str> = text.split(' ').map(|word| if linked(word) { "(link)" } else { word }).collect();
     words.join(" ")
+}
+
+/// Text for Markdown: a word a reader may link by itself (`main.rs`, `evil.example/x`: Slack links
+/// a bare domain) in a code span, which nothing links; any other word escaped.
+fn text(text: &str) -> String {
+    let linkable = |word: &str| {
+        let domain = word
+            .char_indices()
+            .any(|(at, c)| c == '.' && word[at + 1..].chars().take(2).filter(char::is_ascii_alphabetic).count() == 2);
+        domain || word.contains(['/', '@', ':'])
+    };
+    let word = |word: &str| {
+        let core = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        if linkable(core) { format!("`{}`{}", core.replace('`', ""), &word[core.len()..]) } else { escape(word) }
+    };
+    text.split(' ').map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Markdown's own characters escaped, so the text stays text.
@@ -220,7 +241,8 @@ mod tests {
         let said = "```json\n{\"status\":\"Fix\\ncommitted\",\"next\":\"\",\"needs_you\":\"\"}\n```";
         let summary = Summary::parse(said, &[], &[]).unwrap();
         assert_eq!((summary.status.as_str(), summary.needs_you), ("Fix committed", None));
-        for bad in ["Sure! {\"status\":\"x\"}", "{\"next\":\"x\"}", "{\"status\":\"\"}", "[]"] {
+        for bad in ["Sure! {\"status\":\"x\"}", "{\"next\":\"x\"}", "{\"status\":\"\"}", "[]", "[\"Ready\",\"Merge\"]"]
+        {
             assert!(Summary::parse(bad, &[], &[]).is_err(), "{bad}");
         }
         // A URL in the text would link by itself when pasted: links are artifacts' alone.
@@ -233,6 +255,9 @@ mod tests {
         let many: Vec<_> = (0..6).map(|n| serde_json::json!({ "kind": "url", "ref": n.to_string() })).collect();
         assert_eq!(Summary::parse(&answer(many.into()), &[], &[]).unwrap().artifacts.len(), ARTIFACTS_MAX);
         assert!(Summary::parse(&answer(serde_json::json!([{ "kind": "exe", "ref": "x" }])), &[], &[]).is_err());
+        // An artifact with no name is dropped.
+        let unnamed = answer(serde_json::json!([{ "kind": "pr", "ref": " ", "url": PR }]));
+        assert!(Summary::parse(&unnamed, &seen(), &[]).unwrap().artifacts.is_empty());
     }
 
     /// A link is kept only if it was read, `https`, on GitHub or a listed host, a PR's a PR's;
@@ -261,6 +286,13 @@ mod tests {
         let evil = "https://evilgithub.com/o/r".to_string();
         let said = answer(serde_json::json!([{ "kind": "url", "ref": "x", "url": evil }]));
         assert_eq!(Summary::parse(&said, &[evil], &[]).unwrap().artifacts[0].url, None);
+        // A port is the host's; `&` would be read by Markdown as an entity.
+        let port = "https://github.com:443/o/r/issues/9".to_string();
+        let said = answer(serde_json::json!([{ "kind": "issue", "ref": "#9", "url": port }]));
+        assert_eq!(Summary::parse(&said, &[port.clone()], &[]).unwrap().artifacts[0].url, Some(port));
+        let amp = "https://github.com/search?q=A&amp;B".to_string();
+        let said = answer(serde_json::json!([{ "kind": "url", "ref": "x", "url": amp }]));
+        assert_eq!(Summary::parse(&said, &[amp], &[]).unwrap().artifacts[0].url, None);
         let user = "https://a@github.com/o/r".to_string();
         let said = answer(serde_json::json!([{ "kind": "url", "ref": "x", "url": user }]));
         assert_eq!(Summary::parse(&said, &[user], &[]).unwrap().artifacts[0].url, None);
@@ -268,14 +300,14 @@ mod tests {
 
     #[test]
     fn urls_are_the_https_links_in_what_was_read() {
-        let text = format!("see ({PR}). and <{JIRA}>, http://x.com, {PR} again; `https://` alone");
+        let text = format!("see ({PR}). and <{JIRA}>, http://x.com, **{PR}** again; `https://` alone");
         assert_eq!(urls(&text), seen());
     }
 
     #[test]
     fn markdown_escapes_the_text_and_links_only_checked_urls() {
         let summary = Summary {
-            status: "Fixed *all* [it](https://evil.example)".into(),
+            status: "Fixed *all* [it](https://evil.example) at evil.example/x?q=secret, e.g. now".into(),
             next: "Merge".into(),
             needs_you: Some("Approve?".into()),
             artifacts: vec![
@@ -286,8 +318,8 @@ mod tests {
         assert_eq!(
             summary.markdown("fix login"),
             format!(
-                "**fix login**\n\nFixed \\*all\\* \\[it\\]\\(https://evil.example\\)\n\nNext: Merge\n\nNeeds you: \
-                 Approve?\n- [\\#712]({PR})\n- APP-42"
+                "**fix login**\n\nFixed \\*all\\* `[it](https://evil.example)` at `evil.example/x?q=secret`, e.g. \
+                 now\n\nNext: Merge\n\nNeeds you: Approve?\n- [\\#712]({PR})\n- APP-42"
             )
         );
     }
