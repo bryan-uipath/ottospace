@@ -55,7 +55,6 @@ ottospace            # opens on the Repos list
 | Hide the task or workspace on show | ⌘⌃W, or its × on the top row. Its row in Tasks or Workspaces opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
-| Tab out to its own window on another display, and back in (`multi_monitor` flag) | ⌘⇧O; or Fold back in on its tab or in its window's strip. A workspace's only tab leaves an empty one behind until it folds back in |
 | Every tab of the workspace at once, as tiles (`zoom_out` flag) | ⌘⇧\\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |
 | Zoomed out: zoom, pan, fit | A pinch, ⌘-scroll or a wheel zooms, two-finger scroll or a drag pans; ⌘= ⌘- ⌘0 |
 | Zoomed out: place a tile, tidy | Drag a tile; T (or Tidy) puts them all back on the grid |

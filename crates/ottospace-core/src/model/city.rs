@@ -199,7 +199,7 @@ pub(crate) struct Cameras {
     /// own starts from it; it is kept in the layout file (`layout.json`'s `cameras`).
     pub(crate) views: BTreeMap<String, View>,
     /// By place and the checkout it shows: its own, once the user moved it or another place of
-    /// its checkout on show. Two places of one checkout (a tab folded out, two panes) turn
+    /// its checkout on show. Two places of one checkout (two panes) turn
     /// apart; a tab reused for another checkout starts afresh. Dropped with its tab or pane.
     places: BTreeMap<(At, String), View>,
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
@@ -249,18 +249,13 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: in the main window and each folded-out one, the tab if it has
-    /// no pane, else its empty panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes.
     pub fn empty_places(&self) -> Vec<At> {
-        let out = self.tabs_out().into_iter().filter_map(|(id, _)| self.tabs.iter().position(|tab| tab.id == id));
-        let shown = std::iter::once(self.main_at()).chain(out);
-        shown
-            .filter_map(|at| Some((self.tabs.get(at)?.id, self.tree_at(at))))
-            .flat_map(|(tab, tree)| match tree {
-                None => vec![At::Tab(tab)],
-                Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
-            })
-            .collect()
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        match &self.layout {
+            None => vec![At::Tab(tab.id)],
+            Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
+        }
     }
 
     fn is_empty_pane(&self, id: PaneId) -> bool {
@@ -309,8 +304,8 @@ impl Model {
     /// panes, a folder, and a pane that lets the city show (`see_through` under 1).
     pub fn behind_tab(&self) -> Option<u32> {
         let on = self.features.on(Feature::CityBehind) && self.features.on(Feature::CodeCity);
-        let tree = self.tree_at(self.main_at()).filter(|_| on)?;
-        let tab = self.tabs.get(self.main_at())?.id;
+        let tree = self.layout.as_ref().filter(|_| on)?;
+        let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
@@ -332,7 +327,7 @@ impl Model {
 
     /// The panes of the tab whose city is behind them that let it show, with their opacity.
     pub fn see_through_panes(&self) -> Vec<(PaneId, f32)> {
-        let Some(tree) = self.behind_tab().and_then(|_| self.tree_at(self.main_at())) else { return Vec::new() };
+        let Some(tree) = self.behind_tab().and_then(|_| self.layout.as_ref()) else { return Vec::new() };
         tree.leaves().into_iter().map(|id| (id, self.see_through(id))).filter(|(_, o)| *o < 1.).collect()
     }
 
@@ -525,17 +520,12 @@ impl Model {
         goto.drill.as_ref()?.row.folder.as_deref()
     }
 
-    /// Whether go-to lists the files of a checkout whose city is on show in the main window (the
-    /// palette's; a tab out's is lit, but not under it): then nothing dims it.
+    /// Whether go-to lists the files of a checkout whose city is on show (the palette's): then
+    /// nothing dims it.
     pub fn goto_over_city(&self) -> bool {
         let Some(folder) = self.goto_folder() else { return false };
-        let main = self.tabs.get(self.main_at()).map(|tab| tab.id);
-        let in_main = |at: &At| match at {
-            At::Tab(id) => Some(*id) == main,
-            At::Pane(pane) => self.tab_of(*pane) == main,
-        };
         let behind = self.behind_tab().map(At::Tab);
-        let places = self.empty_places().into_iter().filter(in_main).chain(behind);
+        let places = self.empty_places().into_iter().chain(behind);
         places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
     }
 
@@ -1088,7 +1078,7 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
-        assert!(matches!(m.shown_space(), Owner::Workbook { .. }), "{:?}", m.shown_space());
+        assert!(matches!(m.space(), Owner::Workbook { .. }), "{:?}", m.space());
         let lit = city(&m).map(|city| city.lit.into_iter().map(|lit| (lit.label, lit.colour)).collect::<Vec<_>>());
         let colour = m.tasks.get(two).and_then(|task| task.colour);
         assert_eq!(lit, Some(vec![("src/main.rs", one), ("src/lib.rs", colour)]));
@@ -1939,7 +1929,7 @@ src/main.rs:9:loop
     #[test]
     fn a_tabs_city_is_behind_its_panes_only_while_one_lets_it_show() {
         let mut m = task_in_app();
-        let tab = m.tabs[m.main_at()].id;
+        let tab = m.tabs[m.active].id;
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let terminal = m.focused.unwrap();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Explorer { root: "/code/app".into() } });
@@ -2177,41 +2167,5 @@ src/main.rs:9:loop
         assert_eq!((lit.len(), lit.first().copied()), (GOTO_LIT, Some("f000.rs")));
         m.update(Action::PaletteMove { delta: GOTO_LIT as i32 + 5 });
         assert_eq!(city(&m).and_then(|c| c.goto.selected), Some("f055.rs"));
-    }
-
-    /// A tab out's city lights go-to's matches, but the main window's palette over a terminal
-    /// is dimmed: that city is not under it (review).
-    #[test]
-    fn go_to_dims_the_main_window_when_the_city_it_lights_is_in_a_tab_out() {
-        use crate::edit::Edit;
-        let mut m = listed();
-        let display = |uid: &str, x| crate::model::displays::Display {
-            uid: uid.into(),
-            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
-            scale: 2.,
-        };
-        let two = vec![display("left", 0.), display("right", 1728.)];
-        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
-        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
-        m.update(Action::Close { pane: None });
-        let out = m.tabs[m.active].id;
-        m.update(Action::TabOut { tab: None });
-        let stand_in = m.tabs[m.main_at()].id;
-        assert_ne!(stand_in, out);
-        m.update(Action::KeyWindow { tab: stand_in });
-        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
-        m.update(Action::PaletteGoTo);
-        m.update(Action::GoToBack);
-        // "app" ties with app-fix: Tab goes into the highlighted one, app's.
-        m.update(Action::FieldEdit { edit: Edit::Insert("app".into()) });
-        m.update(Action::GoToDrill);
-        assert_eq!(m.goto_folder(), Some("/code/app"));
-        let paths = ["src/main.rs"].map(String::from).to_vec();
-        m.update(
-            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
-        );
-        m.update(Action::FieldEdit { edit: Edit::Insert("main".into()) });
-        let lit = m.city_at(At::Tab(out)).map(|c| c.goto.files.len());
-        assert_eq!((lit, m.goto_over_city()), (Some(1), false));
     }
 }

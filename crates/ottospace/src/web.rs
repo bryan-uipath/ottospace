@@ -151,8 +151,7 @@ mod cef_pages {
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
         origin: Point<Pixels>,
-        /// The `NSView` of the window that draws it (the main one, or a tab out's): a right-click's
-        /// menu opens there.
+        /// The `NSView` of the window that draws it: a right-click's menu opens there.
         view: *mut std::ffi::c_void,
         /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
         wheel: (f32, f32),
