@@ -62,8 +62,15 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 ## Slices
 
 1. **Core box rules** (`block.rs`). This one.
-2. **Core mode**: `Feature::CommentAnywhere`; actions start, hover, widen, narrow, take, end;
-   refusals; the taken block as a material of the box; property-test makers.
+2. **Core mode** (built): `comment_anywhere` flag (Experimental). `model::comment`:
+   `CommentStart` (the shell's draft name and word), `CommentPoint { at, window }` (the window
+   under the pointer; a new one asks `Effect::CommentRead`), `CommentTree` (the shell's answer,
+   `System` only; a tree of a window no longer under is dropped), `CommentWiden`/`Narrow`,
+   `CommentTake`, `CommentEnd`; `Effect::CommentOverlay`. A take is a material with no pane
+   (`Material.pane: None`), its block a box in 0..1 of the window's picture, the tree its text; it
+   joins the box's ✎ draft (the box opens, centred) and asks `Effect::CommentShot`, answered by
+   `CaptureTaken`. The state's `comment`: `outline` (window, frame, role) and `reading`, never
+   text or a title. Drag-to-draw is not built yet.
 3. **Platform**: the overlay panel over every display, the window under a point, a cached tree
    read per window.
 4. **Shell**: the buttons, the key, drawing, e2e with a fixture tree (`comment_tree`, test-only,

@@ -3,10 +3,12 @@
 
 use serde::Serialize;
 
-use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Source};
+use crate::ax::Frame;
+use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Shape, Shot, Source};
 use crate::complete::Enter;
 use crate::edit::Field;
 use crate::layout::Node;
+use crate::model::comment::ScreenWindow;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
 use crate::tasks::{MAX_TITLE, TaskId};
 
@@ -225,7 +227,17 @@ impl Model {
                     bar.round = bar.round.or(Some(n));
                 }
                 let marks = Marks::default();
-                bar.materials.push(Material { n, pane, source, marks, content: None, picture: None, stale: false, at });
+                let pane_of = Some(pane);
+                bar.materials.push(Material {
+                    n,
+                    pane: pane_of,
+                    source,
+                    marks,
+                    content: None,
+                    picture: None,
+                    stale: false,
+                    at,
+                });
                 (bar.annotating, bar.typing) = (Some(n), false);
                 // Before anything else is told: the picture is of the pane as it is on show now.
                 // Visual mode's end scrolls its terminal to the bottom, and that comes after.
@@ -240,10 +252,67 @@ impl Model {
         self.leave_visual(effects);
     }
 
+    /// A comment's block, taken: a capture of a window ottospace does not host, its block a box
+    /// on the whole window's picture, its tree the text. It goes into the new-task box as a pill,
+    /// the box opening if it is closed; the shell takes the picture (`Effect::CommentShot`).
+    pub(crate) fn capture_block(
+        &mut self,
+        taken: BlockTaken,
+        (draft, word): (String, String),
+        images: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let w = taken.under.frame;
+        let named = self.capture.is_some() || crate::tasks::materials_dir(0, &word).is_some();
+        if !named || self.bar_draft().is_some() || w.w <= 0.0 || w.h <= 0.0 {
+            return;
+        }
+        if self.compose.is_none() {
+            self.open_box(String::new(), true, effects);
+            // The user's click asked for it: centred over the panes, as their ⌘N.
+            self.compose_centred = !self.welcome();
+        }
+        let at = self.now;
+        let bar = self.capture.get_or_insert_with(|| Collection {
+            draft,
+            typing: true,
+            materials: Vec::new(),
+            annotating: None,
+            asked: false,
+            images,
+            word,
+            facts: Vec::new(),
+            next: 0,
+            boxed: true,
+            round: None,
+        });
+        if bar.materials.len() >= MAX_MATERIALS {
+            return;
+        }
+        bar.next += 1;
+        let n = bar.next;
+        // The block in 0..1 of the window's picture, cut to it.
+        let b = taken.block;
+        let (x, y) = (((b.x - w.x) / w.w).clamp(0.0, 1.0), ((b.y - w.y) / w.h).clamp(0.0, 1.0));
+        let (r, d) = (((b.x + b.w - w.x) / w.w).clamp(0.0, 1.0), ((b.y + b.h - w.y) / w.h).clamp(0.0, 1.0));
+        let mut marks = Marks::default();
+        marks.shapes.push(Shape::Box { rect: [x, y, r - x, d - y] });
+        let shot = Shot { window: w, crop: 0.0, shown: [w.w, w.h] };
+        let content = Content::App { root: taken.root, shot, truncated: taken.truncated };
+        let (source, window) = (taken.under.source, taken.under.id);
+        let material =
+            Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at };
+        bar.materials.push(material);
+        bar.typing = true;
+        effects.push(Effect::CommentShot { draft: bar.draft.clone(), material: n, window, size: [w.w, w.h] });
+    }
+
     pub(crate) fn capture_edit(&mut self, material: u32, effects: &mut Vec<Effect>) {
         let shown = self.shown();
         let Some(bar) = &mut self.capture else { return };
-        let Some(pane) = bar.material(material).map(|m| m.pane).filter(|pane| shown.contains(pane)) else { return };
+        let Some(pane) = bar.material(material).and_then(|m| m.pane).filter(|pane| shown.contains(pane)) else {
+            return;
+        };
         bar.stop_annotating();
         (bar.annotating, bar.typing) = (Some(material), false);
         self.leave(effects);
@@ -371,7 +440,7 @@ impl Model {
         }
         if let Some(bar) = &mut self.capture
             && let Some(n) = bar.annotating
-            && bar.material(n).is_none_or(|m| !shown.contains(&m.pane) || live == Some(m.pane))
+            && bar.material(n).is_none_or(|m| m.pane.is_none_or(|pane| !shown.contains(&pane) || live == Some(pane)))
         {
             bar.stop_annotating();
         }
@@ -395,6 +464,15 @@ impl Model {
         };
         self.brief = self.brief.filter(|id| shown(id) && briefed(id));
     }
+}
+
+/// A comment's block, as the core held it when the user's click took it.
+pub(crate) struct BlockTaken {
+    pub(crate) under: ScreenWindow,
+    pub(crate) root: crate::ax::Node,
+    pub(crate) truncated: bool,
+    /// Global points.
+    pub(crate) block: Frame,
 }
 
 /// How a capture's text shows in the state: its kind, not the text.

@@ -1717,6 +1717,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
+| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
 
 - `marks` off: no Marks cell or section, ⌘⇧B, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,

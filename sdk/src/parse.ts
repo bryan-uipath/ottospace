@@ -74,6 +74,7 @@ import type {
   AgentMode,
   AxMode,
   AxModeApp,
+  Comment,
   AppLookReply,
   WebActReply,
   AppReadReply,
@@ -841,7 +842,7 @@ function material(value: unknown, at: string): Material {
   };
   return {
     n: num(o.n, `${at}.n`),
-    pane: num(o.pane, `${at}.pane`),
+    pane: orNull(num)(o.pane, `${at}.pane`),
     source: captureSource(o.source, `${at}.source`),
     marks: {
       shapes: list(shape)(marks.shapes, `${at}.marks.shapes`),
@@ -1929,7 +1930,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode") return value;
+  if (value === "ax_mode" || value === "comment_anywhere") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2336,6 +2337,7 @@ function model(value: unknown, at: string): Model {
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
+    comment: orNull(comment)(o.comment, `${at}.comment`),
     slots: map(slot)(o.slots, `${at}.slots`),
     offers: list(offer)(o.offers, `${at}.offers`),
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
@@ -2449,6 +2451,15 @@ function agentMode(value: unknown, at: string): AgentMode {
   };
   const open = orNull(menu)(o.menu, `${at}.menu`);
   return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
+}
+
+function comment(value: unknown, at: string): Comment {
+  const o = fields(value, at);
+  const outline = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
+  };
+  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
 }
 
 function axMode(value: unknown, at: string): AxMode {

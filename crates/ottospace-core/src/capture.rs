@@ -471,7 +471,8 @@ pub fn lines_under(lines: &[String], row: f64, region: &Frame) -> Vec<String> {
 pub struct Material {
     /// Its number in the draft, from 1. Its files are named by it: `1.png`.
     pub n: u32,
-    pub pane: PaneId,
+    /// The pane it was taken of. `None`: a window ottospace does not host (a comment's block).
+    pub pane: Option<PaneId>,
     pub source: Source,
     pub marks: Marks,
     /// The text read with the picture. `None`: not read yet. In the state: its kind only
@@ -1339,7 +1340,7 @@ mod tests {
 
     fn material(n: u32, source: Source, content: Option<Content>, shapes: Vec<Shape>) -> Material {
         let marks = Marks { shapes, ..Marks::default() };
-        Material { n, pane: 1, source, marks, content, picture: Some(true), stale: false, at: 7 }
+        Material { n, pane: Some(1), source, marks, content, picture: Some(true), stale: false, at: 7 }
     }
 
     fn slack() -> Source {
