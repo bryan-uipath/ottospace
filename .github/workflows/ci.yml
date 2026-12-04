@@ -148,7 +148,7 @@ jobs:
           fi
           body="$(mktemp)"
           {
-            echo "main failed at $GITHUB_SHA: [run]($RUN_URL). Each failed e2e test's folder is in its artifacts."
+            echo "main failed at $GITHUB_SHA: [run]($RUN_URL)."
             echo
             echo "### Failed"
             echo '```'

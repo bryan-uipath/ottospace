@@ -3,8 +3,8 @@ name: App windows
 # `cargo e2e-apps` by hand: the suite once, or one test repeated to measure a flaky one. Real
 # windows of the canary app, hosted, entered, dragged. It needs Accessibility and Screen
 # Recording for the process that starts ottospace, which the hosted macOS image grants to bash,
-# and a window server. On main and on a pull request labelled `pr-e2e-apps` the suite runs in
-# macos.yml instead.
+# and a window server. On a pull request labelled `pr-e2e-apps` the suite runs in macos.yml
+# instead; nightly, in reliability.yml.
 on:
   workflow_dispatch:
     inputs:

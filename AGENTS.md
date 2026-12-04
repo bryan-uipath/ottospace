@@ -422,8 +422,8 @@ Design note: `docs/ai/attention/plan.md`.
 - What `check` does not prove: that `ottospace-mac` and the shell compile (their build scripts run
   `swift build` against Apple's frameworks; GPUI's run `cc` and `bindgen` over the SDK), their
   clippy and unit tests, `cargo e2e`, the SDK against an instance, `cargo e2e-apps`. Those run in
-  `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
-  that asks.
+  `.github/workflows/macos.yml`, the one macOS job: its build checks on every push to `main`, every
+  suite on a pull request that asks; e2e and e2e-apps nightly (`reliability.yml`).
 - `macos.yml`, one build: clippy `-D unused` over the workspace and `-D unreachable_pub` on
   `ottospace-mac`, `cargo test --workspace`, `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
   up to three tries, a test that passes on a retry is listed as flaky), the SDK's tests against a
@@ -432,7 +432,8 @@ Design note: `docs/ai/attention/plan.md`.
   summary lists each suite's outcome and the failed tests.
 - On `main`, `ci.yml` calls it on every push for build checks only (`e2e: false`, `apps: false`:
   clippy and unit tests; no e2e, the SDK's or app-window suite, to spare runners). E2E runs before
-  a merge (locally or by label) and nightly (`reliability.yml`). A newer push cancels the older run, so a burst of
+  a merge (locally or by label) and nightly (`reliability.yml`): an e2e break on main shows first in
+  the nightly "Flaky tests" issue. A newer push cancels the older run, so a burst of
   merges tests the newest tip. While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
   the failed tests and `git log <last green>..HEAD`; it closes when both pass again and opens again at the next red (a re-run of an
   older push leaves it alone) (`issues: write` and

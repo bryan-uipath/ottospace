@@ -60,10 +60,13 @@ jobs:
           shared-key: e2e
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      # Node and nextest: the SDK's tests and e2e only.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ inputs.e2e }}
         with:
           node-version: 24
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        if: ${{ inputs.e2e }}
         with:
           tool: cargo-nextest@0.9.149
       - name: Logs folder
