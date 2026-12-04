@@ -176,9 +176,26 @@ pub fn projects_dir() -> Option<PathBuf> {
 }
 
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
-/// None in a test run with no folder of its own: nothing is read.
+/// None in a test run with no folder of its own: nothing is read. None too in an instance that
+/// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
 pub fn routines_dir() -> Option<PathBuf> {
-    get().home.as_ref().and_then(|home| std::path::absolute(home.join("routines")).ok())
+    let home = get().home.as_ref()?;
+    routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
+}
+
+/// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
+/// until it starts again.
+fn routines_locked(home: &Path) -> bool {
+    static HELD: OnceLock<Option<fs::File>> = OnceLock::new();
+    let take = || {
+        use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+        let flags = libc::O_NOFOLLOW;
+        let mut open = fs::OpenOptions::new();
+        let file =
+            open.write(true).create(true).mode(0o600).custom_flags(flags).open(home.join("routines.lock")).ok()?;
+        (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+    };
+    HELD.get_or_init(take).is_some()
 }
 
 /// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.

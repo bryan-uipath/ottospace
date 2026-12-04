@@ -1851,7 +1851,8 @@ Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
-bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike. ottobot's
+bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
+the run since it started and nobody edited it (skills, images, its words). ottobot's
 `$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
 what it would have written. The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
@@ -1871,7 +1872,7 @@ more often than the reads fires at most once a read. ottospace keeps the armed r
 and never reads `routines.json` again while it runs: when it finds the file written by something
 else (a run's agent could, to arm a file of its own), it writes it back as you set it and a task
 `routines.json was changed outside ottospace` needs you. It checks when it reads the folder, before
-each write, and at quit; a crash after such a write leaves it to be read at the next start. While a run of it is starting or in a turn
+each write, and at quit (then written back and logged, with no task). It guards only while ottospace runs: a write while it is closed, or before a crash, is read at the next start. Two ottospace on one folder: only the first runs routines (`routines.lock`). While a run of it is starting or in a turn
 (also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
 minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.

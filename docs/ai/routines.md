@@ -138,15 +138,21 @@ entry for now.
 
 | Rule | As built |
 |---|---|
-| Who asks nothing | A run (▶ or a fire) of a routine armed, its file unchanged, asking for `bypassPermissions`, whose task's body and agent are the routine's own as filed (`Model::routine_bypasses`, read in `agent_start`): a task file edited to name a routine gets nothing |
+| Who asks nothing | A run (▶ or a fire) ottospace filed this session (`Routines::filed`, never kept) of a routine armed, its file unchanged, asking for `bypassPermissions`, still as filed: title, body, agent and folder the routine's own, no skills or images, no worktree moved into (`Model::routine_bypasses`, read in `agent_start`). A task file edited to name a routine, or a run filed before a restart, asks |
 | How | `agents::Launch::bypass`; each runner's spec says its flags (`Terminal::bypass`): Claude `--permission-mode bypassPermissions`, Codex `-c approval_policy="never" -c sandbox_mode="danger-full-access"`. Both the terminal and the structured launch |
 | The arms' record | ottospace's memory. `routines.json` is read once, at start, and never again while it runs |
-| Written by something else | The shell keeps the bytes it last read or wrote. Unlike them when it reads the folder, before a write, or at quit: `Action::RoutineArmsChanged` (the shell's alone) writes the memory's arms back and files one task, `routines.json was changed outside ottospace`, that needs the user (at quit: written back, logged) |
+| Written by something else | The shell keeps the bytes it last read or wrote. Unlike them when it reads the folder, before a write, or at quit: `Action::RoutineArmsChanged` (the shell's alone) writes the memory's arms back and files one task, `routines.json was changed outside ottospace`, that needs the user (at quit: written back, logged only: no task) |
+| Two instances on one home | Only the one holding `<home>/routines.lock` (taken at its first look, kept until it exits) lists, fires and writes `routines.json`; another has no Routines section until it starts again |
 
-Known limit: a run's agent can arm a file of its own by writing `routines.json` and then crashing
-ottospace before its next check: the next start reads it. Only a key it cannot read (the Keychain)
-closes that. And a run that asks nothing has the user's rights: it can do whatever the user can,
-as ottobot's runs do by default; 3b keeps it from arming routines, nothing more.
+Known limits, accepted (no Keychain for now):
+
+- The guard holds only while ottospace runs. `routines.json` written while it is closed (or before
+  a crash, after its last check) is trusted at the next start: a run's agent can arm a file of its
+  own that way. Only a key it cannot read (the Keychain) closes that.
+- A run that asks nothing has the user's rights: it can do whatever the user can, as ottobot's
+  runs do by default (Codex's also runs with no sandbox). 3b keeps it from arming routines,
+  nothing more: agent configs it could write (`~/.claude/settings.json`, `~/.codex/config.toml`)
+  are not watched.
 
 Known gaps, none blocking:
 

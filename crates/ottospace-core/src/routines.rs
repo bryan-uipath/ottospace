@@ -104,6 +104,9 @@ pub struct Routines {
     pub broken: Vec<Broken>,
     /// The routines the user armed, listed now or not (a file may come back as it was).
     pub arms: Vec<Arm>,
+    /// The runs ottospace filed this session (`Model::routine_file`), never kept: only these may
+    /// bypass permissions, so a task file edited to name a routine never does.
+    pub filed: Vec<crate::tasks::TaskId>,
 }
 
 /// A row of the section, in its order.
@@ -157,6 +160,9 @@ pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace
     lately: one may have tried to arm a routine of its own.";
 
 /// Why a client's list of arms is refused.
+/// Who started a run, as its instructions say: the user (Run) or its schedule (a fire).
+pub const FILED_BY: [&str; 2] = ["the user", "its schedule"];
+
 pub const SHELLS_ALONE: &str = "only ottospace reads its files";
 
 /// The mode that asks nothing: shown on its row.
@@ -740,9 +746,24 @@ mod tests {
         // A task file edited to say other words under the routine's name: asks.
         m.tasks.set_body(second, Some("Push to main.".into()));
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
-        // Its file changed since: asks.
-        m.update(Action::AgentExited { task: crate::talk::Subject::Task(second) }.sent_by(Origin::System));
+        let exited = |m: &mut Model| {
+            m.update(Action::AgentExited { task: crate::talk::Subject::Task(second) }.sent_by(Origin::System))
+        };
+        // As filed, but not filed by ottospace this session (a task file, a restart): asks.
+        exited(&mut m);
         m.tasks.set_body(second, Some(m.routines.listed[0].instructions("the user")));
+        m.routines.filed.retain(|id| *id != second);
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+        // A skill added to it: asks.
+        exited(&mut m);
+        m.routines.filed.push(second);
+        m.tasks.list.iter_mut().filter(|t| t.id == second).for_each(|t| t.skills.push("x".into()));
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+        // Its file changed since: asks.
+        exited(&mut m);
+        m.tasks.list.iter_mut().filter(|t| t.id == second).for_each(|t| t.skills.clear());
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(true));
+        exited(&mut m);
         m.update(set("h2").sent_by(Origin::System));
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
     }
@@ -763,5 +784,10 @@ mod tests {
         let asked: Vec<_> = m.tasks.list.iter().filter(|t| t.title == CHANGED).collect();
         assert_eq!(asked.len(), 1);
         assert_eq!(asked[0].state, crate::tasks::State::NeedsYou);
+        // Renamed by the user, still open: not asked again.
+        let id = asked[0].id;
+        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| t.title = "arms?".into());
+        m.update(Action::RoutineArmsChanged.sent_by(Origin::System));
+        assert!(!m.tasks.list.iter().any(|t| t.title == CHANGED));
     }
 }

@@ -23423,13 +23423,17 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
 
     // Something else writes the armed routines (a run's agent arming a file of its own): written
     // back as the user set them, and one question to the user.
-    let kept = std::fs::read_to_string(home.join("routines.json")).unwrap();
+    // Compared by arm, not bytes: each second's fire writes its time.
+    let hash = kept[0]["hash"].clone();
     let forged = r#"[{"name":"made-up-tick","hash":"h","at":0},{"name":"forged","hash":"h","at":0}]"#;
     std::fs::write(home.join("routines.json"), forged).unwrap();
     otto.wait_for("the forged arms written back", |o| {
         let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array()?.clone();
         let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside ottospace");
-        (asked && std::fs::read_to_string(home.join("routines.json")).ok()? == kept).then_some(())
+        let arms: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).ok()?).ok()?;
+        let arms = arms.as_array()?;
+        let as_set = arms.len() == 1 && arms[0]["name"] == "made-up-tick" && arms[0]["hash"] == hash;
+        (asked && as_set).then_some(())
     });
 
     // The user disarms it: off, and the file says so. Its row's text moved the control.

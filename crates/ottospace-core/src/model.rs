@@ -9114,7 +9114,8 @@ impl Model {
             Action::RoutineArmsChanged => {
                 effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
                 // One question at a time: the same one still open says it again.
-                let open = self.tasks.list.iter().any(|t| t.title == crate::routines::CHANGED && t.undone());
+                let why = Some(crate::routines::CHANGED_WHY);
+                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
                 if !open {
                     let id = self.file(crate::routines::CHANGED.into(), 1, State::NeedsYou);
                     self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
@@ -10580,7 +10581,7 @@ impl Model {
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
             return self.talk_to(Subject::Task(id), true, effects);
         }
-        let id = self.routine_file(&routine, dir, "the user");
+        let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
         self.talk_to(Subject::Task(id), true, effects);
     }
 
@@ -10591,6 +10592,7 @@ impl Model {
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
         self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.routines.filed.push(id);
         id
     }
 
@@ -10620,7 +10622,7 @@ impl Model {
                 Some(id) => id,
                 None => {
                     let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
-                    self.routine_file(&routine, dir.clone(), "its schedule")
+                    self.routine_file(&routine, dir.clone(), crate::routines::FILED_BY[1])
                 }
             };
             let subject = Subject::Task(id);
@@ -10631,15 +10633,26 @@ impl Model {
         }
     }
 
-    /// `task` is a run of an armed routine whose file is as armed and asks for
-    /// `bypassPermissions`, as filed: its body and agent the routine's own (a task file edited to
-    /// name a routine gets nothing).
+    /// `task` is a run ottospace filed this session of an armed routine whose file is as armed and
+    /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
+    /// added (skills, images) and no worktree moved into.
     fn routine_bypasses(&self, task: &Task) -> bool {
+        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+            return false;
+        }
         let Some(name) = task.routine.as_deref() else { return false };
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
-        let filed = ["the user", "its schedule"].map(|by| Some(routine.instructions(by)));
+        let filed = crate::routines::FILED_BY.map(|by| Some(routine.instructions(by)));
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
-        armed && routine.bypasses() && filed.contains(&task.body) && task.agent == routine.agent()
+        let as_filed = task.title == routine.name
+            && filed.contains(&task.body)
+            && task.agent == routine.agent()
+            && task.folder.is_some()
+            && task.folder == self.routines.dir
+            && task.skills.is_empty()
+            && task.images.is_empty()
+            && self.task_moved(task.id).is_none();
+        armed && routine.bypasses() && as_filed
     }
 
     /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that

@@ -101,7 +101,7 @@ impl Workspace {
         if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
             let _ = self.routines.asks.send(dir);
-            self.routines.changed |= config::routine_arms_bytes() != self.routines.written;
+            self.routines.changed |= self.routines.written_elsewhere();
         }
         if std::mem::take(&mut self.routines.changed) {
             self.dispatch(Action::RoutineArmsChanged, Origin::System, window, cx);
@@ -232,16 +232,27 @@ impl Workspace {
 }
 
 impl Reader {
+    /// `routines.json` is not as ottospace last read or wrote it, noted as it is now: told once,
+    /// written back once.
+    fn written_elsewhere(&mut self) -> bool {
+        let now = config::routine_arms_bytes();
+        let elsewhere = self.arms_told && now != self.written;
+        if elsewhere {
+            self.written = now;
+        }
+        elsewhere
+    }
+
     /// Writes `arms`, first noting a file something else wrote since (`changed`).
     pub(crate) fn save(&mut self, arms: &[ottospace_core::routines::Arm]) -> std::io::Result<()> {
-        self.changed |= self.arms_told && config::routine_arms_bytes() != self.written;
+        self.changed |= self.written_elsewhere();
         self.written = config::save_routine_arms(arms)?;
         Ok(())
     }
 
     /// At quit: a file something else wrote since is written back, or the next start would read it.
     pub(crate) fn quit(&mut self, arms: &[ottospace_core::routines::Arm]) {
-        if self.arms_told && config::routine_arms_bytes() != self.written && self.save(arms).is_ok() {
+        if self.written_elsewhere() && config::save_routine_arms(arms).is_ok() {
             crate::event_log::event("routine_arms_written_back", serde_json::json!({}));
         }
     }
