@@ -10,7 +10,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 for_="$root/scripts/e2e-for"
 
 work="$(mktemp -d)"
-trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 
 # --run's slot, screen and other runs are the test's own, never the machine's. cargo is a stand-in
 # that logs each build and run.
@@ -239,6 +239,8 @@ for age in "" 0; do
   said "$work/big.out" "waiting:"
   E2E_FOR_AGE=$age bg small "$work/small.out" "$repo" main --run --wait
   said "$work/small.out" "waiting:"
+  # The later in line has seen its place before the holder ends.
+  if [ -z "$age" ]; then said "$work/big.out" "(2 of 2 in line)"; else said "$work/small.out" "(2 of 2 in line)"; fi
   touch "$work/go"
   wait
   out="$(cat "$work/big.out" "$work/small.out")"
@@ -276,9 +278,9 @@ check "the dead ticket is gone" [ ! -e "$E2E_FOR_LOCK_DIR/queue/$dead" ]
 
 echo "# an e2e run outside e2e-for"
 fresh
-printf '#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.1; done\n' "$work/go" >"$work/$E2E_FOR_RUNNING"
-chmod +x "$work/$E2E_FOR_RUNNING"
-"$work/$E2E_FOR_RUNNING" &
+/usr/bin/python3 -I -c 'import os, sys, time
+while not os.path.exists(sys.argv[1]): time.sleep(0.1)' "$work/go" "$E2E_FOR_RUNNING" &
+until pgrep -f "$E2E_FOR_RUNNING" >/dev/null; do sleep 0.1; done
 run "$for_" main --run
 check "without --wait: exits 2" [ "$status" = 2 ]
 check "says so" says "outside e2e-for"
@@ -302,7 +304,47 @@ rm "$work/locked"
 wait
 check "runs once it unlocks" [ "$(cat "$work/u.out.rc")" = 0 ]
 check "says it waits, once" [ "$(grep -c 'waiting: the screen is locked' "$work/u.out")" = 1 ]
+fresh
+touch "$work/locked"
+bg big "$work/big.out" "$work/repo2" main --run --wait
+said "$work/big.out" "waiting: the screen is locked"
+bg small "$work/small.out" "$repo" main --run --wait
+said "$work/big.out" "(2 of 2 in line)"
+rm "$work/locked"
+wait
+check "a smaller selection that came meanwhile goes first" before "^start small" "^start big"
 check "no ticket left" [ -z "$(ls "$E2E_FOR_LOCK_DIR/queue")" ]
+
+echo "# a ticket pruned while its waiter slept comes back, same arrival"
+fresh
+FAKE_UNTIL="$work/go" bg a "$work/a.out" "$repo" main --run
+logged "^start a"
+bg b "$work/b.out" "$repo" main --run --wait
+said "$work/b.out" "waiting:"
+ticket="$(ls "$E2E_FOR_LOCK_DIR/queue")"
+since="$(/usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["since"])' "$E2E_FOR_LOCK_DIR/queue/$ticket")"
+rm "$E2E_FOR_LOCK_DIR/queue/$ticket"
+for _ in $(seq 300); do [ -e "$E2E_FOR_LOCK_DIR/queue/$ticket" ] && break; sleep 0.1; done
+check "same arrival" grep -qF "\"since\": $since" "$E2E_FOR_LOCK_DIR/queue/$ticket"
+touch "$work/go"
+wait
+
+echo "# what counts as a run outside e2e-for"
+runs="$(/usr/bin/python3 -I -c 'import importlib.machinery as m, importlib.util as u, sys
+sys.dont_write_bytecode = True
+l = m.SourceFileLoader("e", sys.argv[1]); e = u.module_from_spec(u.spec_from_loader("e", l)); l.exec_module(e)
+print("\n".join(e.runs(sys.stdin.read())))' "$for_" <<'EOF'
+11 /Users/a b/target/debug/deps/e2e-0123abcd --exact x
+12 /Users/a/.cargo/bin/cargo-nextest nextest run -p ottospace --test e2e --profile e2e
+13 /bin/zsh -c while pgrep -x cargo-nextest; do sleep 1; done; cargo-nextest nextest run --test e2e
+14 /Users/a/.cargo/bin/cargo-nextest nextest run -p ottospace --test e2e --no-run
+15 /tmp/fix--no-run/target/debug/deps/e2e-0123abcd
+EOF
+)"
+check "a test binary, a path with a space too" sh -c "printf '%s\n' \"\$1\" | grep -q '^11 '" _ "$runs"
+check "nextest" sh -c "printf '%s\n' \"\$1\" | grep -q '^12 '" _ "$runs"
+check "a path with --no-run in it" sh -c "printf '%s\n' \"\$1\" | grep -q '^15 '" _ "$runs"
+check "not a shell that names one, nor a build" [ "$(printf '%s\n' "$runs" | grep -c .)" = 3 ]
 
 echo "# a table that names a test there is not"
 mkdir -p "$work/bad"

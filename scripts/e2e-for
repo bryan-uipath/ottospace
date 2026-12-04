@@ -228,12 +228,18 @@ def screen_locked():
 
 def e2e_running():
     """Another run: its test binary (cargo test and nextest both run target/../deps/e2e-<hash>), or
-    nextest between two tests. Anchored at argv[0], so a shell that names the command is not one; a
-    build (`--no-run`) is not one either."""
-    pattern = r"^[^ ]*(/deps/e2e(_apps)?-[0-9a-f]+( |$)|cargo-nextest .*--test e2e)"
-    pattern = os.environ.get("E2E_FOR_RUNNING") or pattern
+    nextest between two tests."""
+    pattern = os.environ.get("E2E_FOR_RUNNING") or r"/deps/e2e(_apps)?-[0-9a-f]+( |$)|cargo-nextest .*--test e2e"
     out = subprocess.run(["pgrep", "-fl", pattern], capture_output=True, text=True).stdout
-    return "\n".join(line for line in out.splitlines() if "--no-run" not in line)
+    return "\n".join(runs(out))
+
+
+def runs(pgrep):
+    """`pgrep -fl`'s lines that are runs: not a shell whose command names one (an agent's wait
+    loop), nor a build (`--no-run`)."""
+    shell = re.compile(r"^\d+ (\S*/)?(sh|bash|zsh|dash|fish|pgrep) ")
+    return [line for line in pgrep.splitlines()
+            if re.match(r"^\d+ ", line) and not shell.match(line) and not re.search(r" --no-run( |$)", line)]
 
 
 def alive(pid):
@@ -255,19 +261,19 @@ class Slot:
         self.fd = os.open(os.path.join(SLOT, "lock"), os.O_RDWR | os.O_CREAT, 0o600)
         self.ticket = os.path.join(SLOT, "queue", str(os.getpid()))
         self.me = {"pid": os.getpid(), "tests": tests, "since": time.time(), "dir": os.getcwd()}
-        self.held = False
+        self.joined = False
 
     def join(self):
-        self.me["since"] = time.time()
+        self.me["since"], self.joined = time.time(), True
+        self.write()
+
+    def write(self):
         with open(self.ticket + ".tmp", "w") as f:
             json.dump(self.me, f)
         os.replace(self.ticket + ".tmp", self.ticket)
 
     def leave(self):
-        try:
-            os.remove(self.ticket)
-        except FileNotFoundError:
-            pass
+        self.remove(self.ticket)
 
     def line(self):
         """Live tickets in turn order; a dead or long-untouched one is removed."""
@@ -294,54 +300,55 @@ class Slot:
         except FileNotFoundError:
             pass
 
-    def blocker(self):
-        """Why this run cannot start now, or None: the slot is then held. Each poll touches the ticket."""
-        queued = os.path.exists(self.ticket)
-        if queued:
-            os.utime(self.ticket)
+    def blocker(self, probe=False):
+        """Why this run cannot start now, or None: the slot is then held (a `probe` lets it go)."""
+        if self.joined:
+            try:
+                os.utime(self.ticket)
+            except FileNotFoundError:
+                self.write()  # pruned as stale (the Mac slept): back, same arrival
         line = self.line()
         pids = [t["pid"] for t in line]
         mine = pids.index(self.me["pid"]) if self.me["pid"] in pids else len(line)
-        place = f" ({mine + 1} of {len(line)} in line)" if queued else ""
-        if not self.held:
-            # Only the first in line tries the lock: a try by another would hold it for a moment.
-            if mine:
-                t = line[0]
-                return f"another e2e-for is first in line ({t['tests']} tests, pid {t['pid']}, {t['dir']}){place}"
+        place = f" ({mine + 1} of {len(line)} in line)" if self.joined else ""
+        # Only the first in line tries the lock: a try by another would hold it for a moment.
+        if mine:
+            t = line[0]
+            return f"another e2e-for is first in line ({t['tests']} tests, pid {t['pid']}, {t['dir']}){place}"
+        # A probe's shared lock does not stop another probe.
+        try:
+            fcntl.flock(self.fd, (fcntl.LOCK_SH if probe else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError:
             try:
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                try:
-                    t = json.loads(os.pread(self.fd, 4096, 0))
-                    holder = f"{t['tests']} tests, pid {t['pid']}, {t['dir']}"
-                except (ValueError, KeyError, TypeError):
-                    holder = "its holder starting"
-                return f"another e2e run is on, one at a time ({holder}){place}"
-            self.held = True
-            os.ftruncate(self.fd, 0)
-            os.pwrite(self.fd, json.dumps(self.me).encode(), 0)
+                t = json.loads(os.pread(self.fd, 4096, 0))
+                holder = f"{t['tests']} tests, pid {t['pid']}, {t['dir']}"
+            except (ValueError, KeyError, TypeError):
+                holder = "its holder starting"
+            return f"another e2e run is on, one at a time ({holder}){place}"
+        # Not held while waiting: a smaller selection that arrives meanwhile goes first.
         other = e2e_running()
-        if other:
-            return f"another e2e run is on, one at a time, outside e2e-for:\n{other}\n"
-        if screen_locked():
-            return "the screen is locked: a locked screen draws nothing, every test would time out"
+        why = (f"another e2e run is on, one at a time, outside e2e-for{place}:\n{other}\n" if other else
+               f"the screen is locked: a locked screen draws nothing, every test would time out{place}"
+               if screen_locked() else None)
+        if why or probe:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            return why
+        os.ftruncate(self.fd, 0)
+        os.pwrite(self.fd, json.dumps(self.me).encode(), 0)
         return None
 
-    def release(self):
-        fcntl.flock(self.fd, fcntl.LOCK_UN)
-        self.held = False
 
-
-def take_slot(slot, wait):
+def take_slot(slot, wait, probe=False):
     """Waits for the slot (with `wait`), or says why not and returns False."""
     said = None
-    while why := slot.blocker():
+    while why := slot.blocker(probe):
         if not wait:
             print(f"e2e-for: {why}")
             return False
-        if why != said:
+        # Said again only when its first line changes: an outside run's next test is the same wait.
+        if why.splitlines()[0] != said:
             print(f"e2e-for: waiting: {why}", file=sys.stderr, flush=True)
-            said = why
+            said = why.splitlines()[0]
         time.sleep(POLL)
     return True
 
@@ -363,10 +370,8 @@ def run(names, total, ci_size, wait):
         build = cmd[:cmd.index("--")] + ["--no-run"]
     slot = Slot(total if names is None else len(names))
     # Not worth a build if it would refuse now; the build is outside the slot, the tests in it.
-    if not wait:
-        if not take_slot(slot, False):
-            return None, []
-        slot.release()
+    if not wait and not take_slot(slot, False, probe=True):
+        return None, []
     print("+ " + " ".join(build), flush=True)
     built = subprocess.run(build, env=env).returncode
     if built:
