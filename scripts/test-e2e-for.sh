@@ -63,13 +63,23 @@ check "matches this repository's tests and source files" [ "$status" = 0 ]
 run "$for_" --check
 check "and the fixture's" [ "$status" = 0 ]
 
-echo "# docs only: the smoke set"
+echo "# docs only: no test"
 change docs sh -c "echo more >>'$repo/docs/zz-notes.md'"
 run "$for_" main
 check "exits 0" [ "$status" = 0 ]
+check "lists no test" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 0 ]
+check "says none is affected" says "no e2e test is affected"
+run "$for_" main --run
+check "--run runs none: exits 0" [ "$status" = 0 ]
+check "--run: the summary says so" says "## e2e-for summary"
+
+echo "# docs and a source file: the smoke set too"
+git -C "$repo" checkout -q main
+change docs-and-area sh -c "echo more >>'$repo/docs/zz-notes.md'; echo '// more' >>'$repo/crates/ottospace/src/calendar.rs'"
+run "$for_" main
 check "the smoke set" picks splits_are_drawn_where_the_layout_says
 check "says why" says "smoke"
-check "nothing else" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 5 ]
+check "and the area's" picks the_calendar_says_it_loads_what_failed_and_tries_again
 
 echo "# a test changed in e2e.rs"
 git -C "$repo" checkout -q main
@@ -124,6 +134,32 @@ check "a calendar test" picks the_calendar_says_it_loads_what_failed_and_tries_a
 check "says which path and what matched" says 'crates/ottospace/src/calendar.rs ("calendar")'
 check "not a transcript's own" sh -c "! printf '%s' \"\$1\" | grep -q '^  a_transcript_starts'" _ "$out"
 
+echo "# a fixture with a row of its own: that row, not the full suite"
+git -C "$repo" checkout -q main
+mkdir -p "$repo/crates/ottospace/tests/fixtures"
+change fixture sh -c "echo '[]' >'$repo/crates/ottospace/tests/fixtures/mcp-tools.json'"
+run "$for_" main
+check "picks its row's test" picks the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
+check "not the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'full suite'" _ "$out"
+git -C "$repo" checkout -q main
+change fixture-other sh -c "mkdir -p '$repo/crates/ottospace/tests/fixtures'; echo x >'$repo/crates/ottospace/tests/fixtures/zz-other.txt'"
+run "$for_" main
+check "another fixture: the full suite" says "fixtures/zz-other.txt reaches every test"
+
+echo "# ottospace-mac, by module"
+git -C "$repo" checkout -q main
+mkdir -p "$repo/crates/ottospace-mac/src"
+change mac-speech sh -c "echo '//' >'$repo/crates/ottospace-mac/src/speech.rs'"
+run "$for_" main
+check "speech: a transcript's test" picks a_transcript_starts_pauses_and_stops_by_the_users_hand_alone
+check "not the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'full suite'" _ "$out"
+for f in window.rs zz_new.rs; do
+  git -C "$repo" checkout -q main
+  change "mac-$f" sh -c "mkdir -p '$repo/crates/ottospace-mac/src'; echo '//' >'$repo/crates/ottospace-mac/src/$f'"
+  run "$for_" main
+  check "$f: the full suite" says "crates/ottospace-mac/src/$f reaches every test"
+done
+
 echo "# a file the table does not know"
 git -C "$repo" checkout -q main
 change unknown sh -c "echo '//' >'$repo/crates/ottospace/src/zz_new_thing.rs'"
@@ -148,7 +184,7 @@ echo "# a path with a space"
 git -C "$repo" checkout -q main
 echo x >"$repo/docs/my notes.md"
 run "$for_" main
-check "is one path, docs: smoke only" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 5 ]
+check "is one path, docs: no test" says "no test reads the 1 changed paths"
 rm "$repo/docs/my notes.md"
 
 echo "# --head"

@@ -102,7 +102,8 @@ Design: [docs/ai/e2e-reliability.md](ai/e2e-reliability.md).
 - `scripts/e2e-for [<base>]` (default `origin/main`) lists the e2e tests your change can affect,
   each with why it was picked; `--run` runs them one at a time under nextest, `--ci-size` at CI's
   window (`OTTOSPACE_E2E_WINDOW=1024x674`; CI's screen is 1024 wide). A path its table
-  (`scripts/e2e-for.areas`) does not know gives the full-suite command instead. Before a pull
+  (`scripts/e2e-for.areas`) does not know gives the full-suite command instead; a change no test
+  reads (docs alone) picks none, and its summary says so. Before a pull
   request merges on local evidence, run `scripts/e2e-for --run --ci-size` and paste its summary.
 - `OTTOSPACE_E2E_WINDOW=<w>x<h> cargo e2e -- <test>` runs one test at another window size.
 - `scripts/e2e-repeat 5 [filter]` runs the suite 5 times and tallies each test's failures,

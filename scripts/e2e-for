@@ -13,7 +13,8 @@ usage: scripts/e2e-for [<base>] [--head <rev>] [--run] [--ci-size]
               source file no row knows, fails.
 
 Picked: (a) tests the diff adds or changes in crates/ottospace/tests/e2e.rs; (b) tests of the
-areas the changed paths are in (scripts/e2e-for.areas); (c) a smoke set, always. A path the table
+areas the changed paths are in (scripts/e2e-for.areas); (c) a smoke set, unless no test reads any
+changed path (docs alone: no test, a summary saying so, with or without --run). A path the table
 does not know, or one that reaches every test, gives the full-suite command instead; `--run` then
 runs nothing. Never `cargo e2e-apps` (CI's). Refuses to run with the screen locked or while
 another e2e run is on.
@@ -124,8 +125,6 @@ def select(paths, diff, source, table):
     def pick(name, why):
         picked.setdefault(name, []).append(why)
 
-    for name in smoke:
-        pick(name, "smoke")
     for path in paths:
         if path == E2E:
             tests, helpers, stray = e2e_changes(diff, source)
@@ -175,6 +174,10 @@ def select(paths, diff, source, table):
                     hit = re.search(what, name)
                     if hit:
                         pick(name, f"{path} (\"{hit.group(0)}\")")
+    # Smoke, unless every path is one no test reads (`-`, named by no test): docs alone run none.
+    if picked or any(p == E2E or not any(w == "-" for rx, w in rows if re.search(rx, p)) for p in paths):
+        for name in smoke:
+            picked[name] = ["smoke"] + picked.get(name, [])
     # Only tests that exist at the head (a removed one cannot run); a name the table keeps that no
     # test has is said, so the smoke set does not shrink unseen.
     for name in sorted(set(smoke + broad) - set(names)):
@@ -286,6 +289,9 @@ def main(argv):
         why = picked[name]
         print(f"  {name}\n      " + "; ".join(why[:3]) + (f" (+{len(why) - 3} more)" if len(why) > 3 else ""))
     print(f"e2e-for: {len(picked)} tests")
+    if not picked:
+        print(f"\n## e2e-for summary\nno e2e test is affected: no test reads the {len(paths)} changed paths, {where}")
+        return 0
     if not opts.run:
         return 0
 
