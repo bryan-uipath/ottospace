@@ -66,7 +66,7 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces; Apps, Marks, Projects and Routines behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces, Apps, Marks; Projects and Routines behind flags)
 
 | I want to | Do |
 |---|---|
@@ -89,9 +89,6 @@ ottospace            # opens on the Repos list
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
 
 ## Apps
-
-The Apps section is behind the `apps_section` flag, off by default: turn it on in ⌘⇧P ▸ Features….
-Without it, ⌘E puts an app in a pane.
 
 | I want to | Do |
 |---|---|
@@ -140,8 +137,7 @@ folder. Kept in `~/.ottospace/workbooks`.
 
 ## Marks
 
-A mark is a named way back to a pane or a whole tab. It is kept between runs. Marks are behind
-the `marks` flag, off by default: turn it on in ⌘⇧P ▸ Features….
+A mark is a named way back to a pane or a whole tab. It is kept between runs.
 
 | I want to | Do |
 |---|---|
@@ -275,7 +271,7 @@ restart, and the rest applies at once:
   "apps_hidden": ["Music"],
   "suggest_dock_apps": true,
   "windows": [{ "app": "us.zoom.xos", "title": "Zoom Meeting", "do": "ignore" }],
-  "features": { "marks": false, "apps_section": false }
+  "features": { "routines": false, "ax_mode": false }
 }
 ```
 

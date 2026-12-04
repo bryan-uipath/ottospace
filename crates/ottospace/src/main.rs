@@ -2356,7 +2356,6 @@ impl Workspace {
         // Opening the Apps section too: apps start and quit, and the Dock changes.
         if self.model.sidebar != Some(Section::Apps)
             && matches!(action, Action::ToggleSection { section: Section::Apps })
-            && self.on(Feature::AppsSection)
         {
             self.refresh_apps();
             self.offer_installed(cx);
@@ -5000,8 +4999,7 @@ impl Workspace {
             // The Apps section below the running apps: `not_running` (each with `name`, `path`,
             // `pinned`, `suggested`), `more` behind "and N more", `all` (every other installed
             // app, while `all_open`; `all_count` of them) narrowed by `filter`, and `undo`.
-            // Empty with the section off (`apps_section`).
-            "apps_bar": if self.on(Feature::AppsSection) { self.model.apps_bar() } else { Default::default() },
+            "apps_bar": self.model.apps_bar(),
             // The Apps list: what can be hosted now. `icon`: its icon was read.
             "apps": self.apps.iter().map(|app| serde_json::json!({
                 "name": app.name, "windows": app.windows, "icon": self.icons.contains_key(&app.name),
@@ -5964,8 +5962,7 @@ impl Workspace {
         }
         // ⌘⌥1..9 go to one of the first nine marks.
         let digit = key.key.parse::<usize>().ok().filter(|d| (1..=9).contains(d));
-        if let Some(digit) = digit.filter(|_| m.platform && m.alt && !m.shift && !m.control && self.on(Feature::Marks))
-        {
+        if let Some(digit) = digit.filter(|_| m.platform && m.alt && !m.shift && !m.control) {
             self.key_used(Binding::MarkNumber);
             let _ = self.go_to_mark(MarkRef::Place(digit - 1), Axis::Right, window, cx);
             cx.stop_propagation();
@@ -8478,7 +8475,7 @@ impl Workspace {
             Kind::Web { .. } => "Web".into(),
         };
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
-        let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
+        let marked = self.model.mark_of(MarkOf::Pane(Some(id)));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
         let marked = marked.map(|mark| mark.key.map_or("◆".to_string(), |key| format!("◆ {}", key.to_uppercase())));
         // Focus: a line in the mode's accent over the header's foot and its 1pt border, taking no room.
@@ -9487,7 +9484,6 @@ impl Workspace {
                     .children(
                         self.model
                             .mark_of(MarkOf::Tab(Some(id)))
-                            .filter(|_| self.on(Feature::Marks))
                             .map(|_| div().text_color(rgb(theme::MARK)).child("◆")),
                     )
                     // A tab of a workbook: its icon, and the workbook's name on hover.
@@ -10415,15 +10411,8 @@ impl Workspace {
                 this.error = this.capture_pane(None, this.input, window, cx).err();
                 cx.notify();
             }))
-            // With marks off their keys are no keys of ottospace's: they go on as unbound.
-            .on_action(cx.listener(|this, _: &MarkPane, window, cx| match this.on(Feature::Marks) {
-                true => this.toggle_mark(MarkOf::Pane(None), window, cx),
-                false => cx.propagate(),
-            }))
-            .on_action(cx.listener(|this, _: &MarkTab, window, cx| match this.on(Feature::Marks) {
-                true => this.toggle_mark(MarkOf::Tab(None), window, cx),
-                false => cx.propagate(),
-            }))
+            .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
+            .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkbook, window, cx| this.save_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &AddTabToWorkbook, window, cx| this.pick_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAllWorkbook, window, cx| this.save_all_workbook(window, cx)))
@@ -10432,9 +10421,8 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &StartFresh, window, cx| {
                 drop(this.dispatch(Action::StartFresh, this.input, window, cx))
             }))
-            .on_action(cx.listener(|this, _: &MarkJump, window, cx| match this.on(Feature::Marks) {
-                true => drop(this.dispatch(Action::MarkPrefix, this.input, window, cx)),
-                false => cx.propagate(),
+            .on_action(cx.listener(|this, _: &MarkJump, window, cx| {
+                drop(this.dispatch(Action::MarkPrefix, this.input, window, cx))
             }))
             .on_action(cx.listener(|this, _: &NextTask, window, cx| this.next_task(window, cx)))
             // ⌘⇧N: the quick note box, its pills what is there now; its folder's word made here.

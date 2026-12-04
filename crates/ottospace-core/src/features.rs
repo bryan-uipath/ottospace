@@ -29,8 +29,6 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    Marks,
-    AppsSection,
     Transcripts,
     Slots,
     AgentMode,
@@ -57,9 +55,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 25] = [
-    Feature::Marks,
-    Feature::AppsSection,
+pub const ALL: [Feature; 23] = [
     Feature::Transcripts,
     Feature::Slots,
     Feature::AgentMode,
@@ -86,7 +82,7 @@ pub const ALL: [Feature; 25] = [
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor"];
+pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor", "marks", "apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor"];
@@ -95,8 +91,6 @@ impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::Marks => "marks",
-            Feature::AppsSection => "apps_section",
             Feature::Transcripts => "transcripts",
             Feature::Slots => "slots",
             Feature::AgentMode => "agent_mode",
@@ -125,9 +119,7 @@ impl Feature {
 
     pub fn stage(self) -> Stage {
         match self {
-            Feature::Marks
-            | Feature::AppsSection
-            | Feature::Transcripts
+            Feature::Transcripts
             | Feature::Slots
             | Feature::AgentMode
             | Feature::Decisions
@@ -161,8 +153,6 @@ impl Feature {
     /// Its name as the palette shows it, e.g. "Code city" for `code_city`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::Marks => "Marks",
-            Feature::AppsSection => "Apps section",
             Feature::Transcripts => "Transcripts",
             Feature::Slots => "Slots",
             Feature::AgentMode => "Agent mode",
@@ -204,8 +194,6 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::Marks => "Name a pane or a tab, and go back to it with a letter",
-            Feature::AppsSection => "The Dock's apps, pins, Not running and All apps",
             Feature::Transcripts => {
                 "An app pane's audio, transcribed on this Mac (macOS 26), as lines in the drawer and a Markdown file"
             }
@@ -275,8 +263,6 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::Marks => "feature off: marks",
-            Feature::AppsSection => "feature off: apps_section",
             Feature::Transcripts => "feature off: transcripts",
             Feature::Slots => "feature off: slots",
             Feature::AgentMode => "feature off: agent_mode",
@@ -326,7 +312,7 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=marks,apps_section`: these on, the others off. `Err`: a name no flag has.
+    /// e.g. `OTTOSPACE_FEATURES=routines,ax_mode`: these on, the others off. `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
         for name in list.split(',').map(str::trim).filter(|name| !name.is_empty()) {
@@ -420,17 +406,16 @@ mod tests {
     fn the_settings_turn_flags_on_and_off_and_the_rest_keep_their_default() {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
-            Features::from_settings(&set(&[("marks", true)])),
-            Features(vec![Feature::Marks, Feature::PlaceBox])
+            Features::from_settings(&set(&[("routines", true)])),
+            Features(vec![Feature::Routines, Feature::PlaceBox])
         );
         assert_eq!(
-            Features::from_settings(&set(&[("marks", false), ("apps_section", true), ("place_box", false)])).0,
-            [Feature::AppsSection]
+            Features::from_settings(&set(&[("routines", false), ("ax_mode", true), ("place_box", false)])).0,
+            [Feature::AxMode]
         );
         assert_eq!(
-            Features::all().with(Feature::Marks, false),
+            Features::all().with(Feature::Routines, false),
             Features(vec![
-                Feature::AppsSection,
                 Feature::Transcripts,
                 Feature::Slots,
                 Feature::AgentMode,
@@ -450,17 +435,14 @@ mod tests {
                 Feature::CityGoto,
                 Feature::Dictation,
                 Feature::SystemUsage,
-                Feature::Routines,
                 Feature::PlaceBox,
                 Feature::AxMode,
                 Feature::TaskNames
             ])
         );
-        let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
+        let three = Features::default().with(Feature::Transcripts, true).with(Feature::Slots, true);
         assert_eq!(
             three
-                .with(Feature::Transcripts, true)
-                .with(Feature::Slots, true)
                 .with(Feature::AgentMode, true)
                 .with(Feature::Decisions, true)
                 .with(Feature::CodeCity, true)
@@ -484,91 +466,27 @@ mod tests {
                 .with(Feature::TaskNames, true),
             Features::all()
         );
-        let list = " task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
+        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("transcripts, slots, agent_mode"));
     }
 
     /// What the model does with a feature off, and on again.
     mod model {
         use super::*;
+        use crate::Axis;
         use crate::commands::Command;
-        use crate::marks::{MarkOf, MarkRef};
-        use crate::model::{Action, Effect, Kind, Mode, Model, Origin, Section};
-        use crate::{Axis, list::ListRow};
+        use crate::model::{Action, Effect, Kind, Model, Origin};
 
         fn set(features: Features) -> crate::model::Envelope {
             Action::SetFeatures { features }.sent_by(Origin::System)
-        }
-
-        fn mark(key: char, uid: &str) -> Action {
-            Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some(key), uid: uid.into(), cwds: Vec::new() }
         }
 
         fn terminal() -> Model {
             let mut m = Model::default();
             m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
             m
-        }
-
-        #[test]
-        fn off_a_feature_has_no_rail_cell_section_key_or_command() {
-            let mut m = terminal();
-            m.update(set(Features::default()));
-            // Repos, Tasks, Workbook: no Apps, no Marks.
-            assert_eq!(m.sections(), [Section::Repos, Section::Tasks, Section::Workbook]);
-            for section in [Section::Marks, Section::Apps] {
-                assert!(m.update(Action::ToggleSection { section }).is_empty());
-                assert_eq!(m.sidebar, None);
-            }
-            // A mark's key or request does nothing, whoever sends it.
-            for origin in [Origin::User, Origin::Socket, Origin::System] {
-                assert!(m.update(mark('a', "u1").sent_by(origin)).is_empty());
-                assert!(m.update(Action::MarkPrefix.sent_by(origin)).is_empty());
-            }
-            assert_eq!((m.marks.list.len(), m.mode()), (0, Mode::Normal));
-            assert_eq!(m.disabled(&Action::MarkPrefix), Some(Feature::Marks));
-            // ⌘⌃E drives the rail's first section, not the Apps section; a pin there does nothing.
-            m.update(Action::FocusList);
-            assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Repos)));
-            assert!(m.update(Action::ListPin).is_empty());
-            // The palette lists no mark command, and lists Features….
-            m.update(Action::LeaveList);
-            m.update(Action::PaletteOpen);
-            let listed = m.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
-            assert!(!listed.contains(&Command::MarkPane) && listed.contains(&Command::Features), "{listed:?}");
-        }
-
-        #[test]
-        fn marks_kept_while_off_come_back_when_turned_on() {
-            let mut m = terminal();
-            m.update(mark('a', "u1"));
-            let stored = serde_json::to_string(&m.marks.list).unwrap();
-            m.update(set(Features::default()));
-            // Neither gone to, renamed nor removed; what is on disk stays as it was.
-            m.update(Action::MarkRemove { mark: MarkRef::Key('a') });
-            m.update(Action::MarkRename { mark: MarkRef::Key('a'), name: "x".into() });
-            assert!(m.update(Action::MarkGo { mark: MarkRef::Key('a'), axis: Axis::Right }).is_empty());
-            assert_eq!(serde_json::to_string(&m.marks.list).unwrap(), stored);
-            // On again, live: the section lists the mark.
-            m.update(set(Features::default().with(Feature::Marks, true)));
-            m.update(Action::ToggleSection { section: Section::Marks });
-            assert_eq!(m.list_rows(), [ListRow::Mark(m.marks.list[0].id)]);
-        }
-
-        #[test]
-        fn a_feature_turned_off_takes_its_section_wait_and_filter_with_it() {
-            let mut m = terminal();
-            m.update(Action::ToggleSection { section: Section::Marks });
-            m.update(Action::MarkPrefix);
-            m.update(set(Features::default().with(Feature::AppsSection, true)));
-            assert_eq!((m.sidebar, m.mark_input.clone(), m.mode()), (None, None, Mode::Normal));
-            m.update(Action::ToggleSection { section: Section::Apps });
-            m.update(Action::AppsFilter { on: true });
-            assert!(m.app_lists.filtering);
-            m.update(set(Features::default()));
-            assert_eq!((m.sidebar, m.app_lists.filtering), (None, false));
         }
 
         #[test]
@@ -585,8 +503,6 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("marks", false),
-                    ("apps_section", false),
                     ("transcripts", false),
                     ("slots", false),
                     ("agent_mode", false),
@@ -621,9 +537,9 @@ mod tests {
                 assert_eq!(first, Some(Feature::CodeCity), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
-            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("apps".into()) });
+            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("slots".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AppsSection, on: true }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Slots, on: true }]);
             assert!(m.palette.is_none());
         }
     }
@@ -631,13 +547,13 @@ mod tests {
     #[test]
     fn an_unknown_name_lists_the_flags_and_a_retired_one_only_warns() {
         let yes = serde_json::json!(true);
-        assert_eq!(wrong("marks", &yes), None);
+        assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
+            "\"bookmarks\" is not a feature: the features are transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
         );
-        assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
-        assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
+        assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
+        assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
     }
 }

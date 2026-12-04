@@ -173,8 +173,8 @@ Design note: `docs/ai/attention/plan.md`.
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
-  of a feature behind one names it: `OTTOSPACE_FEATURES=marks,apps_section` (read only under
-  `OTTOSPACE_E2E`; it wins over `settings.json`), `MARKS`, `APPS_SECTION` or `BOTH` in `e2e.rs`. In
+  of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
+  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` or `PROJECTS` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
