@@ -192,6 +192,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Axis;
     use crate::model::{Action, Origin};
 
     fn web(m: &mut Model) -> PaneId {
@@ -284,8 +285,9 @@ mod tests {
     fn the_users_key_opens_a_web_pane_with_its_address_to_type() {
         let mut m = Model::default();
         let before = m.panes.len();
-        assert_eq!(m.refusal(&Action::WebNew, Origin::Socket), Some(USERS_ALONE));
-        m.update(Action::WebNew);
+        let right = Action::WebNew { axis: Axis::Right };
+        assert_eq!(m.refusal(&right, Origin::Socket), Some(USERS_ALONE));
+        m.update(right.clone());
         assert_eq!(m.panes.len(), before + 1);
         let pane = m.focused.unwrap_or_default();
         assert_eq!(url(&m, pane).as_deref(), Some(""));
@@ -293,7 +295,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("example.com".into()) });
         assert!(m.update(Action::MarkSubmit).contains(&Effect::WebLoad { pane, url: "https://example.com".into() }));
         // Again on the web pane: its address, no other pane.
-        m.update(Action::WebNew);
+        m.update(right);
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 1, Some("address")));
         m.update(Action::MarkCancel);
         // The picker's Web page on a web pane: a new pane, always.
@@ -302,12 +304,20 @@ mod tests {
         m.update(Action::PickerChoose { index: Some(0) });
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
         m.update(Action::MarkCancel);
+        // ⌘⇧B on another pane: a web pane below it.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let term = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let below = m.focused.unwrap_or_default();
+        let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 4, true));
+        m.update(Action::MarkCancel);
         // Off: none.
         let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
         m.update(Action::SetFeatures { features: off });
         m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
-        m.update(Action::WebNew);
-        assert_eq!(m.panes.len(), before + 2);
+        m.update(Action::WebNew { axis: Axis::Right });
+        assert_eq!(m.panes.len(), before + 4);
     }
 
     #[test]
