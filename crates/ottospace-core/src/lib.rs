@@ -94,6 +94,7 @@ pub mod spoken;
 pub mod stats;
 pub mod status_bar;
 pub mod strata;
+pub mod summary;
 pub mod talk;
 pub mod tasks;
 pub mod term_links;
