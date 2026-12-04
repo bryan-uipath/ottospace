@@ -147,6 +147,7 @@ impl Model {
 
     pub fn agents(&self) -> Agents {
         let Segments { needs_you, running, .. } = Segments::of(&self.tasks.inbox());
+        let needs_you = needs_you - self.snoozed_needing();
         if self.features.on(crate::features::Feature::TerminalTasks) {
             // The terminal sessions listed with the tasks, as their cards say: an ended one, nowhere.
             let cards = self.session_cards();

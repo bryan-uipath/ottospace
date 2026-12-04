@@ -1,0 +1,11 @@
+#!/bin/sh
+# The summarizer's stand-in: a made-up name for each made-up title.
+title=$(cat)
+case "$title" in
+  *snooze*) echo "Snooze loses focus" ;;
+  *coded*) echo "Debug coded functions" ;;
+  *merge*) echo "Remove the merge gate" ;;
+  *entry*) echo "App entry point" ;;
+  *comment*) echo "Comment button on rows" ;;
+  *) echo "Made-up name" ;;
+esac
