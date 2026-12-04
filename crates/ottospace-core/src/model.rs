@@ -2715,6 +2715,13 @@ pub enum Action {
         id: TaskId,
         answer: Result<String, String>,
     },
+    /// The shell's: the summarizer's line for what task `id` needs, from its reply `item`
+    /// (`Effect::SummarizeNeeds`), or why there is none.
+    TaskNeeds {
+        id: TaskId,
+        item: u64,
+        answer: Result<String, String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -3538,7 +3545,8 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }
-            | Action::TaskNamed { .. } => false,
+            | Action::TaskNamed { .. }
+            | Action::TaskNeeds { .. } => false,
         }
     }
 
@@ -3640,7 +3648,7 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
-            Action::TaskNamed { .. } => Some(Feature::TaskNames),
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -4345,6 +4353,13 @@ pub enum Effect {
         id: TaskId,
         title: String,
     },
+    /// Ask the summarizer what task `id` needs, from its agent's reply `item` (its last words,
+    /// `reply`): `TaskNeeds` with the answer.
+    SummarizeNeeds {
+        id: TaskId,
+        item: u64,
+        reply: String,
+    },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
@@ -4965,6 +4980,12 @@ pub struct Model {
     /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
     #[serde(skip)]
     naming: Vec<TaskId>,
+    /// Replies whose needs line was asked for this run, by task and item (`settle_needs`).
+    #[serde(skip)]
+    needs_asked: Vec<(TaskId, u64)>,
+    /// Each needs line answered, by task and the reply it read: drawn only, never in the state.
+    #[serde(skip)]
+    needs_lines: Vec<(TaskId, u64, String)>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5389,6 +5410,8 @@ impl Default for Model {
             finish: finish::Finishing::default(),
             local_day: 0,
             naming: Vec::new(),
+            needs_asked: Vec::new(),
+            needs_lines: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5705,7 +5728,9 @@ impl Model {
                 Some(crate::dictation::SHELLS_ALONE)
             }
             // A task's name is the summarizer's: no client writes one.
-            Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                Some(tasks::NAMES_SHELLS)
+            }
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -6597,6 +6622,7 @@ impl Model {
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
+        self.settle_needs(ticked, &mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -9175,6 +9201,7 @@ impl Model {
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             Action::TaskNamed { id, answer } => self.task_named(id, answer),
+            Action::TaskNeeds { id, item, answer } => self.task_needs(id, item, answer),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -10627,6 +10654,7 @@ impl Model {
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || self.names_wanted().next().is_some()
+            || self.needs_wanted().next().is_some()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -10648,7 +10676,7 @@ impl Model {
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         // A name wanted: due now.
-        let names = self.names_wanted().next().map(|_| 0);
+        let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, names]
             .into_iter()
             .flatten()
@@ -11048,8 +11076,9 @@ impl Model {
             }
             None => tasks::Pending::Permission,
         });
-        let pending = pending.collect();
-        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more }
+        let pending: Vec<tasks::Pending> = pending.collect();
+        let needs = pending.is_empty() && self.needs_line(task.id).is_some();
+        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more, needs }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Later (captured and on hold),
@@ -13368,6 +13397,7 @@ mod tests {
         Action::DictateCardDrop,
         Action::DictateTranslated { .. },
         Action::TaskNamed { .. },
+        Action::TaskNeeds { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13870,6 +13900,7 @@ mod tests {
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
             Action::TaskNamed { id: 1, answer: Err(text()) },
+            Action::TaskNeeds { id: 1, item: 0, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -14433,7 +14464,9 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
-                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
+                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                        Some(tasks::NAMES_SHELLS)
+                    }
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -22534,7 +22567,9 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
-                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
+                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                        Some(tasks::NAMES_SHELLS)
+                    }
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)

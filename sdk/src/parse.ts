@@ -506,6 +506,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 

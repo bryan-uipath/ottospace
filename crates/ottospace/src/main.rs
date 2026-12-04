@@ -1370,8 +1370,8 @@ struct Workspace {
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
-    /// Tasks waiting for the summarizer's name (`task_names`), and whether a call runs.
-    naming: Vec<(TaskId, String)>,
+    /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
+    naming: Vec<Effect>,
     naming_busy: bool,
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
@@ -2796,7 +2796,7 @@ impl Workspace {
                 Effect::Translate { pane, card, words } => {
                     self.dictate_translate(*pane, *card, words.clone(), window, cx)
                 }
-                Effect::NameTask { id, title } => self.name_task(*id, title.clone(), window, cx),
+                Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } => self.summarize_effect(effect, window, cx),
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
@@ -8018,7 +8018,14 @@ impl Workspace {
                         self.task_live(row)
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
-                    .children(self.task_pending(id, row, cx)),
+                    .children(self.task_pending(id, row, cx))
+                    // What its agent's last reply needs, summarized: the agent's words, drawn only.
+                    .children(
+                        row.needs
+                            .then(|| self.model.needs_line(id))
+                            .flatten()
+                            .map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                    ),
             )
             .child(actions)
             .child(self.controls.mark(format!("task:{id}")))

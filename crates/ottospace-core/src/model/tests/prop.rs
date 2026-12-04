@@ -2561,6 +2561,11 @@ const MAKERS: &[Make] = &[
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
         Action::TaskNamed { id: g.task(), answer }
     },
+    |g| {
+        let answers = ["Merge #12 or keep the flag?", "", "\"Review the made-up plan.\""];
+        let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
+        Action::TaskNeeds { id: g.task(), item: g.rng.below(40) as u64, answer }
+    },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },
@@ -6246,6 +6251,12 @@ impl Run {
                     let wants =
                         task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
                     ensure!(wants && m.features.on(Feature::TaskNames), "{action:?} asked to name {id} ({title:?})");
+                }
+                // A needs line is asked for only of a task that needs you for that very reply.
+                Effect::SummarizeNeeds { id, item, .. } => {
+                    let wants = m.needs_wanted().any(|(task, at, _)| (task, at) == (*id, *item));
+                    let asked = m.needs_asked.contains(&(*id, *item));
+                    ensure!(asked && !wants && m.features.on(Feature::TaskNames), "{action:?} asked what {id} needs");
                 }
                 // Words go to the translator only while a card translates them.
                 Effect::Translate { .. } => {
@@ -11562,6 +11573,39 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         ])
         .sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Decisions opened from a workspace (a setting's card on show), that workspace hidden (closing), then `decisions` off:
+/// Decisions went back to the closing workspace's tab, putting it on the row again.
+#[test]
+fn seed_1752_decisions_ending_never_goes_back_to_a_closing_workspace() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SettingPropose {
+            key: "tasks_view".into(),
+            value: "\"project\"".into(),
+            why: "$'\u{202e}abc\0".into(),
+            current: None,
+            now: 1000001,
+        }
+        .sent_by(Origin::User),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
+        set_features(&[
+            "apps_section",
+            "transcripts",
+            "session_waits",
+            "projects",
+            "terminal_tasks",
+            "zoom_out",
+            "decision_sources",
+            "city_live_layer",
+            "city_kinds",
+            "ax_mode",
+        ])
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }

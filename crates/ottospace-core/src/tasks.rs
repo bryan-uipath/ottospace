@@ -146,6 +146,9 @@ pub struct TaskRow {
     /// `more` the rest. Kinds and counts: their words are the agent's, drawn only.
     pub pending: Vec<Pending>,
     pub more: usize,
+    /// A line under it says what its agent's last reply needs (`Model::needs_line`, `task_names`):
+    /// while it needs you and no card waits. Its words are drawn only.
+    pub needs: bool,
 }
 
 /// The most lines a task's waiting cards take under it; the rest are `+N more`.
@@ -439,12 +442,15 @@ pub const NAME_FITS: usize = 26;
 /// The longest name kept: a longer answer is no name.
 pub const NAME_MOST: usize = 40;
 
-/// The summarizer's answer as a name: its first line, plain, without quotes or a closing
-/// period. `None`: empty, or longer than `NAME_MOST`.
-pub(crate) fn name_from(answer: &str) -> Option<String> {
-    let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, NAME_MOST + 8);
+/// The longest needs line kept (`line_from`): a longer answer is none.
+pub const NEEDS_MOST: usize = 80;
+
+/// The summarizer's answer as a name (`NAME_MOST`) or a needs line (`NEEDS_MOST`): its first
+/// line, plain, without quotes or a closing period. `None`: empty, or longer than `most`.
+pub(crate) fn line_from(answer: &str, most: usize) -> Option<String> {
+    let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, most + 8);
     let name = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '.') || c.is_whitespace());
-    Some(name.to_string()).filter(|name| !name.is_empty() && name.chars().count() <= NAME_MOST)
+    Some(name.to_string()).filter(|name| !name.is_empty() && name.chars().count() <= most)
 }
 
 /// How many identity colours there are: hues apart from each other and from the state colours.

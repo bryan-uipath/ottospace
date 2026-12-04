@@ -1,0 +1,11 @@
+# A task that needs you says what under its row (`task_names`, on in home/settings.json): its agent's
+# last reply summarized by the summarizer's stand-in; its long title named too.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"hi, can you help me fix the made-up login redirect so it keeps the return path >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"sleep_ms":1500}
+{"shot":"list"}
