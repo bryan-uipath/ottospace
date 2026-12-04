@@ -69,7 +69,7 @@ macro_rules! commands {
                     (_, Group::Marks) => Some(Feature::Marks),
                     (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
                     (Command::FoldTab, _) => Some(Feature::MultiMonitor),
-                    (Command::NewWebPage, _) => Some(Feature::WebPanes),
+                    (Command::NewWebPage | Command::NewWebPageBelow, _) => Some(Feature::WebPanes),
                     (Command::ZoomOut, _) => Some(Feature::ZoomOut),
                     (Command::Decisions, _) => Some(Feature::Decisions),
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
@@ -91,6 +91,7 @@ commands! {
     PickPane: "New Pane…", Panes;
     PickPaneDown: "New Pane Below…", Panes;
     NewWebPage: "New Web Page", Panes;
+    NewWebPageBelow: "New Web Page Below", Panes;
     ClosePane: "Close Pane", Panes;
     FocusLeft: "Focus Left", Panes;
     FocusRight: "Focus Right", Panes;

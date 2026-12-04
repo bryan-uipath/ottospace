@@ -216,10 +216,12 @@ impl Model {
         self.focus.area_of(task.project.as_deref(), repo)
     }
 
-    /// The task ⌘J opens: the first under Needs you, in focus first, snoozed last.
+    /// The task ⌘J opens: the first under Needs you, in focus first; never a snoozed one.
     pub fn next_task(&self) -> Option<TaskId> {
-        let rows = self.task_inbox().into_iter();
-        rows.into_iter().find(|(group, _)| *group == crate::tasks::Group::NeedsYou).map(|(_, task)| task.id)
+        let needs = |(group, task): &(crate::tasks::Group, &crate::tasks::Task)| {
+            *group == crate::tasks::Group::NeedsYou && !self.snoozed(task.id)
+        };
+        self.task_inbox().into_iter().find(needs).map(|(_, task)| task.id)
     }
 
     /// Every card that needs the person, in order (`rank::order`): the agents' questions and,

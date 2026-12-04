@@ -14,7 +14,7 @@ view, time and tokens on the task, the hover card. See "What is built".
 
 - The tab strip runs from the workspace's left edge to the drawer's left edge. The strip above
   the rail and the section list holds the traffic lights only.
-- The drawer's header names the task: state dot, title, model, elapsed, `Brief`, Stop, ×. The
+- The drawer's header names the task: state dot, title, model, elapsed, Stop, ×. The
   task label in the tab strip goes.
 - The right rail (48 pt): a cell per open conversation (`Model::rail`: needs you, then running
   in start order, then the last opened; at most 8), each a two-letter badge (`talk::monograms`,
