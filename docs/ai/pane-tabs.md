@@ -1,0 +1,192 @@
+# Pane tabs and task panes (proposed)
+
+The hierarchy goes from **space → tabs → panes** (`spaces.md`) to **space → panes → tabs**, and a
+task's conversation moves from the drawer into a pane. Behind a flag, `pane_tabs`, until every
+stage is in.
+
+Replaces, once built: `spaces.md` ("The model", "Several tasks in one workspace" (`Space::front`),
+"The drawer's rail", "Collapse", "Kept between runs"); `task-conversation.md` ("Three zones": the
+drawer in no tab and no split); `ux-simplification.md` §1.7, §3. Those docs then point here.
+
+The owner (bug report, task 135, 2026-12-03): "the tabs at the top just aren't working. I'd
+prefer to move the tabs to the _panes_ - so each pane could have tabs. that means command+t
+would now create a tab _in a pane_"; "tasks in a workspace / worktree should also be panes,
+instead of sidebar right rails. This will affect our 'auto-close' behavior - we only want to
+auto-close a workspace if it was initiated as a task and then all panes closed. in addition,
+when starting a new task, we should animate the 'task' into a full pane". On the top row: "just
+show details about the current workspace (title, task icons, and maybe some contextual options
+on the right)"; "this would also mean the right rail goes away. I'd like to move the 'tools'
+like transcribe over to the left rail, on the bottom (and they would slide out from the left)";
+"switching workspaces will be done primarily through the command p and tasks tab. Let's remove
+those other shortcut keys for now and remove the workspace pills in the top header pane. The
+command+shift+o moving to another pane - we can remove that functionality for now, it snot used".
+
+## Decisions (the owner, 2026-12-03)
+
+- **A pane is a stack of contents.** Each pane tab holds one content: a terminal, an app window,
+  a viewer, a web page, a conversation. Splits stay one level, the space's. No nested trees.
+- **One layout per space.** A space has one split tree; the top row's tabs go.
+- **The top row is the workspace's header**: its title, its tasks' badges, contextual controls
+  on the right (split, fill, bug, as today). No list of tabs, no workspace pills.
+- **Switching workspaces is ⌘P and the Tasks section.** The space keys (⌘⌃] / ⌘⌃[, ⌘⌃1–9) go.
+- **Tear-off goes.** ⌘⇧O (fold a tab out to another display), ⌘⇧⌥O (a pane to the other
+  display) and Move Tab to Display are removed (`multi-monitor.md`'s tab outs): unused.
+- **The brief's view goes.** Opening a captured task no longer shows its brief in the drawer
+  (the owner: "The brief isn't used"). The brief's file and `task_brief` stay: the agent reads
+  them.
+- **A new task fills its workspace.** Its conversation is the workspace's first pane, filling it;
+  the task animates from the new-task box into that pane.
+- **Auto-close only a task's workspace.** A workspace closes by itself only when it was started
+  as a task and its last pane closed.
+- **The right rail goes.** Tasks are panes; tools (for now the transcript) move to the foot of the
+  left rail, under a divider, and slide out from the left as its sections do.
+
+## The model
+
+- **A stack** (`Stack { id: StackId, tabs: Vec<PaneId>, shown: PaneId }`, owned by the space) is
+  what a layout leaf names: `Node::Leaf(StackId)`. `Pane` stays the content record (`id`, `kind`,
+  `cwd`, ...), unchanged. Two types: a stack inside a stack cannot be written.
+- A pane's id keeps naming a content everywhere it does now: the socket's `close`, `focus`,
+  `capture`, `wait`, terminals, hosted windows, marks to a pane. Finding a content's place asks
+  the stacks (`Model::stack_of`), not the leaves.
+- A stack has at least one content. Closing its last removes the stack and the split around it,
+  as closing a pane does now.
+- Focus is a content: a stack's shown one. Moving focus (⌘⌥ arrows, a click) lands on a stack's
+  shown content.
+- `Tab` goes. A space owns `layout`, its stacks and `focused`. `Tab::folder` (the empty state's
+  city) moves to the space. `Tab::display` goes with tear-off.
+- **A conversation is a content**: `Kind::Conversation(Subject)`, the existing subject (a task, or
+  a session that is no task's), drawn as the drawer draws it today. Adopting a session as a task
+  changes the subject in place. Decisions' card keeps its own lifecycle (`model/decisions.rs`).
+- **Several tasks in one workspace** are several conversation contents, tabs of one stack by
+  default, split by the user.
+- **The front task** (`Space::front`: the dial's, the chip's, ⌘J's) is the conversation the user
+  last selected, kept when focus moves to a terminal. Only the user's step changes it, as now
+  (`FRONT_USERS`): a client's focus or tab select of a conversation shows it but leaves the front.
+- **Closing a conversation is closing a view.** The task, its agent and its place in needs you
+  stay. Its Tasks row, ⌘J and a needs-you click open it again as a tab of the focused stack.
+
+## Starting a task
+
+The core picks the destination; the shell animates to it.
+
+- **A space made for the task** (from Home or a session's, the user's ↵, a filed task started,
+  a task in a new worktree): its conversation is the space's only stack, filling it.
+- **A workspace bound or joined** (`spaces.md`, "A task started in a workspace", "Several tasks
+  in one workspace"): the conversation is a new tab of the focused stack. No other content moves,
+  nothing closes.
+- ↵ on a dropdown row starts nothing, so nothing animates.
+
+## Tools on the left rail
+
+- The drawer rail's `everywhere` part (`model/rail.rs`, now only the transcript) moves to the foot
+  of the left rail (`rail:transcript`), under a divider, always in view while the sections above
+  scroll. Its look as now: grey idle, the accent while on, a red dot while it records.
+- A click slides the tool out from the left as a section's overlay does (`overlays.rs`, its
+  slide, `counts.overlay_frames`); a click again, or Esc, slides it back. One overlay at a time:
+  a tool replaces an open section, as sections replace each other.
+- The transcript's view (idle: "Transcribe a window…" and Today) is drawn in that overlay.
+- Who: as now (`ListenShow` the user's alone).
+
+## Keys
+
+| Key | Now | With `pane_tabs` |
+|---|---|---|
+| ⌘T | new tab in the space | new tab in the focused stack: an empty content (the empty state's choices). In an empty workspace, its first stack. On Home: as now, a new workspace |
+| ⌘W | close pane | close the shown content; the last closes the stack |
+| ⌘⇧W | close tab | close the stack, all its contents |
+| ⌘} / ⌘{, ⌃Tab / ⌃⇧Tab | next / previous tab | next / previous content in the focused stack |
+| ⌘1–9 | tab n of the space | content n of the focused stack |
+| ⌘⇧⌥1–9 | move the pane to tab n | move the content to stack n, in reading order |
+| ⌘⌃] / ⌘⌃[, ⌘⌃1–9 | next / previous / nth space | gone: ⌘P and the Tasks section |
+| ⌘⇧O, ⌘⇧⌥O | fold a tab out, a pane to the other display | gone (separate pull request, below) |
+| ⌘⌥] / ⌘⌥[ | cycle the drawer rail | next / previous conversation in the workspace (the user's: puts it in front) |
+| ⌘⇧R | toggle the drawer (transcript, box line, conversation) | the transcript's overlay, open or closed |
+| ⌘L, ⌘⌥R, ⌘↵, ⌘⇧A | the drawer's composer, wide, go, dial | the front conversation's, wherever it is shown; ⌘⌥R fills its stack (as ⌘⌃F) |
+| ⌘⇧S | save the tab into the workspace | save the space's layout into it |
+| ⌘⇧B | a web page below (#690) | unchanged |
+| Mark Tab (menu, no key) | mark the tab | mark the stack |
+| ⌘\| | zoom out to every tab | zoom out to every space |
+
+Drag: the header drag (`Action::MovePane`) gains tabs. Onto a stack's edge: a split, as now. Onto
+its centre: the content joins that stack (now: a swap). A pane tab drags the same way.
+
+## Drawing
+
+- A stack with more than one content shows a strip of tabs in its header: title, ×, the shown
+  one lifted. One content: the header as today, no strip (no layout change for a single pane).
+- A conversation's tab carries its badge and state dot.
+
+## Auto-close
+
+- Now: any space's last tab closed takes it off the row; a kept one stays listed, a temporary one
+  is discarded with Undo (`spaces.md`, "Temporary workspaces").
+- With `pane_tabs`: a workspace closes by itself only if it was **made for a task**
+  (`Space::from_task`, set by the core step that makes a space for a task, above; never by a
+  bind) and the **user's** step closed its last content. A client's `close`, or a shell that
+  exited (`Origin::System`), leaves it on show, empty.
+- Closing it is today's temporary close: asked first while a terminal runs a program, its
+  contents kept (not ended) until `NOTICE_MS` passes, Undo brings it back whole. Then its
+  terminals and windows end; the task stays listed, its agent running, and its Tasks row opens
+  it again in a new space.
+- Any other workspace whose last content closes stays on show, empty (the empty state, its city).
+  A change for kept workspaces, which now leave the row. The user's × or ⌘⌃W closes one as now.
+- Home never closes. Decisions ends as now, with its card.
+
+## The new task's animation
+
+- Started by the core step that made the conversation (an effect carrying its content id), never
+  by the key. Input never waits: the model has already moved.
+- The shell draws the box's frame growing into the bounds the core gave that content (a filled
+  space or a stack) over ~200 ms, an easing of its own, the conversation drawn inside from the
+  first frame.
+- Under Reduce Motion it is at once. `counts.task_fill_frames` counts its frames (none at rest).
+
+## Kept between runs
+
+- `layout.json` version 2: each space's `layout`, its stacks (`tabs`, `shown`), `focused`,
+  `front`, `from_task`. Workspace files (`workbooks/<id>.json`) the same.
+- Version 1 read (and the old file kept as `layout.v1.json`):
+  - The selected tab's tree is the space's layout, with its focus. Every other tab's contents
+    join, in order, the stack that holds that focus; their splits are not kept. All tabs empty:
+    an empty space.
+  - A task's space: its own task, then its joined ones, each a conversation tab in that stack,
+    the saved front shown. Put-away tasks get none.
+  - `from_task`: an `Owner::Task` space with no kept workspace linked. A bound one: false.
+  - A mark to a tab points to the stack holding that tab's focused pane.
+  - No content and no window is lost; other tabs' splits are.
+
+## Who may do what
+
+As now: a client may make, close and focus contents (`split`, `close`, `focus`, and new
+`pane_tab_new`, `pane_tab_select`). Only the user's step closes a workspace by itself, changes
+the front task, or moves a conversation between workspaces. The animation follows the core step,
+never an origin of its own.
+
+## Stages (stacked pull requests, each shippable, flag off until the last)
+
+1. This note.
+1b. Tear-off and the brief's view removed, flag or not: ⌘⇧O, ⌘⇧⌥O, Move Tab to Display, tab outs and their state;
+   `multi-monitor.md` marked replaced there. The main window on
+   any display, its fill and display plug/unplug stay; a tab out's hosted windows go with it.
+2. Core: `Stack`, `Node::Leaf(StackId)`, `Action::PaneTabNew`, `PaneTabSelect`, `PaneTabClose`;
+   `MovePane` onto a centre joins; ⌘T, ⌘W, ⌘1–9 under the flag; `Action::feature`; property-test
+   makers and the rule "every content is in exactly one stack".
+3. Shell: the stack's tab strip, its clicks and drags; state `panes[n].stack`, `stacks`; the
+   requests in `control.rs`, `skill/guide.md`, `sdk/` (`client.ts`, `types.ts`, `parse.ts`,
+   `requests.jsonl`); e2e.
+4. Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
+   zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
+   version 1 migration.
+5. Conversations as contents; the drawer and its rail removed under the flag, the transcript at
+   the left rail's foot; auto-close by `from_task`.
+6. The new task's animation.
+7. Flag on by default; the old top-row tabs and drawer deleted.
+
+## Open questions
+
+- **The drawer's other surfaces.** A capture's draft (the capture key's pictures, collected in
+  the drawer before they are filed as a task) and the accessibility inspector (Developer: a
+  hosted app's tree) show in the drawer today. Proposed: the draft goes into the new-task box,
+  as ✎'s captures already do (`capture.md`, `Collection::boxed`); the inspector is a tab of the
+  focused stack.

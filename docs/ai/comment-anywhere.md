@@ -1,0 +1,70 @@
+# Comment anywhere: pick a block of any window and delegate it
+
+Asked by Bryan (2026-12-03): "a comment button that lets me select _anywhere_ on the screen, and
+use the a11y tree to select a block to delegate a task". Decided with him:
+
+| Question | Answer |
+|---|---|
+| Where | Any window on screen, hosted or not |
+| How a block is picked | Hover outlines the accessibility block under the pointer; ↑ widens, ↓ narrows; click takes it. Drag still draws a box |
+| The button | 💬 in the status bar and a menu-bar item, plus a key |
+| Then | The new-task box opens with the block as a pill (as ✎ does); type the ask, ↵ files the task |
+
+It builds [pick-and-app-profiles.md](pick-and-app-profiles.md) §1–2 (Pick on screen, the box
+rules), unbuilt there, for the whole screen instead of ottospace's panes.
+
+**Supersedes** for comments only: [capture.md](capture.md) Trust, "Only ottospace's own panes are
+captured … never the screen, never a window it does not host". Capture itself is unchanged.
+
+## The flow
+
+1. 💬 (status bar or menu bar) or the key. Only the user's own click or key starts it
+   (`Origin::User`; the core refuses `Socket` and `System`, as `CaptureStart`).
+2. A clear overlay covers every display. A pill: "Comment · click a block · ↑↓ size · Esc".
+3. **Hover**: the frontmost window under the pointer (never the overlay) is found, its tree read
+   once (cached per window, read again after 2 s), and `ottospace_core::block::Pick::at` chooses
+   the block. Its outline is drawn. ↑/↓ widen or narrow it.
+4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id) cropped to the block,
+   and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead.
+5. The overlay closes; the new-task box opens with the pill. ↵ files the task with the brief,
+   fenced untrusted exactly as capture's.
+6. Esc ends it with nothing taken.
+
+## The box rules (`ottospace_core::block`, built)
+
+Over the chain from the window to the deepest node whose own frame holds the point (deepest,
+then smallest; a node with no frame is passed through, never chosen):
+
+1. Never a block: text runs, images, `AXUnknown`, the window, a web area, a scroll area, anything
+   under 16×12 points.
+2. From the deepest block up, within 4 levels: a cell (not a header) gives its row, also from a
+   field inside it (Finder's name).
+3. Else the nearest control (a text area too), header (`AXSortButton` cells too) or list, table or
+   outline item.
+4. Else the deepest block, unless the point is on a container's own blank space: nothing.
+
+A `Pick` is a value of the tree it came from: a tree read again is picked again.
+
+Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
+`AXRangeForPosition`), and the picture fallback for apps that expose no tree.
+
+## Trust
+
+- Only the user starts, hovers, takes and ends. A client cannot see what is under the pointer:
+  the hovered block's text is never in the state, only its frame and role.
+- Read-only: no accessibility action, no mode write except the existing `ax_mode` reason rules.
+- A window the window rules ignore is never picked; nor a secure text field's value (macOS gives
+  none).
+- Everything taken is untrusted input to the brief's reader (capture.md, Trust): fenced, prefixed,
+  invisible characters removed.
+- Needs Accessibility and Screen Recording, as hosting does; without them the pill says which.
+
+## Slices
+
+1. **Core box rules** (`block.rs`). This one.
+2. **Core mode**: `Feature::CommentAnywhere`; actions start, hover, widen, narrow, take, end;
+   refusals; the taken block as a material of the box; property-test makers.
+3. **Platform**: the overlay panel over every display, the window under a point, a cached tree
+   read per window.
+4. **Shell**: the buttons, the key, drawing, e2e with a fixture tree (`comment_tree`, test-only,
+   as `sneak_app_tree`), e2e-apps on the canary.

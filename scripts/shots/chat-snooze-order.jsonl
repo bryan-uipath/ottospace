@@ -1,5 +1,5 @@
-# Snooze on a task that needs you, its agent idle: it goes to the bottom of Needs you, and
-# stays there, snoozed, when its row is clicked (a preview).
+# Snooze on a task that needs you, its agent idle: it goes under Snoozed (`on reply`), and
+# stays there when its row is clicked (a preview). Then a row's Snooze: under Snoozed, `in 1h`.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"plan the week >app"}
@@ -19,3 +19,8 @@
 {"section":"tasks"}
 {"settle":300}
 {"shot":"previewed"}
+{"cmd":"task_add","title":"Approve the retry plan","state":"needs_you"}
+{"cmd":"task_snooze","id":3,"seconds":3600}
+{"section":"tasks"}
+{"settle":300}
+{"shot":"timed"}
