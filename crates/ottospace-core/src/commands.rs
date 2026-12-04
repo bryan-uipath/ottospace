@@ -149,6 +149,7 @@ commands! {
     MarkTab: "Mark Tab", Marks;
     MarkJump: "Go to Mark…", Marks;
     SidebarToggle: "Open or Collapse the Sidebar", View;
+    SidebarPin: "Pin or Float the Sidebar", View;
     ListMode: "Drive the Bar with the Keyboard", View;
     SneakMode: "Label the Controls", View;
     VisualMode: "Select with the Keyboard", View;

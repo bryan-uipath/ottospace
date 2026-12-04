@@ -55,6 +55,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       talk: null,
       talk_width: 480,
       sidebar_width: 260,
+      sidebar_pinned: false,
       talk_wide: false,
       agents: [],
       features: [],

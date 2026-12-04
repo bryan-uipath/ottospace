@@ -4502,6 +4502,36 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     assert_eq!(otto.bounds(&[1])[0], closed);
 }
 
+/// Pinned, the sidebar sits beside the panes, which make room for it, and stays open after a click
+/// on a pane; only the user's click pins it. Unpinned, the panes are back where they were.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
+    let otto = Otto::launch("pin");
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let closed = otto.bounds(&[1])[0];
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    // A client's click on the pin is refused.
+    let pin = middle(otto.control("bar:pin"));
+    otto.click(pin, 1);
+    assert_eq!(otto.drawn()["state"]["sidebar_pinned"], false);
+    let reply = otto.user_click(pin);
+    assert_eq!((&reply["state"]["sidebar_pinned"], &reply["state"]["sidebar"]), (&json!(true), &json!("tasks")));
+    // Beside the panes: pane 1 starts at the bar's edge, and no overlay floats.
+    let width = otto.drawn()["state"]["sidebar_width"].as_f64().unwrap_or_default();
+    let docked = otto.bounds(&[1])[0];
+    assert!((docked[0] - closed[0] - width).abs() < 1.5, "{closed:?} → {docked:?}, {width} wide");
+    assert_eq!(otto.drawn()["overlays"]["sidebar"], Value::Null);
+    // A click on the pane leaves it open.
+    let reply = otto.user_click(middle(docked));
+    assert_eq!(reply["state"]["sidebar"], "tasks");
+    // Unpinned: it floats again, and the pane is back.
+    otto.user_click(middle(otto.control("bar:pin")));
+    assert_eq!(otto.drawn()["state"]["sidebar_pinned"], false);
+    assert_eq!(otto.bounds(&[1])[0], closed);
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];

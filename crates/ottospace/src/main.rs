@@ -623,6 +623,7 @@ impl AssetSource for Assets {
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
+            "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
             "icons/slide-right.svg" => Some(include_bytes!("../assets/icons/slide-right.svg")),
@@ -966,7 +967,10 @@ actions!(ottospace, [CapturePane]);
 // The bug button's key: report a bug in ottospace, while `developer.ottospace_repo` is set.
 actions!(ottospace, [ReportBug]);
 // The right drawer: the keyboard in or out, closed or open, the task's workspace, its dial.
-actions!(ottospace, [TalkFocus, TalkToggle, TalkWide, SidebarToggle, TalkGo, StopAgent, EditMessage, DialToggle]);
+actions!(
+    ottospace,
+    [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
+);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -7374,6 +7378,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
+            .child(self.sidebar_pin_button(cx))
             .child(
                 self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
                     cx.listener(|this, _, window, cx| {
@@ -10467,6 +10472,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &TalkWide, window, cx| this.drawer_pull(window, cx)))
             .on_action(cx.listener(|this, _: &SidebarToggle, window, cx| this.sidebar_toggle(window, cx)))
+            .on_action(cx.listener(|this, _: &SidebarPin, window, cx| this.sidebar_pin(window, cx)))
             .on_action(cx.listener(|this, _: &DialToggle, window, cx| {
                 this.dispatch(Action::DialToggle, this.input, window, cx);
             }))
@@ -10877,7 +10883,17 @@ impl Render for Workspace {
         // one, as clear as of the drawer at its own width.
         let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
-        let toast_left = if bar_over.is_some() { self.slides.sidebar * left_in } else { 0. };
+        let toast_left = match self.docked() {
+            Some(width) => width,
+            None if bar_over.is_some() => self.slides.sidebar * left_in,
+            None => 0.,
+        };
+        // Pinned and open: the bar beside the panes, which make room for it.
+        let docked = self
+            .model
+            .sidebar
+            .filter(|_| self.docked().is_some())
+            .map(|section| self.render_bar(section, cx).into_any_element());
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
@@ -10934,6 +10950,7 @@ impl Render for Workspace {
                                     .flex_1()
                                     .min_h_0()
                                     .flex()
+                                    .children(docked)
                                     .child(
                                         div()
                                             .flex_1()
@@ -10966,7 +10983,7 @@ impl Render for Workspace {
                     )
                     // The side zones sit above the workspace: each casts a soft shadow onto it.
                     // Drawn last, so it lies over the panes. A live app's window is above it all.
-                    .child(zone_shadow(left, true))
+                    .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
                     .child(zone_shadow(right_width, false))
                     // The overlays, over the panes and their shadows.
                     .children(bar_over)

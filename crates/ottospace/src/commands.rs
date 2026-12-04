@@ -98,6 +98,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::DrawerToggle => Box::new(TalkToggle),
         Command::DrawerWide => Box::new(TalkWide),
         Command::SidebarToggle => Box::new(SidebarToggle),
+        Command::SidebarPin => Box::new(SidebarPin),
         Command::StopAgent => Box::new(StopAgent),
         Command::DialToggle => Box::new(DialToggle),
         Command::SaveWorkbook => Box::new(SaveWorkbook),

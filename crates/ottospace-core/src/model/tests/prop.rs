@@ -2382,6 +2382,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
     |g| Action::SidebarResize { width: g.rng.pick(&[0., 320., 9e9, f32::NAN]) },
+    |_| Action::SidebarPin,
     |_| Action::TalkWide,
     |_| Action::DialToggle,
     |g| Action::TalkDrill { id: g.rng.pick(&["a", "b", "x"]).to_string() },
@@ -5096,7 +5097,7 @@ impl Run {
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
         // No client or timer opens an overlay over the user's work by the way: only by asking for one.
-        if origin != Origin::User && !Model::opens_overlay(&action, origin) {
+        if origin != Origin::User && !Model::opens_overlay(&action, origin) && !m.restores_pinned(&action) {
             ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -11483,6 +11484,27 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
         Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Decisions turned off while the workspace it was opened from closes: it goes back to a space on
+/// the row, never to the closing one.
+#[test]
+fn seed_1752_decisions_turned_off_never_goes_back_to_a_closing_workspace() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SettingPropose {
+            key: "tasks_view".into(),
+            value: "\"project\"".into(),
+            why: "made-up".into(),
+            current: None,
+            now: 1000001,
+        }
+        .sent_by(Origin::User),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
+        set_features(&["decision_sources"]).sent_by(Origin::User),
     ])
     .unwrap();
 }

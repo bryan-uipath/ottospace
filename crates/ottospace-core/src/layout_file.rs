@@ -45,6 +45,9 @@ pub struct Layout {
     /// The sidebar's width in points, as last dragged.
     #[serde(default = "sidebar_width")]
     pub sidebar_width: f32,
+    /// The sidebar was pinned beside the panes: it opens again with its section.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_pinned: bool,
     /// The tabs, in row order. A task with no tab has none here: that is normal.
     #[serde(default)]
     pub tabs: Vec<SavedTab>,
@@ -486,6 +489,7 @@ impl Model {
             section,
             drawer,
             sidebar_width: self.sidebar_width,
+            sidebar_pinned: self.sidebar_pinned,
             tabs,
             spaces,
             repos_folded,
@@ -699,6 +703,7 @@ impl Model {
         self.sidebar = layout.section.filter(|s| self.sections().contains(s));
         self.talk_width = talk::width(layout.drawer.width);
         self.sidebar_width = sidebar::width(layout.sidebar_width);
+        self.sidebar_pinned = layout.sidebar_pinned;
         self.talk_wide = layout.drawer.wide;
         let live = |task: &TaskId| self.tasks.live(*task).is_some();
         let views = layout.drawer.views.iter().filter(|(task, _)| live(task)).map(|(task, view)| (*task, *view));
