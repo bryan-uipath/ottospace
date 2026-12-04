@@ -4095,7 +4095,7 @@ impl Workspace {
                     None
                 }
                 // A test run only: the green button. The next tick takes the zoom it asks for.
-                Request::ZoomPress => {
+                Request::ZoomPress {} => {
                     match ns_view(window).filter(|_| self.zoom_asks) {
                         // SAFETY: GPUI's own view, on the main thread.
                         Some(view) => {
@@ -4710,13 +4710,9 @@ impl Workspace {
         let frame = window.bounds();
         let frame: [f32; 4] =
             [frame.origin.x.into(), frame.origin.y.into(), frame.size.width.into(), frame.size.height.into()];
-        // Only panes of the tabs on show are drawn; a background pane's last bounds are stale, and
-        // so are the main window's while zoomed out (`zoom_out`).
-        let mut drawn = self.model.shown_panes();
-        if self.model.zoom.is_some() {
-            let main = self.model.shown_panes();
-            drawn.retain(|id| !main.contains(id));
-        }
+        // Only panes of the tab on show are drawn; a background pane's last bounds are stale, and
+        // so are all while zoomed out (`zoom_out`).
+        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
         let drawn_rects = |cells: &HashMap<PaneId, Rc<Cell<Bounds<Pixels>>>>| -> BTreeMap<PaneId, [f32; 4]> {
             cells
                 .iter()
