@@ -1717,7 +1717,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 | `dictation` | Experimental | off | Dictation (Right ⌥): Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac |
 | `system_usage` | Experimental | off | System usage: The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high |
-| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task |
+| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
@@ -1858,12 +1858,26 @@ a run's agent works (or is starting), ▶ shows that run instead of starting ano
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
 with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
-client's click, ↵ or label runs nothing. Nothing fires by itself yet.
+client's click, ↵ or label runs nothing.
+
+A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
+armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
+fires nothing, a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
+`~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
+does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
+(every run asks). A fire waits for a read of the folder after its time (up to 30 s), so what runs
+is the file as it is then. Each scheduled time fires once, never twice after a restart, and a cron
+more often than the reads fires at most once a read. While a run of it is starting or in a turn
+(also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
+minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
+nothing. Event and watch triggers are listed, not armed.
 The run is a task like any other, in Tasks. ottospace reads the
-folder only while the section is open (on opening, then every 10 s): no link is followed, hidden
+folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
+armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
-file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire and
-`bypass`, never a name, file or model (design: [routines.md](ai/routines.md)).
+file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
+`bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
+[routines.md](ai/routines.md)).
 
 ### Code city
 
