@@ -824,10 +824,6 @@ pub enum Action {
     /// ⌘T with `pane_tabs`: a new, empty tab in the focused pane, shown; the content there before
     /// is kept behind it. No pane on show: a first one. On Home: as `NewEmptyTab`.
     PaneTabNew,
-    /// Show and focus `pane`, a pane's tab kept behind another or any pane (as `Focus`).
-    PaneTabSelect {
-        pane: PaneId,
-    },
     /// The focused pane's next (positive) or previous tab. It wraps.
     PaneTabStep {
         delta: i32,
@@ -3007,7 +3003,6 @@ impl Action {
                 | Action::TabPlace { .. }
                 | Action::CycleTab { .. }
                 | Action::PaneTabNew
-                | Action::PaneTabSelect { .. }
                 | Action::PaneTabStep { .. }
                 | Action::PaneTabAt { .. }
                 | Action::CloseTab { .. }
@@ -3130,7 +3125,6 @@ impl Action {
             | Action::SelectTab { .. }
             | Action::CycleTab { .. }
             | Action::PaneTabNew
-            | Action::PaneTabSelect { .. }
             | Action::PaneTabStep { .. }
             | Action::PaneTabAt { .. }
             | Action::CloseTab { .. }
@@ -3539,7 +3533,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::PaneTabNew | Action::PaneTabSelect { .. } | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
+            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
             Action::WebNew { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
@@ -6780,7 +6774,6 @@ impl Model {
                 | Action::SpaceOpen { .. }
                 | Action::CycleTab { .. }
                 | Action::PaneTabNew
-                | Action::PaneTabSelect { .. }
                 | Action::PaneTabStep { .. }
                 | Action::PaneTabAt { .. }
                 | Action::CloseSidebar
@@ -7254,7 +7247,7 @@ impl Model {
                 }
                 // A window opened beside a pane of a closing workspace joins the tab on show: what
                 // that workspace's Undo brings back stays as it was.
-                let beside = beside.filter(|pane| !self.in_closing(*pane));
+                let beside = beside.filter(|pane| !self.in_closing(*pane)).map(|id| self.shown_of(id));
                 let kind_window = match kind {
                     Kind::App { window, .. } => Some(window),
                     _ => None,
@@ -7328,7 +7321,6 @@ impl Model {
                 self.select_tab(to, effects);
             }
             Action::PaneTabNew => self.pane_tab_new(effects),
-            Action::PaneTabSelect { pane } => self.focus(pane, effects),
             Action::PaneTabStep { delta } => self.pane_tab_go(Some(delta), 0, effects),
             Action::PaneTabAt { index } => self.pane_tab_go(None, index, effects),
             // Turned into `CloseTab` or `SpaceHideAsked` before any step (`close_tab_asked`).
@@ -9145,6 +9137,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::PaneTabs) {
+            self.unstack_all();
+        }
         if !self.features.on(Feature::Transcripts) {
             self.listen_end(None, None, effects);
             self.listen.lost = None;
@@ -12129,14 +12124,18 @@ impl Model {
     }
 
     /// Pane ids of each tab, in tab order. The state dump uses it to show which tab holds a pane.
+    /// Tabs kept behind a pane's shown one too (`pane_tabs`).
     pub fn tab_panes(&self) -> Vec<Vec<PaneId>> {
+        self.tab_leaves().into_iter().map(|leaves| self.with_stacked(leaves)).collect()
+    }
+
+    /// Pane ids each tab draws, in reading order: no tab kept behind another.
+    pub(crate) fn tab_leaves(&self) -> Vec<Vec<PaneId>> {
         let leaves = |layout: &Option<Node>| layout.as_ref().map(Node::leaves).unwrap_or_default();
         self.tabs
             .iter()
             .enumerate()
-            .map(|(i, tab)| {
-                self.with_stacked(if i == self.active { leaves(&self.layout) } else { leaves(&tab.layout) })
-            })
+            .map(|(i, tab)| if i == self.active { leaves(&self.layout) } else { leaves(&tab.layout) })
             .collect()
     }
 
@@ -12414,7 +12413,7 @@ impl Model {
     pub fn lone_empty(&self, pane: PaneId) -> bool {
         self.pane(pane).is_some_and(|p| p.kind == Kind::Empty)
             && !self.offer_waits(pane)
-            && self.tab_panes().iter().any(|panes| panes[..] == [pane])
+            && self.tab_leaves().iter().any(|panes| panes[..] == [pane])
     }
 
     /// The empty place empty pane `pane` is (`empty::empty`).
@@ -12574,8 +12573,7 @@ impl Model {
     }
 
     fn add(&mut self, kind: Kind, beside: Option<PaneId>, axis: Axis) -> PaneId {
-        // Beside a tab kept behind: beside the one its stack shows.
-        let beside = beside.map(|id| self.stack_of(id).map_or(id, |stack| stack.shown));
+        let beside = beside.map(|id| self.shown_of(id));
         self.next_id += 1;
         let id = self.next_id;
         self.layout = Some(match self.layout.take() {
@@ -12926,7 +12924,6 @@ mod tests {
         Action::SelectTab { .. },
         Action::CycleTab { .. },
         Action::PaneTabNew,
-        Action::PaneTabSelect { .. },
         Action::PaneTabStep { .. },
         Action::PaneTabAt { .. },
         Action::CloseTab { .. },
@@ -13405,7 +13402,6 @@ mod tests {
             Action::SelectTab { index: 0 },
             Action::CycleTab { delta: 1 },
             Action::PaneTabNew,
-            Action::PaneTabSelect { pane: 1 },
             Action::PaneTabStep { delta: 1 },
             Action::PaneTabAt { index: 0 },
             Action::CloseTab { index: None },

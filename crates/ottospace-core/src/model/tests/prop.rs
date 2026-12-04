@@ -1246,7 +1246,6 @@ const MAKERS: &[Make] = &[
     |g| Action::SelectTab { index: g.index(g.m.tabs.len()) },
     |g| Action::CycleTab { delta: g.delta() },
     |_| Action::PaneTabNew,
-    |g| Action::PaneTabSelect { pane: g.pane() },
     |g| Action::PaneTabStep { delta: g.delta() },
     |g| Action::PaneTabAt { index: g.index(4) },
     |g| Action::CloseTab { index: g.rng.coin().then(|| g.index(g.m.tabs.len())) },
@@ -2728,9 +2727,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::CloseTabAsked { .. }
             | Action::NewTab
             | Action::NewEmptyTab
-            // ⌘T on Home makes a tab; a tab kept behind is shown in its own.
+            // ⌘T on Home makes a tab.
             | Action::PaneTabNew
-            | Action::PaneTabSelect { .. }
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
             | Action::SpaceCycle { .. }
