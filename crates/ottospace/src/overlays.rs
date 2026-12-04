@@ -8,8 +8,8 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ContentMask, Context, CursorStyle, Div, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px,
 };
 use ottospace_core::Action;
 use ottospace_core::model::Section;
@@ -140,7 +140,7 @@ impl Workspace {
         }
         let bar = section.or(self.slides.section.filter(|_| left_moves)).map(|section| {
             let bar = self.render_bar(section, cx).into_any_element();
-            self.overlay(bar, true, crate::SECTION, (crate::TOP_BAR, crate::RAIL, l), cx)
+            self.overlay(bar, true, self.model.sidebar_width, (crate::TOP_BAR, crate::RAIL, l), cx)
         });
         // The folded drawer: its conversation or transcript again, as the model still holds it.
         let drawer = drawer.or_else(|| {
@@ -179,7 +179,19 @@ impl Workspace {
         let place = if left { place.left(px(inset)) } else { place.right(px(inset)) };
         // As the side zones' shadow onto the workspace, from the overlay's inner edge.
         let place: Div = place.w(px(width)).overflow_hidden().shadow(crate::side_shadow(left)).child(inner);
-        if open { place.into_any_element() } else { Inert(place.into_any_element()).into_any_element() }
+        if !open {
+            return Inert(place.into_any_element()).into_any_element();
+        }
+        if !left {
+            return place.into_any_element();
+        }
+        // The sidebar's right edge drags its width: across the boundary, past the clip and clear of a
+        // list's scrollbar. Occluded as the overlay, so a press there dismisses nothing.
+        let edge = div().id("sidebar-edge").absolute().top(px(top)).bottom_0().left(px(inset + width - shift - 3.));
+        let edge = edge.w(px(6.)).cursor(CursorStyle::ResizeLeftRight).occlude();
+        let edge = edge.capture_any_mouse_down(cx.listener(Self::press_first));
+        let edge = edge.on_drag(crate::DraggedSidebarEdge, |_, _, _, cx| cx.new(|_| gpui::EmptyView));
+        div().absolute().inset_0().child(place).child(edge).into_any_element()
     }
 
     /// Whether an open overlay is drawn at `position`: what is under it there is hidden.

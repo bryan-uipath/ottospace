@@ -2428,6 +2428,10 @@ pub enum Action {
     TalkResize {
         width: f32,
     },
+    /// The sidebar's edge was dragged: its width in points.
+    SidebarResize {
+        width: f32,
+    },
     /// Pull the drawer out over the panes, an edge of them left showing, or back.
     TalkWide,
     /// Collapse the shown conversation's dial to its marker, or open it again: kept per task.
@@ -3352,6 +3356,7 @@ impl Action {
             | Action::OverlayDismiss
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
+            | Action::SidebarResize { .. }
             | Action::TalkWide
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -3953,6 +3958,7 @@ impl Action {
             | Action::TalkToggle
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
+            | Action::SidebarResize { .. }
             | Action::DialToggle
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -4813,6 +4819,8 @@ pub struct Model {
     joined_before: Vec<(TaskId, Owner)>,
     /// Rail section shown in the secondary bar. `None`: the bar is closed.
     pub sidebar: Option<Section>,
+    /// The sidebar's width in points (`sidebar::width`).
+    pub sidebar_width: f32,
     /// The section open last: where ⌘⇧L opens the bar again.
     #[serde(skip)]
     sidebar_last: Option<Section>,
@@ -5321,6 +5329,7 @@ impl Default for Model {
             away: None,
             compose_joins: None,
             sidebar: None,
+            sidebar_width: crate::sidebar::WIDTH,
             sidebar_last: None,
             overlay_back: false,
             compose: None,
@@ -9047,6 +9056,7 @@ impl Model {
             }
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
+            Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(self.away.map(|_| self.tabs[self.active].id), effects),
@@ -13213,6 +13223,7 @@ mod tests {
         Action::OverlayDismiss,
         Action::TalkKeys { .. },
         Action::TalkResize { .. },
+        Action::SidebarResize { .. },
         Action::TalkWide,
         Action::DialToggle,
         Action::TalkDrill { .. },
@@ -13712,6 +13723,7 @@ mod tests {
             Action::RailSelect { item: rail::RailItem::Transcript },
             Action::TalkKeys { on: true },
             Action::TalkResize { width: 400. },
+            Action::SidebarResize { width: 320. },
             Action::TalkWide,
             Action::DialToggle,
             Action::TalkDrill { id: "a".into() },
