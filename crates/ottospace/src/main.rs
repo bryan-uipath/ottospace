@@ -125,7 +125,6 @@ mod mcp;
 mod menus;
 mod new_task;
 mod notices;
-mod out_window;
 mod overlays;
 mod pass;
 mod pick;
@@ -615,8 +614,6 @@ impl AssetSource for Assets {
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
             "icons/split-right.svg" => Some(include_bytes!("../assets/icons/split-right.svg")),
-            "icons/display-out.svg" => Some(include_bytes!("../assets/icons/display-out.svg")),
-            "icons/fold-in.svg" => Some(include_bytes!("../assets/icons/fold-in.svg")),
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
@@ -930,7 +927,6 @@ actions!(
         NextTab,
         PrevTab,
         CloseTab,
-        FoldTab,
         ShowKeys,
         AxOverlay
     ]
@@ -1018,8 +1014,6 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-j", SwapDown, None),
         // The Mac's Enter Full Screen key, free: native full screen is off (`zoom_instead_of_fullscreen`).
         KeyBinding::new("cmd-ctrl-f", FillDisplay, None),
-        // A tab out to another display, and back in (`multi_monitor`).
-        KeyBinding::new("cmd-shift-o", FoldTab, None),
         // Every tab at once, and back in (`zoom_out`): ⌘⇧\, which GPUI reads as the shifted `|`.
         KeyBinding::new("cmd-|", zoom::ZoomToggle, None),
         // Zoomed out: the canvas nearer, farther, every tile (`zoom::canvas_key`).
@@ -1148,8 +1142,6 @@ struct Workspace {
     held: bool,
     /// Releases a button no request came back for. Replaced, so stopped, by each `mouse` request.
     abandoned: Option<gpui::Task<()>>,
-    /// The tab out's window a test's held press is in (`mouse`'s `tab`): its release goes there.
-    held_out: Option<gpui::AnyWindowHandle>,
     /// The pointer event in hand came from a `mouse` or `drag` request, not from the user.
     injected: bool,
     /// A launched app's window is being looked for, some time after the click that started it.
@@ -1240,22 +1232,8 @@ struct Workspace {
     displays_on: Option<u32>,
     /// A test run's made-up displays stand for the real ones (`displays_set`).
     displays_made_up: bool,
-    /// The window of each tab out (`out_window`).
-    out_windows: out_window::OutWindows,
-    /// The tab out whose window has the keyboard, as last made key.
-    keys_in: Option<u32>,
     /// The window ottospace started with: the main one.
     main_window: gpui::AnyWindowHandle,
-    /// Each tab out's window as last drawn: its frame, and how many frames it drew.
-    out_frames: HashMap<u32, ([f32; 4], u64, isize)>,
-    /// Each tab out's window that fills its display: its frame before, and the one it was given.
-    out_filled: HashMap<u32, (ottospace_core::ax::Frame, ottospace_core::ax::Frame)>,
-    /// Where each tab out's window was last drawn: its hosted windows follow its panes.
-    out_geos: HashMap<u32, Geo>,
-    /// Where the main window was last drawn, for a pane's window placed from a tab out's window.
-    main_geo: Option<Geo>,
-    /// The controls a tab out's window draws, apart from the main window's (`out_window`).
-    out_controls: HashMap<u32, sneak::Controls>,
     /// A terminal's or hosted window's output asked for a frame not drawn yet: a stall too.
     output: bool,
     /// What the home screen last drew, and the lattice lines kept between frames.
@@ -1322,8 +1300,6 @@ struct Workspace {
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
-    /// The tab out whose window the open row menu was opened in, and is drawn in; none: the main one.
-    row_menu_out: Option<u32>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed temporary workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -1639,8 +1615,6 @@ impl Workspace {
                     this.left_on_activation = None;
                     return;
                 }
-                // The user came to this window: a row menu open in a tab out's closes.
-                this.close_menu_away(None, window, cx);
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
                 if settled {
                     // The click that caused this may still be on its way: see `click_pane`.
@@ -1800,15 +1774,10 @@ impl Workspace {
                         this.listen_read_past(window, cx);
                     }
                     // The green button, Window ▸ Zoom or a title bar double-click: only the user's hand.
-                    // The window zoomed fills its display: the main one or a tab out's.
                     // SAFETY: GPUI's own view, on the main thread.
                     let main = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
-                    if let Some(zoomed) = ottospace_mac::window::take_zoom() {
-                        let out = this.out_frames.iter().find(|(_, (_, _, n))| *n == zoomed).map(|(tab, _)| *tab);
-                        // A window gone since (its tab folded in) fills nothing.
-                        if out.is_some() || main == Some(zoomed) {
-                            this.dispatch(Action::FillWindow { out }, Origin::User, window, cx);
-                        }
+                    if ottospace_mac::window::take_zoom().is_some_and(|zoomed| main == Some(zoomed)) {
+                        this.dispatch(Action::FillDisplay, Origin::User, window, cx);
                     }
                     if hotkey::take_press() {
                         this.key_used(Binding::ReturnKey);
@@ -1819,7 +1788,6 @@ impl Workspace {
                         this.modifier_changes(changes, window, cx);
                     }
                     let presses = ottospace_mac::right_option::take();
-                    // The main window's keys only: a tab out's box is not dictated into yet.
                     if window.is_window_active() {
                         this.dictate_presses(presses, window, cx);
                     }
@@ -1891,7 +1859,6 @@ impl Workspace {
                         // A display that changed moves no window: looked at, not told.
                         if ticks.every(30, 15) {
                             this.fill_holds(window, cx);
-                            this.out_fills_hold(window, cx);
                         }
                         for (pane, content, outer, kept) in this.sync_layout(window, cx, ticks.every(30, 15)) {
                             if drawn && this.model.wants_changed(pane, content, outer, kept) {
@@ -1985,14 +1952,9 @@ impl Workspace {
 
         let focus = cx.focus_handle();
         window.focus(&focus);
-        // The user went back to the main window: the keyboard goes there from a tab out's.
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.dictate_focus_lost(window, cx);
-            }
-            let main = this.model.tabs.get(this.model.main_at()).map(|tab| tab.id);
-            if let Some(tab) = main.filter(|_| window.is_window_active() && this.model.main_at() != this.model.active) {
-                this.dispatch(Action::KeyWindow { tab }, Origin::User, window, cx);
             }
         })
         .detach();
@@ -2076,7 +2038,6 @@ impl Workspace {
             reorder_room: 0.,
             held: false,
             abandoned: None,
-            held_out: None,
             injected: false,
             launched_later: false,
             marks: Marks::default(),
@@ -2128,14 +2089,7 @@ impl Workspace {
             displays_changed: None,
             displays_on: None,
             displays_made_up: false,
-            out_windows: Vec::new(),
-            keys_in: None,
             main_window: Window::window_handle(window),
-            out_frames: HashMap::new(),
-            out_filled: HashMap::new(),
-            out_geos: HashMap::new(),
-            main_geo: None,
-            out_controls: HashMap::new(),
             output: false,
             home: home::Shared::default(),
             controls: sneak::Controls::default(),
@@ -2251,7 +2205,6 @@ impl Workspace {
             row_hovered: None,
             row_menu_spent: false,
             row_menu_at: None,
-            row_menu_out: None,
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
@@ -2508,8 +2461,6 @@ impl Workspace {
         }
         // What an effect dispatches in turn (a picked app's pane, a label's control) has the same sender.
         self.with_origin(origin, |this| this.carry_out(&effects, window, cx));
-        self.sync_out_windows(cx);
-        self.follow_keys(cx);
         // Before the next request: a key it types goes to a program already told it has the focus.
         self.tell_focus(cx);
         cx.notify();
@@ -2642,7 +2593,7 @@ impl Workspace {
                 }
                 Effect::Parked(id) => {
                     let live_since = self.live_since.take();
-                    let (geo, keep) = self.pane_geo(*id, window, cx);
+                    let (geo, keep) = self.pane_geo(window, cx);
                     if let Some(hosted) = self.hosted.get_mut(id) {
                         trace::record("park", serde_json::json!({ "pane": id, "window": hosted.window_id }));
                         let rect = geo.on_screen(hosted.bounds.get());
@@ -2768,6 +2719,11 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::SaveRoutineArms { arms } => {
+                    if let Err(err) = config::save_routine_arms(arms) {
+                        self.error = Some(format!("routines.json: {err}"));
+                    }
+                }
                 Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
@@ -2807,7 +2763,6 @@ impl Workspace {
                 }
                 Effect::Activate { id } => self.activate(id, window, cx),
                 Effect::FillDisplay { on } => self.fill_display(*on, window, cx),
-                Effect::FillOut { tab, .. } => self.fill_out(*tab, cx),
                 Effect::Run { command } => self.run_command(*command, window, cx),
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
@@ -2891,7 +2846,7 @@ impl Workspace {
                 }
                 Effect::Live(id) => {
                     self.went_live += 1;
-                    let (geo, keep) = self.pane_geo(*id, window, cx);
+                    let (geo, keep) = self.pane_geo(window, cx);
                     if let Some(hosted) = self.hosted.get_mut(id) {
                         trace::record("unpark", serde_json::json!({ "pane": id, "window": hosted.window_id }));
                         hosted.pause();
@@ -3178,17 +3133,6 @@ impl Workspace {
         }
         self.displays_on = on;
         let settled = self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
-        // Each tab out's window too is kicked to draw while the change settles (`stall`, #207).
-        if !settled {
-            for handle in self.out_windows.iter().filter_map(|(_, handle)| *handle) {
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| {
-                        // SAFETY: GPUI's own view, on the main thread, outside any update of its window.
-                        ns_view(window).map(|view| unsafe { ottospace_mac::window::redraw(view) })
-                    });
-                });
-            }
-        }
         let mut list = display::list();
         if !settled {
             let known: Vec<String> =
@@ -3343,17 +3287,6 @@ impl Workspace {
                 let _ = reply.send(control::error(CONFIRM_UP));
                 continue;
             }
-            // A tab out's window, when the request names one: checked before a press is held.
-            let out = match &request {
-                Request::Mouse { tab: Some(tab), .. } => match self.out_windows.iter().find(|(id, _)| id == tab) {
-                    Some((_, Some(handle))) => Some(*handle),
-                    _ => {
-                        let _ = reply.send(control::error("no window of that tab out"));
-                        continue;
-                    }
-                },
-                _ => None,
-            };
             // So do pointer events, through the window's own handlers: a drag is GPUI's state.
             let events = match &request {
                 Request::Mouse { action, button, x, y, clicks, modifiers, dx, dy, precise, .. } => {
@@ -3411,8 +3344,7 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                self.held_out = out.filter(|_| self.held);
-                self.inject(events, origin, out, reply, window, cx);
+                self.inject(events, origin, reply, window, cx);
                 continue;
             }
             let mut failure: Option<String> = None;
@@ -4170,16 +4102,9 @@ impl Workspace {
                     }
                     None
                 }
-                // A test run only: the green button, of tab out `tab`'s window if named. The next
-                // tick takes the zoom it asks for.
-                Request::ZoomPress { tab } => {
-                    let out = tab.and_then(|tab| self.out_windows.iter().find(|(id, _)| *id == tab)?.1);
-                    let view = match (tab, out) {
-                        (None, _) => ns_view(window),
-                        (Some(_), out) => out.and_then(|out| out.update(cx, |_, window, _| ns_view(window)).ok()?),
-                    };
-                    match view.filter(|_| self.zoom_asks) {
-                        None if tab.is_some() => failure = Some("no window open for that tab out".into()),
+                // A test run only: the green button. The next tick takes the zoom it asks for.
+                Request::ZoomPress {} => {
+                    match ns_view(window).filter(|_| self.zoom_asks) {
                         // SAFETY: GPUI's own view, on the main thread.
                         Some(view) => {
                             if !unsafe { ottospace_mac::window::press_zoom(view) } {
@@ -4723,8 +4648,7 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                let out = this.held_out.take();
-                this.inject(vec![up], Origin::Socket, out, std::sync::mpsc::channel().0, window, cx);
+                this.inject(vec![up], Origin::Socket, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }
@@ -4738,16 +4662,11 @@ impl Workspace {
         &self,
         events: Vec<Mouse>,
         origin: Origin,
-        out: Option<gpui::AnyWindowHandle>,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let view = match out {
-            Some(handle) => handle.update(cx, |_, window, _| ns_view(window)).ok().flatten(),
-            None => ns_view(window),
-        };
-        let Some(view) = view else {
+        let Some(view) = ns_view(window) else {
             return drop(reply.send(control::error("no window to send the pointer to")));
         };
         // A task of its own: the handlers update the app, which this update holds.
@@ -4761,12 +4680,6 @@ impl Workspace {
             for event in events {
                 // An error: the window is gone, and `view` with it.
                 if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
-                    break;
-                }
-                // A tab out's window drawn too: its handlers hit-test its last frame.
-                if let Some(handle) = out
-                    && cx.update_window(handle, |_, window, cx| window.draw(cx).clear()).is_err()
-                {
                     break;
                 }
                 made = unsafe { ottospace_mac::window::send_mouse(view, event) };
@@ -4805,13 +4718,9 @@ impl Workspace {
         let frame = window.bounds();
         let frame: [f32; 4] =
             [frame.origin.x.into(), frame.origin.y.into(), frame.size.width.into(), frame.size.height.into()];
-        // Only panes of the tabs on show are drawn; a background pane's last bounds are stale, and
-        // so are the main window's while zoomed out (`zoom_out`).
-        let mut drawn = self.model.shown_panes();
-        if self.model.zoom.is_some() {
-            let main = self.model.main_panes();
-            drawn.retain(|id| !main.contains(id));
-        }
+        // Only panes of the tab on show are drawn; a background pane's last bounds are stale, and
+        // so are all while zoomed out (`zoom_out`).
+        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
         let drawn_rects = |cells: &HashMap<PaneId, Rc<Cell<Bounds<Pixels>>>>| -> BTreeMap<PaneId, [f32; 4]> {
             cells
                 .iter()
@@ -4937,12 +4846,6 @@ impl Workspace {
                 "id": id, "frame": [d.frame.x, d.frame.y, d.frame.w, d.frame.h], "scale": d.scale,
                 "main": self.model.main_display() == Some(id),
             })).collect::<Vec<_>>(),
-            // Each window: the main one, then each tab out's (`tab`, its display's place, whether
-            // it has the keyboard, its frame and frames drawn once open).
-            "windows": self.windows_state(),
-            // Each tab folded out to another display: its id, and its display's place in `displays`.
-            "out": self.model.tabs_out().into_iter().map(|(tab, display)| serde_json::json!({ "tab": tab, "display": display }))
-                .collect::<Vec<_>>(),
             // Whether that window has the keyboard: a user's wheel over a parked app pane enters only then.
             "window_active": window.is_window_active(),
             // Where parked windows go, so a test can tell "parked" from "moved somewhere".
@@ -5751,7 +5654,7 @@ impl Workspace {
                 }
                 // Only while its app has a pane: an app given back is left alone.
                 rules::Place::Float { offer } if let Some(pane_id) = beside => {
-                    let geo = self.pane_geo(pane_id, window, cx).0;
+                    let geo = self.pane_geo(window, cx).0;
                     let pane = pane.map(|(b, _)| recovery::to_frame(geo.on_screen(b)));
                     let screens = recovery::screens();
                     // Parked: no pane of its app is up and the app is not in front, so ottospace is.
@@ -5793,7 +5696,7 @@ impl Workspace {
         let live = self.model.live;
         // The windows follow their panes as laid out in this frame, each in the window drawing it.
         let geos: HashMap<PaneId, (Geo, Option<ottospace_core::ax::Frame>)> =
-            self.hosted.keys().map(|id| (*id, self.pane_geo(*id, window, cx))).collect();
+            self.hosted.keys().map(|id| (*id, self.pane_geo(window, cx))).collect();
         // While a divider is dragged, no window is resized: once more on release (`divider_released`), not each frame.
         let dragging = self.divider_held(cx).is_some();
         for (id, hosted) in &mut self.hosted {
@@ -7162,7 +7065,7 @@ impl Workspace {
         }
         // The bars before anything that can fail: nothing leaves them away. `at` was read first:
         // `visible` is what they leave while they show.
-        ottospace_mac::window::hide_bars(self.model.fills_any());
+        ottospace_mac::window::hide_bars(self.model.fill_display);
         // Kept from a turn before whose frame is still to come: its `before` is the true one.
         if let (true, None, Some(at)) = (on, self.filled, at) {
             let frame = fill::frame(at.screen, at.safe_top);
@@ -7201,7 +7104,7 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         let at = ns_view(window).and_then(|view| unsafe { ottospace_mac::window::placement(view) });
         if at.is_some_and(|at| !fill::holds(at.window, fill::frame(at.screen, at.safe_top))) {
-            self.dispatch(Action::FillEnded { out: None }, Origin::System, window, cx);
+            self.dispatch(Action::FillEnded, Origin::System, window, cx);
         }
     }
 
@@ -7210,15 +7113,9 @@ impl Workspace {
         self.filled.filter(|_| self.model.fill_display).map(|filled| filled.visible)
     }
 
-    /// Where pane `id`'s window draws it, and what the bars leave there: a tab out's window, or
-    /// the main one (`window` until it has drawn). Only the main window fills its display.
-    fn pane_geo(&self, id: PaneId, window: &Window, cx: &App) -> (Geo, Option<ottospace_core::ax::Frame>) {
-        if let Some(geo) = self.model.out_tab_of(id).and_then(|tab| self.out_geos.get(&tab)) {
-            return (*geo, None);
-        }
-        let here = window.window_handle() == self.main_window;
-        let geo = self.main_geo.filter(|_| !here).unwrap_or_else(|| Geo::of(window, cx));
-        (geo, self.bars_leave())
+    /// Where a pane's window draws it, and what the bars leave there.
+    fn pane_geo(&self, window: &Window, cx: &App) -> (Geo, Option<ottospace_core::ax::Frame>) {
+        (Geo::of(window, cx), self.bars_leave())
     }
 
     /// A click on a pane body. An app pane goes live, then the click is replayed so it lands in
@@ -9032,7 +8929,7 @@ impl Workspace {
         (reserve, whole): (f32, f32),
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let selected = self.model.shown_space().clone();
+        let selected = self.model.space().clone();
         let shown = self.model.shown_spaces();
         // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
         // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
@@ -9491,7 +9388,7 @@ impl Workspace {
         let tip = if on { "Back from the whole display  ⌃⌘F" } else { "Fill the whole display  ⌃⌘F" };
         let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip, key(&FillDisplay))
             .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::FillWindow { out: None }, this.input, window, cx);
+                this.dispatch(Action::FillDisplay, this.input, window, cx);
             }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
@@ -9509,7 +9406,7 @@ impl Workspace {
     /// The second row: the selected space's tabs, only while it has more than one. The one on
     /// show is underlined in the space's colour. A tab drags onto another tab or a space.
     fn render_space_tabs(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let of = self.model.shown_space().clone();
+        let of = self.model.space().clone();
         let places = self.model.space_tabs(&of);
         // One tab: no strip, unless its name is being typed (Rename Tab).
         let renaming = matches!(self.model.mark_input, Some(MarkInput::Tab { .. }));
@@ -9523,7 +9420,7 @@ impl Workspace {
         let dots = self.model.listen_dots();
         // The tab on show scrolls into view once, when it changes: a scroll may move it out again.
         // Asked after the row's layout: `scroll_to_item` reads the row's bounds of the frame before.
-        let main = self.model.main_at();
+        let main = self.model.active;
         let at = places.iter().position(|place| *place == main);
         let on_show = at.and_then(|_| self.model.tabs.get(main)).map(|tab| tab.id);
         let changed = self.tabs_shown.replace(on_show) != on_show;
@@ -9541,7 +9438,6 @@ impl Workspace {
             .filter_map(|(n, place)| Some((n, place, self.model.tabs.get(place)?)))
             .map(|(n, place, tab)| {
                 let (active, id) = (place == main, tab.id);
-                let out = self.model.is_out(id);
                 let title = SharedString::from(tab.title.clone());
                 // Its name being typed: the field in its title's place, and no drag (a drag selects text).
                 let renaming = matches!(&self.model.mark_input, Some(MarkInput::Tab { tab, .. }) if *tab == id);
@@ -9606,11 +9502,6 @@ impl Workspace {
                             AnyView::from(cx.new(|_| Tooltip(format!("Workspace: {book}").into())))
                         })
                     })
-                    // Out on another display: its mark, and Fold back in where its × is.
-                    .when(out, |d| {
-                        let icon = svg().path("icons/display-out.svg").size(px(12.)).flex_none();
-                        d.child(icon.text_color(rgb(colour)))
-                    })
                     .child(match renaming {
                         true => div()
                             .flex()
@@ -9622,25 +9513,22 @@ impl Workspace {
                     })
                     // ⌘1–9 select the first nine (`SelectVisibleTab`).
                     .child(self.controls.mark_key(format!("tab:{}", tab.id), number_key(Binding::TabNumber, n + 1)))
-                    .when(out, |d| d.child(self.fold_in_button(id, cx)))
-                    .when(!out, |d| {
-                        d.child(
-                            div()
-                                .id(("tab-close", tab.id))
-                                .flex_none()
-                                .px_1()
-                                .rounded_sm()
-                                .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::ERROR)))
-                                .child("×")
-                                .child(self.controls.mark(format!("tab-close:{}", tab.id)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    // Do not also select the tab that is going away.
-                                    cx.stop_propagation();
-                                    this.close_tab(id, window, cx);
-                                })),
-                        )
-                    })
-                    // A right click: its menu at the pointer (Rename, Fold out, Close).
+                    .child(
+                        div()
+                            .id(("tab-close", tab.id))
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::ERROR)))
+                            .child("×")
+                            .child(self.controls.mark(format!("tab-close:{}", tab.id)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                // Do not also select the tab that is going away.
+                                cx.stop_propagation();
+                                this.close_tab(id, window, cx);
+                            })),
+                    )
+                    // A right click: its menu at the pointer (Rename, Close).
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -10282,8 +10170,7 @@ fn pane_rect(rect: CGRect, keep: Option<ottospace_core::ax::Frame>, live: bool, 
     recovery::to_rect(fill::app_rect(recovery::to_frame(rect), keep, live, crop))
 }
 
-/// Where an ottospace window is, as last drawn: what puts its panes on screen. The main window's
-/// and each tab out's: a hosted window follows the pane of the window that draws it.
+/// Where the window is, as last drawn: what puts its panes on screen.
 #[derive(Clone, Copy)]
 struct Geo {
     /// Its display's global origin: gpui window bounds are relative to the display.
@@ -10326,8 +10213,7 @@ fn own_frame(window: &Window, cx: &App) -> CGRect {
 }
 
 impl Workspace {
-    /// The keys, actions and pointer handlers of a window's root: the main window's and each tab
-    /// out's. Each runs in the workspace, for the window it fires in.
+    /// The keys, actions and pointer handlers of the window's root.
     fn input_handlers(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_key_down(cx.listener(Self::key_down))
             // A key let go: the page with the keyboard hears it (`web::Pages::key`).
@@ -10522,10 +10408,8 @@ impl Workspace {
                     false => cx.propagate(),
                 },
             ))
-            // With no bug button its key is no key of ottospace's: it goes on as unbound. Only the
-            // main window, where the report is drawn: not a tab out on another display.
+            // With no bug button its key is no key of ottospace's: it goes on as unbound.
             .on_action(cx.listener(|this, _: &ReportBug, window, cx| match this.model.bug_icon() {
-                true if Window::window_handle(window) != this.main_window => {}
                 true => {
                     this.error = this.bug_start(this.input, window, cx).err();
                     cx.notify();
@@ -10598,10 +10482,8 @@ impl Workspace {
             }))
             // As the green button: `zoom_asks` turns it into Fill the Whole Display.
             .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
-            // The window it was pressed in: the main one or a tab out's.
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
-                let out = this.out_of(Window::window_handle(window));
-                this.dispatch(Action::FillWindow { out }, this.input, window, cx);
+                this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.ask_quit(window, cx)))
             .on_action(cx.listener(|this, _: &ShowKeys, window, cx| {
@@ -10666,10 +10548,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FoldTab, window, cx| match this.on(Feature::MultiMonitor) {
-                true => drop(this.dispatch(Action::TabOut { tab: None }, this.input, window, cx)),
-                false => cx.propagate(),
             }))
             .on_action(
                 cx.listener(|this, _: &zoom::CanvasNearer, window, cx| {
@@ -10753,7 +10631,6 @@ impl Render for Workspace {
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
-        self.main_geo = Some(Geo::of(window, cx));
         // Each state drawn: the program whose terminal got or lost the focus hears it.
         self.tell_focus(cx);
         // A frame: the tick runs each frame for a while, to take what follows it.
@@ -10825,12 +10702,11 @@ impl Render for Workspace {
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
             home::Floor::Pane(id) => self.model.pane(id).is_some(),
-            home::Floor::Out(tab) => self.model.is_out(tab),
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
-        // The main window's tab: the live tree, unless the keyboard is in a tab out's window.
-        let tree = self.model.tree_at(self.model.main_at()).filter(|_| !covered).map(|root| self.render_node(root, cx));
+        // The tab on show: the live tree.
+        let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -10982,7 +10858,7 @@ impl Render for Workspace {
                 self.ax_overlay
                     .as_ref()
                     .filter(|o| self.model.ax_overlay && self.model.live != Some(o.pane))
-                    .filter(|o| self.model.main_panes().contains(&o.pane))
+                    .filter(|o| self.model.shown_panes().contains(&o.pane))
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
@@ -10990,7 +10866,7 @@ impl Render for Workspace {
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
-            .children(self.render_row_menu(window, cx).filter(|_| self.row_menu_out.is_none()))
+            .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
             .children(self.render_week_focus(cx))
@@ -11240,7 +11116,7 @@ fn main() {
                 false
             });
         });
-        // Only the main window's closing quits: a tab out's folds in.
+        // Only the main window's closing quits.
         let main: gpui::AnyWindowHandle = workspace.into();
         cx.on_window_closed(move |cx| {
             if !cx.windows().contains(&main) {

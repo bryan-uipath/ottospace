@@ -2445,40 +2445,18 @@ pub enum Action {
     TalkFaces {
         open: bool,
     },
-    /// Put the window with the keyboard over its whole display, the menu bar and the Dock away
-    /// while ottospace is in front; again: back as it was. Only the user's. The main window's is
-    /// kept in `layout.json`: on at quit, on at start.
+    /// Put the window over its whole display, the menu bar and the Dock away while ottospace is
+    /// in front; again: back as it was (⌃⌘F, the green button). Only the user's. Kept in
+    /// `layout.json`: on at quit, on at start.
     FillDisplay,
-    /// As `FillDisplay`, for the window whose own button it is (the green one, the top row's):
-    /// the main one, or tab out `out`'s. Only the user's.
-    FillWindow {
-        out: Option<u32>,
-    },
-    /// The shell saw a window leave the display's frame (dragged, zoomed, a display gone): its
-    /// mode is over. `out`: a tab out's window, else the main one.
-    FillEnded {
-        out: Option<u32>,
-    },
+    /// The shell saw the window leave the display's frame (dragged, zoomed, a display gone): its
+    /// mode is over.
+    FillEnded,
     /// The displays as the shell's watcher reads them, and the main window's (`main`, a uid).
-    /// Only the shell's (System). A tab out on a display gone folds in; plugged in again, the
-    /// display takes it back (`displays`).
+    /// Only the shell's (System).
     SetDisplays {
         displays: Vec<displays::Display>,
         main: Option<String>,
-    },
-    /// ⌘⇧O: fold tab `tab` (default: the keyboard's) out to another display, the keyboard with
-    /// it; a tab out folds back in. Only the user's.
-    TabOut {
-        tab: Option<u32>,
-    },
-    /// Fold tab `tab` (default: the keyboard's) back into the main window: its Fold back in.
-    /// Only the user's.
-    TabIn {
-        tab: Option<u32>,
-    },
-    /// The user is in the window that shows tab `tab`: the keyboard goes there. Only the user's.
-    KeyWindow {
-        tab: u32,
     },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
@@ -2505,6 +2483,16 @@ pub enum Action {
     /// Show the conversation of the routine `name`'s latest run, if it has one. Only the user's.
     RoutineOpen {
         name: String,
+    },
+    /// Arm the listed cron routine `name` as its file is now (`on`): it fires by itself while the
+    /// file stays so. Or disarm it. Only the user's.
+    RoutineArm {
+        name: String,
+        on: bool,
+    },
+    /// `routines.json` read at start: the routines armed. The shell's alone.
+    SetRoutineArms {
+        arms: Vec<crate::routines::Arm>,
     },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
@@ -3035,9 +3023,6 @@ impl Action {
                 | Action::TalkToggle
                 | Action::TalkKeys { .. }
                 | Action::ListenShow { on: true }
-                | Action::TabOut { .. }
-                | Action::TabIn { .. }
-                | Action::KeyWindow { .. }
                 | Action::DecisionsOpen
                 | Action::ZoomOut
                 | Action::ZoomMove { .. }
@@ -3363,14 +3348,11 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
-            | Action::FillWindow { .. }
-            | Action::FillEnded { .. }
+            | Action::FillEnded
             | Action::SetDisplays { .. }
-            | Action::TabOut { .. }
-            | Action::TabIn { .. }
-            | Action::KeyWindow { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetRoutineArms { .. }
             | Action::RestoreProjects { .. }
             | Action::SetCalendar { .. }
             | Action::CalendarRead { .. }
@@ -3463,6 +3445,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineArm { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRead { .. }
@@ -3561,7 +3544,8 @@ impl Action {
             Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. } => Some(Feature::Routines),
+            | Action::RoutineOpen { .. }
+            | Action::RoutineArm { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Apps }
             | Action::AppPin { .. }
             | Action::AppHide { .. }
@@ -3569,8 +3553,6 @@ impl Action {
             | Action::ListPin
             | Action::AppsToggle { .. }
             | Action::AppsFilter { .. } => Some(Feature::AppsSection),
-            Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => Some(Feature::MultiMonitor),
-            Action::FillWindow { out: Some(_) } => Some(Feature::MultiMonitor),
             Action::CityCamera { .. } | Action::CityOpen { .. } | Action::SessionEvents { .. } => {
                 Some(Feature::CodeCity)
             }
@@ -3965,12 +3947,12 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
-            | Action::FillWindow { .. }
-            | Action::FillEnded { .. }
+            | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetRoutineArms { .. }
             | Action::RestoreProjects { .. }
             | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
@@ -4305,6 +4287,10 @@ pub enum Effect {
     SaveHiddenSessions {
         hidden: Vec<sessions::Hidden>,
     },
+    /// Write the armed routines to `routines.json`: the whole list, replacing it.
+    SaveRoutineArms {
+        arms: Vec<crate::routines::Arm>,
+    },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
     /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. `force`: the user's yes to
@@ -4437,11 +4423,6 @@ pub enum Effect {
     /// `on`: the window to its display's whole frame, the menu bar and the Dock away while
     /// ottospace is in front. Off: the bars as the system has them, the window back (`fill::back`).
     FillDisplay {
-        on: bool,
-    },
-    /// As `FillDisplay`, for tab out `tab`'s window. Off also when the tab folds in: its window goes.
-    FillOut {
-        tab: u32,
         on: bool,
     },
     /// The user typed a label in a hosted app: press the element at `path` in `pane`'s window
@@ -4676,10 +4657,6 @@ pub struct Tab {
     pub(crate) layout: Option<Node>,
     #[serde(skip)]
     pub(crate) focused: Option<PaneId>,
-    /// The display it was folded out to, by uid: where ⌘⇧O sends it, and what takes it back
-    /// when plugged in again. Cleared by the user's fold in.
-    #[serde(skip)]
-    pub(crate) display: Option<String>,
     /// The listed checkout it was opened in (`open_repo`), kept when its last pane closes: what
     /// its empty state is the city of.
     #[serde(skip)]
@@ -4774,19 +4751,6 @@ pub struct Model {
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
-    /// The tabs folded out, one per display.
-    #[serde(skip)]
-    pub(crate) out: Vec<displays::Out>,
-    /// Tabs out folded in because their workspace closed, kept for their stand-ins: an Undo drops
-    /// an empty one (`settle_out`).
-    #[serde(skip)]
-    pub(crate) folded_closing: Vec<displays::Out>,
-    /// The main window's tab, by id, while the keyboard is on a tab out.
-    #[serde(skip)]
-    pub(crate) away: Option<u32>,
-    /// The space of the tab out whose window opened the new-task box: its task starts there.
-    #[serde(skip)]
-    pub(crate) compose_joins: Option<Owner>,
     /// The top row, hidden spaces too, in order. In the state it is `spaces` (`space_rows`).
     #[serde(skip)]
     pub(crate) spaces: Vec<Space>,
@@ -4818,10 +4782,6 @@ pub struct Model {
     /// The name of the workspace this step's tab is to make, if it makes one: a folder's.
     #[serde(skip)]
     pub(crate) home_hint: Option<(String, String)>,
-    /// ⌘T pressed in a folded-out window: the checkout of that window's tab, for the new tab the
-    /// main window gets (`main_first`). Taken by that `NewTab`.
-    #[serde(skip)]
-    pub(crate) new_tab_from: Option<(Owner, Option<String>)>,
     /// Each joined task and its space, as the last step left them.
     #[serde(skip)]
     joined_before: Vec<(TaskId, Owner)>,
@@ -5335,10 +5295,6 @@ impl Default for Model {
             fill_display: false,
             displays: Vec::new(),
             main_display: None,
-            out: Vec::new(),
-            folded_closing: Vec::new(),
-            away: None,
-            compose_joins: None,
             sidebar: None,
             sidebar_last: None,
             overlay_back: false,
@@ -5484,7 +5440,6 @@ impl Default for Model {
             moving: Vec::new(),
             making: Vec::new(),
             home_hint: None,
-            new_tab_from: None,
             next_tab: 0,
             layout_seen: None,
             layout_kept: true,
@@ -5540,7 +5495,6 @@ impl Default for Model {
             space: Owner::Home,
             layout: None,
             focused: None,
-            display: None,
             folder: None,
             auto: None,
         };
@@ -5853,8 +5807,11 @@ impl Model {
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-            // A run starts an agent: the user's alone until a routine is armed. ↵ on a row opens its run.
-            Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+            // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
+            Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
+                Some(crate::routines::USERS_ALONE)
+            }
+            Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -6166,10 +6123,9 @@ impl Model {
             // How the user keeps their drawer, and the layout file that keeps it.
             Action::DialToggle => Some(chat::DIAL_USERS),
             Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
-            Action::FillDisplay | Action::FillWindow { .. } => Some(crate::fill::USERS_ALONE),
+            Action::FillDisplay => Some(crate::fill::USERS_ALONE),
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
-            Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => Some(displays::USERS_ALONE),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
@@ -6499,7 +6455,7 @@ impl Model {
         // Home before the step: what the user makes there is a new workspace's (`settle_home`).
         let home = spaces::HomeStep {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
-            on_show: *self.shown_space() == Owner::Home,
+            on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
             typing: origin != Origin::User && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing()),
         };
@@ -6530,12 +6486,10 @@ impl Model {
             // A closed temporary workspace whose offer ended goes at the next `Tick`: only time ends one.
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
-        let out_from = self.out_from();
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
-        self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.repo_unhold();
@@ -6554,8 +6508,6 @@ impl Model {
         self.settle_decisions(origin, drawer_keys, &mut effects);
         self.settle_changed(answer);
         self.settle_spaces(origin, &home);
-        self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
-        // After the tabs out: a fold-in may move the main window's tab (seed 37143).
         self.settle_selected();
         self.settle_zoom();
         // Once the tab on show is known, before what the box's opening changes is settled.
@@ -6698,13 +6650,8 @@ impl Model {
         if self.refusal(&action, origin).is_some() || unfielded {
             return effects;
         }
-        // A capture of a pane out: an end of the user's modes, as any move of theirs, and no more.
-        // The Decisions card stays in its tab, and its tab in the main window.
+        // The Decisions card stays in its tab.
         if self.moves_decision_out(&action) {
-            return effects;
-        }
-        if self.captures_out(&action) {
-            effects.push(Effect::Notice { text: displays::CAPTURE_HERE.into() });
             return effects;
         }
         // "Add and start" from anyone but the user adds the task and leaves the tabs on show
@@ -6895,21 +6842,19 @@ impl Model {
             },
             action => action,
         };
-        let out_from = self.out_from();
-        let action = self.main_first(action, &mut effects);
         let (temporary, tick) = (self.temporary_shown(), matches!(action, Action::Tick { .. }));
-        // The main window's: what a closing workspace gives way to there.
-        let on_show = self.tabs.get(self.main_at()).map(|tab| tab.id);
+        // What a closing workspace gives way to.
+        let on_show = self.tabs.get(self.active).map(|tab| tab.id);
         // A window a client or the app itself (the shell's `Adopt`) put in a pane is not the user's
         // place (`not_placed`); the user's split of an offer, an `Adopt` too, is.
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
         self.act(action, &mut effects);
-        // Only the step that set it carries it.
-        self.new_tab_from = None;
+        // Only ottospace's own clock fires a routine.
+        if tick && origin == Origin::System {
+            self.routine_fires(&mut effects);
+        }
         self.settle_placed(&held, placed);
-        // Which tab the main window shows, before what asks it (a closing workspace on the row).
-        self.settle_out(out_from, user, &mut effects);
         // A temporary workspace the user took off the row closes; one whose Undo ran out goes.
         self.settle_closing(user, tick, (&temporary, on_show), &mut effects);
         if let Some((id, talk)) = shown {
@@ -7342,15 +7287,7 @@ impl Model {
                 let of = if self.by_user { self.space().clone() } else { Owner::Home };
                 // The user's carries the checkout of the tab it is opened from (its city, where ⌘D
                 // starts), as a tab `open_repo` made keeps it.
-                // From a folded-out window: that window's tab's.
-                // A folded-out tab of another space: none (its checkout is that space's).
-                let from = self.new_tab_from.take();
-                let own = || self.tabs.get(self.active).and_then(|tab| tab.folder.clone());
-                let carried = match from {
-                    _ if !self.by_user => None,
-                    Some((space, folder)) => folder.filter(|_| space == of),
-                    None => own(),
-                };
+                let carried = self.tabs.get(self.active).and_then(|tab| tab.folder.clone()).filter(|_| self.by_user);
                 self.leave(effects);
                 self.park_active();
                 self.push_tab_of(of);
@@ -9012,7 +8949,7 @@ impl Model {
                 }
             }
             Action::TalkFront { task } => {
-                if self.task_space(task) == *self.shown_space() && self.members(self.shown_space()).contains(&task) {
+                if self.task_space(task) == *self.space() && self.members(self.space()).contains(&task) {
                     self.set_front(task);
                 }
             }
@@ -9058,13 +8995,9 @@ impl Model {
             Action::TalkResize { width } => self.talk_width = talk::width(width),
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
-            Action::FillDisplay => self.fill_window(self.away.map(|_| self.tabs[self.active].id), effects),
-            Action::FillWindow { out } => self.fill_window(out, effects),
-            Action::FillEnded { out } => self.fill_ended(out, effects),
+            Action::FillDisplay => self.fill_window(effects),
+            Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
-            Action::TabOut { tab } => self.tab_out(tab, effects),
-            Action::TabIn { tab } => self.tab_in(tab, effects),
-            Action::KeyWindow { tab } => self.key_window(tab, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -9082,6 +9015,12 @@ impl Model {
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
+            Action::RoutineArm { name, on } => {
+                if self.routines.arm(&name, on, self.now) {
+                    effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+                }
+            }
+            Action::SetRoutineArms { arms } => self.routines.set_arms(arms),
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
@@ -9608,10 +9547,9 @@ impl Model {
         if self.compose_host() == Some(Host::Drawer) {
             self.put_compose_aside();
         }
-        // The Decisions card's conversation is talked over where it is: Decisions stays on show,
-        // the keyboard in a tab out's window too.
+        // The Decisions card's conversation is talked over where it is: Decisions stays on show.
         // The card's own task, not a session looked at in place over Decisions.
-        let card = *self.shown_space() == Owner::Decisions
+        let card = *self.space() == Owner::Decisions
             && self.front(&Owner::Decisions).map(Subject::Task).as_ref() == Some(&subject);
         // With `terminal_tasks`, a session no task has is looked at where the user is: its
         // conversation over the space on show, no tab. One opened so and gone on with (Resume)
@@ -9622,7 +9560,7 @@ impl Model {
         let glance = matches!(subject, Subject::Session { .. })
             && ((self.features.on(Feature::TerminalTasks) && fresh) || self.glanced(&subject));
         if glance {
-            self.glance = Some((self.shown_space().clone(), subject.clone()));
+            self.glance = Some((self.space().clone(), subject.clone()));
         } else if !card {
             self.open_space(self.subject_space(&subject), effects);
             self.glance = None;
@@ -9735,7 +9673,7 @@ impl Model {
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
-        if let Some(line) = line.filter(|_| !(users && self.compose_theirs)) {
+        if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let theirs = self.compose_theirs;
             self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked });
         }
@@ -10545,16 +10483,68 @@ impl Model {
         if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
             return self.talk_to(at_work, false, effects);
         }
-        let unstarted = |task: &&Task| task.state == State::Captured && task.session.is_none() && !task.dismissed;
-        if let Some(id) = self.routine_last(name).filter(unstarted).map(|task| task.id) {
+        if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
             return self.talk_to(Subject::Task(id), true, effects);
         }
-        let id = self.file(routine.name.clone(), 3, State::Captured);
-        self.tasks.set_routine(id, name);
-        self.tasks.set_folder(id, Some(dir));
-        self.tasks.set_body(id, Some(routine.instructions()));
-        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        let id = self.routine_file(&routine, dir, "the user");
         self.talk_to(Subject::Task(id), true, effects);
+    }
+
+    /// A run of `routine` filed as a task, not started: `by` says who started it.
+    fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
+        let id = self.file(routine.name.clone(), 3, State::Captured);
+        self.tasks.set_routine(id, &routine.name);
+        self.tasks.set_folder(id, Some(dir));
+        self.tasks.set_body(id, Some(routine.instructions(by)));
+        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        id
+    }
+
+    /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
+    /// start of a task's agent that is not the user's. Its run is filed and started where it is,
+    /// never shown: what it needs of the user, it asks as any task does. A run still at work
+    /// passes the time over.
+    fn routine_fires(&mut self, effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::Routines) {
+            return;
+        }
+        let Some(dir) = self.routines.dir.clone() else { return };
+        let due = self.routines.due(self.now);
+        for (name, at, missed) in &due {
+            self.routines.fired(name, *at, *missed);
+        }
+        // Kept before any start: a crash or a quit after it never fires the time again.
+        if !due.is_empty() {
+            effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+        }
+        for (name, _, _) in due.into_iter().filter(|(_, _, missed)| !missed) {
+            if self.routine_at_work(&name) {
+                continue;
+            }
+            // A run whose start failed is started again, never filed twice.
+            let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
+                Some(id) => id,
+                None => {
+                    let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
+                    self.routine_file(&routine, dir.clone(), "its schedule")
+                }
+            };
+            let subject = Subject::Task(id);
+            if let Some(start) = self.agent_start(&subject) {
+                let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+                self.launch(subject, start, brief, effects);
+            }
+        }
+    }
+
+    /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
+    /// asks the user). One whose turn ended, its process idle, is not.
+    fn routine_at_work(&self, name: &str) -> bool {
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
+            let run = Subject::Task(task.id);
+            let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
+            self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+        })
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -10616,6 +10606,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
+            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
             || self.names_wanted().next().is_some()
     }
 
@@ -10637,9 +10628,10 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
+        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         // A name wanted: due now.
         let names = self.names_wanted().next().map(|_| 0);
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, names]
+        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, routine, names]
             .into_iter()
             .flatten()
             .min()
@@ -10794,11 +10786,10 @@ impl Model {
         self.tabs.iter().zip(self.tab_panes()).any(|(tab, panes)| tab.space == *of && !panes.is_empty())
     }
 
-    /// The workspace a task started now by the user's ↵ would be in: a tab out's space, for the box
-    /// its window opened, else the box's (`box_space`), if it is a kept workspace or a task's. Not
-    /// the first "Workspace", nor a session's.
+    /// The workspace a task started now by the user's ↵ would be in: the box's (`box_space`), if
+    /// it is a kept workspace or a task's. Not the first "Workspace", nor a session's.
     pub fn joins(&self) -> Option<Owner> {
-        let of = &self.compose_joins.clone().unwrap_or_else(|| self.box_space());
+        let of = &self.box_space();
         let kept = |id: &WorkbookId| self.workbooks.get(*id).is_some_and(|book| book.task.is_none());
         match of {
             Owner::Workbook { id } if kept(id) => Some(of.clone()),
@@ -11918,16 +11909,7 @@ impl Model {
         let title = self.free_title();
         self.add_space(&of);
         let at = self.space_end(&of);
-        let tab = Tab {
-            id: self.next_tab,
-            title,
-            space: of,
-            layout: None,
-            focused: None,
-            display: None,
-            folder: None,
-            auto: None,
-        };
+        let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };
         self.tabs.insert(at, tab);
         self.active = at;
     }
@@ -11943,7 +11925,7 @@ impl Model {
 
     /// The task in front in the selected space, if it has one.
     pub fn tab_task(&self) -> Option<TaskId> {
-        self.front(self.shown_space())
+        self.front(self.space())
     }
 
     /// Whose brief `task_brief` gives: the task named; else the caller's (its pass); else the
@@ -12187,8 +12169,8 @@ impl Model {
     /// `keep_out`: where the shell draws text over the lattice (see `home::home`).
     pub fn home(&self, keep_out: &[Rect]) -> Option<Home<'_>> {
         // A task's empty tab is its own, not the home screen: the shell says what goes in it.
-        let workspace = *self.shown_space() == Owner::Home;
-        (self.tree_at(self.main_at()).is_none() && workspace).then(|| home::home(self.task_inbox(), keep_out))
+        let workspace = *self.space() == Owner::Home;
+        (self.layout.is_none() && workspace).then(|| home::home(self.task_inbox(), keep_out))
     }
 
     /// Pane ids of each tab, in tab order. The state dump uses it to show which tab holds a pane.
@@ -12674,9 +12656,14 @@ fn agent_commands(settings: &crate::settings::Settings) -> (Commands, Commands) 
     (by_runner(&settings.agent_commands), by_runner(&settings.account_switch))
 }
 
+/// A routine's run whose agent never started (its start failed): started again, not filed twice.
+fn unstarted(task: &Task) -> bool {
+    task.state == State::Captured && task.session.is_none() && !task.dismissed
+}
+
 /// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
 fn routine_of(task: &Task, name: &str) -> bool {
-    task.routine.as_deref().is_some_and(|of| of.eq_ignore_ascii_case(name))
+    task.routine.as_deref().is_some_and(|of| of.to_lowercase() == name.to_lowercase())
 }
 
 #[cfg(test)]
@@ -13264,12 +13251,8 @@ mod tests {
         Action::TalkBack,
         Action::TalkFaces { .. },
         Action::FillDisplay,
-        Action::FillWindow { .. },
-        Action::FillEnded { .. },
+        Action::FillEnded,
         Action::SetDisplays { .. },
-        Action::TabOut { .. },
-        Action::TabIn { .. },
-        Action::KeyWindow { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -13277,6 +13260,8 @@ mod tests {
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
+        Action::RoutineArm { .. },
+        Action::SetRoutineArms { .. },
         Action::SetCalendar { .. },
         Action::CalendarRead { .. },
         Action::CallSeen { .. },
@@ -13763,17 +13748,15 @@ mod tests {
             Action::TalkBack,
             Action::TalkFaces { open: true },
             Action::FillDisplay,
-            Action::FillWindow { out: Some(1) },
-            Action::FillEnded { out: None },
+            Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
-            Action::TabOut { tab: None },
-            Action::TabIn { tab: None },
-            Action::KeyWindow { tab: 1 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineArm { name: "ci".into(), on: true },
+            Action::SetRoutineArms { arms: Vec::new() },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14166,7 +14149,7 @@ mod tests {
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Files));
         assert_eq!(goto_rows(&m), ["README.md", "src/main.rs", "docs/deep/notes.md"]);
         // ↵ opens it here: no other place is gone to.
-        let space = m.shown_space().clone();
+        let space = m.space().clone();
         go_type(&mut m, "notes");
         m.update(Action::PaletteChoose { index: None });
         let viewer = |m: &Model| {
@@ -14178,7 +14161,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!((m.shown_space(), viewer(&m)), (&space, vec!["/code/app/docs/deep/notes.md".to_string()]));
+        assert_eq!((m.space(), viewer(&m)), (&space, vec!["/code/app/docs/deep/notes.md".to_string()]));
         // Opened since: first with nothing typed. ⌘↵ splits it below.
         m.update(Action::PaletteGoTo);
         m.update(files_again().sent_by(Origin::System));
@@ -14481,7 +14464,9 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
+                        Some(crate::routines::USERS_ALONE)
+                    }
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -14495,10 +14480,7 @@ mod tests {
                     }
                     Action::DialToggle => Some(chat::DIAL_USERS),
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
-                    Action::FillDisplay | Action::FillWindow { .. } => Some(crate::fill::USERS_ALONE),
-                    Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => {
-                        Some(displays::USERS_ALONE)
-                    }
+                    Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -14545,6 +14527,7 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
+                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -18313,6 +18296,19 @@ mod tests {
         assert_eq!(m.compose_choices().map(|c| c.agent), Some("codex".into()));
     }
 
+    /// A box of a choice and no words takes no line of the user's put aside: the line stays
+    /// (seed 26's review: the empty place's box reopened with the choice, the line lost).
+    #[test]
+    fn a_choice_with_no_words_takes_no_line_the_user_put_aside() {
+        let mut m = composing();
+        keys(&mut m, "mine");
+        m.put_compose_aside();
+        m.compose = Some(Field::default());
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        m.put_compose_aside();
+        assert_eq!(m.compose_kept.as_ref().map(|kept| kept.line.text()), Some("mine"));
+    }
+
     /// Another repository picked: what was read for the line is no longer known, until read there.
     #[test]
     fn a_repository_picked_reads_the_line_again() {
@@ -20064,10 +20060,10 @@ mod tests {
         let mut m = cards_model(now);
         let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
-        let (tabs, space) = (m.tabs.len(), m.shown_space().clone());
+        let (tabs, space) = (m.tabs.len(), m.space().clone());
         m.update(Action::SessionOpen { runner: "claude".into(), id: "h".into() });
         let shown = Subject::Session { runner: "claude".into(), id: "h".into() };
-        assert_eq!((m.tabs.len(), m.shown_space()), (tabs, &space), "no tab, the same space");
+        assert_eq!((m.tabs.len(), m.space()), (tabs, &space), "no tab, the same space");
         assert_eq!(m.talk.as_ref().map(|t| (&t.task, t.open)), Some((&shown, true)));
         assert!(m.watching(&shown) && m.shows_session());
         assert!(!m.spaces.iter().any(|s| s.of == Owner::of(&shown)), "no space of its own on the row");
@@ -20104,13 +20100,13 @@ mod tests {
             Found { held: false, ..session("claude", "11111111-1111-4111-8111-111111111111", "/code/app", false, 1) };
         m.update(Action::SetSessions { found: vec![idle], day: 0 }.sent_by(Origin::System));
         m.update(Action::SessionOpen { runner: "claude".into(), id: "11111111-1111-4111-8111-111111111111".into() });
-        let shown = m.shown_space().clone();
+        let shown = m.space().clone();
         let started = m.update(Action::TalkStart);
         assert!(started.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{started:?}");
-        assert!(m.glance.is_some() && *m.shown_space() == shown);
+        assert!(m.glance.is_some() && *m.space() == shown);
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SessionOpen { runner: "claude".into(), id: "11111111-1111-4111-8111-111111111111".into() });
-        assert!(m.glance.is_none() && matches!(m.shown_space(), Owner::Session { .. }));
+        assert!(m.glance.is_none() && matches!(m.space(), Owner::Session { .. }));
         // Hidden, its agent still in a city: the user's click opens it.
         let mut m = cards_model(now);
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
@@ -21711,7 +21707,7 @@ mod tests {
         // An evened split is not as the drag left it: the hold is over.
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.2 });
         assert_eq!(shares(&m), [(1, 50.0), (2, 50.0)]);
-        // A background tab's divider moves too (a tab out shows one).
+        // A background tab's divider moves too.
         m.update(Action::DividerHold { pane: 1, axis: Right });
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.2 });
         m.update(Action::NewTab);
@@ -22610,7 +22606,9 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } => Some(crate::routines::USERS_ALONE),
+                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
+                        Some(crate::routines::USERS_ALONE)
+                    }
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -22624,10 +22622,7 @@ mod tests {
                     }
                     Action::DialToggle => Some(chat::DIAL_USERS),
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
-                    Action::FillDisplay | Action::FillWindow { .. } => Some(crate::fill::USERS_ALONE),
-                    Action::TabOut { .. } | Action::TabIn { .. } | Action::KeyWindow { .. } => {
-                        Some(displays::USERS_ALONE)
-                    }
+                    Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -22674,6 +22669,7 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
+                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

@@ -477,7 +477,7 @@ impl Model {
         let Some(run) = &self.decisions else { return false };
         let tab_at = |index: &Option<usize>| self.tabs.get(index.unwrap_or(self.active)).map(|tab| &tab.space);
         let shown = self.shown_spaces();
-        let selected = shown.iter().position(|space| space.of == *self.shown_space());
+        let selected = shown.iter().position(|space| space.of == *self.space());
         let off_show = self.tabs[self.active].space != Owner::Decisions;
         let at_decisions = |index: &usize| self.tabs.get(*index).is_some_and(|tab| tab.space == Owner::Decisions);
         match action {
@@ -497,8 +497,7 @@ impl Model {
         }
     }
 
-    /// Whether a step would take the card pane out of its tab, or its tab out to another display:
-    /// it does nothing, whoever sent it.
+    /// Whether a step would take the card pane out of its tab: it does nothing, whoever sent it.
     pub(crate) fn moves_decision_out(&self, action: &Action) -> bool {
         let Some(run) = &self.decisions else { return false };
         let home = self.tab_of(run.pane);
@@ -508,10 +507,6 @@ impl Model {
             }
             Action::DropPane { source, target, .. } => {
                 (*source == run.pane || *target == run.pane) && self.tab_of(*source) != self.tab_of(*target)
-            }
-            Action::TabOut { tab } => {
-                let id = tab.unwrap_or(self.tabs[self.active].id);
-                self.tabs.iter().any(|t| t.id == id && t.space == Owner::Decisions)
             }
             _ => false,
         }
@@ -565,10 +560,6 @@ impl Model {
         let (sortable, week) = (self.sortable(), self.week_card());
         if queue.is_empty() && !sortable && week.is_none() {
             return self.act(Action::TaskGo { id: None }, effects);
-        }
-        // Not from a window out: Decisions is the main window's.
-        if self.away.is_some() {
-            return;
         }
         let from = Some(self.tabs[self.active].id);
         self.leave(effects);
@@ -630,7 +621,10 @@ impl Model {
             }
         }
         if self.tabs[self.active].space == Owner::Decisions && !added {
-            let back = from.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions));
+            // Never back to a workspace the user closed meanwhile: it would be on the row again (seed 1752).
+            let back = from.and_then(|id| {
+                self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions && !self.closing(&t.space))
+            });
             let home = || self.tabs.iter().position(|t| t.id == super::HOME_TAB);
             if let Some(to) = back.or_else(|| self.space_after(&Owner::Decisions)).or_else(home) {
                 self.select_tab(to, effects);
@@ -992,7 +986,7 @@ mod tests {
         m.update(Action::DecisionsOpen);
         assert!(m.decisions.is_none() && !on_show(&m));
         assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(c)));
-        assert_eq!(*m.shown_space(), m.task_space(c));
+        assert_eq!(*m.space(), m.task_space(c));
         // Nothing needs the person either: nothing happens, as for ⌘J with the flag off.
         let mut m = Model::in_workspace();
         let (tabs, active) = (m.tabs.len(), m.active);
