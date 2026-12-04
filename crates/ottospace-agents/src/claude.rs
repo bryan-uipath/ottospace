@@ -924,6 +924,12 @@ mod tests {
 
     /// The CLI's own failures are never silent: an API key's failure names its code, a retry and
     /// a failed turn say so, and a result or record no table has still says its kind.
+    /// A limit code its spec names is one this reader keeps: else Restart would never be offered.
+    #[test]
+    fn its_limit_codes_are_known_errors() {
+        assert!(RunnerId::Claude.spec().structured.limited.iter().all(|code| ERRORS.contains(code)));
+    }
+
     #[test]
     fn every_error_shape_is_shown() {
         let events = replay(include_str!("../tests/fixtures/claude/synthetic-auth-failure.jsonl"));
