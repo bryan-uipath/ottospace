@@ -1,5 +1,5 @@
 # A linked worktree's right click: its menu at the pointer (Delete worktree…), the question
-# before it goes (⌘↵ deletes, esc keeps), and a worktree a terminal is in: the item dimmed, with why.
+# before it goes (⌘↵ deletes, esc keeps), and a worktree a terminal is in or git has locked: the item dimmed, with why.
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.1"}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
@@ -16,3 +16,7 @@
 {"click":"repo:{ROOT}/repos/canvas-app-3","button":"right","at":[0.35,0.5]}
 {"until":"row_menu.items.0.why","exists":true}
 {"shot":"menu-busy"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"repo:{ROOT}/repos/canvas-app-4","button":"right","at":[0.35,0.5]}
+{"until":"row_menu.worktree","is":"{ROOT}/repos/canvas-app-4"}
+{"shot":"menu-locked"}
