@@ -2706,8 +2706,10 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
         o.call(json!({"cmd": "state"}))["tasks_bar"]["undo"].is_null().then_some(())
     });
     let reply = otto.call(json!({"cmd": "state"}));
-    assert_eq!(bar(&reply)[1], section("later", &[3, 4, 5]), "Running is gone");
-    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Later, 3, ...
+    // Under Snoozed, saying when it is back; Running is gone.
+    assert_eq!(bar(&reply)[1..3], [section("snoozed", &[2]), section("later", &[3, 4, 5])]);
+    assert_eq!(reply["tasks_bar"]["sections"][1]["rows"][0]["fact"], "in 1h");
+    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Snoozed, 2, ...
     let up = reply["state"]["list"].as_u64().unwrap() - 1;
     key(&vec!["k"; up as usize].join(" "));
     assert!(drawn("task-snooze:1") && drawn("task-dismiss:1") && !drawn("task-hold:1"));
@@ -7930,11 +7932,10 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     // The markdown sends the reader to the picture first, by its whole path.
     let annotated = kept.join("1.annotated.png");
     assert!(text.contains(&format!("Look at the picture first: `{}`.", annotated.display())), "{text}");
-    // No id: the task on show, else the drawer's, where ↵ started it. Opening the task shows
-    // its brief in the bar; a terminal opened there names the task, so an agent in it can ask.
+    // No id: the task on show, else the drawer's, where ↵ started it. A terminal opened in the
+    // task names it, so an agent in it can ask.
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
     let reply = otto.call(json!({"cmd": "task_open", "id": 1}));
-    assert_eq!((&reply["state"]["brief"], &reply["capture"]["brief"]["task"]), (&json!(1), &json!(1)));
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
     let pane = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
     otto.call(json!({"cmd": "type", "pane": pane, "text": "echo task-$OTTOSPACE_TASK\r"}));
@@ -16516,6 +16517,53 @@ fn a_message_right_after_stop_resumes_once_and_nothing_says_it_cannot() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A turn the account's limit refused (SYNTHETIC: the headless docs' `rate_limit`, no recording):
+/// "Hit a usage limit · Try another account" under it. The user's click ends the process and goes on with the
+/// session in a new one, `account_switch` run again (`ja` would pick another account); then
+/// the offer is gone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let limited = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"You've hit your 5-hour limit · resets 10:40pm"}}]}},"error":"rate_limit"}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit"}"#.into(),
+    ];
+    let (root, record, mut env) = native_setup("limit-restart", &[("turn1.jsonl", limited.join("\n"))], &[]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    // The user's switch, as `ja` is: each run of it is counted.
+    let settings = root.join("home/settings.json");
+    let mut written: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    written["account_switch"] = json!({ "claude": r#"echo picked >> "$FAKE_DIR/picks";"# });
+    std::fs::write(&settings, written.to_string()).unwrap();
+    let otto = launch_env("limit-restart", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let read = |file: &str| std::fs::read_to_string(record.join(file)).unwrap_or_default();
+    let finish = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone();
+    otto.start_task(1);
+    otto.wait_for("the offer to restart", |o| (finish(o)["restart"] == true).then_some(()));
+    assert_eq!(read("picks").lines().count(), 1);
+    let first = read("argv");
+    let session = first.lines().skip_while(|a| *a != "--session-id").nth(1).expect("a session id").to_string();
+    otto.user_click(at(otto.control("talk:offer-restart"), 0.5, 0.5));
+    otto.wait_for("the session in a new process", |o| {
+        let live = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["live"] == true;
+        (read("starts").lines().count() == 2 && live).then_some(())
+    });
+    let argv = read("argv");
+    let resumed = argv.lines().skip_while(|a| *a != "--resume").nth(1);
+    assert_eq!(resumed, Some(session.as_str()), "{argv}");
+    assert_eq!(read("picks").lines().count(), 2, "the switch ran again");
+    assert_eq!(finish(&otto)["restart"], false, "a new process has not failed");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's agent ran here and ottospace quit. On the same home again: its agent ended with the
 /// app, it is gone on with by itself in the same session (`--resume <id>`), nothing says another
 /// terminal has it, and the user's message goes to it.
@@ -20206,11 +20254,8 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
         assert!(std::fs::read(dir.join("report.png")).unwrap().starts_with(b"\x89PNG"));
     }
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
-    // Brief in its conversation's header shows the report; `task_brief` names its file.
+    // `task_brief` names its file.
     let id = task["id"].clone();
-    otto.user_click(at(otto.control("talk:talk-brief"), 0.5, 0.5));
-    let shown = otto.call(json!({"cmd": "state"}));
-    assert_eq!((&shown["state"]["brief"], &shown["capture"]["brief"]["task"]), (&id, &id), "{}", shown["capture"]);
     let reply = otto.raw(&json!({"cmd": "task_brief", "id": id}).to_string());
     let said = reply["error"].as_str().unwrap_or_default();
     assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
@@ -23472,4 +23517,31 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = support::temp(&format!("ottospace-e2e-task-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The summarizer's stand-in: keeps each title it was given, answers one made-up name.
+    let given = dir.join("given");
+    let summarize = dir.join("summarize");
+    let body = format!("#!/bin/sh\ncat >> '{}'\necho '\"Snooze loses focus.\"'\n", given.display());
+    std::fs::write(&summarize, body).unwrap();
+    std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "task_names"), ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap())];
+    let otto = Otto::launch_with("task-names", &env);
+    let long = "hi, can you help me investigate why the made-up snooze button loses focus";
+    otto.call(json!({"cmd": "task_add", "title": long, "state": "needs_you"}));
+    otto.call(json!({"cmd": "task_add", "title": "Fix login", "state": "running"}));
+    let list = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let named = otto.wait_for("the name", |o| list(o)[0]["name"].as_str().map(String::from));
+    // Cleaned of its quotes and period; the title stays as typed.
+    assert_eq!((named.as_str(), list(&otto)[0]["title"].as_str()), ("Snooze loses focus", Some(long)));
+    assert!(list(&otto)[1]["name"].is_null());
+    // One call, for the long title alone, fenced.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent, format!("<title>{long}</title>\n"));
 }

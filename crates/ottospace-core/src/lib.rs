@@ -11,6 +11,7 @@ pub mod atlas;
 pub mod ax;
 pub mod ax_mode;
 pub mod ax_web;
+pub mod block;
 pub mod bug;
 pub mod cadence;
 pub mod calendar;

@@ -159,6 +159,7 @@ mod status_bar;
 mod syntax;
 mod tags;
 mod talk;
+mod task_names;
 mod terminal;
 mod text_runs;
 mod toast;
@@ -1374,6 +1375,9 @@ struct Workspace {
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
+    /// Tasks waiting for the summarizer's name (`task_names`), and whether a call runs.
+    naming: Vec<(TaskId, String)>,
+    naming_busy: bool,
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
@@ -2178,6 +2182,8 @@ impl Workspace {
             told_day: 0,
             drawn_decision: std::cell::Cell::new(None),
             told: None,
+            naming: Vec::new(),
+            naming_busy: false,
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
@@ -2501,10 +2507,6 @@ impl Workspace {
         // New marks need looking for; what was found is believed a while, so this is cheap.
         self.check_marks(cx);
         self.load_icons(cx);
-        // A brief that shows is read from its task's folder, once.
-        if let Some(task) = self.model.brief {
-            self.brief_of(task);
-        }
         let held = std::mem::take(&mut self.held_effects);
         if !held.is_empty() {
             self.with_origin(Origin::System, |this| this.carry_out(&held, window, cx));
@@ -2795,6 +2797,7 @@ impl Workspace {
                 Effect::Translate { pane, card, words } => {
                     self.dictate_translate(*pane, *card, words.clone(), window, cx)
                 }
+                Effect::NameTask { id, title } => self.name_task(*id, title.clone(), window, cx),
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
@@ -8009,7 +8012,7 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .when(row.current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .children(task_title_cells(task))
+                            .children(task_title_cells(task, self.on(Feature::TaskNames)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact))),
                     )
@@ -9830,11 +9833,12 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
     dir.into_iter().chain(program.map(str::to_string)).collect::<Vec<_>>().join(" · ")
 }
 
-/// A task's priority and title, as cells of a row.
-fn task_title_cells(task: &Task) -> impl Iterator<Item = Div> {
+/// A task's priority and title (its name, if it has one and `named`: `task_names` on), as cells of a row.
+fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
     // Only P1 is said: the other priorities are on the card.
     let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    priority.into_iter().chain([cut_text(task.title.clone()).flex_1()])
+    let title = if named { task.row_title() } else { &task.title };
+    priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
 }
 
 /// A task's tags as a cell at the end of its row, no wider than `width`. No tags: no cell.

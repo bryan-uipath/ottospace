@@ -65,7 +65,7 @@ The frozen picture is a picture of the window: it can show meeting titles, a tra
 terminal's text, anything ottospace draws at that moment. It is the user's own act and stays on
 this machine, in the materials folder, for the agent they start. App panes (other apps' windows)
 are blanked by default: the pane's content, not its header (the window's title), nor a capture
-draft's or a brief's picture of an app in the right bar. The structure snapshot and the log hold no text.
+draft's picture of an app in the right bar. The structure snapshot and the log hold no text.
 
 ## What is in the core, what in the shell
 
@@ -101,5 +101,4 @@ draft's or a brief's picture of an app in the right bar. The structure snapshot 
 
 ## Next
 
-- The drawer's Brief view shows a capture's brief; a bug report's shows its `brief.md` text only.
 - A report that survives a restart.
