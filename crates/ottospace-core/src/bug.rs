@@ -47,7 +47,6 @@ const NUMBERED_KINDS: &[&str] = &[
     "task-pending",
     "tab",
     "tab-close",
-    "tab-in",
     "pane",
     "close",
     "header",

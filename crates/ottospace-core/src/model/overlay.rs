@@ -72,7 +72,7 @@ impl Model {
 
     /// The view an overlay rule compares the step with.
     pub(super) fn overlay_before(&self, sent: &Envelope) -> Before {
-        let view = (self.tabs[self.main_at()].id, self.shown_space().clone(), self.focused);
+        let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
         Before {
             origin: sent.origin,
             action: sent.action.clone(),
@@ -100,7 +100,7 @@ impl Model {
         self.fold_drawer(effects);
     }
 
-    /// The drawer folds into its rail, whatever it shows (a brief, the inspector, the box's line put
+    /// The drawer folds into its rail, whatever it shows (the inspector, the box's line put
     /// aside), but a capture's draft: the user's work in progress. What the toggle opens again is kept.
     pub(super) fn fold_drawer(&mut self, effects: &mut Vec<Effect>) {
         // Nor while the user's editor writes the open box's line (⌃G): its save would find no box.
@@ -120,7 +120,7 @@ impl Model {
         if let Some(talk) = &mut self.talk {
             talk.open = false;
         }
-        (self.brief, self.inspector, self.drawer_open) = (None, None, false);
+        (self.inspector, self.drawer_open) = (None, false);
         if self.compose_host() == Some(super::Host::Drawer) {
             self.put_compose_aside();
         }
@@ -156,17 +156,17 @@ impl Model {
         let target = self.focus_target();
         let own =
             matches!(before.action, Action::ToggleSection { .. } | Action::ListSection { .. } | Action::CloseSidebar);
-        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List) && self.away.is_none();
+        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List);
         if !before.sidebar && self.sidebar.is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
-            // a box, a mode, an app or a tab out's window that has it.
+            // a box, a mode or an app that has it.
             self.overlay_back = before.target == Target::Drawer;
             self.talk_keys(false, effects);
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);
             }
         } else if before.sidebar && self.sidebar.is_some() && !own {
-            let view = (self.tabs[self.main_at()].id, self.shown_space().clone(), self.focused);
+            let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
             let esc = matches!(before.action, Action::LeaveList) && left(before.target);
             // The drawer's own keys take the keyboard beside it: both may be open.
             let drawer = matches!(

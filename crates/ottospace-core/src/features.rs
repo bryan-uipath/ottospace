@@ -34,7 +34,6 @@ pub enum Feature {
     Transcripts,
     Slots,
     AgentMode,
-    MultiMonitor,
     Decisions,
     CodeCity,
     SessionWaits,
@@ -58,13 +57,12 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 26] = [
+pub const ALL: [Feature; 25] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
     Feature::Slots,
     Feature::AgentMode,
-    Feature::MultiMonitor,
     Feature::Decisions,
     Feature::CodeCity,
     Feature::SessionWaits,
@@ -87,8 +85,11 @@ pub const ALL: [Feature; 26] = [
     Feature::TaskNames,
 ];
 
-/// Flags whose feature is stable now: a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &["overlay_panels"];
+/// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
+pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor"];
+
+/// Of `RETIRED`, the flags whose feature was removed.
+const REMOVED: &[&str] = &["multi_monitor"];
 
 impl Feature {
     /// Its key under `features` in `settings.json`.
@@ -99,7 +100,6 @@ impl Feature {
             Feature::Transcripts => "transcripts",
             Feature::Slots => "slots",
             Feature::AgentMode => "agent_mode",
-            Feature::MultiMonitor => "multi_monitor",
             Feature::Decisions => "decisions",
             Feature::CodeCity => "code_city",
             Feature::SessionWaits => "session_waits",
@@ -130,7 +130,6 @@ impl Feature {
             | Feature::Transcripts
             | Feature::Slots
             | Feature::AgentMode
-            | Feature::MultiMonitor
             | Feature::Decisions
             | Feature::CodeCity
             | Feature::SessionWaits
@@ -167,7 +166,6 @@ impl Feature {
             Feature::Transcripts => "Transcripts",
             Feature::Slots => "Slots",
             Feature::AgentMode => "Agent mode",
-            Feature::MultiMonitor => "Multi-monitor",
             Feature::Decisions => "Decisions",
             Feature::CodeCity => "Code city",
             Feature::SessionWaits => "Waiting sessions",
@@ -196,7 +194,6 @@ impl Feature {
         match self {
             Feature::Transcripts => Some("⌘⌃T"),
             Feature::AgentMode => Some("⌘⌃V"),
-            Feature::MultiMonitor => Some("⌘⇧O"),
             Feature::Decisions => Some("⌘J"),
             Feature::ZoomOut => Some("⌘⇧\\"),
             Feature::Dictation => Some("Right ⌥"),
@@ -214,7 +211,6 @@ impl Feature {
             }
             Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
             Feature::AgentMode => "Let every task see the app panes, each one's level set by the robot in its header",
-            Feature::MultiMonitor => "Fold a tab out to its own window on another display",
             Feature::Decisions => "A workspace that shows what waits on you, one question at a time",
             Feature::CodeCity => {
                 "An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time"
@@ -284,7 +280,6 @@ impl Feature {
             Feature::Transcripts => "feature off: transcripts",
             Feature::Slots => "feature off: slots",
             Feature::AgentMode => "feature off: agent_mode",
-            Feature::MultiMonitor => "feature off: multi_monitor",
             Feature::Decisions => "feature off: decisions",
             Feature::CodeCity => "feature off: code_city",
             Feature::SessionWaits => "feature off: session_waits",
@@ -356,7 +351,10 @@ impl Features {
 
 /// The warning for a flag in `retired` (`RETIRED`, given so a test can name one): no error.
 pub fn retired(name: &str, retired: &[&str]) -> Option<String> {
-    retired.contains(&name).then(|| format!("{name:?} is stable now and has no flag: the setting does nothing"))
+    retired.contains(&name).then(|| match REMOVED.contains(&name) {
+        true => format!("{name:?}'s feature was removed: the setting does nothing"),
+        false => format!("{name:?} is stable now and has no flag: the setting does nothing"),
+    })
 }
 
 /// What is wrong with `"name": value` under `features`: `None` if it is a flag and a bool.
@@ -436,7 +434,6 @@ mod tests {
                 Feature::Transcripts,
                 Feature::Slots,
                 Feature::AgentMode,
-                Feature::MultiMonitor,
                 Feature::Decisions,
                 Feature::CodeCity,
                 Feature::SessionWaits,
@@ -465,7 +462,6 @@ mod tests {
                 .with(Feature::Transcripts, true)
                 .with(Feature::Slots, true)
                 .with(Feature::AgentMode, true)
-                .with(Feature::MultiMonitor, true)
                 .with(Feature::Decisions, true)
                 .with(Feature::CodeCity, true)
                 .with(Feature::SessionWaits, true)
@@ -488,7 +484,7 @@ mod tests {
                 .with(Feature::TaskNames, true),
             Features::all()
         );
-        let list = " task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -594,7 +590,6 @@ mod tests {
                     ("transcripts", false),
                     ("slots", false),
                     ("agent_mode", false),
-                    ("multi_monitor", false),
                     ("decisions", false),
                     ("code_city", false),
                     ("session_waits", false),
@@ -639,9 +634,10 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, task_names"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
+        assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
     }
 }

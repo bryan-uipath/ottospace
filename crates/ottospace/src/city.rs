@@ -1486,12 +1486,11 @@ fn kinds(made: &Made) -> serde_json::Value {
 }
 
 impl Workspace {
-    /// The empty place drawn on `floor`: a pane's, or a tab's (the main window's, or one out).
+    /// The empty place drawn on `floor`: a pane's, or the tab on show's.
     pub(crate) fn at_of(&self, floor: Floor) -> At {
         match floor {
             Floor::Pane(id) => At::Pane(id),
-            Floor::Out(tab) => At::Tab(tab),
-            Floor::Main => At::Tab(self.model.tabs[self.model.main_at()].id),
+            Floor::Main => At::Tab(self.model.tabs[self.model.active].id),
         }
     }
 
@@ -1499,7 +1498,6 @@ impl Workspace {
     fn floor_of(&self, at: At) -> Floor {
         match at {
             At::Pane(id) => Floor::Pane(id),
-            At::Tab(id) if self.model.is_out(id) => Floor::Out(id),
             At::Tab(_) => Floor::Main,
         }
     }
@@ -1800,7 +1798,7 @@ impl Workspace {
         drop(badges);
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
-        // Drawn on a live layer of its own: in the main window only (a folded-out one's, not built).
+        // Drawn on a live layer of its own.
         let (live_on, main) =
             (self.model.features.on(ottospace_core::features::Feature::CityLiveLayer), self.main_window);
         let targets = self.city_painter.live.clone();
@@ -2014,7 +2012,6 @@ impl Workspace {
         let id = match floor {
             Floor::Main => "tab".to_string(),
             Floor::Pane(id) => id.to_string(),
-            Floor::Out(tab) => format!("out{tab}"),
         };
         let moved = self.model.city_view(at) != View::default();
         let reset = moved.then(|| {
@@ -2338,7 +2335,7 @@ impl Workspace {
     }
 
     /// For the state of a test run: the city of the first empty place on show that draws one
-    /// (the main window's tab, else its empty panes by id, else a folded-out tab); null with none.
+    /// (the tab, else its empty panes by id); null with none.
     pub(crate) fn city_snapshot(&self) -> serde_json::Value {
         let mut floors: Vec<(Floor, At)> = (self.city_places().into_iter())
             .filter(|at| self.city_for(*at).is_some_and(|city| self.city.held.contains_key(city.dir)))
@@ -2347,7 +2344,6 @@ impl Workspace {
         floors.sort_by_key(|(floor, _)| match floor {
             Floor::Main => (0, 0),
             Floor::Pane(id) => (1, *id),
-            Floor::Out(tab) => (2, *tab),
         });
         // The first that drew a picture, else the first laid out.
         let drawn = self.city_drawn.borrow();
@@ -2481,10 +2477,9 @@ impl Workspace {
         if origin != Origin::User || self.city_spin.is_some() || self.city_drag.is_some() {
             return;
         }
-        // In the main window: its frames time the spin.
-        let places = self.city_places().into_iter().map(|at| (self.floor_of(at), at));
+        let mut places = self.city_places().into_iter().map(|at| (self.floor_of(at), at));
         // Not one behind panes: its camera stays.
-        let first = places.filter(|(floor, _)| !matches!(floor, Floor::Out(_))).find(|(floor, _)| {
+        let first = places.find(|(floor, _)| {
             let drawn = self.city_drawn.borrow();
             drawn.places.get(floor).is_some_and(|place| !place.behind && drawn.picture(place).is_some())
         });
@@ -2782,11 +2777,10 @@ fn spots(made: &Made, [x, y, w, h]: [f32; 4]) -> serde_json::Value {
     serde_json::json!({ "folder": folder, "file": file })
 }
 
-/// Where a place is, for the state of a test run: `"tab"`, `{"pane": id}` or `{"out": tab}`.
+/// Where a place is, for the state of a test run: `"tab"` or `{"pane": id}`.
 fn on(floor: Floor) -> serde_json::Value {
     match floor {
         Floor::Pane(id) => serde_json::json!({ "pane": id }),
-        Floor::Out(tab) => serde_json::json!({ "out": tab }),
         Floor::Main => serde_json::json!("tab"),
     }
 }

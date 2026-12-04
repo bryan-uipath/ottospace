@@ -426,8 +426,6 @@ impl Workspace {
                 return true;
             }
             ("talk", "talk-start", _) => Action::TalkStart,
-            ("talk", "talk-brief", Some(id)) if self.model.brief == Some(id) => Action::BriefClose,
-            ("talk", "talk-brief", Some(id)) => Action::BriefShow { id },
             ("talk", "talk-stop", _) => match shown {
                 Some(id) => Action::TaskStop { id },
                 None => return true,
@@ -878,18 +876,6 @@ impl Workspace {
         let line = self.agent_line(subject);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
-        let brief = shown.filter(|task| !task.materials.is_empty()).map(|task| {
-            let (task, on) = (task.id, self.model.brief == Some(task.id));
-            // What it was filed with, in the conversation's place.
-            let (label, tip) = match on {
-                true => ("Agent", "Back to the conversation"),
-                false => ("Brief", "Show this task's captures and brief"),
-            };
-            self.talk_action("talk-brief", label, tip).on_click(cx.listener(move |this, _, window, cx| {
-                let action = if on { Action::BriefClose } else { Action::BriefShow { id: task } };
-                this.dispatch(action, this.input, window, cx);
-            }))
-        });
         // A session's: Adopt makes it a task, its conversation and all.
         let adopt = match subject {
             // Only a listed session can be adopted: not with the Tasks section closed, nor hidden.
@@ -942,8 +928,8 @@ impl Workspace {
             false => format!("{title}\n{facts}").into(),
         };
         // The lights' row has the picture; without it, the badge leads the title.
-        // Not over the brief or the editor: they take the conversation's place.
-        let covered = self.model.editor_shown() || (self.model.brief.is_some() && self.model.brief == subject.task());
+        // Not over the editor: it takes the conversation's place.
+        let covered = self.model.editor_shown();
         let lights = (!covered).then(|| self.talk_lights(subject, cx)).flatten();
         let badge = match shown.and_then(|task| self.task_badge(task.id, 18.)) {
             Some(badge) => badge,
@@ -977,7 +963,6 @@ impl Workspace {
             .gap_2()
             .children(self.view_switch(subject, cx))
             .child(div().flex_1())
-            .children(brief)
             .children(adopt)
             .children(hide)
             .children(finish)
@@ -1134,16 +1119,15 @@ impl Workspace {
     }
 
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the
-    /// keyboard. The brief shows in place of the agent while it is asked for.
+    /// keyboard.
     pub(crate) fn render_talk(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
         let header = self.talk_header(&talk.task, cx)?;
-        let brief = self.model.brief.is_some() && self.model.brief == talk.task.task();
         let editor = self.model.editor_shown();
-        // Not the brief or the editor: a fold drops them, the conversation would show in their place.
-        if !brief && !editor {
+        // Not the editor: a fold drops it, the conversation would show in its place.
+        if !editor {
             self.slides.kept.set(Some(Kept::Talk));
         }
         // The btw column, left of the conversation: the drawer widened for it (`btw::WIDTH`).
@@ -1151,14 +1135,12 @@ impl Workspace {
         let whole = width;
         let width = if btw.is_some() { (width - crate::btw::WIDTH).max(0.) } else { width };
         // The user's editor takes the conversation's place while it has its draft.
-        let body = match brief {
-            _ if editor => self.editor_body(cx),
-            true => self.brief_content(theme::BACKGROUND, cx).unwrap_or_else(|| div().into_any_element()),
+        let body = match editor {
+            true => self.editor_body(cx),
             false => self.talk_body(&talk.task, cx),
         };
         // The watch banner over the transcript says it already: one line, not two.
-        let watched = !brief
-            && !editor
+        let watched = !editor
             && self.is_native(&talk.task)
             && self.model.chat(&talk.task).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
         let drawer = div()
@@ -1199,7 +1181,7 @@ impl Workspace {
     }
 
     /// The drawer, if it shows: the new task being written (or, with nothing open yet, the one
-    /// to write), else the conversation, else a task's brief beside its tabs. Its left edge
+    /// to write), else the conversation. Its left edge
     /// drags to set its width.
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
@@ -1212,7 +1194,7 @@ impl Workspace {
         } else if self.model.compose.is_some() || self.model.welcome_shown() {
             self.render_new_task(width, cx).into_any_element()
         } else {
-            self.render_talk(width, cx).or_else(|| self.render_brief(cx))?
+            self.render_talk(width, cx)?
         };
         let edge = div().id("drawer-edge").absolute().top_0().bottom_0().left(px(-3.)).w(px(6.));
         let edge = edge.cursor(CursorStyle::ResizeLeftRight).on_drag(DraggedEdge, |_, _, _, cx| cx.new(|_| EmptyView));

@@ -70,7 +70,7 @@ impl Model {
             if self.spaces().iter().any(|space| space.of == tab.space && space.hidden) {
                 continue;
             }
-            let shown = tab.space == *self.shown_space();
+            let shown = tab.space == *self.space();
             for dot in
                 std::iter::once(listen::Dot::Space(tab.space.clone())).chain(shown.then_some(listen::Dot::Tab(tab.id)))
             {
