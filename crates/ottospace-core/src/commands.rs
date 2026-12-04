@@ -68,7 +68,9 @@ macro_rules! commands {
                 match (self, self.group()) {
                     (_, Group::Marks) => Some(Feature::Marks),
                     (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
-                    (Command::NewWebPage | Command::NewWebPageBelow, _) => Some(Feature::WebPanes),
+                    (Command::NewWebPage | Command::NewWebPageBelow | Command::WebTools | Command::WebToolsBelow, _) => {
+                        Some(Feature::WebPanes)
+                    }
                     (Command::ZoomOut, _) => Some(Feature::ZoomOut),
                     (Command::Decisions, _) => Some(Feature::Decisions),
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
@@ -100,6 +102,8 @@ commands! {
     PickPaneDown: "New Pane Below…", Panes;
     NewWebPage: "New Web Page", Panes;
     NewWebPageBelow: "New Web Page Below", Panes;
+    WebTools: "Inspect Page", Panes;
+    WebToolsBelow: "Inspect Page Below", Panes;
     ClosePane: "Close Pane", Panes;
     FocusLeft: "Focus Left", Panes;
     FocusRight: "Focus Right", Panes;

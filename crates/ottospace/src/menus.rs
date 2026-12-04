@@ -129,6 +129,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .into_iter()
             .chain(web.then(|| item("New Web Page", crate::commands::NewWebPage)))
             .chain(web.then(|| item("New Web Page Below", crate::commands::NewWebPageBelow)))
+            .chain(web.then(|| item("Inspect Page", crate::commands::WebTools)))
+            .chain(web.then(|| item("Inspect Page Below", crate::commands::WebToolsBelow)))
             .chain(marks.then(|| item("Mark Pane", MarkPane)))
             .chain([
                 MenuItem::separator(),
