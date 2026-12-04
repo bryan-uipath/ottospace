@@ -2379,6 +2379,12 @@ impl Workspace {
         if opens_repos && matches!(action, Action::ToggleSection { section: Section::Repos }) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
+        // A checkout's menu, and its Delete worktree…: read again, a lock taken or let go since counts.
+        let checkout =
+            matches!(&action, Action::RowMenu { row: MenuOf::Row(ottospace_core::list::ListRow::Repo(_)), .. });
+        if checkout || matches!(action, Action::WorktreeDelete { .. }) {
+            self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        }
         // A client's key, click or label at the user's draft, the drawer's ⌘⇧R or →, Done and Later, or a
         // done task's Clear: its reply's `notice` says why it did nothing.
         let said = [
