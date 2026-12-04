@@ -358,7 +358,7 @@ impl Model {
         }
         let of = Owner::Task { id };
         let at = self.shown_spaces().iter().position(|space| space.of == of)?;
-        let shown = *self.shown_space() == of;
+        let shown = *self.space() == of;
         self.hide_space(Some(at), effects);
         // What was open in it ends with the task: asked first if a terminal ran something.
         while let Some(at) = (0..self.tabs.len()).find(|at| self.tabs[*at].space == of && *at != self.active) {
@@ -827,6 +827,33 @@ mod tests {
         assert_eq!((m.snoozed(1), needs(&m)), (true, vec![2, 1]));
         replied(&mut m);
         assert_eq!((m.snoozed(1), needs(&m)), (false, vec![1, 2]));
+    }
+
+    /// Snoozed, in sight: under Snoozed, saying when it is back, until its agent's news or its time.
+    #[test]
+    fn a_snoozed_task_is_listed_under_snoozed_with_when_it_is_back() {
+        use crate::tasks::Heading;
+        let mut m = idle();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        let shown = |m: &Model, now| {
+            let sections = m.task_sections(now);
+            let rows =
+                |s: &crate::tasks::TaskSection| s.rows.iter().map(|r| (r.id, r.fact.clone())).collect::<Vec<_>>();
+            sections.iter().map(|s| (s.heading, rows(s))).collect::<Vec<_>>()
+        };
+        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::RowSnooze { id: 2, until: 3_600_000 });
+        let snoozed = vec![(1, Some("on reply".to_string())), (2, Some("in 1h".to_string()))];
+        assert_eq!((shown(&m, 0), m.needs_you(), m.agents().needs_you), ([(Heading::Snoozed, snoozed)].to_vec(), 0, 0));
+        // ⌘J opens neither; the card says where it is.
+        let card = m.card(2, 0).map(|c| c.state);
+        assert_eq!((m.next_task(), card), (None, Some("Snoozed")));
+        replied(&mut m);
+        let needs = |id| (Heading::NeedsYou, vec![(id, None)]);
+        assert_eq!(shown(&m, 0), [needs(1), (Heading::Snoozed, vec![(2, Some("in 1h".to_string()))])]);
+        m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
+        assert_eq!(shown(&m, 3_600_000), [(Heading::NeedsYou, vec![(1, None), (2, None)])]);
     }
 
     #[test]

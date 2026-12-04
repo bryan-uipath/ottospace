@@ -61,7 +61,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 
 ## Slices
 
-1. **Core box rules** (`block.rs`). This one.
+1. **Core box rules** (`block.rs`). Built.
 2. **Core mode** (built): `comment_anywhere` flag (Experimental). `model::comment`:
    `CommentStart` (the shell's draft name and word), `CommentPoint { at, window }` (the window
    under the pointer; a new one asks `Effect::CommentRead`), `CommentTree` (the shell's answer,

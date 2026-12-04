@@ -22,8 +22,8 @@ pub enum Binding {
     PickPane,
     /// ⌘⇧X: a file explorer of the checkout on show.
     FileExplorer,
-    /// ⌘B: a web page beside, its address to type (`web_panes`). ⌘B was Mark Pane's: `mark_pane`'s
-    /// count, of ⌘B and ⌘⇧B, is not read.
+    /// ⌘B, ⌘⇧B: a web page right or below, its address to type (`web_panes`). ⌘B was Mark Pane's:
+    /// `mark_pane`'s count, of ⌘B and ⌘⇧B, is not read.
     NewWebPage,
     ClosePane,
     FocusNext,
@@ -40,7 +40,6 @@ pub enum Binding {
     TabNumber,
     NextTab,
     CloseTab,
-    FoldTab,
     /// ⌘⇧\, every tab at once (`zoom_out`).
     ZoomOut,
     SaveWorkbook,
@@ -60,8 +59,6 @@ pub enum Binding {
     NextSpace,
     NextChat,
     HideSpace,
-    /// ⌘⇧B. `mark_pane` was ⌘B's and ⌘⇧B's: ⌘B is New Web Page's now, its count not read.
-    MarkTab,
     MarkJump,
     MarkNumber,
     Copy,
@@ -102,7 +99,6 @@ pub const ALL: &[Binding] = &[
     Binding::TabNumber,
     Binding::NextTab,
     Binding::CloseTab,
-    Binding::FoldTab,
     Binding::ZoomOut,
     Binding::SaveWorkbook,
     Binding::NewTask,
@@ -117,7 +113,6 @@ pub const ALL: &[Binding] = &[
     Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
-    Binding::MarkTab,
     Binding::MarkJump,
     Binding::MarkNumber,
     Binding::Copy,
@@ -146,7 +141,7 @@ impl Binding {
             Binding::SplitDown => &[C::SplitDown],
             Binding::PickPane => &[C::PickPane, C::PickPaneDown],
             Binding::FileExplorer => &[C::FileExplorer],
-            Binding::NewWebPage => &[C::NewWebPage],
+            Binding::NewWebPage => &[C::NewWebPage, C::NewWebPageBelow],
             Binding::ClosePane => &[C::ClosePane],
             Binding::FocusNext => &[C::FocusNext, C::FocusPrev],
             Binding::FocusWay => &[C::FocusLeft, C::FocusRight, C::FocusUp, C::FocusDown],
@@ -157,7 +152,6 @@ impl Binding {
             Binding::NewTab => &[C::NewTab],
             Binding::NextTab => &[C::NextTab, C::PrevTab],
             Binding::CloseTab => &[C::CloseTab],
-            Binding::FoldTab => &[C::FoldTab],
             Binding::ZoomOut => &[C::ZoomOut],
             Binding::SaveWorkbook => &[C::SaveWorkbook],
             Binding::NewTask => &[C::NewTask],
@@ -171,7 +165,6 @@ impl Binding {
             Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
-            Binding::MarkTab => &[C::MarkTab],
             Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
@@ -227,10 +220,8 @@ impl Binding {
             | B::TabNumber
             | B::NextTab
             | B::CloseTab
-            | B::FoldTab
             | B::ZoomOut
             | B::SaveWorkbook
-            | B::MarkTab
             | B::MarkJump
             | B::MarkNumber => Group::Tabs,
             B::NewTask
@@ -259,7 +250,7 @@ impl Binding {
             B::SplitDown => "Terminal below",
             B::PickPane => "New pane, right / below",
             B::FileExplorer => "File explorer of the checkout",
-            B::NewWebPage => "New web page beside",
+            B::NewWebPage => "New web page, right / below",
             B::ClosePane => "Close pane",
             B::FocusNext => "Next / previous pane",
             B::FocusWay => "Focus that way",
@@ -272,10 +263,8 @@ impl Binding {
             B::TabNumber => "Go to tab",
             B::NextTab => "Next / previous tab",
             B::CloseTab => "Close tab",
-            B::FoldTab => "Tab out to another display / back in",
             B::ZoomOut => "Every tab at once / back in",
             B::SaveWorkbook => "Save tab as workspace",
-            B::MarkTab => "Mark tab",
             B::MarkJump => "Go to mark by letter",
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
@@ -855,7 +844,7 @@ mod tests {
             m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         };
         on(&mut m, false);
-        for binding in [Binding::MarkTab, Binding::MarkJump, Binding::MarkNumber] {
+        for binding in [Binding::MarkJump, Binding::MarkNumber] {
             assert!(!m.binding_on(binding), "{binding:?}");
             m.update(Action::KeyUsed { binding, at: T0 });
         }

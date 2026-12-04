@@ -140,14 +140,14 @@ impl Workspace {
 
     /// The main window's panes and where, in window points: the picture is of that window.
     fn bug_panes(&self) -> Vec<(PaneId, [f64; 4])> {
-        let shown = self.model.main_panes();
+        let shown = self.model.shown_panes();
         shown.into_iter().filter_map(|id| Some((id, rect(self.cells.get(&id)?.get()).map(f64::from)))).collect()
     }
 
     /// Which of them are app panes: the ones blanked.
     fn bug_apps(&self) -> Vec<PaneId> {
         let app = |id: &PaneId| matches!(self.model.pane(*id).map(|pane| &pane.kind), Some(Kind::App { .. }));
-        self.model.main_panes().into_iter().filter(app).collect()
+        self.model.shown_panes().into_iter().filter(app).collect()
     }
 
     /// `Effect::BugDropped`: the picture goes.
