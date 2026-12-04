@@ -542,6 +542,15 @@ Design note: `docs/ai/attention/plan.md`.
   Only a pull request the agent opened for the user; never another author's, never a force-push or
   a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
+- **`ready-to-land`** (a label) says the author's part is done on the latest commit: its evidence
+  is in the body, its checks are green and its xreview is done (2, 3 and 4 above), no judgment call
+  waits for the person, and the e2e tests the change adds or changes pass. The author adds it
+  (xreview does, at its end) and removes it before pushing again. A lander, while one runs, takes
+  the labelled pull requests the user's agents opened, oldest first, and says so in a comment: it
+  merges `main` in and pushes that, runs 1 on that tree, and squash-merges that commit once its
+  checks are green. On red or a conflict it removes the label and says why in a comment, never
+  fixing. A pull request no lander has taken, or one a lander sent back, is its author's to validate
+  and merge, as above: the author removes the label first.
 
 ## Install scripts
 
