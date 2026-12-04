@@ -196,9 +196,9 @@ mod cef_pages {
         asked: Vec<i32>,
         /// A DevTools pane's: the browser of the page it inspects, by its identifier. It closes with it.
         inspects: Option<i32>,
-        /// A DevTools pane's tie to that page (`devtools_bridge`), and its listener there: the
-        /// page's events and this link's answers, to its DevTools.
-        relay: Option<(crate::devtools_bridge::Link, Option<Live<Registration>>)>,
+        /// A DevTools pane's tie to that page (`devtools_bridge`), its connection last heard, and its
+        /// listener there: the page's events and this link's answers, to its DevTools.
+        relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
     }
 
     #[derive(Default)]
@@ -387,9 +387,10 @@ mod cef_pages {
         static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// The DevTools panes' bridge (`devtools_bridge`), started at the first pane's.
         static BRIDGE: RefCell<Option<crate::devtools_bridge::Bridge>> = const { RefCell::new(None) };
-        /// A DevTools page's message ids as sent to the page it inspects, each to its link and its
-        /// own id: a page's DevTools number one sequence for every sender (agent mode's asks too).
-        static RELAYED: RefCell<HashMap<i64, (crate::devtools_bridge::Link, String)>> = RefCell::new(HashMap::new());
+        /// A DevTools page's message ids as sent to the page it inspects, each to its link, its
+        /// connection and its own id: a page's DevTools number one sequence for every sender (agent
+        /// mode's asks too).
+        static RELAYED: RefCell<HashMap<i64, (crate::devtools_bridge::Link, u64, String)>> = RefCell::new(HashMap::new());
     }
 
     /// One of Chromium's objects, let go only while Chromium runs: GPUI drops the workspace (its
@@ -639,14 +640,38 @@ mod cef_pages {
     /// The first id a DevTools page's message is sent as: far above agent mode's (`ASK`).
     static RELAY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1 << 30);
 
-    /// What a DevTools page may have left on: a paused script, the element picker, a highlight,
-    /// the cache off. Sent as its pane closes: the page lives on with agent mode's asks.
-    const LEFT_ON: [(&str, &str); 4] = [
+    /// What a DevTools page may have left on in the page's one DevTools session: a paused script,
+    /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
+    /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
+    /// Agent mode's asks need none of it on.
+    const LEFT_ON: [(&str, &str); 14] = [
         ("Debugger.disable", "{}"),
+        ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
         ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
         ("Overlay.hideHighlight", "{}"),
+        ("Overlay.disable", "{}"),
         ("Network.setCacheDisabled", r#"{"cacheDisabled":false}"#),
+        ("Network.setBlockedURLs", r#"{"urls":[]}"#),
+        (
+            "Network.emulateNetworkConditions",
+            r#"{"offline":false,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}"#,
+        ),
+        ("Fetch.disable", "{}"),
+        ("Emulation.clearDeviceMetricsOverride", "{}"),
+        ("Emulation.setCPUThrottlingRate", r#"{"rate":1}"#),
+        ("CSS.disable", "{}"),
+        ("DOM.disable", "{}"),
+        ("Runtime.disable", "{}"),
     ];
+
+    /// `LEFT_ON` to the page `host` holds.
+    fn left_off(host: &BrowserHost) {
+        for (method, params) in LEFT_ON {
+            let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let message = format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#);
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }
+    }
 
     wrap_dev_tools_message_observer! {
         struct Relay { link: crate::devtools_bridge::Link }
@@ -657,16 +682,18 @@ mod cef_pages {
                 let Some(mut text) = message.and_then(|m| std::str::from_utf8(m).ok()).map(str::to_string) else {
                     return 0;
                 };
+                let mut to = None;
                 if let Some((at, id)) = crate::devtools_bridge::top_id(&text) {
                     let own = RELAYED.with_borrow_mut(|relayed| match relayed.get(&id) {
-                        Some((link, _)) if *link == self.link => relayed.remove(&id).map(|(_, own)| own),
+                        Some((link, ..)) if *link == self.link => relayed.remove(&id),
                         _ => None,
                     });
                     // Another sender's answer.
-                    let Some(own) = own else { return 0 };
+                    let Some((_, number, own)) = own else { return 0 };
                     text.replace_range(at, &own);
+                    to = Some(number);
                 }
-                bridge(false, |bridge| bridge.send(self.link, text));
+                bridge(false, |bridge| bridge.send(self.link, to, text));
                 1
             }
         }
@@ -842,17 +869,13 @@ mod cef_pages {
                 if let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
-                if let Some((link, _)) = page.relay.take() {
+                if let Some((link, ..)) = page.relay.take() {
                     bridge(false, |bridge| bridge.forget(link));
-                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, _)| *of != link));
+                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, ..)| *of != link));
                 }
                 // Its page lives on: what DevTools turned on goes off.
                 if let Some(host) = host_of(inspects) {
-                    for (method, params) in LEFT_ON {
-                        let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let message = format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#);
-                        host.send_dev_tools_message(Some(message.as_bytes()));
-                    }
+                    left_off(&host);
                 }
                 false
             });
@@ -870,19 +893,27 @@ mod cef_pages {
                 };
                 page.inspects = Some(inspects);
                 let listener = host.add_dev_tools_message_observer(Some(&mut Relay::new(link))).map(Live::new);
-                page.relay = Some((link, listener));
+                page.relay = Some((link, 0, listener));
                 pages.insert(*pane, page);
             }
             // What each DevTools page sent: to the page it inspects while still linked, its id one of ours.
-            for (link, mut text) in bridge(false, |bridge| bridge.take()).unwrap_or_default() {
-                let page = pages.values().find(|p| p.relay.as_ref().is_some_and(|(of, _)| *of == link));
-                let (Some(host), Some((at, _))) =
-                    (page.and_then(|p| host_of(p.inspects?)), crate::devtools_bridge::top_id(&text))
-                else {
-                    continue;
-                };
+            for (link, number, mut text) in bridge(false, |bridge| bridge.take()).unwrap_or_default() {
+                let page = pages.values_mut().find(|p| p.relay.as_ref().is_some_and(|(of, ..)| *of == link));
+                let Some(page) = page else { continue };
+                let Some(host) = page.inspects.and_then(host_of) else { continue };
+                // A new connection (DevTools reloaded): the session as if none had been, and the
+                // older one's answers dropped.
+                if let Some((_, heard, _)) = page.relay.as_mut()
+                    && *heard != number
+                {
+                    *heard = number;
+                    left_off(&host);
+                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, ..)| *of != link));
+                }
+                let Some((at, _)) = crate::devtools_bridge::top_id(&text) else { continue };
                 let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                RELAYED.with_borrow_mut(|relayed| relayed.insert(id.into(), (link, text[at.clone()].to_string())));
+                RELAYED
+                    .with_borrow_mut(|relayed| relayed.insert(id.into(), (link, number, text[at.clone()].to_string())));
                 text.replace_range(at, &id.to_string());
                 host.send_dev_tools_message(Some(text.as_bytes()));
             }
