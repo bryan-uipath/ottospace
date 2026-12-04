@@ -23,7 +23,7 @@ const ANSWER_MAX: u64 = 16 * 1024;
 /// Runs `command` with `input` on its stdin, its answer back within `TIMEOUT`, one deadline for
 /// all of it. In a process group of its own: past the deadline the group goes, the shell, the
 /// CLI and anything they started.
-fn answer(mut command: Command, input: &str) -> Result<String, String> {
+pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
     let mut child = command.spawn().map_err(|why| format!("the translator did not start: {why}"))?;
@@ -76,15 +76,22 @@ fn translate(words: &str, folder: &str, shell: &str) -> Result<String, String> {
     }
     let settings = config::live().dictation.clone().unwrap_or_default();
     let argv = ottospace_agents::translate::claude(settings.model()).ok_or("dictation.translate_model is no model")?;
+    // The pane's folder goes as a fact in the input.
+    no_tools_answer(argv, &input, "ottospace-translate")
+}
+
+/// `argv` (a `claude -p` with no tools), told `input`: its raw answer. Waits: off the main thread.
+/// Also the summarizer's (`task_names`).
+pub(crate) fn no_tools_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
-    // an empty folder of its own, never the pane's: no repository's `.claude` (its hooks) or
-    // `CLAUDE.md` loads. The pane's folder goes as a fact in the input.
-    let empty = std::env::temp_dir().join("ottospace-translate");
-    std::fs::create_dir_all(&empty).map_err(|why| format!("the translator's folder: {why}"))?;
+    // an empty folder of its own (`name`), never a pane's: no repository's `.claude` (its hooks) or
+    // `CLAUDE.md` loads.
+    let empty = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&empty).map_err(|why| format!("{name}'s folder: {why}"))?;
     let mut command = Command::new(crate::terminal::login_shell());
-    command.args(["-lic", script, "ottospace-translate"]).args(&args).envs(path).current_dir(empty);
-    answer(command, &input)
+    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(empty);
+    answer(command, input)
 }
 
 /// The badge's colour and word.

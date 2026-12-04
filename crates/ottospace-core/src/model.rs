@@ -2707,6 +2707,12 @@ pub enum Action {
         card: u64,
         answer: Result<String, String>,
     },
+    /// The shell's: the summarizer's answer for task `id`'s name (`Effect::NameTask`), or why
+    /// there is none. Kept only as `tasks::name_from` reads it.
+    TaskNamed {
+        id: TaskId,
+        answer: Result<String, String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -3529,7 +3535,8 @@ impl Action {
             | Action::DictateCard { .. }
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
-            | Action::DictateTranslated { .. } => false,
+            | Action::DictateTranslated { .. }
+            | Action::TaskNamed { .. } => false,
         }
     }
 
@@ -3631,6 +3638,7 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
+            Action::TaskNamed { .. } => Some(Feature::TaskNames),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -4329,6 +4337,12 @@ pub enum Effect {
         /// Said with ⇧, or typed after the card: never to the translator.
         as_said: bool,
     },
+    /// Ask the summarizer for a few words naming task `id`, whose title is `title`: `TaskNamed`
+    /// with the answer.
+    NameTask {
+        id: TaskId,
+        title: String,
+    },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
@@ -4711,6 +4725,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+mod names;
 pub mod offers;
 pub mod overlay;
 mod pick;
@@ -4945,6 +4960,9 @@ pub struct Model {
     /// When the local day began (`LocalDay`): Done today's start. 0: not told.
     #[serde(skip)]
     pub(crate) local_day: u64,
+    /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
+    #[serde(skip)]
+    naming: Vec<TaskId>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5368,6 +5386,7 @@ impl Default for Model {
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
+            naming: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5683,6 +5702,8 @@ impl Model {
             {
                 Some(crate::dictation::SHELLS_ALONE)
             }
+            // A task's name is the summarizer's: no client writes one.
+            Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -6572,6 +6593,7 @@ impl Model {
         self.settle_agent();
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
+        self.settle_names(&mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -9149,6 +9171,7 @@ impl Model {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
+            Action::TaskNamed { id, answer } => self.task_named(id, answer),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -9608,9 +9631,9 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
+        // One looked at so stays so, the flag turned off since (seed 65).
         let glance = matches!(subject, Subject::Session { .. })
-            && self.features.on(Feature::TerminalTasks)
-            && (fresh || self.glanced(&subject));
+            && ((self.features.on(Feature::TerminalTasks) && fresh) || self.glanced(&subject));
         if glance {
             self.glance = Some((self.shown_space().clone(), subject.clone()));
         } else if !card {
@@ -13338,6 +13361,7 @@ mod tests {
         Action::DictateCardKey { .. },
         Action::DictateCardDrop,
         Action::DictateTranslated { .. },
+        Action::TaskNamed { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13839,6 +13863,7 @@ mod tests {
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
+            Action::TaskNamed { id: 1, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -14479,6 +14504,7 @@ mod tests {
                     {
                         Some(crate::dictation::SHELLS_ALONE)
                     }
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
@@ -22579,6 +22605,7 @@ mod tests {
                     {
                         Some(crate::dictation::SHELLS_ALONE)
                     }
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
                     Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {

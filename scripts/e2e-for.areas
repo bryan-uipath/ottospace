@@ -92,6 +92,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(status_bar|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 /src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat
+/src/(.*/)?(names|task_names|summarize)\.rs                                     task_title_is_named
 /src/(.*/)?dial(\.rs|/)                                                      dial
 /src/(.*/)?(capture|capture_model|collect|picture|gist|secrets)(\.rs|/)      capture
 /src/(.*/)?record(\.rs|/)                                                    records_its_own_window
