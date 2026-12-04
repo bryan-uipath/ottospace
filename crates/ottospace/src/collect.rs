@@ -178,6 +178,11 @@ fn draft_pid(draft: &str) -> Option<i32> {
     if digits(pid) && digits(time) && rest.is_none() { pid.parse().ok() } else { None }
 }
 
+/// A new draft's name, as `draft_pid` reads it: `draft-<pid>-<ms>`.
+pub(crate) fn draft_name() -> String {
+    format!("draft-{}-{}", std::process::id(), now_ms())
+}
+
 pub(crate) fn draft_dir(draft: &str) -> Option<PathBuf> {
     config::materials_dir().filter(|_| draft_pid(draft).is_some()).map(|dir| dir.join(draft))
 }
@@ -323,7 +328,7 @@ impl Workspace {
         }
         let action = Action::CaptureStart {
             pane,
-            draft: format!("draft-{}-{}", std::process::id(), now_ms()),
+            draft: draft_name(),
             word: new_word().ok_or("capture: the system's random source could not be read")?,
             facts,
             images: config::live().capture.keep_images && config::materials_dir().is_some(),

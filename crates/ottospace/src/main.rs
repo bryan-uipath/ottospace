@@ -3131,6 +3131,8 @@ impl Workspace {
             || self.dragging.is_some()
             || cx.has_active_drag()
             || model.sneak.is_some()
+            // Its pointer is polled: no event says it moved over another app.
+            || model.comment.is_some()
             || model.row_menu().is_some()
             || model.agent.menu.is_some()
             || clip.is_some_and(|clip| now.saturating_sub(clip.at) < clip::PULSE_MS + 100)

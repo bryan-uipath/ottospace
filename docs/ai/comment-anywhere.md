@@ -24,7 +24,7 @@ captured … never the screen, never a window it does not host". Capture itself 
 3. **Hover**: the frontmost window under the pointer (never the overlay) is found, its tree read
    once (cached per window, read again when it moves or resizes), and `ottospace_core::block::Pick::at` chooses
    the block. Its outline is drawn. ↑/↓ widen or narrow it.
-4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id) cropped to the block,
+4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id), the block boxed on it,
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead.
 5. The overlay closes; the new-task box opens with the pill. ↵ files the task with the brief,
    fenced untrusted exactly as capture's.

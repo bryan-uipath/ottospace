@@ -16,7 +16,7 @@ use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
-use crate::{Tooltip, Workspace, ax_debug, collect, config, float_panel, now_ms};
+use crate::{Tooltip, Workspace, ax_debug, collect, config, float_panel};
 
 actions!(ottospace, [CommentAnywhere]);
 
@@ -59,6 +59,9 @@ pub(crate) enum Click {
 /// The process a fixture's windows belong to: never ottospace's.
 const FIXTURE_PID: i32 = 1;
 
+/// Ticks between two looks at a still pointer: a window may have come or gone under it.
+const LOOK_AGAIN: u32 = 15;
+
 /// What the shell holds while comment mode is on.
 #[derive(Default)]
 pub(crate) struct Comments {
@@ -66,10 +69,18 @@ pub(crate) struct Comments {
     panels: Vec<float_panel::Panel>,
     /// The displays the panels cover, global points.
     covers: Vec<Frame>,
-    /// Where the pointer was last told to the core.
+    /// Where the pointer was last looked under, and the ticks since.
     last: Option<[f64; 2]>,
-    /// The window last found under it, its title asked once.
+    since: u32,
+    /// The window last found under it, its facts read once while the pointer stays on it.
     known: Option<ScreenWindow>,
+    /// The window whose facts are being read (id, frame).
+    asking: Option<(u32, Frame)>,
+    /// The panels' clicks and wheel, carried out on the next tick in the main window: a panel
+    /// closes with the take, and what it started must not end with it.
+    queued: Vec<Input>,
+    /// Counts the modes started: an answer of an earlier one is dropped.
+    session: u64,
     /// The outline the panels last drew.
     drawn: Option<Frame>,
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
@@ -83,8 +94,11 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if self.comments.fixture.is_none() && !config::live().capture.ax {
+            return Err("comment: reading windows is off (\"capture\": {\"ax\": false})".into());
+        }
         let action = Action::CommentStart {
-            draft: format!("draft-{}-{}", std::process::id(), now_ms()),
+            draft: collect::draft_name(),
             word: collect::new_word().ok_or("comment: the system's random source could not be read")?,
             images: config::live().capture.keep_images && config::materials_dir().is_some(),
         };
@@ -97,18 +111,23 @@ impl Workspace {
 
     /// `Effect::CommentOverlay`: the panels and the keys of comment mode, or none.
     pub(crate) fn comment_overlay(&mut self, on: bool, cx: &mut Context<Self>) {
-        let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
-        if !test_run {
+        if std::env::var_os("OTTOSPACE_E2E").is_none() {
             hotkey::comment_keys(on);
         }
-        self.comments.covers = match on && !test_run {
+        let session = self.comments.session + u64::from(on);
+        let fixture = self.comments.fixture.take();
+        self.comments =
+            Comments { panels: std::mem::take(&mut self.comments.panels), session, fixture, ..Default::default() };
+        self.comments.covers = self.comment_covers();
+        self.sync_comment_panels(true, cx);
+    }
+
+    /// The displays a panel covers: each while the mode is on; none in a test run.
+    fn comment_covers(&self) -> Vec<Frame> {
+        match self.model.comment.is_some() && std::env::var_os("OTTOSPACE_E2E").is_none() {
             true => self.model.displays().iter().map(|display| display.frame).collect(),
             false => Vec::new(),
-        };
-        if !on {
-            (self.comments.last, self.comments.known, self.comments.drawn) = (None, None, None);
         }
-        self.sync_comment_panels(true, cx);
     }
 
     /// Opens, moves, draws again or closes the panels, as the displays covered say.
@@ -122,33 +141,43 @@ impl Workspace {
         }
     }
 
-    /// Each tick while comment mode is on: its keys from any app, the pointer, the outline.
+    /// Each tick of the main window while comment mode is on: the displays, the pointer, then
+    /// its keys from any app and the panels' clicks.
     pub(crate) fn comment_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.model.comment.is_none() {
             return;
+        }
+        let covers = self.comment_covers();
+        if covers != self.comments.covers {
+            self.comments.covers = covers;
+            self.sync_comment_panels(true, cx);
+        }
+        // First where the pointer is: a click takes what is under it now.
+        if std::env::var_os("OTTOSPACE_E2E").is_none() {
+            let at = ottospace_mac::wheel::pointer();
+            self.comment_input(Input::At([at.x, at.y]), window, cx);
         }
         let key = hotkey::take_comment_key().map(|key| match key {
             CommentKey::Escape => Key::Escape,
             CommentKey::Up => Key::Up,
             CommentKey::Down => Key::Down,
         });
-        if let Some(key) = key {
-            self.comment_input(Input::Key(key), window, cx);
-        }
-        if std::env::var_os("OTTOSPACE_E2E").is_none()
-            && let Some(at) = screen::pointer()
-        {
-            self.comment_input(Input::At(at), window, cx);
+        let queued = std::mem::take(&mut self.comments.queued);
+        for input in key.map(Input::Key).into_iter().chain(queued) {
+            self.comment_input(input, window, cx);
         }
     }
 
     /// The user's hand in comment mode: the pointer, a key, a click.
     pub(crate) fn comment_input(&mut self, input: Input, window: &Window, cx: &mut Context<Self>) {
         let action = match input {
-            Input::At(at) if self.comments.last == Some(at) => return,
             Input::At(at) => {
-                self.comments.last = Some(at);
-                Action::CommentPoint { at, window: self.window_under(at) }
+                self.comments.since += 1;
+                if self.comments.last == Some(at) && self.comments.since < LOOK_AGAIN {
+                    return;
+                }
+                (self.comments.last, self.comments.since) = (Some(at), 0);
+                Action::CommentPoint { at, window: self.window_under(at, window, cx) }
             }
             Input::Key(Key::Escape) | Input::Click(Click::Right) => Action::CommentEnd,
             Input::Key(Key::Up) => Action::CommentWiden,
@@ -156,7 +185,11 @@ impl Workspace {
             Input::Click(Click::Left) => Action::CommentTake,
         };
         self.dispatch(action, Origin::User, window, cx);
-        // The outline moved: the panels draw it again.
+        self.comment_drawn(cx);
+    }
+
+    /// The outline moved: the panels draw it again.
+    fn comment_drawn(&mut self, cx: &mut Context<Self>) {
         let outline = self.model.comment.as_ref().and_then(|c| c.outline.as_ref()).map(|o| o.frame);
         if outline != self.comments.drawn && self.model.comment.is_some() {
             self.comments.drawn = outline;
@@ -165,9 +198,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The frontmost ordinary window under `at` that is not ottospace's (the panels are), with
-    /// its app, title and whether the window rules leave it alone. Its title is asked once.
-    fn window_under(&mut self, at: [f64; 2]) -> Option<ScreenWindow> {
+    /// The frontmost ordinary window under `at`, unless it is ottospace's, with its app, title
+    /// and whether the window rules leave it alone. Its facts are read once while the pointer
+    /// stays on it, off this thread: none meanwhile.
+    fn window_under(&mut self, at: [f64; 2], window: &Window, cx: &mut Context<Self>) -> Option<ScreenWindow> {
         let own = std::process::id() as i32;
         let listed: Vec<Listed> = match &self.comments.fixture {
             Some(windows) => {
@@ -177,48 +211,73 @@ impl Workspace {
             None if std::env::var_os("OTTOSPACE_E2E").is_some() => Vec::new(),
             None => screen::windows(),
         };
-        let found = block::front_at(&listed, at, own)?;
-        if let Some(known) = self.comments.known.as_ref().filter(|k| k.id == found.id && k.frame == found.frame) {
+        let found = block::front_at(&listed, at, own);
+        let same = |k: &ScreenWindow| found.is_some_and(|f| k.id == f.id && k.frame == f.frame);
+        // Off it, its facts are read again on the way back: its title may have changed.
+        if !self.comments.known.as_ref().is_some_and(same) {
+            self.comments.known = None;
+        }
+        let found = found?;
+        if let Some(known) = &self.comments.known {
             return Some(known.clone());
         }
-        let under = match &self.comments.fixture {
-            Some(windows) => {
-                let w = windows.iter().find(|w| w.id == found.id)?;
-                let source = Source::App { name: w.app.clone(), bundle: None, title: w.title.clone() };
-                ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false }
-            }
-            None => read_under(found),
-        };
-        self.comments.known = Some(under.clone());
-        Some(under)
+        if let Some(windows) = &self.comments.fixture {
+            let w = windows.iter().find(|w| w.id == found.id)?;
+            let source = Source::App { name: w.app.clone(), bundle: None, title: w.title.clone() };
+            let under = ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false };
+            self.comments.known = Some(under.clone());
+            return Some(under);
+        }
+        if self.comments.asking != Some((found.id, found.frame)) {
+            self.comments.asking = Some((found.id, found.frame));
+            let session = self.comments.session;
+            let work = cx.background_executor().spawn(async move { read_under(found) });
+            cx.spawn_in(window, async move |this, cx| {
+                let under = work.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let wanted = this.comments.asking == Some((under.id, under.frame));
+                    if this.comments.session != session || !wanted || this.model.comment.is_none() {
+                        return;
+                    }
+                    this.comments.asking = None;
+                    this.comments.known = Some(under);
+                    // Looked at again now, with its facts.
+                    this.comments.since = LOOK_AGAIN;
+                    if let Some(at) = this.comments.last.take() {
+                        this.comment_input(Input::At(at), window, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+        None
     }
 
     /// `Effect::CommentRead`: the window's tree, read off the main thread with the read-only
-    /// reader, answered as `Action::CommentTree`. `"capture": {"ax": false}` reads none.
+    /// reader, answered as `Action::CommentTree`. A failed read answers an empty tree: nothing
+    /// to pick, and the mode is not left reading.
     pub(crate) fn comment_read(&mut self, id: u32, pid: i32, read: u64, window: &Window, cx: &mut Context<Self>) {
         let fixture =
             self.comments.fixture.as_ref().map(|windows| windows.iter().find(|w| w.id == id).map(|w| w.tree.clone()));
-        if fixture.is_none() && !config::live().capture.ax {
-            return;
-        }
+        let session = self.comments.session;
         let work = cx.background_executor().spawn(async move {
-            match fixture {
+            let tree = match fixture {
                 Some(tree) => tree.map(|root| (root, false)),
                 None => ax_debug::read_window(pid, id).ok().map(|(_, tree)| {
                     let cut = tree.truncated;
                     (tree.root, cut.depth || cut.nodes || cut.timeout)
                 }),
-            }
+            };
+            tree.unwrap_or_default()
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Some((root, truncated)) = work.await else { return };
+            let (root, truncated) = work.await;
             let action = Action::CommentTree { window: id, read, root, truncated };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dispatch(action, Origin::System, window, cx);
-                let outline = this.model.comment.as_ref().and_then(|c| c.outline.as_ref()).map(|o| o.frame);
-                this.comments.drawn = outline;
-                this.sync_comment_panels(true, cx);
-                cx.notify();
+                if this.comments.session == session {
+                    this.dispatch(action, Origin::System, window, cx);
+                    this.comment_drawn(cx);
+                }
             });
         })
         .detach();
@@ -226,7 +285,7 @@ impl Workspace {
 
     /// `Effect::CommentShot`: one picture of window `id` (ScreenCaptureKit, that window alone),
     /// held for the box's pill and kept in the draft's folder; answered as `CaptureTaken`. A
-    /// test run takes none.
+    /// test run takes none. If its draft or the capture is gone by then, what was written goes.
     pub(crate) fn comment_shot(
         &mut self,
         draft: &str,
@@ -242,17 +301,27 @@ impl Workspace {
         let dir = collect::draft_dir(draft).filter(|_| images);
         let real = std::env::var_os("OTTOSPACE_E2E").is_none();
         let work = cx.background_executor().spawn(async move {
-            let rgba = ottospace_mac::capture::window_rgba(id, pw, ph).ok().filter(|_| real)?;
+            let rgba = real.then(|| ottospace_mac::capture::window_rgba(id, pw, ph)).and_then(Result::ok)?;
             let png = ottospace_mac::image::png_from_rgba(pw, ph, &rgba)?;
             let failed = dir.as_ref().and_then(|dir| config::write_private(dir, &format!("{n}.png"), &png).err());
-            Some((png, failed))
+            Some((png, dir, failed))
         });
         let draft = draft.to_string();
         cx.spawn_in(window, async move |this, cx| {
             let shot = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let current =
+                    this.model.capture.as_ref().is_some_and(|bar| bar.draft == draft && bar.material(n).is_some());
+                if !current {
+                    // Too late: the draft was cancelled or filed, or the capture taken out.
+                    if let Some(dir) = shot.and_then(|(_, dir, _)| dir) {
+                        let _ = std::fs::remove_file(dir.join(format!("{n}.png")));
+                        let _ = std::fs::remove_dir(dir); // only if that left it empty
+                    }
+                    return;
+                }
                 let picture = shot.is_some();
-                if let Some((png, failed)) = shot {
+                if let Some((png, _, failed)) = shot {
                     let png = Some(collect::png_image(png));
                     this.shots.insert(n, collect::Shot { frozen: collect::Frozen::Blank, png, scale });
                     if let Some(err) = failed {
@@ -269,13 +338,19 @@ impl Workspace {
 
     /// 💬 in the status bar, while the flag is on: comment mode, as the user's click.
     pub(crate) fn comment_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.on(ottospace_core::features::Feature::CommentAnywhere) {
+            return None;
+        }
         let on = self.model.comment.is_some();
         let button = div()
             .id("status-comment")
             .relative()
             .flex_none()
             .cursor_pointer()
-            .text_color(rgb(if on { theme::PRIMARY } else { theme::MUTED }))
+            .px_1()
+            .rounded(px(theme::RADIUS_SM))
+            // An emoji takes no text colour: on, it sits on a tint.
+            .when(on, |button| button.bg(rgba((theme::PRIMARY << 8) | 0x40)))
             .child("💬")
             .child(self.controls.mark("status:comment"))
             .tooltip(|_, cx| {
@@ -286,7 +361,13 @@ impl Workspace {
                 this.error = this.comment_start(this.input, window, cx).err();
                 cx.notify();
             }));
-        self.on(ottospace_core::features::Feature::CommentAnywhere).then(|| button.into_any_element())
+        Some(button.into_any_element())
+    }
+
+    /// A panel's click or wheel, for the main window's next tick.
+    fn comment_queue(&mut self, input: Input, cx: &mut Context<Self>) {
+        self.comments.queued.push(input);
+        cx.notify();
     }
 
     /// A panel over display `at`: a faint wash, the outline of the block a click takes, and
@@ -332,17 +413,17 @@ impl Workspace {
             .cursor_crosshair()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.comment_input(Input::Click(Click::Left), window, cx)),
+                cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Left), cx)),
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, _, window, cx| this.comment_input(Input::Click(Click::Right), window, cx)),
+                cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Right), cx)),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 let dy = f32::from(event.delta.pixel_delta(px(16.)).y);
                 if dy.abs() >= 1. {
                     let key = if dy > 0. { Key::Up } else { Key::Down };
-                    this.comment_input(Input::Key(key), window, cx);
+                    this.comment_queue(Input::Key(key), cx);
                 }
             }))
             .children(outline)

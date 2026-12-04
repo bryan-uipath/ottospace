@@ -60,16 +60,6 @@ pub fn windows() -> Vec<Listed> {
     windows
 }
 
-/// Where the pointer is, in global points from the main screen's top left (the AX space). Main
-/// thread; `None` off it.
-pub fn pointer() -> Option<[f64; 2]> {
-    let mtm = objc2::MainThreadMarker::new()?;
-    let at = objc2_app_kit::NSEvent::mouseLocation();
-    // AppKit measures from the main screen's bottom left.
-    let height = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height)?;
-    Some([at.x, height - at.y])
-}
-
 #[cfg(test)]
 mod tests {
     #[test]

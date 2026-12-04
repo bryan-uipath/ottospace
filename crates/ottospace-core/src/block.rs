@@ -179,10 +179,11 @@ pub struct Listed {
     pub frame: Frame,
 }
 
-/// The frontmost ordinary window (layer 0) holding `point` that is not process `own`'s (comment
-/// mode's overlay is ottospace's). `None`: the desktop.
+/// The frontmost ordinary window (layer 0) holding `point`, unless it is process `own`'s: no
+/// window behind ottospace's is picked unseen. Comment mode's overlay floats above layer 0.
+/// `None`: the desktop, or ottospace.
 pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32) -> Option<Listed> {
-    windows.iter().find(|w| w.layer == 0 && w.pid != own && holds(&w.frame, point)).copied()
+    windows.iter().find(|w| w.layer == 0 && holds(&w.frame, point)).filter(|w| w.pid != own).copied()
 }
 
 #[cfg(test)]
@@ -285,10 +286,19 @@ mod tests {
     #[test]
     fn the_window_under_a_point_is_the_frontmost_ordinary_one_not_ours() {
         let at = |id, pid, layer, x| Listed { id, pid, layer, frame: Frame::new(x, 0., 100., 100.) };
-        // Front to back: a menu (layer 25), ottospace's overlay, a chat, a browser behind it.
-        let windows = [at(1, 10, 25, 0.), at(2, 99, 0, 0.), at(3, 20, 0, 0.), at(4, 30, 0, 50.)];
+        // Front to back: ottospace's overlay (floating, layer 3), a menu (25), a chat, a browser
+        // half behind it, ottospace's own window over a mail window.
+        let windows = [
+            at(1, 99, 3, 0.),
+            at(2, 10, 25, 0.),
+            at(3, 20, 0, 0.),
+            at(4, 30, 0, 50.),
+            at(5, 99, 0, 200.),
+            at(6, 40, 0, 200.),
+        ];
         assert_eq!(front_at(&windows, [60., 10.], 99).map(|w| w.id), Some(3));
         assert_eq!(front_at(&windows, [120., 10.], 99).map(|w| w.id), Some(4));
+        assert_eq!(front_at(&windows, [250., 10.], 99), None, "never the mail window behind ottospace's");
         assert_eq!(front_at(&windows, [500., 10.], 99), None);
     }
 
