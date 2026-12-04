@@ -10,8 +10,8 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the next fire after a time it is given | std, serde, serde_norway, croner, jiff, libc (to open a file plain), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`) |
 
 Rules:
 
@@ -123,12 +123,15 @@ Design note: `docs/ai/attention/plan.md`.
 - `scripts/e2e-for [<base>]` lists the e2e tests a change can affect, each with why: tests it
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
   (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
-  so. A path the table does not know prints the full suite instead. `--run` runs them under nextest,
-  `--ci-size` at CI's window. It refuses a locked screen or another e2e run, and never runs
-  `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it; `scripts/e2e-for --check` fails on a source
-  file the table does not know.
-- **A pull request merged on local evidence** first runs `scripts/e2e-for --run --ci-size` and
-  pastes its summary in the pull request.
+  so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
+  (the full suite there), `--ci-size` at CI's window. It builds first, then takes the machine's one
+  e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
+  a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
+  smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
+  of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
+  `scripts/e2e-for --check` fails on a source file the table does not know.
+- **A pull request merged on local evidence** first runs `scripts/e2e-for --run --wait --ci-size`
+  and pastes its summary in the pull request.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with
   `support::temp`, removed when it ends; a unit test holds a guard that removes its folder on
   drop. `a_test_leaves_nothing_in_the_temp_dir` checks it.
@@ -186,7 +189,7 @@ Design note: `docs/ai/attention/plan.md`.
     both rounded to whole numbers. `"button":"right"` makes a `down` or `up` the right button's
     (a right click: a Repos worktree row's menu), never a drag. `"button":"middle"` makes a `down` or
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
-    code city's pan). `"tab"` sends it to that tab out's window instead, `x`, `y` from its top-left.
+    code city's pan).
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
     client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
     the sidebar overlay).
@@ -262,7 +265,7 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one (`code_city`):
-    `on` (`"tab"`, `{"pane": id}` or `{"out": tab}`), `pictures` (kept, one per folder, lit files and
+    `on` (`"tab"` or `{"pane": id}`), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,
     `picture` (its size in pixels), `bounds` and `scale` (where it was painted), `lit` (each lit
     building's rect), `lit_tops` (the middle of each one's top), `labels`, `failed` (why there is
@@ -326,8 +329,8 @@ Design note: `docs/ai/attention/plan.md`.
   - `pinch` (`"x"`, `"y"`, `"magnification"`, `"as"`): a trackpad pinch as the native hook
     (`ottospace_mac::magnify`) hands it over: the zoomed-out canvas or a code city zooms about it.
     Outside a test run only the user's trackpad pinches; a real pinch needs a trackpad.
-  - `zoom_press` (`"tab"` optional: a tab out's window): the window's green button, pressed as the
-    user would (`performZoom:`). The zoom fills that window's display instead
+  - `zoom_press`: the window's green button, pressed as the
+    user would (`performZoom:`). The zoom fills the window's display instead
     (`ottospace_mac::window::zoom_asks`); refused if that hook is not in, so it never zooms the
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
@@ -367,8 +370,9 @@ Design note: `docs/ai/attention/plan.md`.
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
-  names tasks (`task_names` flag): given `<title>…</title>` on its stdin, it prints the name. A test run
-  that names none names nothing: never the user's `claude`.
+  names tasks (`task_names` flag): given `<title>…</title>` on its stdin, it prints the name; given
+  `<reply>…</reply>` (a needs line), what the agent needs. A test run that names none names nothing:
+  never the user's `claude`. A row's `needs` says a line shows; its words are never in the state.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
@@ -524,11 +528,11 @@ Design note: `docs/ai/attention/plan.md`.
   `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
-  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --wait --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
 - **An agent merges its own pull request once it is validated**, without asking: it marks the draft
   ready and squash-merges when all four hold, on its latest commit:
-  1. Its local `scripts/e2e-for --run --ci-size` summary is green and pasted in the body (run again
-     after `main` is merged in).
+  1. Its local `scripts/e2e-for --run --wait --ci-size` summary is green and pasted in the body (run
+     again after `main` is merged in).
   2. Its evidence (before and after pictures, or the command's output) is in the body.
   3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
      body pastes that job's own test run locally instead.

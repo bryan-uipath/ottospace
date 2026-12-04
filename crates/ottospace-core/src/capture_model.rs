@@ -6,7 +6,6 @@ use serde::Serialize;
 use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Source};
 use crate::complete::Enter;
 use crate::edit::Field;
-use crate::layout::Node;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
 use crate::tasks::{MAX_TITLE, TaskId};
 
@@ -131,7 +130,8 @@ impl Model {
             | Kind::Explorer { .. }
             | Kind::Review { .. }
             | Kind::Decision
-            | Kind::Web { .. } => None,
+            | Kind::Web { .. }
+            | Kind::WebTools { .. } => None,
             Kind::Terminal => Some(Source::Terminal {
                 cwd: read.and_then(|f| f.cwd.clone()).or_else(|| pane.cwd.clone()),
                 program: read.and_then(|f| f.program.clone()),
@@ -149,17 +149,13 @@ impl Model {
         // Home's own tab is no tab on the bar.
         let tabs = self.tabs.iter().filter(|tab| tab.id != crate::model::HOME_TAB).map(|tab| tab.title.clone());
         let tabs = tabs.collect();
-        let panes = self.shown().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
+        let panes = self.shown_panes().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
         Open { tabs, panes }
     }
 
     /// What the draft's task would note as open, by what the shell last read.
     pub fn open_windows(&self) -> Option<Open> {
         self.capture.as_ref().map(|bar| self.open_now(&bar.facts))
-    }
-
-    fn shown(&self) -> Vec<PaneId> {
-        self.layout.as_ref().map(Node::leaves).unwrap_or_default()
     }
 
     pub(crate) fn capture_start(
@@ -176,7 +172,7 @@ impl Model {
         }
         // The picture is drawn over its pane: a live window would cover it. The way back is kept.
         self.back_to = self.live.or(self.back_to);
-        let target = pane.or(self.live).or(self.focused).filter(|id| self.shown().contains(id));
+        let target = pane.or(self.live).or(self.focused).filter(|id| self.shown_panes().contains(id));
         let source = target.and_then(|id| self.source_of(self.pane(id)?, &facts));
         // The box's ✎: the draft is the box's, which stays as it was (where it goes, a quick note).
         let pen = std::mem::take(&mut self.compose_pen);
@@ -241,7 +237,7 @@ impl Model {
     }
 
     pub(crate) fn capture_edit(&mut self, material: u32, effects: &mut Vec<Effect>) {
-        let shown = self.shown();
+        let shown = self.shown_panes();
         let Some(bar) = &mut self.capture else { return };
         let Some(pane) = bar.material(material).map(|m| m.pane).filter(|pane| shown.contains(pane)) else { return };
         bar.stop_annotating();
@@ -359,7 +355,7 @@ impl Model {
     /// What must hold after every action: a draft has its title; a picture is annotated only
     /// while its pane is on show and not live; the way back leads to a pane that is there.
     pub(crate) fn settle_capture(&mut self, effects: &mut Vec<Effect>) {
-        let (shown, live) = (self.shown(), self.live);
+        let (shown, live) = (self.shown_panes(), self.live);
         if self.compose.is_none() {
             self.capture_drop(effects);
         }

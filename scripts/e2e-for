@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The e2e tests worth running for a change: what it touches, by a small table, not the suite.
 
-usage: scripts/e2e-for [<base>] [--head <rev>] [--run] [--ci-size]
+usage: scripts/e2e-for [<base>] [--head <rev>] [--run [--wait]] [--ci-size]
        scripts/e2e-for --check
 
   <base>      what the change is against (default origin/main). The diff is from the merge base
               to --head, or with no --head to the working tree, untracked files too.
   --run       run them one at a time, under nextest as CI does (`--profile e2e`), or plain
               `cargo test` when cargo-nextest is not installed.
+  --wait      with --run: wait for the machine's e2e slot (and an unlocked screen) instead of
+              exiting 2.
   --ci-size   run at CI's window, 1024x674 (OTTOSPACE_E2E_WINDOW).
   --check     the table against the tests that exist: a name or regex that matches none, or a
               source file no row knows, fails.
@@ -16,17 +18,25 @@ Picked: (a) tests the diff adds or changes in crates/ottospace/tests/e2e.rs; (b)
 areas the changed paths are in (scripts/e2e-for.areas); (c) a smoke set, unless no test reads any
 changed path and none is built (docs alone: no test, a summary saying so, with or without --run). A path the table
 does not know, or one that reaches every test, gives the full-suite command instead; `--run` then
-runs nothing. Never `cargo e2e-apps` (CI's). Refuses to run with the screen locked or while
-another e2e run is on.
+runs the full suite. Never `cargo e2e-apps` (CI's).
+
+`--run` builds the test binary first, then takes the machine's one e2e slot (a lock in
+~/.cache/ottospace/e2e-for, shared by every checkout) for the tests alone. Waiters go smallest
+selection first; one waiting over 20 minutes goes first by arrival. Without --wait it exits 2
+while the screen is locked, the slot is taken, others wait, or an e2e run started outside
+e2e-for (cargo e2e, nextest) is on.
 """
 
 import argparse
+import fcntl
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 E2E = "crates/ottospace/tests/e2e.rs"
 CI_SIZE = "1024x674"
@@ -36,6 +46,11 @@ SRC = re.compile(r"^crates/[^/]+/src/")
 # builds). Outside crates/, what an `include_str!` names (`--check` holds this to them).
 BUILT = re.compile(r"^crates/|^docs/reference\.md$|^docs/ai/agent-runners\.md$|^sdk/test/")
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The slot's lock and queue: per machine, not per checkout; not $TMPDIR, which tests must leave
+# empty. E2E_FOR_* are scripts/test-e2e-for.sh's.
+SLOT = os.environ.get("E2E_FOR_LOCK_DIR") or os.path.expanduser("~/.cache/ottospace/e2e-for")
+POLL = float(os.environ.get("E2E_FOR_POLL") or 15)
+AGE = float(os.environ.get("E2E_FOR_AGE") or 20 * 60)
 
 
 def git(*args):
@@ -218,6 +233,8 @@ def check(table, source, files):
 
 def screen_locked():
     """scripts/shot's check (as scripts/bench loads it), no __pycache__ left."""
+    if "E2E_FOR_LOCKED" in os.environ:  # a test's: locked while that file exists
+        return os.path.exists(os.environ["E2E_FOR_LOCKED"])
     sys.dont_write_bytecode = True
     loader = importlib.machinery.SourceFileLoader("shot", os.path.join(HERE, "shot"))
     shot = importlib.util.module_from_spec(importlib.util.spec_from_loader("shot", loader))
@@ -228,21 +245,159 @@ def screen_locked():
 def e2e_running():
     """Another run: its test binary (cargo test and nextest both run target/../deps/e2e-<hash>), or
     nextest between two tests."""
-    pattern = r"/deps/e2e(_apps)?-[0-9a-f]+( |$)|cargo-nextest .*--test e2e"
-    return subprocess.run(["pgrep", "-fl", pattern], capture_output=True, text=True).stdout.strip()
+    pattern = os.environ.get("E2E_FOR_RUNNING") or r"/deps/e2e(_apps)?-[0-9a-f]+( |$)|cargo-nextest .*--test e2e"
+    out = subprocess.run(["pgrep", "-fl", pattern], capture_output=True, text=True).stdout
+    return "\n".join(runs(out))
 
 
-def run(names, ci_size):
+def runs(pgrep):
+    """`pgrep -fl`'s lines that are runs: not a shell whose command names one (an agent's wait
+    loop), nor a build (`--no-run`)."""
+    shell = re.compile(r"^\d+ (\S*/)?(sh|bash|zsh|dash|fish|pgrep) ")
+    return [line for line in pgrep.splitlines()
+            if re.match(r"^\d+ ", line) and not shell.match(line) and not re.search(r" --no-run( |$)", line)]
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)  # signal 0: a check, nothing sent
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+class Slot:
+    """The machine's one e2e slot: a flock, which the kernel frees when its holder dies, and a queue
+    of tickets (a file each), smallest selection first; one waiting over AGE first, by arrival."""
+
+    def __init__(self, tests):
+        os.makedirs(os.path.join(SLOT, "queue"), exist_ok=True)
+        self.fd = os.open(os.path.join(SLOT, "lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        self.ticket = os.path.join(SLOT, "queue", str(os.getpid()))
+        self.me = {"pid": os.getpid(), "tests": tests, "since": time.time(), "dir": os.getcwd()}
+        self.joined = False
+
+    def join(self):
+        self.me["since"], self.joined = time.time(), True
+        self.write()
+
+    def write(self):
+        with open(self.ticket + ".tmp", "w") as f:
+            json.dump(self.me, f)
+        os.replace(self.ticket + ".tmp", self.ticket)
+
+    def leave(self):
+        self.remove(self.ticket)
+
+    def line(self):
+        """Live tickets in turn order; a dead or long-untouched one is removed."""
+        queue, now, tickets = os.path.join(SLOT, "queue"), time.time(), []
+        for name in os.listdir(queue):
+            path = os.path.join(queue, name)
+            try:
+                with open(path) as f:
+                    t = json.load(f)
+                stale = not alive(t["pid"]) or now - os.path.getmtime(path) > 4 * POLL + 60
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # half written (`.tmp`) or just removed
+            if stale:
+                self.remove(path)
+            else:
+                tickets.append(t)
+        aged = lambda t: now - t["since"] > AGE
+        return sorted(tickets, key=lambda t: (0, t["since"]) if aged(t) else (1, t["tests"], t["since"]))
+
+    @staticmethod
+    def remove(path):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+    def blocker(self, probe=False):
+        """Why this run cannot start now, or None: the slot is then held (a `probe` lets it go)."""
+        if self.joined:
+            try:
+                os.utime(self.ticket)
+            except FileNotFoundError:
+                self.write()  # pruned as stale (the Mac slept): back, same arrival
+        line = self.line()
+        pids = [t["pid"] for t in line]
+        mine = pids.index(self.me["pid"]) if self.me["pid"] in pids else len(line)
+        place = f" ({mine + 1} of {len(line)} in line)" if self.joined else ""
+        # Only the first in line tries the lock: a try by another would hold it for a moment.
+        if mine:
+            t = line[0]
+            return f"another e2e-for is first in line ({t['tests']} tests, pid {t['pid']}, {t['dir']}){place}"
+        # A probe's shared lock does not stop another probe.
+        try:
+            fcntl.flock(self.fd, (fcntl.LOCK_SH if probe else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            try:
+                t = json.loads(os.pread(self.fd, 4096, 0))
+                holder = f"{t['tests']} tests, pid {t['pid']}, {t['dir']}"
+            except (ValueError, KeyError, TypeError):
+                holder = "its holder starting"
+            return f"another e2e run is on, one at a time ({holder}){place}"
+        # Not held while waiting: a smaller selection that arrives meanwhile goes first.
+        other = e2e_running()
+        why = (f"another e2e run is on, one at a time, outside e2e-for{place}:\n{other}\n" if other else
+               f"the screen is locked: a locked screen draws nothing, every test would time out{place}"
+               if screen_locked() else None)
+        if why or probe:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            return why
+        os.ftruncate(self.fd, 0)
+        os.pwrite(self.fd, json.dumps(self.me).encode(), 0)
+        return None
+
+
+def take_slot(slot, wait, probe=False):
+    """Waits for the slot (with `wait`), or says why not and returns False."""
+    said = None
+    while why := slot.blocker(probe):
+        if not wait:
+            print(f"e2e-for: {why}")
+            return False
+        # Said again only when its first line changes: an outside run's next test is the same wait.
+        if why.splitlines()[0] != said:
+            print(f"e2e-for: waiting: {why}", file=sys.stderr, flush=True)
+            said = why.splitlines()[0]
+        time.sleep(POLL)
+    return True
+
+
+def run(names, total, ci_size, wait):
+    """`names` None: the full suite, `total` tests. Builds, takes the slot, runs; None if not free."""
     env = dict(os.environ)
     if ci_size:
         env["OTTOSPACE_E2E_WINDOW"] = CI_SIZE
     nextest = subprocess.run(["cargo", "nextest", "--version"], capture_output=True).returncode == 0
     if nextest:
-        cmd = FULL.split() + ["-E", " | ".join(f"test(={n})" for n in names)]
+        some = ["-E", " | ".join(f"test(={n})" for n in names)] if names is not None else []
+        cmd = FULL.split() + some
+        build = FULL.split() + ["--no-run"]
     else:
         print("e2e-for: cargo-nextest is not installed: plain cargo test, no retries", file=sys.stderr)
         cmd = ["cargo", "test", "-p", "ottospace", "--test", "e2e", "--locked", "--", "--ignored",
-               "--test-threads=1", "--exact", *names]
+               "--test-threads=1", *(["--exact", *names] if names is not None else [])]
+        build = cmd[:cmd.index("--")] + ["--no-run"]
+    slot = Slot(total if names is None else len(names))
+    # Not worth a build if it would refuse now; the build is outside the slot, the tests in it.
+    if not wait and not take_slot(slot, False, probe=True):
+        return None, []
+    print("+ " + " ".join(build), flush=True)
+    built = subprocess.run(build, env=env).returncode
+    if built:
+        return built, [f"build failed: exit {built}"]
+    slot.join()
+    try:
+        if not take_slot(slot, wait):
+            return None, []
+    finally:
+        slot.leave()
     print("+ " + ("OTTOSPACE_E2E_WINDOW=" + CI_SIZE + " " if ci_size else "") + " ".join(cmd), flush=True)
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     summary = []
@@ -259,10 +414,13 @@ def main(argv):
     parser.add_argument("base", nargs="?", default="origin/main")
     parser.add_argument("--head")
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--wait", action="store_true")
     parser.add_argument("--ci-size", action="store_true")
     parser.add_argument("--check", action="store_true")
     opts = parser.parse_args(argv[1:])
     head, base = opts.head, opts.base
+    if opts.wait and not opts.run:
+        parser.error("--wait waits to run: add --run")
     if head and opts.run:
         print(f"e2e-for: --run runs the working tree: check out {head} instead of --head", file=sys.stderr)
         return 2
@@ -295,8 +453,11 @@ def main(argv):
         for path in everything:
             print(f"e2e-for: {path} reaches every test")
         size = f"OTTOSPACE_E2E_WINDOW={CI_SIZE} " if opts.ci_size else ""
-        print(f"e2e-for: run the full suite instead:\n  {size}{FULL}\n  (no nextest: {size}cargo e2e)")
-        return 3 if opts.run else 0
+        if not opts.run:
+            print(f"e2e-for: run the full suite instead:\n  {size}{FULL}\n  (no nextest: {size}cargo e2e)")
+            return 0
+        print("e2e-for: running the full suite")
+        return run_and_sum(None, f"the full suite ({len(test_names(source))} tests)", source, where, head, opts)
     # Smoke first, then by name; each with why it was picked.
     for name in sorted(picked, key=lambda n: (picked[n] != ["smoke"], n)):
         why = picked[name]
@@ -307,19 +468,18 @@ def main(argv):
         return 0
     if not opts.run:
         return 0
+    return run_and_sum(sorted(picked), f"{len(picked)} tests picked", source, where, head, opts)
 
-    if screen_locked():
-        print("e2e-for: the screen is locked: a locked screen draws nothing, every test would time out")
+
+def run_and_sum(names, what, source, where, head, opts):
+    """Runs (`names` None: the full suite), then the summary to paste."""
+    code, summary = run(names, len(test_names(source)), opts.ci_size, opts.wait)
+    if code is None:
         return 2
-    other = e2e_running()
-    if other:
-        print(f"e2e-for: another e2e run is on, one at a time:\n{other}")
-        return 2
-    code, summary = run(sorted(picked), opts.ci_size)
     size = CI_SIZE if opts.ci_size else os.environ.get("OTTOSPACE_E2E_WINDOW") or "1400x900"
     rev = git("rev-parse", "--short", "HEAD").strip()
     dirty = " + working tree" if not head and git("status", "--porcelain") else ""
-    print(f"\n## e2e-for summary\n{len(picked)} tests picked against {where}; ran at {rev}{dirty}, window {size}; exit {code}")
+    print(f"\n## e2e-for summary\n{what} against {where}; ran at {rev}{dirty}, window {size}; exit {code}")
     for line in summary:
         print(line)
     return code
