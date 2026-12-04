@@ -4815,8 +4815,8 @@ impl Run {
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
-        // A card held while the person typed moves at their next own step: Decisions may end, its tab with it.
-        let released = origin == Origin::User && m.decision_held();
+        // Decisions' run before the step, and its tab: the user's step may end the run, its tab with it.
+        let deciding = m.decisions.is_some();
         let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
         let talks = matches!(
             action,
@@ -5707,7 +5707,9 @@ impl Run {
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         let made: Vec<u32> = tabs_now.iter().copied().filter(|id| !tabs_before.contains(id)).collect();
-        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id) && !(released && decisions_tabs.contains(id)));
+        // e.g. a held card moved at their next step, or a card's row clicked: nothing left to decide.
+        let ended = origin == Origin::User && deciding && m.decisions.is_none() && m.decision_queue().is_empty();
+        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id) && !(ended && decisions_tabs.contains(id)));
         let first =
             |id: &u32| m.tabs.iter().find(|tab| tab.id == *id).is_some_and(|tab| !spaces_before.contains(&tab.space));
         ensure!(!talks || (!closed && made.len() <= 1 && made.iter().all(first)), "{action:?} changed the tabs");
@@ -8451,6 +8453,55 @@ fn a_cards_row_brings_its_card_to_the_front_and_changes_nothing_else() {
     .unwrap();
 }
 
+/// The same row clicked with Decisions open on that question, its only one: the run ends, its tab
+/// with it.
+#[test]
+fn a_cards_row_that_leaves_nothing_to_decide_may_close_decisions() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![Said::Permission {
+                ticket: 0,
+                tool: "Bash".into(),
+                label: "fix".into(),
+                detail: Text::new(&"x".repeat(28)),
+                len: 9,
+                cut: false,
+                claim: Text::new(""),
+                questions: vec![],
+            }],
+            at: 0,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::TaskCard { id: 1, ticket: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
 /// ⇧↵ with a picker's list open took its row, as ↵ does, and the check took it for a lost task.
 #[test]
 fn seed_667_enter_in_a_pickers_list_takes_its_row() {
@@ -11034,7 +11085,6 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
     .unwrap();
 }
 
-/// Decisions, opened from a temporary workspace the user then closed, ended (its flag off) and went
 /// A card held while the user typed to its task (its question gone by a client's restore) moves at
 /// the user's next step, an adopt here: Decisions ends and its tab closes. Allowed, as held.
 #[test]
@@ -11054,6 +11104,7 @@ fn a_held_card_moved_by_the_users_next_step_may_close_decisions() {
     .unwrap();
 }
 
+/// Decisions, opened from a temporary workspace the user then closed, ended (its flag off) and went
 /// back to that workspace's tab: closing, it was on the row again.
 #[test]
 fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
