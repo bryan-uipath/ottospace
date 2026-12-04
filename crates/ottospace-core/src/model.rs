@@ -88,6 +88,9 @@ pub enum Kind {
         #[serde(skip_serializing, default)]
         profile: Option<String>,
     },
+    /// Chromium's DevTools of web pane `of`'s page (`web_panes`). Only the user's `WebTools` makes
+    /// one; a restart brings it back empty.
+    WebTools { of: PaneId },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1105,8 +1108,13 @@ pub enum Action {
         pane: PaneId,
     },
     /// The user's ⌘B (`Right`) or ⌘⇧B (`Down`): a web pane `axis` of the focused one, its address
-    /// to type; on a web pane, that pane's address (`WebAddressEdit`).
+    /// to type. ⌘B on a web pane: that pane's address (`WebAddressEdit`).
     WebNew {
+        axis: Axis,
+    },
+    /// The user's ⌥⌘I (`Right`) or ⌥⌘⇧I (`Down`) on a web pane: its page's DevTools in a pane
+    /// `axis` of it; one open already is focused. On a DevTools pane: its page, focused.
+    WebTools {
         axis: Axis,
     },
     /// The user's click on web pane `pane`'s address: its URL in a field there, all selected;
@@ -2441,6 +2449,10 @@ pub enum Action {
     TalkResize {
         width: f32,
     },
+    /// The sidebar's edge was dragged: its width in points.
+    SidebarResize {
+        width: f32,
+    },
     /// Pull the drawer out over the panes, an edge of them left showing, or back.
     TalkWide,
     /// Collapse the shown conversation's dial to its marker, or open it again: kept per task.
@@ -2714,6 +2726,13 @@ pub enum Action {
         id: TaskId,
         answer: Result<String, String>,
     },
+    /// The shell's: the summarizer's line for what task `id` needs, from the reply keyed `item`
+    /// (`Effect::SummarizeNeeds`), or why there is none.
+    TaskNeeds {
+        id: TaskId,
+        item: u64,
+        answer: Result<String, String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -2912,7 +2931,8 @@ impl Action {
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
     /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens.
+    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens,
+    /// nor a page's DevTools, only `WebTools`'s.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
             Action::Split { kind, .. }
@@ -2922,7 +2942,7 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. }))
+        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. } | Kind::WebTools { .. }))
     }
 
     /// Whether it would put a file in a pane by a path the viewer does not open (`viewer::sound`).
@@ -2962,6 +2982,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
@@ -3105,6 +3126,7 @@ impl Action {
             | Action::DecisionsOpen
             | Action::FocusEditOpen { .. } => true,
             Action::Split { .. }
+            | Action::WebTools { .. }
             | Action::Open { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
@@ -3359,6 +3381,7 @@ impl Action {
             | Action::OverlayDismiss
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
+            | Action::SidebarResize { .. }
             | Action::TalkWide
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -3536,7 +3559,8 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }
-            | Action::TaskNamed { .. } => false,
+            | Action::TaskNamed { .. }
+            | Action::TaskNeeds { .. } => false,
         }
     }
 
@@ -3548,7 +3572,7 @@ impl Action {
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
-            Action::WebNew { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+            Action::WebNew { .. } | Action::WebTools { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Marks }
@@ -3640,7 +3664,7 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
-            Action::TaskNamed { .. } => Some(Feature::TaskNames),
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -3962,6 +3986,7 @@ impl Action {
             | Action::TalkToggle
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
+            | Action::SidebarResize { .. }
             | Action::DialToggle
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -4347,6 +4372,13 @@ pub enum Effect {
     NameTask {
         id: TaskId,
         title: String,
+    },
+    /// Ask the summarizer what task `id` needs, from its agent's reply keyed `item` (its last words,
+    /// `reply`): `TaskNeeds` with the answer.
+    SummarizeNeeds {
+        id: TaskId,
+        item: u64,
+        reply: String,
     },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
@@ -4811,6 +4843,8 @@ pub struct Model {
     joined_before: Vec<(TaskId, Owner)>,
     /// Rail section shown in the secondary bar. `None`: the bar is closed.
     pub sidebar: Option<Section>,
+    /// The sidebar's width in points (`sidebar::width`).
+    pub sidebar_width: f32,
     /// The section open last: where ⌘⇧L opens the bar again.
     #[serde(skip)]
     sidebar_last: Option<Section>,
@@ -4946,6 +4980,12 @@ pub struct Model {
     /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
     #[serde(skip)]
     naming: Vec<TaskId>,
+    /// Replies whose needs line was asked for this run, by task and item (`settle_needs`).
+    #[serde(skip)]
+    needs_asked: Vec<(TaskId, u64)>,
+    /// Each needs line answered, by task and the reply it read: drawn only, never in the state.
+    #[serde(skip)]
+    needs_lines: Vec<(TaskId, u64, String)>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5321,6 +5361,7 @@ impl Default for Model {
             displays: Vec::new(),
             main_display: None,
             sidebar: None,
+            sidebar_width: crate::sidebar::WIDTH,
             sidebar_last: None,
             overlay_back: false,
             compose: None,
@@ -5369,6 +5410,8 @@ impl Default for Model {
             finish: finish::Finishing::default(),
             local_day: 0,
             naming: Vec::new(),
+            needs_asked: Vec::new(),
+            needs_lines: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5610,7 +5653,7 @@ impl Model {
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
 
-    /// The focused web pane, while ottospace has the keyboard and nothing over it does (a box,
+    /// The focused web pane (or DevTools pane), while ottospace has the keyboard and nothing over it does (a box,
     /// a menu, a text field, the week's focus editor): its page takes the keys and shows its caret.
     pub fn keyboard_web(&self) -> Option<PaneId> {
         // An open text field (the slot dialog's title words, a mark's name) has the keys.
@@ -5620,7 +5663,7 @@ impl Model {
             && self.field().is_none();
         let menu = self.row_menu().is_some() || self.agent.menu.is_some();
         let id = self.focused.filter(|_| free && !menu)?;
-        matches!(self.pane(id)?.kind, Kind::Web { .. }).then_some(id)
+        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. }).then_some(id)
     }
 
     /// The new-task box, the picker, the key reference, the Apps section's filter, visual
@@ -5682,7 +5725,9 @@ impl Model {
                 Some(crate::dictation::SHELLS_ALONE)
             }
             // A task's name is the summarizer's: no client writes one.
-            Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                Some(tasks::NAMES_SHELLS)
+            }
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -5950,6 +5995,7 @@ impl Model {
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
             Action::WebNew { .. }
+            | Action::WebTools { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebAddressEdit { .. }
@@ -6553,8 +6599,9 @@ impl Model {
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
-        self.settle_listen();
         self.settle_overlays(overlays, &mut effects);
+        // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
+        self.settle_listen();
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
@@ -6572,6 +6619,7 @@ impl Model {
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
+        self.settle_needs(ticked, &mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -7077,6 +7125,7 @@ impl Model {
                 }
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
+            Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
@@ -9024,6 +9073,7 @@ impl Model {
             }
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
+            Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
@@ -9129,6 +9179,7 @@ impl Model {
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
             Action::TaskNamed { id, answer } => self.task_named(id, answer),
+            Action::TaskNeeds { id, item, answer } => self.task_needs(id, item, answer),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -9937,7 +9988,8 @@ impl Model {
                 | Kind::Explorer { .. }
                 | Kind::Review { .. }
                 | Kind::Decision
-                | Kind::Web { .. } => {}
+                | Kind::Web { .. }
+                | Kind::WebTools { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -10642,6 +10694,7 @@ impl Model {
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
             || self.names_wanted().next().is_some()
+            || self.needs_wanted().next().is_some()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -10664,7 +10717,7 @@ impl Model {
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         // A name wanted: due now.
-        let names = self.names_wanted().next().map(|_| 0);
+        let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, routine, names]
             .into_iter()
             .flatten()
@@ -11072,8 +11125,9 @@ impl Model {
             }
             None => tasks::Pending::Permission,
         });
-        let pending = pending.collect();
-        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more }
+        let pending: Vec<tasks::Pending> = pending.collect();
+        let needs = self.needs_line(task.id).is_some();
+        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more, needs }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Snoozed, Later (captured and
@@ -11211,6 +11265,12 @@ impl Model {
                 Some(_) => sessions::waiting(link.state, task.state)?,
                 None => sessions::follow(active, *last, link.state, task.state, self.now, self.session_quiet_ms)?,
             };
+            // Its native agent's events say when it works (`chat_state`); its file only that an
+            // idle one (a resume with nothing sent) went quiet. Not a long background run's quiet.
+            let native = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript).filter(|t| t.live);
+            if native.is_some_and(|t| next != State::NeedsYou || t.turn.is_some() || t.waits_on_subtasks()) {
+                return None;
+            }
             Some((task.id, next))
         };
         let moves: Vec<(TaskId, State)> = self.tasks.list.iter().filter_map(follows).collect();
@@ -12114,6 +12174,7 @@ impl Model {
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
             Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
+            Kind::WebTools { .. } => Some("a page's DevTools"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -13083,6 +13144,7 @@ mod tests {
         Action::WebProfile { .. },
         Action::WebPopOut { .. },
         Action::WebNew { .. },
+        Action::WebTools { .. },
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::WebAt { .. },
@@ -13301,6 +13363,7 @@ mod tests {
         Action::OverlayDismiss,
         Action::TalkKeys { .. },
         Action::TalkResize { .. },
+        Action::SidebarResize { .. },
         Action::TalkWide,
         Action::DialToggle,
         Action::TalkDrill { .. },
@@ -13426,6 +13489,7 @@ mod tests {
         Action::DictateCardDrop,
         Action::DictateTranslated { .. },
         Action::TaskNamed { .. },
+        Action::TaskNeeds { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13568,6 +13632,7 @@ mod tests {
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
+            Action::WebTools { axis: Axis::Down },
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::WebAt { pane: 1, url: text() },
@@ -13801,6 +13866,7 @@ mod tests {
             Action::RailSelect { item: rail::RailItem::Transcript },
             Action::TalkKeys { on: true },
             Action::TalkResize { width: 400. },
+            Action::SidebarResize { width: 320. },
             Action::TalkWide,
             Action::DialToggle,
             Action::TalkDrill { id: "a".into() },
@@ -13928,6 +13994,7 @@ mod tests {
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
             Action::TaskNamed { id: 1, answer: Err(text()) },
+            Action::TaskNeeds { id: 1, item: 0, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -14492,7 +14559,9 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
-                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
+                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                        Some(tasks::NAMES_SHELLS)
+                    }
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -14599,6 +14668,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::WebNew { .. }
+                    | Action::WebTools { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
@@ -22638,7 +22708,9 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
-                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
+                    Action::TaskNamed { .. } | Action::TaskNeeds { .. } if origin == Origin::Socket => {
+                        Some(tasks::NAMES_SHELLS)
+                    }
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -22745,6 +22817,7 @@ mod tests {
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::WebNew { .. }
+                    | Action::WebTools { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
