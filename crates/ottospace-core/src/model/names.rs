@@ -2,11 +2,13 @@
 //! the summarizer, once; the row draws the name, its card the title. And under a task that needs
 //! you with no card waiting, a line of what its agent's last reply asks of you, once a reply.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use super::{Effect, Model};
 use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::{self, Group, Heading, TaskId};
-use crate::transcript::Entry;
+use crate::transcript::{Entry, View};
 
 /// The most of a reply sent to the summarizer: its end, where an agent asks.
 pub(crate) const REPLY_MOST: usize = 4000;
@@ -54,24 +56,36 @@ impl Model {
 }
 
 impl Model {
-    /// A task's conversation's last reply, when the task needs you for it: no turn runs and no
-    /// card waits (a card has its own line). Its item and its words.
-    fn last_reply(&self, id: TaskId) -> Option<(u64, &str)> {
-        let needs = self.tasks.get(id).is_some_and(|task| !task.dismissed && task.group() == Some(Group::NeedsYou));
-        let transcript = &self.chat(&Subject::Task(id)).filter(|_| needs)?.transcript;
+    /// A task's conversation's last reply, when the task needs you for it: no turn runs, no card
+    /// waits (a card has its own line), nothing was said after it, and its transcript is drawn (a
+    /// terminal's is not kept up). Its key (its item and words: a rebuilt chat numbers items again)
+    /// and its words.
+    pub(super) fn last_reply(&self, id: TaskId) -> Option<(u64, &str)> {
+        let needs = self.tasks.get(id).is_some_and(|task| task.group() == Some(Group::NeedsYou));
+        let subject = Subject::Task(id);
+        let native = needs && self.talk_view(&subject) == View::Native;
+        let transcript = &self.chat(&subject).filter(|_| native)?.transcript;
         if transcript.busy() {
             return None;
         }
-        transcript.items().rev().find_map(|item| match &item.entry {
-            Entry::Assistant { text, streaming: false } => Some((item.id, text.text())),
-            _ => None,
-        })
+        let last =
+            transcript.items().rev().find(|item| matches!(item.entry, Entry::Assistant { .. } | Entry::User { .. }));
+        let Entry::Assistant { text, streaming: false } = &last?.entry else { return None };
+        let mut key = DefaultHasher::new();
+        (last?.id, text.text()).hash(&mut key);
+        Some((key.finish(), text.text()))
     }
 
-    /// Each reply a needs line is wanted for, not yet asked this run: task, item, its end.
+    /// Each reply a needs line is wanted for, not yet asked this run: task, key, its end.
     pub(super) fn needs_wanted(&self) -> impl Iterator<Item = (TaskId, u64, String)> {
         let ids: Vec<TaskId> = match self.features.on(Feature::TaskNames) {
-            true => self.tasks.list.iter().map(|task| task.id).collect(),
+            true => self
+                .tasks
+                .list
+                .iter()
+                .filter(|task| task.group() == Some(Group::NeedsYou))
+                .map(|task| task.id)
+                .collect(),
             false => Vec::new(),
         };
         let wanted: Vec<(TaskId, u64, String)> = ids
@@ -261,5 +275,24 @@ mod tests {
         m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::TaskSetState { id, state: State::Running }.sent_by(Origin::System));
         assert!(needs_asked(&m.update(Action::Tick { now: 7 })).iter().all(|(task, _)| *task != id));
+    }
+
+    #[test]
+    fn a_line_goes_once_the_user_answers_elsewhere_or_the_conversation_shows_in_a_terminal() {
+        use crate::transcript::{Event, Text, View};
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, "Shall I merge?");
+        let item = m.last_reply(id).map(|(item, _)| item).unwrap_or_default();
+        m.update(Action::TaskNeeds { id, item, answer: Ok("Merge or not".into()) }.sent_by(Origin::System));
+        assert_eq!(m.needs_line(id), Some("Merge or not"));
+        // Its terminal's transcript is not kept up: no line.
+        m.restore_views(vec![(id, View::Terminal)]);
+        assert_eq!(m.needs_line(id), None);
+        m.restore_views(vec![(id, View::Native)]);
+        // Answered in a terminal of the user's own: the reply needs nothing more.
+        let events = vec![Event::UserText { text: Text::new("yes") }];
+        m.update(Action::AgentEvents { task: crate::talk::Subject::Task(id), events, at: 6 }.sent_by(Origin::System));
+        assert_eq!(m.needs_line(id), None);
     }
 }

@@ -6256,7 +6256,12 @@ impl Run {
                 Effect::SummarizeNeeds { id, item, .. } => {
                     let wants = m.needs_wanted().any(|(task, at, _)| (task, at) == (*id, *item));
                     let asked = m.needs_asked.contains(&(*id, *item));
-                    ensure!(asked && !wants && m.features.on(Feature::TaskNames), "{action:?} asked what {id} needs");
+                    // Its key is the reply the task needs you for now, read apart from what was asked.
+                    let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
+                    ensure!(
+                        asked && !wants && last && m.features.on(Feature::TaskNames),
+                        "{action:?} asked what {id} needs"
+                    );
                 }
                 // Words go to the translator only while a card translates them.
                 Effect::Translate { .. } => {

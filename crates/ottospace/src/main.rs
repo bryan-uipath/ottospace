@@ -8021,10 +8021,7 @@ impl Workspace {
                     .children(self.task_pending(id, row, cx))
                     // What its agent's last reply needs, summarized: the agent's words, drawn only.
                     .children(
-                        row.needs
-                            .then(|| self.model.needs_line(id))
-                            .flatten()
-                            .map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                        self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
                     ),
             )
             .child(actions)

@@ -2715,7 +2715,7 @@ pub enum Action {
         id: TaskId,
         answer: Result<String, String>,
     },
-    /// The shell's: the summarizer's line for what task `id` needs, from its reply `item`
+    /// The shell's: the summarizer's line for what task `id` needs, from the reply keyed `item`
     /// (`Effect::SummarizeNeeds`), or why there is none.
     TaskNeeds {
         id: TaskId,
@@ -4353,7 +4353,7 @@ pub enum Effect {
         id: TaskId,
         title: String,
     },
-    /// Ask the summarizer what task `id` needs, from its agent's reply `item` (its last words,
+    /// Ask the summarizer what task `id` needs, from its agent's reply keyed `item` (its last words,
     /// `reply`): `TaskNeeds` with the answer.
     SummarizeNeeds {
         id: TaskId,
@@ -11077,7 +11077,7 @@ impl Model {
             None => tasks::Pending::Permission,
         });
         let pending: Vec<tasks::Pending> = pending.collect();
-        let needs = pending.is_empty() && self.needs_line(task.id).is_some();
+        let needs = self.needs_line(task.id).is_some();
         TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more, needs }
     }
 
