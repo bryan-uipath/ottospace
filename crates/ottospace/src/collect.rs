@@ -295,7 +295,7 @@ impl Workspace {
                 ignored,
             }
         };
-        let shown = self.model.main_panes();
+        let shown = self.model.shown_panes();
         self.model.panes.iter().filter(|pane| shown.contains(&pane.id)).map(fact).collect()
     }
 

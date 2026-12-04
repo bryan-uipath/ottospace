@@ -13,7 +13,7 @@ impl Model {
         if !self.features.on(Feature::PlaceBox) || self.welcome() {
             return None;
         }
-        let at = self.main_at();
+        let at = self.active;
         let tab = self.tabs.get(at)?;
         let empty = match self.tree_at(at) {
             None => tab.space != Owner::Home,
@@ -47,10 +47,6 @@ impl Model {
     /// The user arrived at an empty place: its box opens at its foot, with the line put aside
     /// there before. Once per arrival: after Esc it stays blurred until the user asks.
     pub(super) fn settle_place_box(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
-        // A tab out has the keyboard: the main window's empty tab is arrived at once it comes back.
-        if self.away.is_some() {
-            return;
-        }
         let here = self.box_place();
         if here == self.place_seen {
             return;

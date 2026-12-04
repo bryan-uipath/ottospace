@@ -87,7 +87,6 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::NewWebPage => Box::new(NewWebPage),
         Command::NewWebPageBelow => Box::new(NewWebPageBelow),
         Command::ReviewChanges => Box::new(ReviewChanges),
-        Command::FoldTab => Box::new(FoldTab),
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),

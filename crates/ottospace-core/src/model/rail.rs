@@ -58,10 +58,10 @@ impl Model {
     /// running, later, on hold; done ones left out but the one in front), then the transcript
     /// while it can be had (`listen_item`).
     pub fn rail(&self) -> Vec<RailItem> {
-        self.rail_of(self.shown_space())
+        self.rail_of(self.space())
     }
 
-    /// The rail of space `of`: a tab out's window draws its own.
+    /// The rail of space `of`.
     pub fn rail_of(&self, of: &Owner) -> Vec<RailItem> {
         let front = self.front(of);
         let done = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| task.state == State::Done);
@@ -77,7 +77,7 @@ impl Model {
         let rail = self.rail();
         let shown = match self.listen.shown {
             true => Some(RailItem::Transcript),
-            false => self.front(self.shown_space()).map(|id| RailItem::Task { id }),
+            false => self.front(self.space()).map(|id| RailItem::Task { id }),
         };
         shown.filter(|item| rail.contains(item))
     }

@@ -45,16 +45,15 @@ impl Workspace {
     /// A modifier changed: the list is drawn again only if it is on show and its lit caps differ
     /// from those drawn. ⇧ while typing beside an empty tab draws nothing.
     pub(crate) fn modifiers_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // Only while an empty place is on show: the main window's tab, or one folded out.
+        // Only while an empty place is on show.
         let places = self.model.empty_places();
         if places.is_empty() {
             return;
         }
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
-        // ⌘⇧X's caps only where its row is drawn (a checkout, not a tab out's own): else ⇧ alone would redraw.
-        let drawn = |at: At| !matches!(at, At::Tab(tab) if self.model.is_out(tab));
-        let explorer = places.into_iter().any(|at| drawn(at) && self.model.empty_folder(at).is_some());
+        // ⌘⇧X's caps only where its row is drawn (a checkout): else ⇧ alone would redraw.
+        let explorer = places.into_iter().any(|at| self.model.empty_folder(at).is_some());
         let shown = empty::ALL.iter().filter(|hint| explorer || **hint != Hint::Explorer);
         let strokes: Vec<_> = shown.map(|hint| stroke(&keymap, hint.command())).collect();
         let lit =
@@ -120,7 +119,7 @@ impl Workspace {
                         this.dispatch(Action::Focus { pane }, this.input, window, cx);
                     }
                     // The checkout of the place drawn: a pane-less row is the main window's tab's.
-                    let main = this.model.tabs.get(this.model.main_at()).map(|tab| At::Tab(tab.id));
+                    let main = this.model.tabs.get(this.model.active).map(|tab| At::Tab(tab.id));
                     let at = pane.map(At::Pane).or(main);
                     let root = at.and_then(|at| this.model.empty_folder(at)).map(String::from);
                     let open = Action::ExplorerOpen { root, axis: Axis::Right };
