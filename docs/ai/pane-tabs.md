@@ -16,7 +16,10 @@ auto-close a workspace if it was initiated as a task and then all panes closed. 
 when starting a new task, we should animate the 'task' into a full pane". On the top row: "just
 show details about the current workspace (title, task icons, and maybe some contextual options
 on the right)"; "this would also mean the right rail goes away. I'd like to move the 'tools'
-like transcribe over to the left rail, on the bottom (and they would slide out from the left)".
+like transcribe over to the left rail, on the bottom (and they would slide out from the left)";
+"switching workspaces will be done primarily through the command p and tasks tab. Let's remove
+those other shortcut keys for now and remove the workspace pills in the top header pane. The
+command+shift+o moving to another pane - we can remove that functionality for now, it snot used".
 
 ## Decisions (the owner, 2026-12-03)
 
@@ -24,7 +27,10 @@ like transcribe over to the left rail, on the bottom (and they would slide out f
   a viewer, a web page, a conversation. Splits stay one level, the space's. No nested trees.
 - **One layout per space.** A space has one split tree; the top row's tabs go.
 - **The top row is the workspace's header**: its title, its tasks' badges, contextual controls
-  on the right (split, fill, bug, as today). No list of tabs.
+  on the right (split, fill, bug, as today). No list of tabs, no workspace pills.
+- **Switching workspaces is ⌘P and the Tasks section.** The space keys (⌘⌃] / ⌘⌃[, ⌘⌃1–9) go.
+- **Tear-off goes.** ⌘⇧O (fold a tab out to another display), ⌘⇧⌥O (a pane to the other
+  display) and Move Tab to Display are removed (`multi-monitor.md`'s tab outs): unused.
 - **A new task fills its workspace.** Its conversation is the workspace's first pane, filling it;
   the task animates from the new-task box into that pane.
 - **Auto-close only a task's workspace.** A workspace closes by itself only when it was started
@@ -45,7 +51,7 @@ like transcribe over to the left rail, on the bottom (and they would slide out f
 - Focus is a content: a stack's shown one. Moving focus (⌘⌥ arrows, a click) lands on a stack's
   shown content.
 - `Tab` goes. A space owns `layout`, its stacks and `focused`. `Tab::folder` (the empty state's
-  city) moves to the space. `Tab::display` waits on the tear-off question (below).
+  city) moves to the space. `Tab::display` goes with tear-off.
 - **A conversation is a content**: `Kind::Conversation(Subject)`, the existing subject (a task, or
   a session that is no task's), drawn as the drawer draws it today. Adopting a session as a task
   changes the subject in place. Decisions' card keeps its own lifecycle (`model/decisions.rs`).
@@ -89,7 +95,8 @@ The core picks the destination; the shell animates to it.
 | ⌘} / ⌘{, ⌃Tab / ⌃⇧Tab | next / previous tab | next / previous content in the focused stack |
 | ⌘1–9 | tab n of the space | content n of the focused stack |
 | ⌘⇧⌥1–9 | move the pane to tab n | move the content to stack n, in reading order |
-| ⌘⌃] / ⌘⌃[, ⌘⌃1–9 | next / previous / nth space | unchanged |
+| ⌘⌃] / ⌘⌃[, ⌘⌃1–9 | next / previous / nth space | gone: ⌘P and the Tasks section |
+| ⌘⇧O, ⌘⇧⌥O | fold a tab out, a pane to the other display | gone (separate pull request, below) |
 | ⌘⌥] / ⌘⌥[ | cycle the drawer rail | next / previous conversation in the workspace (the user's: puts it in front) |
 | ⌘⇧R | toggle the drawer (transcript, box line, conversation) | the transcript's overlay, open or closed |
 | ⌘L, ⌘⌥R, ⌘↵, ⌘⇧A | the drawer's composer, wide, go, dial | the front conversation's, wherever it is shown; ⌘⌥R fills its stack (as ⌘⌃F) |
@@ -155,13 +162,16 @@ never an origin of its own.
 ## Stages (stacked pull requests, each shippable, flag off until the last)
 
 1. This note.
+1b. Tear-off removed, flag or not: ⌘⇧O, ⌘⇧⌥O, Move Tab to Display, tab outs and their state;
+   `multi-monitor.md` marked replaced there. The main window on
+   any display, its fill and display plug/unplug stay; a tab out's hosted windows go with it.
 2. Core: `Stack`, `Node::Leaf(StackId)`, `Action::PaneTabNew`, `PaneTabSelect`, `PaneTabClose`;
    `MovePane` onto a centre joins; ⌘T, ⌘W, ⌘1–9 under the flag; `Action::feature`; property-test
    makers and the rule "every content is in exactly one stack".
 3. Shell: the stack's tab strip, its clicks and drags; state `panes[n].stack`, `stacks`; the
    requests in `control.rs`, `skill/guide.md`, `sdk/` (`client.ts`, `types.ts`, `parse.ts`,
    `requests.jsonl`); e2e.
-4. Top row as the workspace header; `Tab` removed under the flag (`HOME_TAB` with it), marks,
+4. Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
    version 1 migration.
 5. Conversations as contents; the drawer and its rail removed under the flag, the transcript at
@@ -171,13 +181,5 @@ never an origin of its own.
 
 ## Open questions
 
-- **Switching workspaces.** With the top row a header, where does the list of open workspaces
-  live? Proposed: the Tasks and Workspaces sections and ⌘P (as today), plus ⌘⌃] / ⌘⌃[ and
-  ⌘⌃1–9 (as now). Or keep the workspace pills at the left of the header, the header for the
-  selected one (a change to the decision above).
-- **Tear-off.** ⌘⇧O folds a tab out to another display today (`multi-monitor.md`: a tab out stays
-  when the main window switches workspace, ⌘⇧⌥O, the "From" strip). Proposed: it folds out a
-  stack, its display kept per stack (`Stack::display`). Decided before stage 4, which removes
-  `Tab::display`.
 - **The drawer's other surfaces.** The brief, a capture's draft and the inspector show in the
   drawer today. Proposed: each a content, a tab of the focused stack, opened where it is now.
