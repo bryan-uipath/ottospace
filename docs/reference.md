@@ -28,7 +28,7 @@ running, and the rest of the design is not built: see the
 | Terminal scrollback, mouse selection, copy and paste | Works today |
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
 | Visual mode: select terminal text with vi keys | Works today |
-| Tasks inbox, by state: Needs you, Running, Later (captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot, its title (`P1` before an urgent one) and one fact at the right: how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused); hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. Kept in `~/.ottospace/tasks` | Works today |
+| Tasks inbox, by state: Needs you, Running, Snoozed (its fact when it is back: `in 52m`, or `on reply` for one snoozed in its header), Later (captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot, its title (`P1` before an urgent one) and one fact at the right: how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused); hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. Kept in `~/.ottospace/tasks` | Works today |
 | Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project`, by name, with a bar of its tasks' states (hover for the numbers), its open tasks (needs you, running, later), then a folded "Done · n"; the tasks of no project last. Under the list: `Today  n done · n running · agent time` | Works today |
 | A task's progress, kept in its file: when its agent started and when it was done, time at work (activity until a quiet gap of two minutes), and tokens by model (input, output, cached; a sub-agent's apart), summed from its sessions, so they outlive the session files. Tokens only: no prices | Works today |
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
@@ -339,8 +339,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    **✓ Done**. Two choices: keep working and come back to me, or I'm completely done. Snooze
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
-   next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile it is last
-   under Needs you. ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
+   next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile, if it
+   needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc Esc) stops only the turn. The
@@ -359,8 +359,11 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    did not make are never touched. Done tasks are under Done today in Tasks, below the open
    ones; a click there makes it a task again and goes on with its session. Under the last reply,
    once the agent answered and idles, a quiet line offers the same: "Got what you needed?
-   Snooze · ✓ Done"; it goes once you type, or the agent starts again. Only yours: a socket
-   client's click, label or key on any of them is refused.
+   Snooze · ✓ Done"; it goes once you type, or the agent starts again. A turn your account's
+   usage limit refused ("You've hit your 5-hour limit"), with an `account_switch` for its agent,
+   begins it "Hit a usage limit · Try another account": the same chat goes on in a new process,
+   and your switch (`ja`) runs again to pick an account with room. Only yours: a
+   socket client's click, label or key on any of them is refused.
 6. **Dismissing.** A dismissed task leaves the top row and the drawer (the drawer shows
    nothing, not another conversation); its tabs go to the workspace selected last. Dismissing a task whose agent
    runs asks first: Stop its agent and dismiss?
@@ -1591,7 +1594,7 @@ first. Again while that tab is open brings it forward; quitting the editor close
 you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start,
 the editor running again ([Restoring the layout](#restoring-the-layout)).
 
-A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `workbook_scrollback_lines`, `default_agent`, `agent_commands`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos`, `apps` and `apps_hidden` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
+A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `workbook_scrollback_lines`, `default_agent`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos`, `apps` and `apps_hidden` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
 
 
 ```json
@@ -1604,6 +1607,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
   "session_quiet_minutes": 3,
   "agent_models": { "claude": ["claude-opus-5-5"], "codex": ["gpt-6-astra"] },
   "agent_commands": { "claude": "ja claude" },
+  "account_switch": { "claude": "ja" },
   "default_agent": "claude",
   "conversation_view": "native",
   "agent_mode": "act",
@@ -1639,6 +1643,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `session_quiet_minutes` | A task adopted from a session moves to Needs you once the session has been quiet this many minutes. `0`: a quiet session never moves its task | `3` |
 | `agent_models` | The models the `@agent` dropdown offers after each runner, in place of the built-in list: ids as the runner's CLI takes them. `claude` and `codex` are each a list; a runner left out keeps its own, an empty list offers the runner alone. An id that does not start with the runner's name gets it in the tag: `gpt-6-astra` is `@codex-gpt-6-astra`, `opus` is `@claude-opus`. An entry that is not a name (letters and digits, with `.`, `-` or `_` between them one at a time; at most 64) is left out and named in the status bar | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `gpt-6-astra` |
 | `agent_commands` | What your login shell runs in place of a runner's program, its arguments after it: `{"claude": "ja claude"}`. Shell text, so an alias or a `VAR=value` before the program works; in the terminal view and the native one, for a new session and one gone on with. One line each; `claude` and `codex` only. Never in the socket's state, but put no secret in it (a shell error may name it): let a command fetch one, as `ja` does. Only this file sets it: no socket request does | each runner's program |
+| `account_switch` | What picks the account a runner's agent starts on, if you have more than one: shell text put before its command (`agent_commands`' or the program) at every start, `{"claude": "ja"}` runs `ja claude`. With it, a turn your account's usage limit refused offers Try another account: the same chat in a new process, the switch run again. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: one account |
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`) or a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it. A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
 | `agent_mode` | With the `agent_mode` flag: the level of every app pane, for every task, unless you picked one with the robot in its header: `act`, `see` or `off`. Whoever opened the pane, in whatever workspace. A level you picked is kept over a restart and in a tab mark, and comes back once a window of the same app fills the pane | `act` |
 | `dictation` | Dictation's command card (`dictation` flag): `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks), `translate_runner` (`claude`, the one that runs with no tools), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
@@ -2181,7 +2186,7 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `wait`, `task_brief`, `settings` (your `settings.json`, without
-`calendar_ics`, `calendar_email` and `agent_commands`, which it only names) and `guide` (also
+`calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (with `decision_sources`:
 one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,

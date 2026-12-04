@@ -2706,8 +2706,10 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
         o.call(json!({"cmd": "state"}))["tasks_bar"]["undo"].is_null().then_some(())
     });
     let reply = otto.call(json!({"cmd": "state"}));
-    assert_eq!(bar(&reply)[1], section("later", &[3, 4, 5]), "Running is gone");
-    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Later, 3, ...
+    // Under Snoozed, saying when it is back; Running is gone.
+    assert_eq!(bar(&reply)[1..3], [section("snoozed", &[2]), section("later", &[3, 4, 5])]);
+    assert_eq!(reply["tasks_bar"]["sections"][1]["rows"][0]["fact"], "in 1h");
+    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Snoozed, 2, ...
     let up = reply["state"]["list"].as_u64().unwrap() - 1;
     key(&vec!["k"; up as usize].join(" "));
     assert!(drawn("task-snooze:1") && drawn("task-dismiss:1") && !drawn("task-hold:1"));
@@ -16512,6 +16514,53 @@ fn a_message_right_after_stop_resumes_once_and_nothing_says_it_cannot() {
     assert!(argv.lines().any(|a| a == "--resume"), "{argv}");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!((starts(), sent()), (2, 1), "once each");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A turn the account's limit refused (SYNTHETIC: the headless docs' `rate_limit`, no recording):
+/// "Hit a usage limit · Try another account" under it. The user's click ends the process and goes on with the
+/// session in a new one, `account_switch` run again (`ja` would pick another account); then
+/// the offer is gone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let limited = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"You've hit your 5-hour limit · resets 10:40pm"}}]}},"error":"rate_limit"}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit"}"#.into(),
+    ];
+    let (root, record, mut env) = native_setup("limit-restart", &[("turn1.jsonl", limited.join("\n"))], &[]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    // The user's switch, as `ja` is: each run of it is counted.
+    let settings = root.join("home/settings.json");
+    let mut written: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    written["account_switch"] = json!({ "claude": r#"echo picked >> "$FAKE_DIR/picks";"# });
+    std::fs::write(&settings, written.to_string()).unwrap();
+    let otto = launch_env("limit-restart", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let read = |file: &str| std::fs::read_to_string(record.join(file)).unwrap_or_default();
+    let finish = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone();
+    otto.start_task(1);
+    otto.wait_for("the offer to restart", |o| (finish(o)["restart"] == true).then_some(()));
+    assert_eq!(read("picks").lines().count(), 1);
+    let first = read("argv");
+    let session = first.lines().skip_while(|a| *a != "--session-id").nth(1).expect("a session id").to_string();
+    otto.user_click(at(otto.control("talk:offer-restart"), 0.5, 0.5));
+    otto.wait_for("the session in a new process", |o| {
+        let live = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["live"] == true;
+        (read("starts").lines().count() == 2 && live).then_some(())
+    });
+    let argv = read("argv");
+    let resumed = argv.lines().skip_while(|a| *a != "--resume").nth(1);
+    assert_eq!(resumed, Some(session.as_str()), "{argv}");
+    assert_eq!(read("picks").lines().count(), 2, "the switch ran again");
+    assert_eq!(finish(&otto)["restart"], false, "a new process has not failed");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -2284,6 +2284,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkInterrupt,
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
+    |_| Action::TalkRestart,
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -2993,7 +2994,9 @@ fn check_cards(m: &Model) -> Result<(), String> {
         ensure!(rows == drawn + elsewhere, "{rows} list rows for {drawn} drawn and {elsewhere} Elsewhere's");
     }
     let count = |state| cards.iter().filter(|c| c.state == state).count();
-    ensure!(m.needs_you() == m.tasks.needs_you() + count(CardState::NeedsYou), "needs you is not tasks + cards");
+    let tasks = m.tasks.needs_you() - m.snoozed_needing();
+    ensure!(m.needs_you() == tasks + count(CardState::NeedsYou), "needs you is not tasks + cards");
+    ensure!(m.agents().needs_you >= tasks, "the status bar counts {} of {tasks} tasks", m.agents().needs_you);
     if m.features.on(Feature::TerminalTasks) {
         let agents = m.agents();
         ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
@@ -4509,9 +4512,13 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids.sort_unstable();
         ids
     };
-    for view in [TasksView::State, TasksView::Project] {
+    // The State view also lists the tasks snoozed for a time, under Snoozed.
+    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone() && t.state.group().is_some());
+    let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
+    state.sort_unstable();
+    for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox)] {
         // As if nothing were folded: every task shows.
-        ensure!(ids(&m.task_list_rows(view, true)) == inbox, "the {view:?} view does not list each task once");
+        ensure!(ids(&m.task_list_rows(view, true)) == *want, "the {view:?} view does not list each task once");
     }
     let groups = m.project_groups(0);
     let mut seen: Vec<&Option<String>> = Vec::new();

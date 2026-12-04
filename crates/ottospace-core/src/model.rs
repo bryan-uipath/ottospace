@@ -2265,6 +2265,11 @@ pub enum Action {
     TalkView {
         shows: crate::transcript::View,
     },
+    /// "Try another account": the shown conversation's agent, after a turn its account's limit
+    /// refused, ends and its session goes on in a new process, `account_switch` run again (`ja`
+    /// picks the account).
+    /// Only while offered (`restart_offered`). Only the user's.
+    TalkRestart,
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -3409,6 +3414,7 @@ impl Action {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
+            | Action::TalkRestart
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -3945,6 +3951,7 @@ impl Action {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
+            | Action::TalkRestart
             | Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4582,7 +4589,7 @@ pub enum Effect {
     /// folder), and answer `AgentStarted` or `AgentExited`. `brief`: the task's folder in the
     /// materials folder, if it has captures. The shell makes the session's id and asks
     /// `agents` for the command: nothing else goes into it. `command`: what the user's shell
-    /// runs in place of the runner's program (`agent_commands`).
+    /// runs in place of the runner's program (`account_switch`, `agent_commands`).
     StartAgent {
         task: Subject,
         start: agents::Start,
@@ -5168,6 +5175,10 @@ pub struct Model {
     /// the state, it may hold a secret.
     #[serde(skip)]
     agent_commands: std::collections::BTreeMap<RunnerId, String>,
+    /// What picks the account each runner starts on, put before its command (`account_switch`):
+    /// never in the state either.
+    #[serde(skip)]
+    account_switch: std::collections::BTreeMap<RunnerId, String>,
     #[serde(skip)]
     default_agent: Option<String>,
     /// The conversations drawn natively, with their transcripts and drafts (`chat`).
@@ -5480,6 +5491,7 @@ impl Default for Model {
             glance: None,
             models: agents::Models::default(),
             agent_commands: Default::default(),
+            account_switch: Default::default(),
             default_agent: None,
             chats: Vec::new(),
             queue_next: 1,
@@ -6181,7 +6193,8 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
-            | Action::TalkView { .. } => Some(chat::USERS_ALONE),
+            | Action::TalkView { .. }
+            | Action::TalkRestart => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -8825,7 +8838,8 @@ impl Model {
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
-            | Action::TalkView { .. }) => self.chat_act(action, effects),
+            | Action::TalkView { .. }
+            | Action::TalkRestart) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -8967,9 +8981,10 @@ impl Model {
                 // Stopped with a message written meanwhile, on show: gone on with now that it is gone.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 let queued = self.chat(&subject).is_some_and(|chat| chat.queued.is_some());
-                let resume = shown && queued && self.ending.contains(&subject);
-                // A switch of view: the session goes on in the other once this one is gone.
+                // A switch of view (or a restart): the session goes on in the other once this one
+                // is gone, and a message written meanwhile with it, once.
                 let switched = self.chat_exited(&subject);
+                let resume = shown && queued && self.ending.contains(&subject) && !switched;
                 // What its session's file shows of the last moments is ours, not another terminal's.
                 if let Some((runner, id)) = self.session_of(&subject).filter(|_| ran) {
                     let now = self.now;
@@ -9716,7 +9731,8 @@ impl Model {
         effects.push(self.start_effect(subject, start, cwd, brief));
     }
 
-    /// `StartAgent`, with what the user's shell runs for its runner (`agent_commands`).
+    /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
+    /// `agent_commands` or program (`ja` + `claude`: `ja claude`).
     pub(crate) fn start_effect(
         &self,
         task: Subject,
@@ -9724,7 +9740,12 @@ impl Model {
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
-        let command = self.agent_commands.get(&start.runner()).cloned();
+        let runner = start.runner();
+        let command = self.agent_commands.get(&runner).cloned();
+        let command = match self.account_switch.get(&runner) {
+            Some(switch) => Some(format!("{switch} {}", command.as_deref().unwrap_or(runner.spec().terminal.program))),
+            None => command,
+        };
         Effect::StartAgent { task, start, cwd, brief, command }
     }
 
@@ -11029,9 +11050,19 @@ impl Model {
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if today(task) => Heading::DoneToday,
+                // Snoozed in its header: off Needs you until its agent's news.
+                Heading::NeedsYou if self.snoozed(task.id) => Heading::Snoozed,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
+        }
+        // Snoozed for a time (its row's Snooze, `s`): out of the inbox, listed here, soonest back first.
+        let mut timed: Vec<&Task> =
+            self.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone()).collect();
+        timed.sort_by_key(|task| (task.snoozed_until, task.id));
+        for task in timed {
+            let Some(group) = task.state.group() else { continue };
+            places.push(TaskPlace { heading: Heading::Snoozed, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         places.sort_by_key(|place| place.heading);
@@ -11081,8 +11112,8 @@ impl Model {
         TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more, needs }
     }
 
-    /// The Tasks section's State view as drawn: Needs you, Running, Later (captured and on hold),
-    /// Done (folded at first). A task is listed once. No empty headings.
+    /// The Tasks section's State view as drawn: Needs you, Running, Snoozed, Later (captured and
+    /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
         let mut sections: Vec<TaskSection> = Vec::new();
         for TaskPlace { heading, group, task } in self.task_places() {
@@ -11093,7 +11124,11 @@ impl Model {
             let Some(section) = sections.last_mut() else { continue };
             section.count += 1;
             if !section.collapsed {
-                section.rows.push(self.task_row(task, group, now));
+                let mut row = self.task_row(task, group, now);
+                if heading == Heading::Snoozed {
+                    row.fact = Some(tasks::back(task.snoozed_until, now));
+                }
+                section.rows.push(row);
             }
         }
         // The terminal sessions, after the tasks of their heading; an ended one counts nowhere.
@@ -11182,7 +11217,11 @@ impl Model {
             title: task.title.clone(),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            state: task.group().map_or("Not listed", tasks::Group::title),
+            state: if task.snoozed_until.is_some() {
+                "Snoozed"
+            } else {
+                task.group().map_or("Not listed", tasks::Group::title)
+            },
             group: task.group(),
             live: session.and_then(Found::doing),
             model: session.and_then(|s| s.model.clone()),
@@ -11554,10 +11593,17 @@ impl Model {
         self.listed(runner, id).is_some_and(Self::found_runs) || self.pane_runs(runner, id)
     }
 
-    /// How many things need the user: the tasks, and with `terminal_tasks` the terminal sessions.
+    /// How many things need the user: the tasks (not those snoozed until their agent's news), and
+    /// with `terminal_tasks` the terminal sessions.
     pub fn needs_you(&self) -> usize {
         let cards = self.session_cards().into_iter().filter(|c| c.state == sessions::CardState::NeedsYou).count();
-        self.tasks.needs_you() + cards
+        self.tasks.needs_you() - self.snoozed_needing() + cards
+    }
+
+    /// Tasks under Needs you by state that the user snoozed in their header: listed under Snoozed.
+    pub(crate) fn snoozed_needing(&self) -> usize {
+        let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
+        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
     }
 
     /// The sessions in panes that need the user and are no task's nor hidden: each counts as a task would.
@@ -12147,7 +12193,7 @@ impl Model {
         // At start what is right key by key applies, as the shell's own settings do: a wrong key
         // elsewhere must not start the plain program (another account, for `ja claude`).
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
-            self.agent_commands = agent_commands(started);
+            (self.agent_commands, self.account_switch) = agent_commands(started);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -12167,7 +12213,7 @@ impl Model {
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
         let default = settings.default_agent.clone();
         self.act(Action::SetAgents { claude, codex, default, shows }, effects);
-        self.agent_commands = agent_commands(&settings);
+        (self.agent_commands, self.account_switch) = agent_commands(&settings);
         let (notify, links_only) = (settings.calendar_notify.unwrap_or(true), settings.calendar_notify_for);
         let links_only = links_only == Some(crate::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
@@ -12680,9 +12726,13 @@ impl Model {
 }
 
 /// `agent_commands` by runner: the settings checked each key.
-fn agent_commands(settings: &crate::settings::Settings) -> std::collections::BTreeMap<RunnerId, String> {
-    let commands = settings.agent_commands.iter().flatten();
-    commands.filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
+/// `agent_commands` and `account_switch`, by runner.
+type Commands = std::collections::BTreeMap<RunnerId, String>;
+fn agent_commands(settings: &crate::settings::Settings) -> (Commands, Commands) {
+    let by_runner = |map: &Option<std::collections::BTreeMap<String, String>>| -> Commands {
+        map.iter().flatten().filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
+    };
+    (by_runner(&settings.agent_commands), by_runner(&settings.account_switch))
 }
 
 /// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
@@ -13352,6 +13402,7 @@ mod tests {
         Action::TalkInterrupt,
         Action::TalkModel { .. },
         Action::TalkView { .. },
+        Action::TalkRestart,
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -13853,6 +13904,7 @@ mod tests {
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
+            Action::TalkRestart,
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -13959,6 +14011,7 @@ mod tests {
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
                 | Action::TalkView { .. }
+                | Action::TalkRestart
         )
     }
 
@@ -17258,13 +17311,15 @@ mod tests {
         assert_eq!((m.list_rows(), m.list), (held.clone(), Some(2)));
         m.update(Action::ListSnooze { until: 9 });
         assert_eq!(m.list_rows(), held);
-        // Snooze it: gone with its heading, and the selection moves up to a row that is there.
+        // Snooze it: under Snoozed, Later's heading gone; the selection follows it.
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::ListSnooze { until: 9 });
-        assert_eq!((m.list_rows(), m.list), (vec![heading(Heading::NeedsYou), task(1)], Some(1)));
+        let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Snoozed), task(3)];
+        assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.
+        m.update(Action::ListMove { delta: -2 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
         let shown = (m.tab_task(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task()));
         assert_eq!(shown, (Some(1), Mode::Normal, Some(1)));
@@ -19424,6 +19479,32 @@ mod tests {
         read(&mut m, "{,}".into());
         m.update(line("second"));
         assert_eq!(command(started(&mut m, Action::TaskTalk { id: 2 })), Some(MINE.into()));
+    }
+
+    /// "an account-switch prefix": `account_switch` goes before the runner's command, or its
+    /// program, at each start; never in the state.
+    #[test]
+    fn an_account_switch_goes_before_each_start_and_never_into_the_state() {
+        let mut m = conversations();
+        let read = |m: &mut Model, text: serde_json::Value| {
+            m.update(Action::SettingsRead { text: text.to_string(), written: false }.sent_by(Origin::System));
+        };
+        let command = |effects: Vec<Effect>| match &effects[..] {
+            [Effect::StartAgent { command, .. }] => command.clone(),
+            _ => panic!("{effects:?}"),
+        };
+        let line = |line: &str| Action::TaskFromLine { line: line.into(), known: Default::default(), open: false };
+        read(&mut m, serde_json::json!({"account_switch": {"claude": "made-up-ja"}}));
+        m.update(line("one"));
+        assert_eq!(command(started(&mut m, Action::TaskTalk { id: 1 })), Some("made-up-ja claude".into()));
+        read(
+            &mut m,
+            serde_json::json!({"account_switch": {"claude": "made-up-ja"}, "agent_commands": {"claude": "cy"}}),
+        );
+        m.update(line("two"));
+        assert_eq!(command(started(&mut m, Action::TaskTalk { id: 2 })), Some("made-up-ja cy".into()));
+        let state = serde_json::to_string(&m).unwrap();
+        assert!(!state.contains("made-up-ja") && !state.contains("account_switch"), "{state}");
     }
 
     /// The Tasks section closed: a session's conversation keeps the name and badge it had.

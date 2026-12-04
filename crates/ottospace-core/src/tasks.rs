@@ -92,6 +92,8 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
+    /// Snoozed by the user: back under Needs you at its time, or at its agent's next news.
+    Snoozed,
     Later,
     /// Done since the local day began, under the active ones.
     DoneToday,
@@ -104,6 +106,7 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
+            Heading::Snoozed => "Snoozed",
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -176,6 +179,14 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     since.map(|at| age(at, now))
 }
 
+/// A snoozed row's fact: when it is back. `until` its time (ms since 1970), `in 52m`; none: at
+/// its agent's next news (its turn ends, it asks, it exits).
+pub(crate) fn back(until: Option<u64>, now: u64) -> String {
+    let Some(until) = until else { return "on reply".into() };
+    // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
+    format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TaskSection {
@@ -224,7 +235,7 @@ impl Segments {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
                 Heading::Done | Heading::DoneToday => s.done += 1,
-                Heading::Later | Heading::Sessions => s.later += 1,
+                Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
         s
@@ -1165,6 +1176,16 @@ mod tests {
             ]
         );
         assert_eq!((tasks.needs_you(), tasks.next().map(|t| t.title.as_str())), (4, Some("urgent question")));
+    }
+
+    #[test]
+    fn back_says_when_a_snoozed_task_returns() {
+        let at = |until| back(Some(until), 0);
+        assert_eq!(
+            [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
+            ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
+        );
+        assert_eq!(back(None, 0), "on reply");
     }
 
     #[test]

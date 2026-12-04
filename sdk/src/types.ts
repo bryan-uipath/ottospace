@@ -258,7 +258,7 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "later" | "done_today" | "done" | "sessions";
+export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -1495,6 +1495,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
+  restart: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -1502,6 +1504,7 @@ export interface Finish {
     snooze: Rect | null;
     offer_done: Rect | null;
     offer_snooze: Rect | null;
+    offer_restart: Rect | null;
   };
 }
 

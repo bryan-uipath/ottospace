@@ -393,7 +393,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -2107,12 +2107,14 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
       offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
+      offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
 }
