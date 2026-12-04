@@ -13,6 +13,8 @@ use crate::{Tooltip, Workspace};
 pub(crate) const DONE: u32 = 0x34c38f;
 /// Snooze's tooltip: what it does, and when the task is back.
 const SNOOZE_TIP: &str = "Keep working; back when it needs you";
+/// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
+const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 
 impl Workspace {
     /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
@@ -32,10 +34,14 @@ impl Workspace {
     }
 
     /// "Got what you needed? Snooze · ✓ Done" under the last reply, while the core offers it: the
-    /// header's buttons, in its order.
+    /// header's buttons, in its order. After a turn the account's limit refused, "Hit a usage
+    /// limit · Try another account" first: the session in a new process (`TalkRestart`).
     pub(crate) fn done_offer_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
-        let id = subject.task().filter(|_| self.model.done_offered(subject))?;
-        let buttons = self.model.finish(subject)?;
+        let restart = self.model.restart_offered(subject);
+        let id = subject.task().filter(|_| self.model.done_offered(subject));
+        if id.is_none() && !restart {
+            return None;
+        }
         let link = |name: &'static str, text: &'static str, color: u32| {
             div()
                 .id(name)
@@ -47,11 +53,25 @@ impl Workspace {
                 .child(self.controls.mark(format!("talk:{name}")))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
+        let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
+        let line = match restart {
+            true => {
+                let tip = |_: &mut Window, cx: &mut gpui::App| AnyView::from(cx.new(|_| Tooltip(RESTART_TIP.into())));
+                let again = link("offer-restart", "Try another account", theme::PRIMARY).tooltip(tip).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(Action::TalkRestart, this.input, window, cx);
+                        cx.notify();
+                    }),
+                );
+                line.child("Hit a usage limit").child("·").child(again)
+            }
+            false => line.child("Got what you needed?"),
+        };
+        let (Some(id), Some(buttons)) = (id, self.model.finish(subject)) else { return Some(line) };
+        let line = if restart { line.child("·") } else { line };
         let done = link("offer-done", "✓ Done", DONE)
             .tooltip(Self::done_tip(id, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)));
-        let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
-        let line = line.child("Got what you needed?");
         Some(match buttons.snooze {
             true => {
                 let snooze = link("offer-snooze", "Snooze", theme::MUTED)
@@ -113,6 +133,7 @@ impl Workspace {
             "done": buttons.is_some_and(|b| b.done),
             "snooze": buttons.is_some_and(|b| b.snooze),
             "offered": self.model.done_offered(subject),
+            "restart": self.model.restart_offered(subject),
             // Done's tip: what Done does with the task's worktree.
             "tip": subject.task().map(|id| self.model.done_tip(id)),
             "rects": {
@@ -120,6 +141,7 @@ impl Workspace {
                 "snooze": rect("talk-snooze"),
                 "offer_done": rect("offer-done"),
                 "offer_snooze": rect("offer-snooze"),
+                "offer_restart": rect("offer-restart"),
             },
         })
     }

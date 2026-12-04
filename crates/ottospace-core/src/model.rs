@@ -1093,9 +1093,11 @@ pub enum Action {
     WebPopOut {
         pane: PaneId,
     },
-    /// The user's ⌘B: a web pane beside the focused one, its address to type; on a web pane, that
-    /// pane's address (`WebAddressEdit`).
-    WebNew,
+    /// The user's ⌘B (`Right`) or ⌘⇧B (`Down`): a web pane `axis` of the focused one, its address
+    /// to type; on a web pane, that pane's address (`WebAddressEdit`).
+    WebNew {
+        axis: Axis,
+    },
     /// The user's click on web pane `pane`'s address: its URL in a field there, all selected;
     /// ↵ (`MarkSubmit`) goes to a web address typed (`Effect::WebLoad`).
     WebAddressEdit {
@@ -1781,11 +1783,6 @@ pub enum Action {
     CaptureTitle,
     /// Back to the app the capture key took the keyboard from.
     CaptureBack,
-    /// Show a task's brief in the right bar, or hide it.
-    BriefShow {
-        id: TaskId,
-    },
-    BriefClose,
     /// Replace the workbooks with those kept on disk, at start.
     RestoreWorkbooks {
         workbooks: Vec<Workbook>,
@@ -2263,6 +2260,11 @@ pub enum Action {
     TalkView {
         shows: crate::transcript::View,
     },
+    /// "Try another account": the shown conversation's agent, after a turn its account's limit
+    /// refused, ends and its session goes on in a new process, `account_switch` run again (`ja`
+    /// picks the account).
+    /// Only while offered (`restart_offered`). Only the user's.
+    TalkRestart,
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -2711,6 +2713,12 @@ pub enum Action {
         card: u64,
         answer: Result<String, String>,
     },
+    /// The shell's: the summarizer's answer for task `id`'s name (`Effect::NameTask`), or why
+    /// there is none. Kept only as `tasks::name_from` reads it.
+    TaskNamed {
+        id: TaskId,
+        answer: Result<String, String>,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -2876,12 +2884,11 @@ struct DrawerView {
     talk: Option<(Subject, bool)>,
     compose: Option<bool>,
     capture: Option<bool>,
-    brief: Option<TaskId>,
 }
 
 impl DrawerView {
     fn shows(&self) -> bool {
-        self.talk.is_some() || self.compose.is_some() || self.capture.is_some() || self.brief.is_some()
+        self.talk.is_some() || self.compose.is_some() || self.capture.is_some()
     }
 }
 
@@ -3085,7 +3092,7 @@ impl Action {
             | Action::TabEdit { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
-            | Action::WebNew
+            | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
             // And the clone dialog's line.
             | Action::CloneOpen
@@ -3315,8 +3322,6 @@ impl Action {
             | Action::CaptureRemove { .. }
             | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
-            | Action::BriefShow { .. }
-            | Action::BriefClose
             | Action::RestoreWorkbooks { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
@@ -3399,6 +3404,7 @@ impl Action {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
+            | Action::TalkRestart
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -3534,7 +3540,8 @@ impl Action {
             | Action::DictateCard { .. }
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
-            | Action::DictateTranslated { .. } => false,
+            | Action::DictateTranslated { .. }
+            | Action::TaskNamed { .. } => false,
         }
     }
 
@@ -3543,7 +3550,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::WebNew | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
+            Action::WebNew { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Marks }
@@ -3636,6 +3643,7 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
+            Action::TaskNamed { .. } => Some(Feature::TaskNames),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -3891,8 +3899,6 @@ impl Action {
             | Action::CaptureDiscard { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
-            | Action::BriefShow { .. }
-            | Action::BriefClose
             | Action::RestoreWorkbooks { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
@@ -3932,6 +3938,7 @@ impl Action {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
+            | Action::TalkRestart
             | Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4335,6 +4342,12 @@ pub enum Effect {
         /// Said with ⇧, or typed after the card: never to the translator.
         as_said: bool,
     },
+    /// Ask the summarizer for a few words naming task `id`, whose title is `title`: `TaskNamed`
+    /// with the answer.
+    NameTask {
+        id: TaskId,
+        title: String,
+    },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
@@ -4557,7 +4570,7 @@ pub enum Effect {
     /// folder), and answer `AgentStarted` or `AgentExited`. `brief`: the task's folder in the
     /// materials folder, if it has captures. The shell makes the session's id and asks
     /// `agents` for the command: nothing else goes into it. `command`: what the user's shell
-    /// runs in place of the runner's program (`agent_commands`).
+    /// runs in place of the runner's program (`account_switch`, `agent_commands`).
     StartAgent {
         task: Subject,
         start: agents::Start,
@@ -4717,6 +4730,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+mod names;
 pub mod offers;
 pub mod overlay;
 mod pick;
@@ -4953,6 +4967,9 @@ pub struct Model {
     /// When the local day began (`LocalDay`): Done today's start. 0: not told.
     #[serde(skip)]
     pub(crate) local_day: u64,
+    /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
+    #[serde(skip)]
+    naming: Vec<TaskId>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5081,8 +5098,6 @@ pub struct Model {
     pub bug_repo: Option<String>,
     /// The app pane the capture key took the keyboard from: the way back is offered.
     pub back_to: Option<PaneId>,
-    /// The task whose brief the right bar shows.
-    pub brief: Option<TaskId>,
     /// The conversation the right drawer is on. `None`: no drawer.
     pub talk: Option<Talk>,
     /// The drawer's width in points, and whether it is pulled out over the panes (`talk_pulled`).
@@ -5135,6 +5150,10 @@ pub struct Model {
     /// the state, it may hold a secret.
     #[serde(skip)]
     agent_commands: std::collections::BTreeMap<RunnerId, String>,
+    /// What picks the account each runner starts on, put before its command (`account_switch`):
+    /// never in the state either.
+    #[serde(skip)]
+    account_switch: std::collections::BTreeMap<RunnerId, String>,
     #[serde(skip)]
     default_agent: Option<String>,
     /// The conversations drawn natively, with their transcripts and drafts (`chat`).
@@ -5377,6 +5396,7 @@ impl Default for Model {
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
+            naming: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5426,7 +5446,6 @@ impl Default for Model {
             bug: None,
             bug_repo: None,
             back_to: None,
-            brief: None,
             talk: None,
             talk_width: talk::WIDTH,
             talk_wide: false,
@@ -5445,6 +5464,7 @@ impl Default for Model {
             glance: None,
             models: agents::Models::default(),
             agent_commands: Default::default(),
+            account_switch: Default::default(),
             default_agent: None,
             chats: Vec::new(),
             queue_next: 1,
@@ -5568,7 +5588,6 @@ impl Model {
             talk: self.talk.as_ref().filter(|talk| talk.open).map(|talk| (talk.task.clone(), talk.keys)),
             compose: self.compose.is_some().then(|| self.compose_keys()),
             capture: self.capture.as_ref().map(|draft| draft.typing),
-            brief: self.brief,
         }
     }
 
@@ -5692,6 +5711,8 @@ impl Model {
             {
                 Some(crate::dictation::SHELLS_ALONE)
             }
+            // A task's name is the summarizer's: no client writes one.
+            Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -5955,7 +5976,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-            Action::WebNew
+            Action::WebNew { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebAddressEdit { .. }
@@ -6142,7 +6163,8 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
-            | Action::TalkView { .. } => Some(chat::USERS_ALONE),
+            | Action::TalkView { .. }
+            | Action::TalkRestart => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -6520,6 +6542,7 @@ impl Model {
         let out_from = self.out_from();
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
+        let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
         self.settle_out(out_from.clone(), origin == Origin::User, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -6556,7 +6579,6 @@ impl Model {
         self.settle_confirm();
         self.settle_left();
         self.follow_space(origin, drawer_keys);
-        self.settle_brief();
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
@@ -6581,6 +6603,7 @@ impl Model {
         self.settle_agent();
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
+        self.settle_names(ticked, &mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -6603,13 +6626,9 @@ impl Model {
         let Envelope { action, origin } = sent;
         let user = origin == Origin::User;
         // The user's click on the rail item the drawer shows is ⌘⇧R, as the left rail's open cell. Asked
-        // before the box's line is put aside, which would show the item under it; not over that
-        // item's own brief (another task's brief under the transcript is not on show).
-        let over_brief = |item: &rail::RailItem| matches!(item, rail::RailItem::Task { id } if self.brief == Some(*id));
+        // before the box's line is put aside, which would show the item under it.
         let action = match action {
-            Action::RailSelect { item } if user && !over_brief(&item) && self.rail_shown() == Some(item) => {
-                Action::TalkToggle
-            }
+            Action::RailSelect { item } if user && self.rail_shown() == Some(item) => Action::TalkToggle,
             action => action,
         };
         let mut effects = Vec::new();
@@ -7093,7 +7112,7 @@ impl Model {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
-            Action::WebNew => self.web_new(Axis::Right, effects),
+            Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
@@ -7240,11 +7259,6 @@ impl Model {
                     if self.by_user {
                         self.set_front(id);
                     }
-                }
-                // What was captured for it comes up with it.
-                if let Some(id) = task.filter(|id| self.tab_task() == Some(*id)) {
-                    let briefed = self.tasks.get(id).is_some_and(|task| !task.materials.is_empty());
-                    self.brief = Some(id).filter(|_| briefed);
                 }
             }
             Action::SelectVisibleTab { index } => {
@@ -8752,13 +8766,6 @@ impl Model {
                     self.act(Action::Enter { pane }, effects);
                 }
             }
-            Action::BriefShow { id } => {
-                let briefed = self.tasks.get(id).is_some_and(|task| !task.materials.is_empty());
-                let shown =
-                    self.tab_task() == Some(id) || self.talk.as_ref().is_some_and(|talk| talk.task.task() == Some(id));
-                self.brief = Some(id).filter(|_| briefed && shown);
-            }
-            Action::BriefClose => self.brief = None,
             Action::SetAgents { claude, codex, default, shows } => {
                 self.models = agents::Models { claude, codex };
                 self.default_agent = default;
@@ -8783,7 +8790,8 @@ impl Model {
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
-            | Action::TalkView { .. }) => self.chat_act(action, effects),
+            | Action::TalkView { .. }
+            | Action::TalkRestart) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -8925,9 +8933,10 @@ impl Model {
                 // Stopped with a message written meanwhile, on show: gone on with now that it is gone.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 let queued = self.chat(&subject).is_some_and(|chat| chat.queued.is_some());
-                let resume = shown && queued && self.ending.contains(&subject);
-                // A switch of view: the session goes on in the other once this one is gone.
+                // A switch of view (or a restart): the session goes on in the other once this one
+                // is gone, and a message written meanwhile with it, once.
                 let switched = self.chat_exited(&subject);
+                let resume = shown && queued && self.ending.contains(&subject) && !switched;
                 // What its session's file shows of the last moments is ours, not another terminal's.
                 if let Some((runner, id)) = self.session_of(&subject).filter(|_| ran) {
                     let now = self.now;
@@ -9159,6 +9168,7 @@ impl Model {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
+            Action::TaskNamed { id, answer } => self.task_named(id, answer),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -9618,9 +9628,9 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
+        // One looked at so stays so, the flag turned off since (seed 65).
         let glance = matches!(subject, Subject::Session { .. })
-            && self.features.on(Feature::TerminalTasks)
-            && (fresh || self.glanced(&subject));
+            && ((self.features.on(Feature::TerminalTasks) && fresh) || self.glanced(&subject));
         if glance {
             self.glance = Some((self.shown_space().clone(), subject.clone()));
         } else if !card {
@@ -9673,7 +9683,8 @@ impl Model {
         effects.push(self.start_effect(subject, start, cwd, brief));
     }
 
-    /// `StartAgent`, with what the user's shell runs for its runner (`agent_commands`).
+    /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
+    /// `agent_commands` or program (`ja` + `claude`: `ja claude`).
     pub(crate) fn start_effect(
         &self,
         task: Subject,
@@ -9681,7 +9692,12 @@ impl Model {
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
-        let command = self.agent_commands.get(&start.runner()).cloned();
+        let runner = start.runner();
+        let command = self.agent_commands.get(&runner).cloned();
+        let command = match self.account_switch.get(&runner) {
+            Some(switch) => Some(format!("{switch} {}", command.as_deref().unwrap_or(runner.spec().terminal.program))),
+            None => command,
+        };
         Effect::StartAgent { task, start, cwd, brief, command }
     }
 
@@ -10610,6 +10626,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
+            || self.names_wanted().next().is_some()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -10630,7 +10647,9 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold]
+        // A name wanted: due now.
+        let names = self.names_wanted().next().map(|_| 0);
+        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, names]
             .into_iter()
             .flatten()
             .min()
@@ -10754,7 +10773,6 @@ impl Model {
         self.opened.retain(live);
         if self.talk.as_ref().is_some_and(|talk| !live(&talk.task)) {
             self.talk = None;
-            self.brief = None;
         }
     }
 
@@ -10982,9 +11000,19 @@ impl Model {
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if today(task) => Heading::DoneToday,
+                // Snoozed in its header: off Needs you until its agent's news.
+                Heading::NeedsYou if self.snoozed(task.id) => Heading::Snoozed,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
+        }
+        // Snoozed for a time (its row's Snooze, `s`): out of the inbox, listed here, soonest back first.
+        let mut timed: Vec<&Task> =
+            self.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone()).collect();
+        timed.sort_by_key(|task| (task.snoozed_until, task.id));
+        for task in timed {
+            let Some(group) = task.state.group() else { continue };
+            places.push(TaskPlace { heading: Heading::Snoozed, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         places.sort_by_key(|place| place.heading);
@@ -11033,8 +11061,8 @@ impl Model {
         TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more }
     }
 
-    /// The Tasks section's State view as drawn: Needs you, Running, Later (captured and on hold),
-    /// Done (folded at first). A task is listed once. No empty headings.
+    /// The Tasks section's State view as drawn: Needs you, Running, Snoozed, Later (captured and
+    /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
         let mut sections: Vec<TaskSection> = Vec::new();
         for TaskPlace { heading, group, task } in self.task_places() {
@@ -11045,7 +11073,11 @@ impl Model {
             let Some(section) = sections.last_mut() else { continue };
             section.count += 1;
             if !section.collapsed {
-                section.rows.push(self.task_row(task, group, now));
+                let mut row = self.task_row(task, group, now);
+                if heading == Heading::Snoozed {
+                    row.fact = Some(tasks::back(task.snoozed_until, now));
+                }
+                section.rows.push(row);
             }
         }
         // The terminal sessions, after the tasks of their heading; an ended one counts nowhere.
@@ -11134,7 +11166,11 @@ impl Model {
             title: task.title.clone(),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            state: task.group().map_or("Not listed", tasks::Group::title),
+            state: if task.snoozed_until.is_some() {
+                "Snoozed"
+            } else {
+                task.group().map_or("Not listed", tasks::Group::title)
+            },
             group: task.group(),
             live: session.and_then(Found::doing),
             model: session.and_then(|s| s.model.clone()),
@@ -11506,10 +11542,17 @@ impl Model {
         self.listed(runner, id).is_some_and(Self::found_runs) || self.pane_runs(runner, id)
     }
 
-    /// How many things need the user: the tasks, and with `terminal_tasks` the terminal sessions.
+    /// How many things need the user: the tasks (not those snoozed until their agent's news), and
+    /// with `terminal_tasks` the terminal sessions.
     pub fn needs_you(&self) -> usize {
         let cards = self.session_cards().into_iter().filter(|c| c.state == sessions::CardState::NeedsYou).count();
-        self.tasks.needs_you() + cards
+        self.tasks.needs_you() - self.snoozed_needing() + cards
+    }
+
+    /// Tasks under Needs you by state that the user snoozed in their header: listed under Snoozed.
+    pub(crate) fn snoozed_needing(&self) -> usize {
+        let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
+        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
     }
 
     /// The sessions in panes that need the user and are no task's nor hidden: each counts as a task would.
@@ -12099,7 +12142,7 @@ impl Model {
         // At start what is right key by key applies, as the shell's own settings do: a wrong key
         // elsewhere must not start the plain program (another account, for `ja claude`).
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
-            self.agent_commands = agent_commands(started);
+            (self.agent_commands, self.account_switch) = agent_commands(started);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -12119,7 +12162,7 @@ impl Model {
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
         let default = settings.default_agent.clone();
         self.act(Action::SetAgents { claude, codex, default, shows }, effects);
-        self.agent_commands = agent_commands(&settings);
+        (self.agent_commands, self.account_switch) = agent_commands(&settings);
         let (notify, links_only) = (settings.calendar_notify.unwrap_or(true), settings.calendar_notify_for);
         let links_only = links_only == Some(crate::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
@@ -12632,9 +12675,13 @@ impl Model {
 }
 
 /// `agent_commands` by runner: the settings checked each key.
-fn agent_commands(settings: &crate::settings::Settings) -> std::collections::BTreeMap<RunnerId, String> {
-    let commands = settings.agent_commands.iter().flatten();
-    commands.filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
+/// `agent_commands` and `account_switch`, by runner.
+type Commands = std::collections::BTreeMap<RunnerId, String>;
+fn agent_commands(settings: &crate::settings::Settings) -> (Commands, Commands) {
+    let by_runner = |map: &Option<std::collections::BTreeMap<String, String>>| -> Commands {
+        map.iter().flatten().filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
+    };
+    (by_runner(&settings.agent_commands), by_runner(&settings.account_switch))
 }
 
 /// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
@@ -13002,7 +13049,7 @@ mod tests {
         Action::PrOpen { .. },
         Action::WebProfile { .. },
         Action::WebPopOut { .. },
-        Action::WebNew,
+        Action::WebNew { .. },
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::WebAt { .. },
@@ -13164,8 +13211,6 @@ mod tests {
         Action::CaptureDiscard { .. },
         Action::CaptureTitle,
         Action::CaptureBack,
-        Action::BriefShow { .. },
-        Action::BriefClose,
         Action::RestoreWorkbooks { .. },
         Action::RestoreLayout { .. },
         Action::StartFresh,
@@ -13305,6 +13350,7 @@ mod tests {
         Action::TalkInterrupt,
         Action::TalkModel { .. },
         Action::TalkView { .. },
+        Action::TalkRestart,
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -13349,6 +13395,7 @@ mod tests {
         Action::DictateCardKey { .. },
         Action::DictateCardDrop,
         Action::DictateTranslated { .. },
+        Action::TaskNamed { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -13487,7 +13534,7 @@ mod tests {
             Action::PrOpen { path: text() },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::WebPopOut { pane: 1 },
-            Action::WebNew,
+            Action::WebNew { axis: Axis::Down },
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::WebAt { pane: 1, url: text() },
@@ -13650,8 +13697,6 @@ mod tests {
             Action::CaptureDiscard { yes: true },
             Action::CaptureTitle,
             Action::CaptureBack,
-            Action::BriefShow { id: 1 },
-            Action::BriefClose,
             Action::RestoreWorkbooks { workbooks: Vec::new() },
             Action::RestoreLayout {
                 layout: Box::new(Model::default().layout_file(&[], &[], 0)),
@@ -13805,6 +13850,7 @@ mod tests {
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
+            Action::TalkRestart,
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -13851,6 +13897,7 @@ mod tests {
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
+            Action::TaskNamed { id: 1, answer: Err(text()) },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -13909,6 +13956,7 @@ mod tests {
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
                 | Action::TalkView { .. }
+                | Action::TalkRestart
         )
     }
 
@@ -14414,6 +14462,7 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -14519,7 +14568,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebNew
+                    Action::WebNew { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
@@ -17205,13 +17254,15 @@ mod tests {
         assert_eq!((m.list_rows(), m.list), (held.clone(), Some(2)));
         m.update(Action::ListSnooze { until: 9 });
         assert_eq!(m.list_rows(), held);
-        // Snooze it: gone with its heading, and the selection moves up to a row that is there.
+        // Snooze it: under Snoozed, Later's heading gone; the selection follows it.
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::ListSnooze { until: 9 });
-        assert_eq!((m.list_rows(), m.list), (vec![heading(Heading::NeedsYou), task(1)], Some(1)));
+        let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Snoozed), task(3)];
+        assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.
+        m.update(Action::ListMove { delta: -2 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
         let shown = (m.tab_task(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task()));
         assert_eq!(shown, (Some(1), Mode::Normal, Some(1)));
@@ -19371,6 +19422,32 @@ mod tests {
         read(&mut m, "{,}".into());
         m.update(line("second"));
         assert_eq!(command(started(&mut m, Action::TaskTalk { id: 2 })), Some(MINE.into()));
+    }
+
+    /// "an account-switch prefix": `account_switch` goes before the runner's command, or its
+    /// program, at each start; never in the state.
+    #[test]
+    fn an_account_switch_goes_before_each_start_and_never_into_the_state() {
+        let mut m = conversations();
+        let read = |m: &mut Model, text: serde_json::Value| {
+            m.update(Action::SettingsRead { text: text.to_string(), written: false }.sent_by(Origin::System));
+        };
+        let command = |effects: Vec<Effect>| match &effects[..] {
+            [Effect::StartAgent { command, .. }] => command.clone(),
+            _ => panic!("{effects:?}"),
+        };
+        let line = |line: &str| Action::TaskFromLine { line: line.into(), known: Default::default(), open: false };
+        read(&mut m, serde_json::json!({"account_switch": {"claude": "made-up-ja"}}));
+        m.update(line("one"));
+        assert_eq!(command(started(&mut m, Action::TaskTalk { id: 1 })), Some("made-up-ja claude".into()));
+        read(
+            &mut m,
+            serde_json::json!({"account_switch": {"claude": "made-up-ja"}, "agent_commands": {"claude": "cy"}}),
+        );
+        m.update(line("two"));
+        assert_eq!(command(started(&mut m, Action::TaskTalk { id: 2 })), Some("made-up-ja cy".into()));
+        let state = serde_json::to_string(&m).unwrap();
+        assert!(!state.contains("made-up-ja") && !state.contains("account_switch"), "{state}");
     }
 
     /// The Tasks section closed: a session's conversation keeps the name and badge it had.
@@ -22514,6 +22591,7 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
+                    Action::TaskNamed { .. } if origin == Origin::Socket => Some(tasks::NAMES_SHELLS),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -22619,7 +22697,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
-                    Action::WebNew
+                    Action::WebNew { .. }
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }

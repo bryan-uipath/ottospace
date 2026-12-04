@@ -51,7 +51,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       mark_input: null,
       capture: null,
       back_to: null,
-      brief: null,
       talk: null,
       talk_width: 480,
       sidebar_width: 260,
@@ -198,7 +197,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     row_menu: null,
     scrollbars: {},
     overflow: null,
-    capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null, brief: null },
+    capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null },
     bug: { icon: false, report: null, blanked: null, pixels: null, controls: null },
     spaces: [
       { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },
@@ -334,8 +333,9 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         done: true,
         snooze: true,
         offered: false,
+        restart: false,
         tip: "I'm done: stop the agent, finish the task (⌘↵)",
-        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null },
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null, offer_restart: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -391,6 +391,15 @@ test("a web pane parses, and its flag: never a URL", () => {
   const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "dictation"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
   assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
+});
+
+test("task_names parses as a flag, and a task's name as its row's words", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, snoozed_until: null, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
+  assert.deepEqual(parsed.state.features, ["task_names"]);
+  assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {
