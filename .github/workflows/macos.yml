@@ -1,13 +1,18 @@
 name: macOS
 
-# The one macOS job: what Linux cannot build or run. Called by ci.yml on pushes to main (every
-# e2e test) and by e2e.yml on a labelled pull request (the tests its diff selects). One build:
-# clippy, unit tests, e2e, the SDK against a private instance, then the app-window suite. Each
+# The one macOS job: what Linux cannot build or run. Called by ci.yml on pushes to main (build
+# checks only: clippy and unit tests) and by e2e.yml on a labelled pull request (the tests its diff
+# selects). One build: clippy, unit tests, e2e, the SDK against a private instance, then the
+# app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
 # and the summary says which.
 on:
   workflow_call:
     inputs:
+      e2e:
+        description: Run cargo e2e and the SDK's tests (off on main, to spare runners)
+        type: boolean
+        default: true
       subset:
         description: Only the e2e tests the diff selects (scripts/e2e-for)
         type: boolean
@@ -85,6 +90,7 @@ jobs:
       # pull request, the tests scripts/e2e-for selects from the diff: all of them if it reaches all.
       - name: E2E
         id: e2e
+        if: ${{ inputs.e2e }}
         continue-on-error: true
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
@@ -102,7 +108,7 @@ jobs:
             full
           fi 2>&1 | tee "$RUNNER_TEMP/logs/e2e.log"
       - name: E2E summary
-        if: ${{ !cancelled() }}
+        if: ${{ inputs.e2e && !cancelled() }}
         env:
           OUT: ${{ runner.temp }}/e2e
         run: |
@@ -111,7 +117,7 @@ jobs:
           { echo "## cargo e2e"; cat "$OUT/summary.md" 2>/dev/null; } >> "$GITHUB_STEP_SUMMARY"
       # Each failed attempt's folder: state, timeline, trace, stack sample, screenshot.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ inputs.e2e && !cancelled() }}
         with:
           name: e2e-failures
           path: ${{ runner.temp }}/e2e/failures
@@ -121,7 +127,7 @@ jobs:
       # own socket, no user folder. No npm install: the SDK has no runtime dependencies.
       - name: SDK tests
         id: sdk
-        if: ${{ !cancelled() }}
+        if: ${{ inputs.e2e && !cancelled() }}
         continue-on-error: true
         working-directory: sdk
         run: |

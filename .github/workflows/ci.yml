@@ -1,8 +1,9 @@
 name: CI
 
 # Pull requests and the merge queue: Linux only (`check`), no macOS runner. Pushes to main: also
-# the one macOS job (macos.yml: every suite), and an issue "main is red" while it fails. A pull
-# request gets a macOS run only by label (e2e.yml).
+# the one macOS job's build checks (macos.yml: clippy, unit tests; no e2e, to spare runners), and an
+# issue "main is red" while it fails. E2E runs before a merge (locally, or a pull request's label,
+# e2e.yml) and nightly (reliability.yml).
 on:
   pull_request:
     # Text nobody compiles: no runner for it. (`crates/**/*.md` is compiled in: not listed.)
@@ -84,11 +85,14 @@ jobs:
           npm run typecheck
           node --test test/requests.test.ts test/parse.test.ts test/socket.test.ts
 
-  # Main only: every suite on macOS. Not after `check`: main's macOS result is wanted even when
-  # its formatting fails, and the queue for a Mac is the long wait.
+  # Main only: build checks on macOS (clippy, unit tests). Not after `check`: main's macOS result is
+  # wanted even when its formatting fails, and the queue for a Mac is the long wait.
   macos:
     if: ${{ github.event_name == 'push' }}
     uses: ./.github/workflows/macos.yml
+    with:
+      e2e: false
+      apps: false
     permissions:
       contents: read
 

@@ -430,8 +430,10 @@ Design note: `docs/ai/attention/plan.md`.
   private instance, then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests.
-- On `main`, `ci.yml` calls it on every push (a newer push cancels the older run, so a burst of
-  merges tests the newest tip). While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
+- On `main`, `ci.yml` calls it on every push for build checks only (`e2e: false`, `apps: false`:
+  clippy and unit tests; no e2e, the SDK's or app-window suite, to spare runners). E2E runs before
+  a merge (locally or by label) and nightly (`reliability.yml`). A newer push cancels the older run, so a burst of
+  merges tests the newest tip. While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
   the failed tests and `git log <last green>..HEAD`; it closes when both pass again and opens again at the next red (a re-run of an
   older push leaves it alone) (`issues: write` and
   `actions: read` on that job only). A red main is fixed before more lands.

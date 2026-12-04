@@ -253,7 +253,8 @@ whether the regression is real and accepted.
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
   are an artifact), the SDK's tests against a private instance, then `cargo e2e-apps`. One build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every
-  push to `main` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
+  push to `main` (`ci.yml` calls it; a newer push cancels the run), build checks only: clippy and
+  unit tests, no e2e, SDK or app-window suite, to spare runners. While main's or `check` fails, the issue
   "main is red" lists the failed tests and the commits since the last green run; it closes itself.
 - `.github/workflows/e2e.yml`, on pull requests with the label `pr-e2e`: `macos.yml` with the e2e
   tests `scripts/e2e-for` selects from the diff (all of them when the diff reaches every test), no app-window
