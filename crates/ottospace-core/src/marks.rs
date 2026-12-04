@@ -1225,17 +1225,15 @@ impl Model {
                         effects.push(Effect::Opened(pane));
                     }
                 }
-                // A web page's again (`PaneRecord::web`), while web panes are on; else empty, saying so.
-                (RecordKind::Empty, None) => match empty.record.web() {
-                    Some(url) if self.features.on(crate::features::Feature::WebPanes) => {
-                        if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
-                            let profile = empty.record.web_profile();
-                            open.kind = Kind::Web { url, profile };
-                        }
+                // A web page's again (`PaneRecord::web`).
+                (RecordKind::Empty, None) => {
+                    if let Some(url) = empty.record.web()
+                        && let Some(open) = self.panes.iter_mut().find(|open| open.id == pane)
+                    {
+                        let profile = empty.record.web_profile();
+                        open.kind = Kind::Web { url, profile };
                     }
-                    Some(_) => self.unfilled(pane, "web panes are off".into()),
-                    None => {}
-                },
+                }
             }
         }
         effects.extend(hosts);

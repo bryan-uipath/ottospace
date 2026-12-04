@@ -2819,7 +2819,7 @@ fn check_selected(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Zoomed out: with its flag, on tabs of the space on show (never Home's), no app live over it.
+/// Zoomed out: on tabs of the space on show (never Home's), no app live over it.
 fn check_zoom(m: &Model) -> Result<(), String> {
     // A placed tile is a tab's, at a snapped, finite corner.
     for (id, at) in &m.placed {
@@ -2827,7 +2827,6 @@ fn check_zoom(m: &Model) -> Result<(), String> {
         ensure!(crate::model::canvas::snapped(*at) == Some(*at), "tab {id} placed at {at:?}");
     }
     let Some(zoom) = &m.zoom else { return Ok(()) };
-    ensure!(m.features.on(Feature::ZoomOut), "zoomed out with the flag off");
     let tabs = m.zoom_tabs();
     ensure!(tabs.contains(&zoom.from) && tabs.contains(&zoom.selected), "zoomed out on {zoom:?}, tiles {tabs:?}");
     ensure!(m.live.is_none(), "zoomed out, live {:?}", m.live);
@@ -3245,9 +3244,8 @@ fn check(m: &Model) -> Result<(), String> {
     let scored =
         |used: &crate::key_use::Use| used.score.is_finite() && (0.0..=crate::key_use::MOST).contains(&used.score);
     ensure!(m.key_use.uses().all(|(_, used)| scored(&used)), "key counts out of range: {:?}", m.key_use);
-    // Agent mode: every app pane has a grant, and only it, the flag on or off. One above Off is to
-    // a task that works in the pane's workspace; a pane in no task's is Off. Off, no menu is open.
-    ensure!(m.features.on(Feature::AgentMode) || m.agent.menu.is_none(), "the agent menu open with its flag off");
+    // Agent mode: every app pane has a grant, and only it. One above Off is to a task that works
+    // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
     // A city only with its flag, only on an empty place, only of a listed checkout; never Home's.
@@ -3285,11 +3283,9 @@ fn check(m: &Model) -> Result<(), String> {
             apps.iter().all(|id| known.contains(id)) && known.len() == apps.len(),
             "grants {known:?} for app panes {apps:?}"
         );
-        // Every app pane is at the user's pick, else the default, for every task; Off with the flag off.
-        let on = m.features.on(Feature::AgentMode);
+        // Every app pane is at the user's pick, else the default, for every task.
         for (pane, grant) in &m.agent.panes {
             let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default);
-            let want = if on { want } else { crate::agent_mode::Level::Off };
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
@@ -4053,11 +4049,11 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
             }
-            // A pane's ⋯: on show, an app pane or a slot, `slots` on.
+            // A pane's ⋯: on show, an app pane or a slot.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
                 let kind = m.pane(*id).map(|pane| &pane.kind);
-                shown && m.features.on(Feature::Slots) && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
+                shown && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
             }
         };
         ensure!(listed, "a menu of {:?}, which is not listed", menu.row);
@@ -4286,9 +4282,6 @@ fn closed_with(m: &Model, action: &Action, closing_was: &[(u32, Vec<(PaneId, boo
 /// hidden tab offers nothing.
 fn check_slots(m: &Model) -> Result<(), String> {
     use crate::marks::same_app;
-    if !m.features.on(Feature::Slots) {
-        ensure!(m.slots.is_empty(), "slots with the flag off");
-    }
     for pane in &m.panes {
         let slot = m.slots.get(&pane.id);
         match &pane.kind {
@@ -5019,7 +5012,7 @@ impl Run {
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
-        let zooms = action.feature() == Some(Feature::ZoomOut);
+        let zooms = action.zooms();
         ensure!(!zooms || made(m) == made_before, "{action:?} changed the tabs or panes");
         ensure!(zoom_before.is_some() || m.zoom.is_none() || origin == Origin::User, "{origin:?} zoomed out");
         if let (Some(was), None, true, Origin::User) = (&zoom_before, &m.zoom, zooms, origin) {
@@ -5080,10 +5073,9 @@ impl Run {
                 ensure!(!twice, "{action:?} filled slot {id} with window {window}, which another pane holds");
             }
         }
-        // A pane the user put a standard window in never goes because the window did (slots on).
+        // A pane the user put a standard window in never goes because the window did.
         if let Action::WindowGone { pane, .. } = &action
             && origin == Origin::System
-            && m.features.on(Feature::Slots)
             && placed_before.contains(pane)
         {
             ensure!(!was_managed || m.pane(*pane).is_some(), "{action:?} closed the user's pane {pane}");
@@ -5102,7 +5094,7 @@ impl Run {
             let now = m.slots.get(id);
             // Cleared, or gone with its pane: never by a client. A workspace the user closed goes
             // with its panes when its Undo runs out, at any `Tick`.
-            let gone = now.is_none() && m.features.on(Feature::Slots) && !closed_with(m, &action, &closing_was, *id);
+            let gone = now.is_none() && !closed_with(m, &action, &closing_was, *id);
             ensure!(!gone || origin != Origin::Socket, "{origin:?}'s {action:?} cleared slot {id}");
             ensure!(!gone || m.pane(*id).is_none() || users, "{origin:?}'s {action:?} cleared slot {id}");
             // A window of its own app keeps it a slot: only Clear makes it an app pane (an app's quit then closed it).
@@ -6417,7 +6409,7 @@ impl Run {
                     let task = subject.task().unwrap_or_default();
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
-                        agents::Start::New(launch) => launch.command(uuid, None, true, None),
+                        agents::Start::New(launch) => launch.command(uuid, None, None),
                         agents::Start::Resume { runner, session, model } => {
                             agents::resume(*runner, session, model.as_deref(), Vec::new())
                         }
@@ -8206,7 +8198,6 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
             "city_live_layer",
             "city_behind",
             "city_wall_names",
-            "web_panes",
             "city_goto",
             "place_box",
         ])
@@ -8441,7 +8432,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["agent_mode", "decisions"]).sent_by(Origin::System),
+        set_features(&["decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -8462,7 +8453,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["agent_mode", "code_city"]).sent_by(Origin::User),
+        set_features(&["code_city"]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -10248,7 +10239,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["slots", "agent_mode"]).into(),
+        set_features(&[]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10266,7 +10257,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
 #[test]
 fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
     replay(&[
-        set_features(&["slots", "agent_mode"]).into(),
+        set_features(&[]).into(),
         Action::FocusList.into(),
         Action::AppsFilter { on: true }.into(),
         Action::OpenRepo { path: "relative".into(), axis: Axis::Right }.into(),
@@ -10311,7 +10302,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots"]).into(),
+        set_features(&[]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])
@@ -10977,7 +10968,6 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
             "session_waits",
             "projects",
             "terminal_tasks",
-            "zoom_out",
             "decision_sources",
             "city_live_layer",
             "city_kinds",
@@ -11036,12 +11026,9 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         set_features(&[
-            "slots",
-            "agent_mode",
             "decisions",
             "code_city",
             "session_waits",
-            "zoom_out",
             "city_wall_names",
             "city_kinds",
             "routines",
@@ -11097,18 +11084,14 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
         set_features(&[
-            "slots",
-            "agent_mode",
             "decisions",
             "session_waits",
             "projects",
-            "zoom_out",
             "decision_sources",
             "city_live_layer",
             "review",
             "city_wall_names",
             "city_kinds",
-            "web_panes",
             "place_box",
         ])
         .sent_by(Origin::System),

@@ -153,7 +153,7 @@ pub struct Settings {
     #[serde(default)]
     pub summarize: Option<Summarize>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
-    /// `see` or `off`. The robot in a pane's header changes one pane (`agent_mode` flag).
+    /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
@@ -1675,35 +1675,31 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, routines, place_box, ax_mode, task_names"
+                "features: \"tabs\" is not a feature: the features are decisions, code_city, session_waits, projects, terminal_tasks, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, city_goto, routines, place_box, ax_mode, task_names"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("slots, agent_mode"));
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("decisions, code_city"));
         assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"routines": true, "slots": false}}"#).0.features_named();
+        let named = Settings::read(r#"{"features": {"routines": true, "ax_mode": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
         let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
-            .with(crate::features::Feature::Slots, false)
-            .with(crate::features::Feature::AgentMode, false)
             .with(crate::features::Feature::Decisions, false)
             .with(crate::features::Feature::CodeCity, false)
             .with(crate::features::Feature::SessionWaits, false)
             .with(crate::features::Feature::Projects, false)
             .with(crate::features::Feature::TerminalTasks, false)
-            .with(crate::features::Feature::ZoomOut, false)
             .with(crate::features::Feature::DecisionSources, false)
             .with(crate::features::Feature::CityLiveLayer, false)
             .with(crate::features::Feature::Review, false)
             .with(crate::features::Feature::CityBehind, false)
             .with(crate::features::Feature::CityWallNames, false)
             .with(crate::features::Feature::CityKinds, false)
-            .with(crate::features::Feature::WebPanes, false)
             .with(crate::features::Feature::CityGoto, false)
             .with(crate::features::Feature::TaskNames, false);
         assert_eq!(Settings::read(&set).0.features(), both);

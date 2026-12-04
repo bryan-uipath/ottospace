@@ -119,10 +119,9 @@ pub(crate) fn shell_run(
 pub(crate) fn resumed(
     task: bool,
     runner: ottospace_core::runner::RunnerId,
-    see: bool,
     server: Option<&agents::McpServer>,
 ) -> Vec<String> {
-    if task { agents::run_args(runner, see, server) } else { Vec::new() }
+    if task { agents::run_args(runner, server) } else { Vec::new() }
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
@@ -182,7 +181,7 @@ impl Workspace {
         let (command, session, model) = match start {
             Start::New(launch) => {
                 let session = new_uuid().ok_or("no random bytes for a session id")?;
-                let command = launch.command(&session, brief, self.see_apps(), server.as_ref());
+                let command = launch.command(&session, brief, server.as_ref());
                 let command = command.ok_or("no command for this agent")?;
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
@@ -198,7 +197,7 @@ impl Workspace {
                         *runner,
                         session,
                         model.as_deref(),
-                        resumed(task.is_some(), *runner, self.see_apps(), server.as_ref()),
+                        resumed(task.is_some(), *runner, server.as_ref()),
                     )
                     .ok_or("no command for this session")?,
                     None,
@@ -220,11 +219,6 @@ impl Workspace {
         let agent = Agent { terminal, since: Instant::now(), model, told: false, session: given, cwd, pass };
         self.drawer.agents.insert(subject.clone(), agent);
         Ok(session)
-    }
-
-    /// Agent mode is on: a task's agent is told it may be granted app panes (`agents::prompt`).
-    pub(crate) fn see_apps(&self) -> bool {
-        self.model.features.on(ottospace_core::features::Feature::AgentMode)
     }
 
     /// Whose a request's pass is: a task's agent that runs, or nobody's. The pass of a stopped

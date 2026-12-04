@@ -641,14 +641,14 @@ export class Client {
     return this.snapshot({ cmd: "window_fixture", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`, `slots` flag): what a look at an app's windows found, as if read.
+   * For tests (`OTTOSPACE_E2E`): what a look at an app's windows found, as if read.
    * Rejects outside a test run: only ottospace reports windows.
    */
   slotWindows(args: { look: SlotLook }): Promise<Snapshot> {
     return this.snapshot({ cmd: "slot_windows", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`, `slots` flag): the slot dialog's Keep, as the user's act. Rejects
+   * For tests (`OTTOSPACE_E2E`): the slot dialog's Keep, as the user's act. Rejects
    * outside a test run: only the user makes a slot.
    */
   slotMake(args: { pane: number; slot: SlotRecord }): Promise<Snapshot> {

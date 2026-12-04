@@ -1,4 +1,4 @@
-//! Web panes (`web_panes`): Chromium (CEF) renders each page offscreen and the pane draws its
+//! Web panes: Chromium (CEF) renders each page offscreen and the pane draws its
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
 
@@ -194,7 +194,7 @@ mod cef_pages {
 
     #[derive(Default)]
     pub(crate) enum Pages {
-        /// Not started: `web_panes` was off as the app started.
+        /// Not started yet.
         #[default]
         Idle,
         /// Why no page is drawn: a test run, or no framework beside the app.

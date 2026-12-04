@@ -312,12 +312,6 @@ mod tests {
         let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
         assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 4, true));
         m.update(Action::MarkCancel);
-        // Off: none.
-        let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
-        m.update(Action::SetFeatures { features: off });
-        m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
-        m.update(Action::WebNew { axis: Axis::Right });
-        assert_eq!(m.panes.len(), before + 4);
     }
 
     #[test]
