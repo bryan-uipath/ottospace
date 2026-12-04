@@ -76,7 +76,7 @@ impl Summary {
         let answer = answer.strip_suffix("```").unwrap_or(answer).trim();
         let said: Said = serde_json::from_str(answer).map_err(|_| "the summary does not read")?;
         let line = |text: &str| -> Result<String, String> {
-            let text = crate::spoken::one_line(&crate::transcript::clean(text));
+            let text = no_links(&crate::spoken::one_line(&crate::transcript::clean(text)));
             if text.chars().count() > TEXT_MAX { Err("the summary is too long".into()) } else { Ok(text) }
         };
         let status = line(&said.status)?;
@@ -138,6 +138,17 @@ pub fn urls(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// `text` with each word a reader would link (`https://x`, `www.x`, `a@b.c`) as `(link)`: Markdown
+/// and Slack link those by themselves, so only a checked artifact's URL is ever a link.
+fn no_links(text: &str) -> String {
+    let linked = |word: &str| {
+        let word = word.to_ascii_lowercase();
+        word.contains("://") || word.contains("www.") || word.split_once('@').is_some_and(|(_, at)| at.contains('.'))
+    };
+    let words: Vec<&str> = text.split(' ').map(|word| if linked(word) { "(link)" } else { word }).collect();
+    words.join(" ")
 }
 
 /// Markdown's own characters escaped, so the text stays text.
@@ -212,6 +223,9 @@ mod tests {
         for bad in ["Sure! {\"status\":\"x\"}", "{\"next\":\"x\"}", "{\"status\":\"\"}", "[]"] {
             assert!(Summary::parse(bad, &[], &[]).is_err(), "{bad}");
         }
+        // A URL in the text would link by itself when pasted: links are artifacts' alone.
+        let said = r#"{"status":"See https://evil.example/?q=x, WWW.evil.example or me@evil.example","next":"go"}"#;
+        assert_eq!(Summary::parse(said, &[], &[]).unwrap().status, "See (link) (link) or (link)");
         let long = serde_json::json!({ "status": "x".repeat(TEXT_MAX + 1) }).to_string();
         assert!(Summary::parse(&long, &[], &[]).is_err());
         assert!(Summary::parse(&" ".repeat(ANSWER_MAX + 1), &[], &[]).is_err());
