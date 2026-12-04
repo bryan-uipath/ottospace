@@ -298,6 +298,32 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
+    let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    for _ in 0..3 {
+        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    }
+    // Drawn: Home's icon and the selected workspace; the others are reached with ⌘P and Tasks.
+    let drawn = |reply: &Value| -> Vec<usize> {
+        let rects = reply["space_rects"].as_array().cloned().unwrap_or_default();
+        rects.iter().enumerate().filter(|(_, r)| !r.is_null()).map(|(place, _)| place).collect()
+    };
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let before = otto.drawn();
+    let at = selected(&before).expect("a workspace selected");
+    assert_eq!((before["spaces"].as_array().map(Vec::len), drawn(&before)), (Some(4), vec![0, at]));
+    // The space keys are retired: they select nothing.
+    for key in ["cmd-ctrl-]", "cmd-ctrl-[", "cmd-ctrl-1"] {
+        assert_eq!(selected(&otto.user_key(key)), Some(at), "{key}");
+    }
+    let other = if at == 1 { 2 } else { 1 };
+    otto.call(json!({"cmd": "select_space", "index": other}));
+    assert_eq!(drawn(&otto.drawn()), [0, other]);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn focus_and_close_follow_the_layout() {
     let otto = Otto::launch("focus");
     otto.call(json!({"cmd": "split", "kind": "empty"}));

@@ -5978,10 +5978,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // ⌘⌃1..⌘⌃9 select a space of the top row.
+        // ⌘⌃1..⌘⌃9 select a space of the top row; retired by tabs in panes, they do nothing.
         if let Some(digit) = digit.filter(|_| m.platform && m.control && !m.alt && !m.shift) {
-            self.key_used(Binding::SpaceNumber);
-            self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            if self.model.binding_on(Binding::SpaceNumber) {
+                self.key_used(Binding::SpaceNumber);
+                self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -8953,7 +8955,13 @@ impl Workspace {
         let selected_width = selected_width.max(share);
         let compact = share < MIN_SPACE;
         let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
-        let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
+        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        let header = self.on(Feature::PaneTabs);
+        let badges = match header {
+            true => 0,
+            false if fits(others) => others,
+            false => (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0),
+        };
         // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
         let titles: Vec<String> =
             shown.iter().filter(|_| compact).map(|space| self.model.space_title(&space.of)).collect();
@@ -8982,7 +8990,7 @@ impl Workspace {
                 _ => drawn.filter(|place| target.is_none_or(|at| *place < at)).last().map(|place| (place, true)),
             };
         }
-        let more = others - badges;
+        let more = if header { 0 } else { others - badges };
         let dots = self.model.listen_dots();
         // A working space's mark breathes, slowly and faintly; under Reduce Motion it stays lit.
         let breath = space_breath(dial::calm());
@@ -9210,7 +9218,8 @@ impl Workspace {
                 .child(
                     self.controls.mark_key(
                         format!("space:{place}"),
-                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                        number_key(Binding::SpaceNumber, place + 1)
+                            .filter(|_| !on && self.model.binding_on(Binding::SpaceNumber)),
                     ),
                 )
                 .children(bar)
@@ -10538,9 +10547,15 @@ impl Workspace {
                 this.dispatch(Action::PaletteTasks, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {

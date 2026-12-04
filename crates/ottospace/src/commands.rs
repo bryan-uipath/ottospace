@@ -648,7 +648,10 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
+        // Tabs in panes off: the commands it retires are in the menus.
+        let features =
+            ottospace_core::features::Features::all().with(ottospace_core::features::Feature::PaneTabs, false);
+        for menu in menus::app_menus(&features) {
             walk(&menu.items, &mut out);
         }
         out
