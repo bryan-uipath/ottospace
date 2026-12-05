@@ -1,6 +1,6 @@
 # Transcripts: the drawer's header holds the controls: Stop, and ⋯ with Pause. Paused, "Paused" and
 # Resume where the meter was. The fixture's made-up lines stand in for the sound.
-{"env":{"OTTOSPACE_FEATURES":"transcripts","OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
+{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
 {"cmd":"split"}
 {"cmd":"wait","pattern":"^\\$"}
 {"cmd":"type","text":"clear && echo weekly sync\r"}

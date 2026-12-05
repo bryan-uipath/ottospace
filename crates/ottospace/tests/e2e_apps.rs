@@ -2219,7 +2219,6 @@ fn canary_transcribed(name: &str, child: bool) -> Option<String> {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", home.to_str().expect("a plain path")),
-            ("OTTOSPACE_FEATURES", "transcripts"),
         ],
     );
     let reply = otto.call(json!({"cmd": "open_app", "name": CANARY}));

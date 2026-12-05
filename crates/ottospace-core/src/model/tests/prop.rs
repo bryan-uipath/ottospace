@@ -3287,9 +3287,8 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
-    // A dictation on has its flag on; one that keeps its words, its box open.
+    // A dictation that keeps its words has its box open.
     if let Some(on) = &m.dictation {
-        ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
         ensure!(!on.keep || m.dictate_open(&on.target), "dictation {:?} into {:?}, closed", on.id, on.target);
     }
     check_cards(m)?;
@@ -3507,10 +3506,9 @@ fn check(m: &Model) -> Result<(), String> {
     }
     let chats: Vec<String> = m.chats.iter().map(|chat| format!("{:?}", chat.subject)).collect();
     ensure!(unique(&chats), "two transcripts for one conversation: {chats:?}");
-    // A transcript on is of the flag on and a pane that is there; its rows are bounded; it is
+    // A transcript on is of a pane that is there; its rows are bounded; it is
     // paused with the time it paused. The drawer shows one only while it is on.
     if let Some(on) = &m.listen.on {
-        ensure!(m.features.on(Feature::Transcripts), "a transcript on with the flag off");
         let source = match on.source {
             crate::listen::Source::Pane(pane) => m.pane(pane).is_some(),
             crate::listen::Source::App { pid } => m.listen.apps.iter().any(|app| app.pid == pid),
@@ -3566,10 +3564,9 @@ fn check(m: &Model) -> Result<(), String> {
             || matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. }))),
         "marked {marked:?}, not of {source:?}"
     );
-    // A grey mark of a lost stream is of a pane that is there, with none on, the flag on.
+    // A grey mark of a lost stream is of a pane that is there, with none on.
     if let Some(lost) = m.listen.lost {
         ensure!(m.pane(lost).is_some() && m.listen.on.is_none(), "a lost mark on {lost} with {:?}", m.listen.on);
-        ensure!(m.features.on(Feature::Transcripts), "a lost mark with the flag off");
     }
     ensure!(!m.listen.shown || !m.listen_hidden(), "the transcript over what has the keyboard in the drawer");
     // Tabs, their trees and the panes.
@@ -8481,8 +8478,6 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
             "city_wall_names",
             "web_panes",
             "city_goto",
-            "dictation",
-            "system_usage",
             "place_box",
         ])
         .sent_by(Origin::User),
@@ -8753,7 +8748,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["transcripts", "decisions", "code_city"]).sent_by(Origin::System),
+        set_features(&["decisions", "code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8765,7 +8760,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
+        set_features(&["agent_mode", "decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -10572,7 +10567,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["transcripts", "slots", "agent_mode"]).into(),
+        set_features(&["slots", "agent_mode"]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10603,7 +10598,7 @@ fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
 #[test]
 fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard() {
     replay(&[
-        set_features(&["transcripts"]).into(),
+        set_features(&[]).into(),
         by(
             Origin::Socket,
             Action::OpenFile {
@@ -11317,7 +11312,6 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
         set_features(&[
-            "transcripts",
             "session_waits",
             "projects",
             "terminal_tasks",
@@ -11380,7 +11374,6 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         set_features(&[
-            "transcripts",
             "slots",
             "agent_mode",
             "decisions",
@@ -11389,8 +11382,6 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
             "zoom_out",
             "city_wall_names",
             "city_kinds",
-            "dictation",
-            "system_usage",
             "routines",
             "place_box",
         ])
@@ -11464,7 +11455,6 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
         set_features(&[
-            "transcripts",
             "slots",
             "agent_mode",
             "decisions",
@@ -11477,7 +11467,6 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             "city_wall_names",
             "city_kinds",
             "web_panes",
-            "system_usage",
             "place_box",
         ])
         .sent_by(Origin::System),

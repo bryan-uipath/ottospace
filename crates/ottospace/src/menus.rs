@@ -11,7 +11,6 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
 /// The menu bar. A feature that is off has no item.
 pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let web = features.on(ottospace_core::features::Feature::WebPanes);
-    let transcripts = features.on(ottospace_core::features::Feature::Transcripts);
     let transcribe = [
         MenuItem::separator(),
         item("Start or Stop Transcribing", listen::Transcribe),
@@ -103,7 +102,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Today in Calendar", commands::CalendarToday),
             ])
             .chain(mark_tab)
-            .chain(transcribe.into_iter().filter(|_| transcripts))
+            .chain(transcribe)
             .chain(agent.into_iter().filter(|_| agents))
             .chain([MenuItem::separator(), item("Next Tab", NextTab), item("Previous Tab", PrevTab)])
             .chain(zoom_out.then(|| item("Zoom Out or In", zoom::ZoomToggle)))

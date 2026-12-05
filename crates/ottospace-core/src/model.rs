@@ -3687,31 +3687,6 @@ impl Action {
             | Action::ZoomCamera { .. }
             | Action::ZoomPlace { .. }
             | Action::ZoomTidy => Some(Feature::ZoomOut),
-            Action::ListenStart { .. }
-            | Action::ListenToggle { .. }
-            | Action::ListenPause { .. }
-            | Action::ListenResume { .. }
-            | Action::ListenStop { .. }
-            | Action::ListenShow { .. }
-            | Action::ListenFixture
-            | Action::ListenBegan { .. }
-            | Action::ListenFailed { .. }
-            | Action::ListenHeard { .. }
-            | Action::ListenWindows { .. }
-            | Action::ListenEnded { .. }
-            | Action::ListenPicker { .. }
-            | Action::ListenPast { .. }
-            | Action::ListenOpenPast { .. } => Some(Feature::Transcripts),
-            Action::DictateKey { .. }
-            | Action::DictateToggle { .. }
-            | Action::DictateCancel
-            | Action::DictateHeard { .. }
-            | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. }
-            | Action::DictateCard { .. }
-            | Action::DictateCardKey { .. }
-            | Action::DictateCardDrop
-            | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::TaskSummarized { .. } => Some(Feature::TaskSummaries),
             Action::AgentLevel { .. }
@@ -3774,9 +3749,7 @@ impl Action {
             | Action::Unfilled { .. }
             | Action::SetApps { .. }
             | Action::SetAppSettings { .. }
-            | Action::SetDock { .. }
-            // Whether this Mac has the recogniser: kept for when the flag turns on.
-            | Action::ListenAvailable { .. } => None,
+            | Action::SetDock { .. } => None,
             Action::ToggleSection {
                 section:
                     Section::Marks | Section::Apps | Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar,
@@ -3796,6 +3769,32 @@ impl Action {
             | Action::ListPin
             | Action::AppsToggle { .. }
             | Action::AppsFilter { .. }
+            | Action::ListenStart { .. }
+            | Action::ListenToggle { .. }
+            | Action::ListenPause { .. }
+            | Action::ListenResume { .. }
+            | Action::ListenStop { .. }
+            | Action::ListenShow { .. }
+            | Action::ListenFixture
+            | Action::ListenBegan { .. }
+            | Action::ListenFailed { .. }
+            | Action::ListenHeard { .. }
+            | Action::ListenWindows { .. }
+            | Action::ListenEnded { .. }
+            | Action::ListenPicker { .. }
+            | Action::ListenPast { .. }
+            | Action::ListenOpenPast { .. }
+            | Action::ListenAvailable { .. }
+            | Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. }
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::Adopt { .. }
@@ -9314,7 +9313,7 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => self.set_features(features, effects),
+            Action::SetFeatures { features } => self.set_features(features),
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -9388,17 +9387,10 @@ impl Model {
 
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
-    fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
+    fn set_features(&mut self, features: Features) {
         self.features = features;
         if !self.features.on(Feature::PaneTabs) {
             self.unstack_all();
-        }
-        if !self.features.on(Feature::Transcripts) {
-            self.listen_end(None, None, effects);
-            self.listen.lost = None;
-            // Its picker goes too: a pick would start one with the flag off.
-            self.picker = self.picker.take().filter(|picker| !picker.transcribe);
-            self.listen.apps.clear();
         }
         let sections = self.sections();
         if self.sidebar.is_some_and(|section| !sections.contains(&section)) {
