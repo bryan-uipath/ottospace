@@ -343,9 +343,9 @@ impl Workbook {
         }
     }
 
-    /// The panes its tabs show, tab by tab, in reading order.
+    /// The panes its tabs hold, tab by tab: on show, then kept behind.
     fn panes(&self) -> Vec<&PaneRecord> {
-        self.tabs.iter().flat_map(TabRecord::shown).collect()
+        self.tabs.iter().flat_map(TabRecord::held).collect()
     }
 
     /// Everything it is opened with: each terminal's directory, each app.
@@ -749,7 +749,7 @@ impl Model {
         let open = |tab: Option<u32>| self.tabs.iter().find(|open| Some(open.id) == tab).map(|open| open.id);
         let row = |book: &Workbook| {
             let tab = |(at, record): (usize, &TabRecord)| {
-                let panes: Vec<RowPane> = record.shown().into_iter().map(row_pane).collect();
+                let panes: Vec<RowPane> = record.held().into_iter().map(row_pane).collect();
                 let (summary, tab) = (summary(&panes), open(book.live(at)));
                 RowTab { title: book.title(at), panes, summary, open: tab.is_some(), tab }
             };
@@ -851,7 +851,10 @@ impl Model {
             Some(empty) => PaneRecord { id: pane.id, ..empty.record.clone() },
             None => self.record(pane, cwds),
         };
-        let mut panes: Vec<PaneRecord> = leaves.iter().filter_map(|id| self.pane(*id)).map(record).collect();
+        // Tabs kept behind a pane's shown one too, and the stacks that say so (`pane_tabs`).
+        let stacks: Vec<Vec<u32>> = leaves.iter().filter_map(|id| Some(self.stack_shown(*id)?.tabs.clone())).collect();
+        let held = self.with_stacked(leaves);
+        let mut panes: Vec<PaneRecord> = held.iter().filter_map(|id| self.pane(*id)).map(record).collect();
         // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say). A
         // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
@@ -880,7 +883,7 @@ impl Model {
         }
         let title = marks::kept_title(&tab.title, 256);
         let folder = tab.folder.clone();
-        Some(TabRecord { title, task: None, focused, layout, panes, folder, extra: Extra::new() })
+        Some(TabRecord { title, task: None, focused, layout, panes, folder, stacks, extra: Extra::new() })
     }
 
     /// Why the tab on show cannot be saved, for the shell to say.
@@ -1109,7 +1112,7 @@ impl Model {
     pub fn workbook_gone(&self, id: WorkbookId, tab: Option<usize>) -> Vec<String> {
         let Some(book) = self.workbooks.get(id) else { return Vec::new() };
         let closed = |at: &usize| self.open_tab(book.live(*at)).is_none() && tab.is_none_or(|tab| tab == *at);
-        let records = (0..book.tabs.len()).filter(closed).flat_map(|at| book.tabs[at].shown());
+        let records = (0..book.tabs.len()).filter(closed).flat_map(|at| book.tabs[at].held());
         let dirs = records.filter(|pane| pane.kind == RecordKind::Terminal).filter_map(|pane| pane.cwd.clone());
         let mut gone: Vec<String> = Vec::new();
         for dir in dirs.filter(|dir| self.marks.missing().contains(&Need::Dir(dir.clone()))) {
@@ -1155,6 +1158,11 @@ impl Model {
             self.list = None;
             return self.open_space(of, effects);
         };
+        // Tabs in panes: its space open is all of it (a place folded there is open), so none is built.
+        if self.features.on(crate::features::Feature::PaneTabs) && !self.space_tabs(&of).is_empty() {
+            self.list = None;
+            return self.open_space(of, effects);
+        }
         let was_open = self.open_tab(book.live(first)).is_some();
         let missing = self.marks.missing().to_vec();
         let closed: Vec<usize> = places.into_iter().filter(|at| self.open_tab(book.live(*at)).is_none()).collect();
@@ -1169,7 +1177,7 @@ impl Model {
             let base = self.next_id;
             let tab = self.rebuild_tab(&record, of.clone(), effects);
             // Each terminal that started shows its history, in panes numbered from `base` in reading order.
-            for (pane, kept) in (base + 1..).zip(record.shown()) {
+            for (pane, kept) in (base + 1..).zip(record.held()) {
                 let started = self.pane(pane).is_some_and(|open| open.kind == Kind::Terminal);
                 if let Some(history) = history_of(kept).filter(|_| started) {
                     effects.push(Effect::History { pane, history });
@@ -2215,6 +2223,18 @@ mod tests {
         // An empty bar has nothing to save.
         let empty = Model::default();
         assert_eq!(empty.workbook_save_all_refusal().as_deref(), Some("no tab of this space has anything to save"));
+    }
+
+    #[test]
+    fn with_tabs_in_panes_reopening_a_workspace_open_builds_none_of_its_tabs() {
+        let mut m = two_tabs();
+        let panes = m.panes.len();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        for tab in [None, Some(1)] {
+            let effects = m.update(Action::WorkbookOpen { workbook: 1, tab, home: None });
+            assert!(!effects.iter().any(|effect| matches!(effect, Effect::Opened(_))), "{effects:?}");
+            assert_eq!(m.panes.len(), panes);
+        }
     }
 
     #[test]

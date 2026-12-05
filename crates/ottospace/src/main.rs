@@ -87,6 +87,7 @@ mod clipboard;
 mod clone;
 mod collect;
 mod commands;
+mod comment;
 mod config;
 mod confirm;
 mod control;
@@ -736,6 +737,10 @@ struct DraggedSidebarEdge;
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
 const HEADER_TITLE_MIN: f32 = 72.;
+/// A pane narrower than this has a narrow header: its title keeps `HEADER_NARROW_TITLE_MIN` (icon
+/// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
+const HEADER_NARROW: f32 = 240.;
+const HEADER_NARROW_TITLE_MIN: f32 = 40.;
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -1187,6 +1192,8 @@ struct Workspace {
     bug_shot: Option<bug::Frozen>,
     /// A report's picture is being taken: a second press takes none.
     bug_pending: bool,
+    /// Comment mode's panels and the window under the pointer (`comment.rs`).
+    comments: comment::Comments,
     picker_field: field::Shared,
     apps_field: field::Shared,
     mark_field: field::Shared,
@@ -1684,7 +1691,7 @@ impl Workspace {
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
                 // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.arms);
+                this.routines.quit(&this.model.routines.kept());
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -1823,6 +1830,7 @@ impl Workspace {
                     if window.is_window_active() && std::env::var_os("OTTOSPACE_E2E").is_none() {
                         this.cmd_taps = Default::default();
                     }
+                    this.comment_tick(window, cx);
                     if hotkey::take_capture() {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2074,6 +2082,7 @@ impl Workspace {
             bug_field: field::Shared::default(),
             bug_shot: None,
             bug_pending: false,
+            comments: Default::default(),
             picker_field: field::Shared::default(),
             apps_field: field::Shared::default(),
             mark_field: field::Shared::default(),
@@ -2738,8 +2747,8 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::SaveRoutineArms { arms } => {
-                    if let Err(err) = self.routines.save(arms) {
+                Effect::SaveRoutineArms { kept } => {
+                    if let Err(err) = self.routines.save(kept) {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
@@ -2850,8 +2859,11 @@ impl Workspace {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                 }
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
-                // No overlay or reader yet: nothing starts comment mode (`comment-anywhere.md`, slices 3–4).
-                Effect::CommentOverlay { .. } | Effect::CommentRead { .. } | Effect::CommentShot { .. } => {}
+                Effect::CommentOverlay { on } => self.comment_overlay(*on, cx),
+                Effect::CommentRead { window: id, pid, read } => self.comment_read(*id, *pid, *read, window, cx),
+                Effect::CommentShot { draft, material, window: id, size } => {
+                    self.comment_shot(draft, *material, *id, *size, window, cx)
+                }
                 Effect::CaptureDropped { draft, material } => self.drop_capture(draft, *material),
                 Effect::CaptureKept { draft, dir, brief } => self.keep_capture(draft, dir, brief, cx),
                 Effect::NoteKept { dir, brief } => self.keep_note(dir, brief),
@@ -2937,18 +2949,18 @@ impl Workspace {
                     "the line has no title".to_string()
                 }
                 Filing::Task { title, priority, state, tab, assign } => {
-                    match compose::unknown(&known.names, assign.agent.as_deref(), &assign.skills) {
+                    // Only the skills its agent's runner loads: `agent`'s, else the default's.
+                    let agent = assign.agent.as_deref().and_then(|agent| compose::agent(&known.names, agent));
+                    let names = known.names.loaded(self.model.agent_runner(agent.as_deref()));
+                    match compose::unknown(&names, assign.agent.as_deref(), &assign.skills) {
                         Some(name) => format!(
                             "`{name}` is not an agent or a skill this ottospace knows; `agent` and `skills` take the names `task_new` completes"
                         ),
                         None => {
                             // As they are spelled where they were read, as `task_new` keeps them.
-                            let spell = |names: &[String], given: String| {
-                                compose::spelled(names, &given).cloned().unwrap_or(given)
-                            };
                             let agent = assign.agent.map(|agent| compose::agent(&known.names, &agent).unwrap_or(agent));
-                            let skills =
-                                assign.skills.into_iter().map(|skill| spell(&known.names.skills, skill)).collect();
+                            let spell = |given: String| names.skill(&given).cloned().unwrap_or(given);
+                            let skills = assign.skills.into_iter().map(spell).collect();
                             let assign = Assign { agent, skills, ..assign };
                             self.dispatch(
                                 Action::TaskAdd { title, priority, state, tab, assign },
@@ -3103,6 +3115,8 @@ impl Workspace {
             || self.dragging.is_some()
             || cx.has_active_drag()
             || model.sneak.is_some()
+            // Its pointer is polled: no event says it moved over another app.
+            || model.comment.is_some()
             || model.row_menu().is_some()
             || model.agent.menu.is_some()
             || clip.is_some_and(|clip| now.saturating_sub(clip.at) < clip::PULSE_MS + 100)
@@ -3813,6 +3827,14 @@ impl Workspace {
                 Request::SneakAppTree { window: frame, crop, content, tree } => {
                     let read = ottospace_core::sneak_apps::AppRead { window: frame, crop, content, root: tree };
                     failure = self.serve_sneak_app_tree(read, window, cx).err();
+                    None
+                }
+                Request::CommentFixture { windows } => {
+                    self.comments.fixture = Some(windows);
+                    None
+                }
+                Request::CommentInput { input } => {
+                    self.comment_input(input, window, cx);
                     None
                 }
                 Request::Marks => {
@@ -7237,6 +7259,7 @@ impl Workspace {
                         })))
                         .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
                         .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+                        .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
                         .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
                         .child(self.controls.mark(rail_id(label)))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -7294,6 +7317,7 @@ impl Workspace {
             .children((section == Section::Tasks).then(|| self.tasks_view_switch(cx)))
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
+            .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
@@ -8460,6 +8484,12 @@ impl Workspace {
             }))
     }
 
+    /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
+    pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
+        width > 1. && width < HEADER_NARROW
+    }
+
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> impl IntoElement {
         let id = pane.id;
         let cell = self.cells.get(&id).cloned().unwrap_or_default();
@@ -8560,7 +8590,7 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_1()
-                    .min_w(px(HEADER_TITLE_MIN))
+                    .min_w(px(if self.header_narrow(id) { HEADER_NARROW_TITLE_MIN } else { HEADER_TITLE_MIN }))
                     .gap_2()
                     .overflow_hidden()
                     .items_center()
@@ -8588,7 +8618,7 @@ impl Workspace {
             .child(self.controls.mark(format!("header:{id}")))
             // A transcript's indicator never shrinks: it shows while one is on.
             .children(self.listen_header(id, cx))
-            // Agent mode's robot: what the workspace's task may do here. Never shrinks.
+            // Agent mode's robot: what the workspace's task may do here. Shrinks to its glyph.
             .children(self.agent_header(id, cx))
             // The app's fuller accessibility tree, while ottospace (or someone) has it on.
             .children(self.ax_header(id, cx))
@@ -9677,7 +9707,11 @@ impl Workspace {
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
-        let middle = kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12.;
+        let comment = self.comment_button(cx);
+        // 💬's room, and the gap before it.
+        let room = if comment.is_some() { 18. + 12. } else { 0. };
+        let middle =
+            kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12. + room;
         let segments = self.status_segments(middle, window, cx);
         self.status_fit.set(segments.fit);
         div()
@@ -9742,6 +9776,7 @@ impl Workspace {
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .children(comment)
     }
 }
 
@@ -10486,6 +10521,10 @@ impl Workspace {
                     cx.notify();
                 }
                 false => cx.propagate(),
+            }))
+            .on_action(cx.listener(|this, _: &comment::CommentAnywhere, window, cx| {
+                this.error = this.comment_start(this.input, window, cx).err();
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CapturePane, window, cx| {
                 this.error = this.capture_pane(None, this.input, window, cx).err();
@@ -11311,7 +11350,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 28] = [
+        const TESTS_ONLY: [&str; 30] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -11320,6 +11359,8 @@ mod tests {
             "repo_add",
             "inspector_fixture",
             "sneak_app_tree",
+            "comment_fixture",
+            "comment_input",
             "calendar_call",
             "record_start",
             "record_stop",

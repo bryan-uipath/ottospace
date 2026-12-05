@@ -154,7 +154,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     sessions_bar: { count: 0, total: 0, range: "today", collapsed: true, rows: [], enabled: false, reads: 0, slow_reads: 0 },
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
-    routines_bar: { on: false, rows: [] },
+    routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
     filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
     week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },

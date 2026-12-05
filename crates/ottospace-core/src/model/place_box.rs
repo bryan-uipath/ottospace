@@ -76,7 +76,8 @@ mod tests {
     /// A workspace with one terminal, on show.
     fn workspace() -> Model {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all() });
+        // Top-row tabs: with tabs in panes a new tab is one in a pane.
+        m.update(Action::SetFeatures { features: Features::all().with(crate::features::Feature::PaneTabs, false) });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         assert!(m.box_place().is_none() && m.compose.is_none());
         m

@@ -68,6 +68,8 @@ macro_rules! commands {
                 match (self, self.group()) {
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
+                    (Command::CommentAnywhere, _) => Some(Feature::CommentAnywhere),
+                    (Command::PauseRoutines, _) => Some(Feature::Routines),
                     _ => None,
                 }
             }
@@ -133,6 +135,7 @@ commands! {
     HideSpace: "Hide", Tabs;
     GoHome: "Go to Home", Tabs;
     CapturePane: "Capture the Pane", Tasks;
+    CommentAnywhere: "Comment on Any Window", Tasks;
     TalkFocus: "Type in the Conversation", Tasks;
     EditMessage: "Edit Message in Editor", Tasks;
     DrawerToggle: "Open or Collapse the Drawer", Tasks;
@@ -160,6 +163,7 @@ commands! {
     CalendarBack: "Previous Day in Calendar", View;
     CalendarForward: "Next Day in Calendar", View;
     CalendarToday: "Today in Calendar", View;
+    PauseRoutines: "Pause or Resume Routines", View;
     Transcribe: "Start or Stop Transcribing", View;
     AgentMenu: "Agent Mode…", Panes;
     AgentOff: "Agent Mode: Off", Panes;
