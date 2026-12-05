@@ -7590,12 +7590,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
-            Kind::Conversation { subject: ottospace_core::talk::Subject::Task(id) } => {
-                self.model.tasks.get(*id).map(|task| task.title.clone()).unwrap_or_default()
-            }
-            Kind::Conversation { subject: ottospace_core::talk::Subject::Session { runner, id } } => {
-                self.model.session_title(runner, id)
-            }
+            Kind::Conversation { subject } => self.model.named(subject),
         }
     }
 

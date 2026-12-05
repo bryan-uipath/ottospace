@@ -1147,7 +1147,7 @@ impl Workspace {
             self.slides.kept.set(Some(Kept::Talk));
         }
         // The btw column, left of the conversation: the drawer widened for it (`btw::WIDTH`).
-        let btw = width.and_then(|_| self.btw_column(cx));
+        let btw = self.btw_column(cx);
         let whole = width.unwrap_or_default();
         let width = width.map(|width| if btw.is_some() { (width - crate::btw::WIDTH).max(0.) } else { width });
         // The user's editor takes the conversation's place while it has its draft.
@@ -1190,6 +1190,11 @@ impl Workspace {
             .child(body)
             .children(self.agent_foot(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
+        // In its pane: the btw column, then the conversation in the rest.
+        if width.is_none() {
+            let drawer = div().flex_1().min_w_0().h_full().child(drawer);
+            return Some(div().size_full().flex().child(btw).child(drawer).into_any_element());
+        }
         let row = div().flex_none().w(px(whole)).h_full().flex().bg(rgb(theme::BACKGROUND)).border_l_1();
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())
     }

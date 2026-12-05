@@ -9,41 +9,68 @@ use crate::talk::{Subject, Talk};
 impl Model {
     /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
     pub fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
-        let panes = self.tab_panes().get(self.active).cloned().unwrap_or_default();
+        if !self.features.on(Feature::PaneTabs) {
+            return None;
+        }
         let holds = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject: s }) if s == subject);
-        panes.into_iter().find(holds)
+        self.with_stacked(self.leaves_of(self.active)).into_iter().find(holds)
     }
 
-    /// After every step: the shown conversation, open, has a pane in the tab on show. None there:
-    /// it fills an empty tab or a lone empty pane, else it is a new tab of the focused pane.
-    /// True if it made one.
+    /// After every step: the shown conversation, open, has a pane in the tab on show; with one
+    /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
+    /// pane on show (the focused first), else it is a new tab of the focused pane. True if it made one.
     pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) -> bool {
         if !self.features.on(Feature::PaneTabs) || matches!(self.space(), Owner::Home | Owner::Decisions) {
             return false;
         }
-        let Some(talk) = self.talk.clone().filter(|talk| talk.open) else { return false };
-        if self.talk_pane(&talk.task).is_some() {
+        // A task gone: its conversation's pane is an empty place.
+        for pane in &mut self.panes {
+            if matches!(&pane.kind, Kind::Conversation { subject: Subject::Task(id) } if self.tasks.get(*id).is_none())
+            {
+                pane.kind = Kind::Empty;
+            }
+        }
+        let Some(talk) = self.talk.clone() else { return false };
+        if let Some(id) = self.talk_pane(&talk.task) {
+            // Collapsing it closes its pane (`talk_pane_collapse`): one on show is open.
+            if let Some(talk) = self.talk.as_mut() {
+                talk.open = true;
+            }
+            if talk.keys && self.focused != Some(id) {
+                self.reveal(id, effects);
+                self.focused = Some(id);
+            }
+            return false;
+        }
+        if !talk.open {
             return false;
         }
         let kind = Kind::Conversation { subject: talk.task };
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let at = self.focused.filter(|id| shown.contains(id));
-        let id = match at {
-            // An empty pane alone: its empty state gives way, as ⌘D's terminal fills it.
-            Some(at) if self.lone_empty(at) => {
+        // An empty pane on show (a workbook's kept conversation comes back as one): the focused first.
+        let empty = |id: &PaneId| {
+            self.pane(*id).is_some_and(|p| p.kind == Kind::Empty)
+                && !self.offer_waits(*id)
+                && self.stack_of(*id).is_none()
+        };
+        let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
+        let id = match (at, empty) {
+            // Its empty state gives way, as ⌘D's terminal fills it.
+            (_, Some(at)) => {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
                     pane.kind = kind;
                 }
                 at
             }
-            Some(at) => {
+            (Some(at), None) => {
                 self.next_id += 1;
                 let id = self.next_id;
                 self.panes.push(Pane { id, kind, cwd: None, fit: None, owned: false });
                 self.stack_onto(at, id);
                 id
             }
-            None => self.add(kind, None, Axis::Right),
+            (None, None) => self.add(kind, None, Axis::Right),
         };
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
@@ -65,12 +92,37 @@ impl Model {
         if !self.by_user {
             return;
         }
-        if let Some(task) = subject.task() {
-            self.set_front(task);
+        // Its conversation is the space's: in front, or a session looked at over it.
+        match &subject {
+            Subject::Task(task) => self.set_front(*task),
+            Subject::Session { .. } if Owner::of(&subject) != *self.space() => {
+                self.glance = Some((self.space().clone(), subject.clone()));
+            }
+            Subject::Session { .. } => {}
         }
-        if self.talk.as_ref().is_none_or(|talk| talk.task != subject) {
-            self.talk = Some(Talk { task: subject, open: true, keys: false });
+        match self.talk.as_mut().filter(|talk| talk.task == subject) {
+            Some(talk) => talk.open = true,
+            None => self.talk = Some(Talk { task: subject, open: true, keys: false }),
         }
         self.talk_keys(true, effects);
+    }
+
+    /// The user's collapse of a conversation in its pane closes the pane. False: it has none.
+    pub(crate) fn talk_pane_collapse(&mut self, effects: &mut Vec<Effect>) -> bool {
+        let shown = self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.talk_pane(&talk.task));
+        let Some(id) = shown else { return false };
+        self.close_pane(id, effects);
+        true
+    }
+
+    /// `pane_tabs` turned off: conversations leave their panes for the drawer, as they were.
+    pub(crate) fn talk_panes_off(&mut self, effects: &mut Vec<Effect>) {
+        let talk = self.talk.clone();
+        let held: Vec<PaneId> =
+            self.panes.iter().filter(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id).collect();
+        for id in held {
+            self.close_pane(id, effects);
+        }
+        self.talk = talk;
     }
 }

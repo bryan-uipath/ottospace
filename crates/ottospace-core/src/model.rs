@@ -9277,6 +9277,7 @@ impl Model {
             Action::TalkToggle if self.talk.is_none() && self.by_user => {
                 self.rail_select(rail::RailItem::Transcript, effects)
             }
+            Action::TalkToggle if self.talk_pane_collapse(effects) => {}
             Action::TalkToggle => {
                 if let Some(open) = self.talk.as_ref().map(|talk| !talk.open) {
                     self.talk_keys(open, effects);
@@ -9475,6 +9476,7 @@ impl Model {
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
         if !self.features.on(Feature::PaneTabs) {
+            self.talk_panes_off(effects);
             self.unstack_all();
         }
         if !self.features.on(Feature::Transcripts) {
@@ -13013,7 +13015,7 @@ impl Model {
     }
 
     /// Removes a pane from whichever tab holds it.
-    fn close_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+    pub(crate) fn close_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         let Some(i) = self.panes.iter().position(|p| p.id == id) else { return };
         let closed = self.panes.remove(i);
         self.detach(id);
@@ -17585,11 +17587,44 @@ mod tests {
             m.stacks,
             [crate::model::stacks::Stack { tabs: vec![shell.unwrap_or_default(), conv[0]], shown: conv[0] }]
         );
-        // The flag off: no pane is made, the drawer shows it.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        m.update(Action::Close { pane: Some(conv[0]) });
+        // Collapsed (its ↦): the pane closes, the terminal back.
         m.update(Action::TalkToggle);
-        assert_eq!((talks(&m), open(&m)), (vec![], Some(true)));
+        assert_eq!((talks(&m), open(&m), m.focused), (vec![], Some(false), shell));
+        m.update(Action::TalkToggle);
+        // The flag off: it leaves its pane, open, for the drawer.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        assert_eq!((talks(&m), open(&m), m.drawer_collapsed()), (vec![], Some(true), false));
+    }
+
+    #[test]
+    fn with_tabs_in_panes_a_conversations_pane_on_show_is_open_its_keys_focus_it_a_gone_tasks_empties() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Captured);
+        m.update(Action::TaskTalk { id: a });
+        let conv = m.focused.unwrap_or_default();
+        term(&mut m);
+        let shell = m.focused;
+        // Closed while its pane stays (a space left and back): open again.
+        if let Some(talk) = m.talk.as_mut() {
+            talk.open = false;
+        }
+        m.update(Action::Focus { pane: shell.unwrap_or_default() });
+        assert_eq!(m.talk.as_ref().map(|talk| talk.open), Some(true));
+        // The keyboard in it: its pane focused; the drawer's place is the pane's.
+        if let Some(talk) = m.talk.as_mut() {
+            talk.keys = true;
+        }
+        m.update(Action::Focus { pane: conv });
+        assert_eq!((m.focused, m.focus_target()), (Some(conv), zones::Target::Pane(conv)));
+        // ⌘⌥→ to the terminal beside it: the keyboard goes with it.
+        m.update(Action::FocusDir { dir: Dir::Right });
+        assert_eq!((m.focused, m.talk.as_ref().map(|talk| talk.keys)), (shell, Some(false)));
+        // Its task gone (a kept layout naming one no longer listed): an empty place.
+        m.tasks.list.retain(|task| task.id != a);
+        m.update(Action::Focus { pane: shell.unwrap_or_default() });
+        assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Conversation { .. })));
     }
 
     #[test]
