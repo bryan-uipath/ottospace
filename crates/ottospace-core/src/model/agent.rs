@@ -107,7 +107,7 @@ impl Model {
     /// The panes `panes` rebuilt from `record` (in `shown` order): each empty or slot pane whose record
     /// keeps a level waits for its window, to take it (`settle_agent`).
     pub(crate) fn wait_for_kept(&mut self, panes: &[PaneId], record: &crate::marks::TabRecord) {
-        for (pane, kept) in panes.iter().zip(record.shown()) {
+        for (pane, kept) in panes.iter().zip(record.held()) {
             let picked = kept.extra.get(agent_mode::KEY).cloned();
             let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
             if let (Some(picked), crate::marks::RecordKind::App { bundle, name, .. }) = (picked, &kept.kind)

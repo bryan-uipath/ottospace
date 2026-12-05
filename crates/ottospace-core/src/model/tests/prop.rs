@@ -301,6 +301,7 @@ impl Gen<'_> {
             layout,
             panes,
             folder: None,
+            stacks: Vec::new(),
             extra: self.extra(),
         };
         Workbook {
@@ -1022,6 +1023,7 @@ impl Gen<'_> {
                 folder: None,
                 layout: (!shown.is_empty()).then(|| self.tree(&shown)),
                 panes: listed.into_iter().map(|id| self.record(id)).collect(),
+                stacks: Vec::new(),
                 extra: self.extra(),
             })
         };
@@ -1902,6 +1904,12 @@ const MAKERS: &[Make] = &[
         if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
             saved.tab.panes.iter_mut().for_each(|pane| pane.cwd = Some(g.name(DIRS)));
             saved.marks = vec![layout_file::MarkLink { id: g.name(UIDS), pane: g.rng.coin().then(|| g.stray()) }];
+        }
+        // Tabs in panes edited by hand: a stack of one, twice a pane, none shown, a pane not listed.
+        if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
+            let tampered =
+                [vec![vec![1]], vec![vec![1, 1]], vec![vec![1, 2], vec![2, 3]], vec![vec![1, 99]], vec![vec![2, 3]]];
+            saved.tab.stacks = g.rng.pick(&tampered);
         }
         // A Settings mark on a tab, on what may be no pane of it or no terminal.
         if let Some(saved) = layout.tabs.last_mut().filter(|_| g.rng.one_in(3)) {
@@ -11621,6 +11629,40 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
         Action::Focus { pane: 2 }.sent_by(Origin::User),
         Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Down, beside: Some(3), reuse: true, at: None }
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A restored tab's app pane, waiting for its window, went behind a new tab; then a diff opened
+/// into it. A window is hosted only into an empty pane.
+#[test]
+fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App {
+                window: 7,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Tab(None),
+            name: None,
+            key: Some('c'),
+            uid: "u3".into(),
+            cwds: vec![(1, "/code/app".into())],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CloseTab { index: Some(0) }.sent_by(Origin::User),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
+        Action::PaneTabNew.sent_by(Origin::User),
+        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(5) }.sent_by(Origin::User),
     ])
     .unwrap();
 }
