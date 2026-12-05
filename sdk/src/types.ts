@@ -65,6 +65,8 @@ export interface NativeChat {
   dial: AgentDial;
   /** The working line while a turn runs, else null. */
   working: ChatWorking | null;
+  /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
+  summary: ChatSummary | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -78,6 +80,12 @@ export interface NativeChat {
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+}
+
+/** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
+export interface ChatSummary {
+  state: "pending" | "ready" | "failed";
+  artifacts: ("pr" | "issue" | "ticket" | "url")[];
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */

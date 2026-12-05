@@ -23480,7 +23480,7 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
+fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
     let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
@@ -23489,10 +23489,14 @@ fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
     );
     let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
     let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
-    // The brief's stand-in: keeps what it was given, answers one line of JSON.
-    let (given, brief) = (root.join("given"), root.join("brief"));
-    let answer = r#"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[]}"#;
-    let body = format!("#!/bin/sh\ncat >> '{}'\necho '{answer}'\n", given.display());
+    // The brief's stand-in: keeps what it was given, answers one line of JSON once `go` is there (30 s at most).
+    let (given, brief, go) = (root.join("given"), root.join("brief"), root.join("go"));
+    let answer = r##"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[{"kind":"pr","ref":"#12","url":null}]}"##;
+    let body = format!(
+        "#!/bin/sh\ncat >> '{}'\ni=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\necho '{answer}'\n",
+        given.display(),
+        go.display()
+    );
     std::fs::write(&brief, body).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
@@ -23509,9 +23513,15 @@ fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
         (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
     };
     otto.start_task(1);
+    // The row at the chat's foot: on its way, then the brief; its links' kinds, never its words.
+    let summary = |reply: &Value| reply["drawer"]["native"]["chats"]["1"]["summary"].clone();
+    otto.wait_for("the brief on its way", |o| (summary(&row(o).1)["state"] == "pending").then_some(()));
+    std::fs::write(&go, "").unwrap();
     let (shown, state) = otto.wait_for("the brief's line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
     assert_eq!(shown["group"], "needs_you", "{shown}");
+    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"]}), "{state}");
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
+    assert!(!state.to_string().contains("Made-up fix done"), "the brief's words in the state");
     // One call, the task fenced: its title and the reply.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent.matches("<task>").count(), 1, "{sent}");

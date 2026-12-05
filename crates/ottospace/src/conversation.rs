@@ -29,6 +29,7 @@ use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
+use ottospace_core::summary::Row;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{
@@ -127,6 +128,9 @@ const LAST_ROWS: usize = 2;
 
 /// A question's context past this many lines folds behind "Show all".
 const FOLD_LINES: usize = 6;
+/// The working line's height, and the summary row's that takes its place when the turn ends:
+/// nothing under the transcript moves.
+const FOOT_ROW: f32 = 26.;
 
 /// A question's markdown, parsed whole: the blocks before the question (context), and the
 /// question itself, its last block. `None`: drawn as plain text, as it came (a line past what
@@ -1114,6 +1118,7 @@ impl Workspace {
             .child(list)
             .children(latest.map(|button| div().flex().justify_center().py_0p5().child(button)))
             .children(self.chat_working(subject, chat))
+            .children(self.chat_summary(subject))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
             .child(self.chat_composer(subject, chat, cx))
@@ -2019,8 +2024,8 @@ impl Workspace {
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
             div()
+                .h(px(FOOT_ROW))
                 .px_3()
-                .py_1()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2033,6 +2038,39 @@ impl Workspace {
                 .child(div().flex_1().child(format!("· {}:{:02}", secs / 60, secs % 60)))
                 .children(next),
         )
+    }
+
+    /// Under a task's transcript while it needs you for a reply (`task_summaries`): its brief,
+    /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
+    fn chat_summary(&self, subject: &Subject) -> Option<Div> {
+        let (said, next) = match self.model.brief_row(subject.task()?)? {
+            Row::Ready(brief) => (clean(&brief.status), (!brief.next.is_empty()).then(|| clean(&brief.next))),
+            Row::Pending => ("…".to_string(), None),
+            Row::Failed => ("—".to_string(), None),
+        };
+        let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
+        Some(
+            div()
+                .h(px(FOOT_ROW))
+                .px_3()
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(rgb(theme::BORDER))
+                .text_xs()
+                .child(div().flex().min_w_0().truncate().child(said).children(next)),
+        )
+    }
+
+    /// What the state says of the summary row: which, and its links by kind. Never its words.
+    fn summary_snapshot(&self, subject: &Subject) -> serde_json::Value {
+        let Some(row) = subject.task().and_then(|id| self.model.brief_row(id)) else { return serde_json::Value::Null };
+        let (state, artifacts) = match row {
+            Row::Pending => ("pending", Vec::new()),
+            Row::Failed => ("failed", Vec::new()),
+            Row::Ready(brief) => ("ready", brief.artifacts.iter().map(|a| a.kind).collect()),
+        };
+        serde_json::json!({ "state": state, "artifacts": artifacts })
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
@@ -2807,6 +2845,8 @@ impl Workspace {
                     "unread_open": look.is_some_and(|look| look.unread),
                     "dial": self.dial_snapshot(&subject),
                     "working": self.working_snapshot(&subject, chat),
+                    // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
+                    "summary": self.summary_snapshot(&subject),
                     // How much of the transcript is selected, never its text; whether it has the keys.
                     "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),

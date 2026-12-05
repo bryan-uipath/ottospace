@@ -5009,7 +5009,7 @@ pub struct Model {
     brief_urls: Vec<(TaskId, u64, Vec<String>)>,
     /// Each brief answered, by task and the reply it read: never in the state.
     #[serde(skip)]
-    briefs: Vec<(TaskId, u64, crate::summary::Summary)>,
+    briefs: Vec<(TaskId, u64, Option<crate::summary::Summary>)>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
