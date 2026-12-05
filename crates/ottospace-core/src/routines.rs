@@ -82,13 +82,16 @@ pub struct Arm {
 pub struct Kept {
     #[serde(default)]
     pub paused: bool,
+    /// When the user last resumed: a time before it never fires, after a restart too.
+    #[serde(default)]
+    pub resumed: u64,
     pub arms: Vec<Arm>,
 }
 
 impl Kept {
     /// The file's text as kept; unreadable: none armed, not paused.
     pub fn read(bytes: &[u8]) -> Kept {
-        let list = || serde_json::from_slice(bytes).map(|arms| Kept { paused: false, arms });
+        let list = || serde_json::from_slice(bytes).map(|arms| Kept { arms, ..Kept::default() });
         serde_json::from_slice(bytes).or_else(|_| list()).unwrap_or_default()
     }
 }
@@ -125,7 +128,7 @@ pub struct Routines {
     pub filed: Vec<crate::tasks::TaskId>,
     /// Pause all: no routine fires; runs at work go on. Kept in `routines.json`.
     pub paused: bool,
-    /// When the user last resumed: a time passed while paused never fires.
+    /// When the user last resumed: a time passed while paused never fires. Kept with the pause.
     pub resumed: u64,
 }
 
@@ -318,6 +321,17 @@ impl Routines {
         (at >= arm.at.max(self.resumed) && arm.fired.is_none_or(|fired| fired < at)).then_some(at)
     }
 
+    /// `routines.json` as held.
+    pub fn kept(&self) -> Kept {
+        Kept { paused: self.paused, resumed: self.resumed, arms: self.arms.clone() }
+    }
+
+    /// `routines.json` as read at start.
+    pub fn restore(&mut self, kept: Kept) {
+        self.set_arms(kept.arms);
+        (self.paused, self.resumed) = (kept.paused, kept.resumed);
+    }
+
     /// Pause every fire (`on`), or resume them from `now`. Whether it changed.
     pub fn pause(&mut self, on: bool, now: u64) -> bool {
         if self.paused == on {
@@ -325,7 +339,7 @@ impl Routines {
         }
         self.paused = on;
         if !on {
-            self.resumed = now;
+            self.resumed = self.resumed.max(now);
         }
         true
     }
@@ -693,10 +707,10 @@ mod tests {
             m.update(arm.clone().sent_by(origin));
         }
         let arms = vec![Arm { name: "ci".into(), hash: "h1".into(), at: 0, fired: None, missed: false }];
-        let restore = Action::SetRoutineArms { arms: arms.clone(), paused: false };
+        let restore = Action::SetRoutineArms { kept: Kept { arms: arms.clone(), ..Kept::default() } };
         assert_eq!(m.refusal(&restore, Origin::Socket), Some(SHELLS_ALONE));
         assert!(m.routines.arms.is_empty());
-        assert_eq!(m.update(arm), [Effect::SaveRoutineArms { arms: arms.clone(), paused: false }]);
+        assert_eq!(m.update(arm), [Effect::SaveRoutineArms { kept: Kept { arms: arms.clone(), ..Kept::default() } }]);
         // A read after its time: due, so the shell's loop ticks (`Model::due`).
         m.update(set(Some(60_000)).sent_by(Origin::System));
         assert!(m.due(60_000));
@@ -712,7 +726,10 @@ mod tests {
         let started = effects.iter().any(|e| matches!(e, Effect::StartAgent { task: Subject::Task(id), cwd, .. } if *id == task.id && cwd.as_deref() == Some("/r")));
         assert!(started, "{effects:?}");
         let fired = vec![Arm { fired: Some(60_000), ..arms[0].clone() }];
-        assert!(effects.contains(&Effect::SaveRoutineArms { arms: fired, paused: false }), "{effects:?}");
+        assert!(
+            effects.contains(&Effect::SaveRoutineArms { kept: Kept { arms: fired, ..Kept::default() } }),
+            "{effects:?}"
+        );
         assert_eq!((m.space(), m.talk.is_none()), (&shown, true));
         // Its next time while that run is in a turn: passed over, not filed.
         let run = Subject::Task(task.id);
@@ -751,6 +768,11 @@ mod tests {
         assert_eq!((routines.due(15_000), routines.next_due()), (vec![], None));
         routines.set(vec![Routine { last_due: Some(20_000), ..cron("ci", Some(30_000)) }], Vec::new());
         assert_eq!(routines.due(20_000), vec![("ci".to_string(), 20_000, false)]);
+        // The resume is kept: started again within the time's grace, it still makes up none.
+        let mut again = Routines { dir: Some("/r".into()), ..Routines::default() };
+        again.restore(routines.kept());
+        again.set(vec![Routine { last_due: Some(10_000), ..cron("ci", Some(20_000)) }], Vec::new());
+        assert_eq!((again.resumed, again.due(16_000)), (15_000, vec![]));
     }
 
     #[test]
@@ -760,20 +782,29 @@ mod tests {
         let mut m = Model::default();
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
-        let (pause, stop) = (Action::RoutinesPause { on: true }, Action::RoutineStop { name: "ci".into() });
+        let (pause, stop) = (Action::RoutinesPause { on: true, now: 0 }, Action::RoutineStop { name: "ci".into() });
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!((m.refusal(&pause, origin), m.refusal(&stop, origin)), (Some(USERS_ALONE), Some(USERS_ALONE)));
         }
         // Kept with the arms, as one file.
-        assert_eq!(m.update(pause.clone()), [Effect::SaveRoutineArms { arms: Vec::new(), paused: true }]);
+        assert_eq!(
+            m.update(pause.clone()),
+            [Effect::SaveRoutineArms { kept: Kept { paused: true, ..Kept::default() } }]
+        );
         assert_eq!(m.update(pause), []);
         // Stop with no run at work: nothing. With one: its agent stopped, the task kept.
         assert_eq!(m.update(stop.clone()), []);
         m.update(Action::RoutineRun { name: "ci".into() });
         let run = Subject::Task(m.routine_last("ci").map(|t| t.id).expect("a run"));
         m.update(Action::AgentStarted { task: run.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        assert!(m.routine_stoppable("ci"));
         assert!(m.update(stop).contains(&Effect::StopAgent { task: run.clone() }));
-        assert!(m.routine_last("ci").is_some());
+        // Its agent gone, its task kept (needing the user): ▶ again, not ■.
+        m.update(Action::AgentExited { task: run }.sent_by(Origin::System));
+        assert!(m.routine_last("ci").is_some() && !m.routine_stoppable("ci"));
+        // An instance with no routines folder (another holds the lock) pauses nothing.
+        m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
+        assert_eq!(m.update(Action::RoutinesPause { on: false, now: 0 }), []);
     }
 
     #[test]
@@ -850,7 +881,10 @@ mod tests {
         assert_eq!(m.refusal(&Action::RoutineArmsChanged, Origin::Socket), Some(SHELLS_ALONE));
         for _ in 0..2 {
             let effects = m.update(Action::RoutineArmsChanged.sent_by(Origin::System));
-            assert!(effects.contains(&Effect::SaveRoutineArms { arms: arms.clone(), paused: false }), "{effects:?}");
+            assert!(
+                effects.contains(&Effect::SaveRoutineArms { kept: Kept { arms: arms.clone(), ..Kept::default() } }),
+                "{effects:?}"
+            );
         }
         let asked: Vec<_> = m.tasks.list.iter().filter(|t| t.title == CHANGED).collect();
         assert_eq!(asked.len(), 1);

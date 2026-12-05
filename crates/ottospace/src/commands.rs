@@ -204,10 +204,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| match this.on(Feature::Routines) {
-                true => {
-                    let pause = Action::RoutinesPause { on: !this.model.routines.paused };
-                    this.dispatch(pause, this.input, window, cx);
-                }
+                true => this.routines_pause(window, cx),
                 false => cx.propagate(),
             }))
             .on_action(

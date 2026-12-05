@@ -2439,9 +2439,10 @@ const MAKERS: &[Make] = &[
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
         };
-        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect(), paused: g.rng.one_in(4) }
+        let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
+        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
     },
-    |g| Action::RoutinesPause { on: g.rng.coin() },
+    |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
     |g| {
@@ -6756,15 +6757,14 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
-                Effect::SaveRoutineArms { arms, paused } => {
+                Effect::SaveRoutineArms { kept } => {
                     let armed = origin == Origin::User
                         && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
-                    ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
-                    ensure!(*paused == m.routines.paused, "{action:?} wrote a pause the model does not hold");
+                    ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -7787,6 +7787,10 @@ fn code(sent: &Envelope) -> String {
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
         return format!("focus_propose({week:?}, {areas:?}, {provenance:?}, {now}).sent_by(Origin::{:?})", sent.origin);
     }
+    if let Action::SetRoutineArms { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("set_routine_arms({kept:?}).sent_by(Origin::{:?})", sent.origin);
+    }
     if let Action::RestoreFocus { kept } = &sent.action {
         let kept = serde_json::to_string(kept).unwrap_or_default();
         return format!("restore_focus({kept:?}).sent_by(Origin::{:?})", sent.origin);
@@ -8110,6 +8114,11 @@ fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action 
     let read = "a proposal is JSON";
     let (areas, provenance) = (serde_json::from_str(areas).expect(read), serde_json::from_str(provenance).expect(read));
     Action::FocusPropose { week: week.into(), areas, provenance, now }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn set_routine_arms(kept: &str) -> Action {
+    Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet

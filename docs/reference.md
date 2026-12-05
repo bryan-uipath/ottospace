@@ -1894,8 +1894,8 @@ nothing. Event and watch triggers are listed, not armed.
 **Pause** in the section's header (or Pause or Resume Routines, in the View menu and the palette)
 stops every fire: armed rows say `paused`, the rail's cell shows ⏸, and runs at work go on. It is
 kept in `routines.json` over a restart. **Resume** fires from the next scheduled time: a time
-passed while paused is not made up. While a run is at work (`running`, `needs you`), ■ replaces
-▶ and stops its agent, as its conversation's Stop does; the task stays. Only you pause, resume or
+passed while paused is not made up, also after a restart. While a run's agent runs, ■ replaces
+▶ and stops it, as its conversation's Stop does; the task stays. Only you pause, resume or
 stop: a client's click does none of them.
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is

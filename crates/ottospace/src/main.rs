@@ -1677,9 +1677,7 @@ impl Workspace {
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
                 // After them: none can write the armed routines after this.
-                let routines = &this.model.routines;
-                this.routines
-                    .quit(&ottospace_core::routines::Kept { arms: routines.arms.clone(), paused: routines.paused });
+                this.routines.quit(&this.model.routines.kept());
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -2734,9 +2732,8 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::SaveRoutineArms { arms, paused } => {
-                    let kept = ottospace_core::routines::Kept { arms: arms.clone(), paused: *paused };
-                    if let Err(err) = self.routines.save(&kept) {
+                Effect::SaveRoutineArms { kept } => {
+                    if let Err(err) = self.routines.save(kept) {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }

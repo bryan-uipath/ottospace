@@ -2517,13 +2517,13 @@ pub enum Action {
     },
     /// `routines.json` read at start: the routines armed, and whether all are paused. The shell's alone.
     SetRoutineArms {
-        arms: Vec<crate::routines::Arm>,
-        paused: bool,
+        kept: crate::routines::Kept,
     },
-    /// Pause all routines (`on`): none fires, runs at work go on. Or resume: times passed while
-    /// paused are not made up. Only the user's.
+    /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
+    /// time, not the last tick's): times passed while paused are not made up. Only the user's.
     RoutinesPause {
         on: bool,
+        now: u64,
     },
     /// Stop the routine `name`'s run at work, as its conversation's Stop does. Only the user's.
     RoutineStop {
@@ -4408,8 +4408,7 @@ pub enum Effect {
     },
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
-        arms: Vec<crate::routines::Arm>,
-        paused: bool,
+        kept: crate::routines::Kept,
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
@@ -9238,20 +9237,18 @@ impl Model {
                     effects.push(self.save_routines());
                 }
             }
-            Action::SetRoutineArms { arms, paused } => {
-                self.routines.set_arms(arms);
-                self.routines.paused = paused;
-            }
-            Action::RoutinesPause { on } => {
-                if self.routines.pause(on, self.now) {
+            Action::SetRoutineArms { kept } => self.routines.restore(kept),
+            // Only the instance that runs routines (it holds their folder) pauses them.
+            Action::RoutinesPause { on, now } => {
+                if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
                     effects.push(self.save_routines());
                 }
             }
+            // Every run of it: `TaskStop` ends an agent, or a resume still on its way.
             Action::RoutineStop { name } => {
                 let runs =
                     self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| Subject::Task(task.id));
-                let at_work: Vec<Subject> = runs.filter(|run| self.agent_runs(run)).collect();
-                for id in at_work {
+                for id in runs.collect::<Vec<_>>() {
                     self.act(Action::TaskStop { id }, effects);
                 }
             }
@@ -10750,7 +10747,7 @@ impl Model {
 
     /// `routines.json` as the model holds it.
     fn save_routines(&self) -> Effect {
-        Effect::SaveRoutineArms { arms: self.routines.arms.clone(), paused: self.routines.paused }
+        Effect::SaveRoutineArms { kept: self.routines.kept() }
     }
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
@@ -10830,6 +10827,15 @@ impl Model {
             let run = Subject::Task(task.id);
             let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
             self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+        })
+    }
+
+    /// A run of the routine `name` can be stopped: its agent runs, or a resume of it is on its way.
+    /// Its row offers ■ then, ▶ otherwise.
+    pub fn routine_stoppable(&self, name: &str) -> bool {
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
+            let run = Subject::Task(task.id);
+            self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&task.id)
         })
     }
 
@@ -14094,9 +14100,9 @@ mod tests {
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
-            Action::RoutinesPause { on: true },
+            Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
-            Action::SetRoutineArms { arms: Vec::new(), paused: false },
+            Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::RoutineArmsChanged,
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },

@@ -23516,6 +23516,9 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
     otto.user_click(stop);
     otto.wait_for("its agent stopped", |o| (!live(o)).then_some(()));
     assert_eq!(tasks(&otto).len(), 1);
+    // Its task kept, needing the user: ▶ is back, to run it again.
+    otto.wait_for("▶ back", |o| o.control_opt("routine-run:0"));
+    assert!(otto.control_opt("routine-stop:0").is_none());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
