@@ -552,6 +552,7 @@ web_app="$HOME/Applications/ottospace Web.app"
 lite_id="$("$bin/ottospace")"
 run "$osi" install stable
 check "a release without a web build: says so" says "no web build at"
+check "with no hint to add --lite" not_says "add --lite"
 run "$osi" install main
 check "main without a web build: says so" says "no web build at"
 check "and changes nothing" [ "$("$bin/ottospace")" = "$lite_id" ]
@@ -575,6 +576,11 @@ run "$osi" current
 check "current names the kind" says "kind:      web"
 run "$osi" list
 check "list reads main's web build" says "1111111  ready  (installed)"
+# A release carries the same web files (release.yml).
+cp "$main_dir"/BUILD-web "$main_dir"/SHA256SUMS-web "$main_dir/ottospace-$target-web.app.zip" "$work/releases/latest/download/"
+run "$osi" install stable
+check "stable installs a release's web build" eval 'state_has "channel=stable" && state_has "kind=web" && app_is W1'
+run "$osi" install main
 publish_web_main W2 "$(commit 2)"
 run "$osi" update
 check "update follows the web build" app_is W2
