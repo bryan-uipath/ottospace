@@ -389,6 +389,32 @@ fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close
     assert!(reply["state"]["layout"].is_null() && has(&reply, &json!({"kind": "workbook", "id": 1})), "{reply}");
 }
 
+/// Tabs in panes (`pane_tabs`): a task's conversation opens as a pane, drawn in it, no drawer;
+/// the user's ⌘W on it collapses the conversation.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_conversation_is_a_pane() {
+    let otto = Otto::launch_with("pane-tabs-talk", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    otto.call(json!({"cmd": "split"}));
+    otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let r = otto.wait_for("the conversation in its pane", |o| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        let pane = panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].as_u64()?;
+        (r["state"]["focused"] == pane).then_some(r)
+    });
+    let pane = r["state"]["focused"].to_string();
+    let (b, talk) = (rect(&r["bounds"][&pane]), otto.control("talk"));
+    assert!(talk[0] >= b[0] - 1. && talk[0] + talk[2] <= b[0] + b[2] + 1., "drawn in its pane: {talk:?} in {b:?}");
+    assert!(r["overlays"]["drawer"].is_null(), "no drawer: {}", r["overlays"]);
+    let reply = otto.user_key("cmd-w");
+    assert!(reply["state"]["panes"].as_array().is_some_and(|p| p.iter().all(|p| p["kind"]["type"] != "conversation")));
+    assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
+}
+
 /// Tabs in panes (`pane_tabs`): a workspace kept with two top-row tabs comes back, the flag on,
 /// as one layout: the first tab's terminal kept behind the focused pane of the second, on show.
 #[test]

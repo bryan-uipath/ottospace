@@ -1,0 +1,8 @@
+# Tabs in panes: a task's conversation is a tab of the focused pane, not the drawer.
+{"cmd":"task_new","line":"fix the login loop"}
+{"cmd":"open_space","space":{"kind":"task","id":1}}
+{"cmd":"split"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":300}
+{"shot":"conversation"}
