@@ -111,7 +111,8 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘/ | The keys, by what you are doing, the ones you have not learned first; in list or visual mode that mode's own keys come first. A bar under a key shows how much you use it. Keys you use often fold into `Known · n` at the bottom: a click or ↵ opens it. A key unused for about eight days comes back up. In a small window the list scrolls: J / K or the arrows, space or Page Down / Page Up, Home / End |
 | ⌘⇧P | [Command palette](#command-palette): run any command of the menu bar by name. Type to filter, ↑/↓ or ⌃N/⌃P move, ↵ runs, Esc or ⌘⇧P closes |
 | ⌘⇧X | [File explorer](#file-explorer) of the checkout on show, beside the focused pane |
-| ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); on a web pane, its address. A web pane's header has ‹ › ↻, ↗ (the page in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`), ↵ goes there. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
+| ⌥⌘I / ⌥⌘⇧I | In the web bundle: the focused page's DevTools in a pane right of / below it (also Inspect Page and Inspect Page Below in the Pane menu and the palette); one open already is focused, and on DevTools the key goes back to its page. Chromium's own DevTools page, connected to the page through a WebSocket on 127.0.0.1 at a secret path. Its page closed, the pane stays and says so; a restart brings it back empty |
+| ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`), ↵ goes there. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
 | ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward |
@@ -139,7 +140,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌃G | In the composer or the new-task box: its text in your editor (`$VISUAL`, else `$EDITOR`, else `vi`, as Open Settings runs it), in the drawer: the editor takes the conversation's place (the drawer widens to 60 columns if it is narrower). Save and quit: the text is back in the composer (one trailing newline dropped), nothing sent; quit with an error, or save nothing new: as it was. ⌃G again while it runs goes back to it. A permission card that arrives meanwhile shows under the editor, which keeps the keyboard: click the card to answer it (`a`, `d`), ⌃G to go back. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in your editor](#compose-in-your-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
-| ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again |
+| ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
 | ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | Next task: the space and chat of the first task that needs you. With the `decisions` [flag](#features) on, what needs you next: [Decisions](#decisions) while a card waits, else the next task |
@@ -1503,6 +1504,15 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
 - The drawer folds into its rail on ⌘⇧R, →| or its rail item, a click outside it, or the keyboard
   leaving it for a pane. Esc in a conversation is still the agent's. A capture's draft keeps it open.
 - Both may be open at once, each over its own side; one click outside both closes both.
+- The sidebar's right edge drags its width (200 to 600 points, 260 at first, at most half the
+  window); `layout.json` keeps it.
+- The pin in the sidebar's header (or Pin or Float the Sidebar) docks it beside the panes, which
+  make room for it: a click outside, a row chosen, Esc or the keyboard leaving it keeps it open; only
+  ⌘⇧L, ← or its section's icon closes it. A client's step never opens it by the way (the panes would
+  move), but a restart opens it again as it was (not Calendar, Projects or Routines, which no
+  restart opens). Only the user pins it. `layout.json` keeps the pin;
+  the state's `sidebar_pinned` says it, and `overlays.sidebar` is its rect beside the panes. A
+  client's opening or closing of it is refused: the panes would move.
 - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
   "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
   takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,
@@ -1646,7 +1656,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`) or a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it. A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
 | `agent_mode` | The level of every app pane, for every task, unless you picked one with the robot in its header: `act`, `see` or `off`. Whoever opened the pane, in whatever workspace. A level you picked is kept over a restart and in a tab mark, and comes back once a window of the same app fills the pane | `act` |
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks), `translate_runner` (`claude`, the one that runs with no tools), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
-| `summarize` | Short task names (`task_names` flag): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes). A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. The summarizer gets the title alone | `claude`, `haiku` |
+| `summarize` | Short task names (`task_names` flag): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes). A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its last exchanges and pull request), and `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`) | `claude`, `haiku`, `[]` |
 | `conversation_view` | How the drawer shows a Claude Code conversation: `native` (drawn by ottospace: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick. Codex always shows in a terminal for now | `native` |
 | `workbook_scrollback_lines` | How many of a terminal's last lines a [workspace](#workspaces), and the [restored layout](#restoring-the-layout), keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
@@ -1709,10 +1719,14 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `city_wall_names` | Experimental | off | Names drawn in the city: The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city) |
 | `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |
 | `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
-| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task |
+| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
-| `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default); its card keeps the title |
+| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
+| `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
+| `pane_tabs` | Experimental | off | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
+| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. Sends the task's text to that model |
+| `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 
 - `decisions` off: ⌘J is the next task only, no Decisions command or menu item, and one open
   closes. On, see [Decisions](#decisions) (design: [attention/decisions.md](ai/attention/decisions.md)).
@@ -1827,20 +1841,57 @@ Its ▶ runs it now: a task named for the routine, in the routines folder, its a
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
-runs Claude's default model, and an ottobot alias (`investigate`) the default agent. Every run asks
-for permissions, `bypassPermissions` or not: a prompt makes its task need you. ottobot's
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A run asks
+for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
+and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
+bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
+the run since it started and nobody edited it (skills, images, its words). ottobot's
 `$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
 what it would have written. The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
 with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
-client's click, ↵ or label runs nothing. Nothing fires by itself yet.
+client's click, ↵ or label runs nothing.
+
+A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
+armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
+fires nothing, a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
+`~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
+does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
+(see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs
+is the file as it is then. Each scheduled time fires once, never twice after a restart, and a cron
+more often than the reads fires at most once a read. ottospace keeps the armed routines in memory
+and never reads `routines.json` again while it runs: when it finds the file written by something
+else (a run's agent could, to arm a file of its own), it writes it back as you set it and a task
+`routines.json was changed outside ottospace` needs you. It checks when it reads the folder, before
+each write, and at quit (then written back and logged, with no task). It guards only while ottospace runs: a write while it is closed, or before a crash, is read at the next start. Two ottospace on one folder: only the first runs routines (`routines.lock`). While a run of it is starting or in a turn
+(also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
+minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
+nothing. Event and watch triggers are listed, not armed.
 The run is a task like any other, in Tasks. ottospace reads the
-folder only while the section is open (on opening, then every 10 s): no link is followed, hidden
+folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
+armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
-file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire and
-`bypass`, never a name, file or model (design: [routines.md](ai/routines.md)).
+file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
+`bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
+[routines.md](ai/routines.md)).
+
+### Skills
+
+With `skills` on, Skills on the rail, under Repos, lists the skills your agents can load: each
+folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
+Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
+workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
+you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
+per runner (Agents, Claude, Codex, Claude plugins); in each, the workspace's first (`workspace` on
+the row), then the global ones, by name. A skill listed through a link (`~/.codex/skills/x` →
+`~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
+the description and file. A click or ↵ opens its `SKILL.md` in a viewer. Read only while the section
+is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 600
+skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a folder) and each row's
+`runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
+`OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
 ### Code city
 

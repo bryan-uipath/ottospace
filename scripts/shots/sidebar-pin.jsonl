@@ -1,0 +1,16 @@
+# The sidebar pinned beside the panes: they make room for it, and a click on a pane leaves it open.
+# Made-up task titles and terminal lines.
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo build log\r"}
+{"cmd":"task_add","title":"Move the login retry loop behind the session refresh","state":"running"}
+{"cmd":"task_add","title":"Tidy the flaky upload test"}
+{"section":"tasks"}
+{"settle":500}
+{"shot":"floating"}
+{"click":"bar:pin"}
+{"settle":500}
+{"shot":"pinned"}
+{"click":"pane:1"}
+{"settle":500}
+{"shot":"pinned-after-click"}

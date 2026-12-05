@@ -107,6 +107,8 @@ pub enum Request {
     },
     /// A new tab of Workspace, selected.
     NewTab,
+    /// With `pane_tabs`: a new, empty tab in the focused pane, shown; what it showed is kept behind it.
+    PaneTabNew,
     /// Selects a tab by its index in `state.tabs`, and with it its space (a hidden one comes back).
     SelectTab {
         index: usize,
@@ -983,6 +985,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 /// no request of its own; what only reads the state answers with its part empty.
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
+        Request::PaneTabNew => Feature::PaneTabs,
         Request::DecisionFile { .. }
         | Request::DecisionWithdraw { .. }
         | Request::Decision { .. }

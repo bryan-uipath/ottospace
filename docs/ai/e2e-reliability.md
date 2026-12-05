@@ -87,9 +87,9 @@ Twice a test passed locally and failed on CI only because CI's screen is 1024 po
 `OTTOSPACE_E2E`, gives a local run that window; macOS keeps one larger than the screen no larger,
 as on CI.
 
-With CI's runners backed up, pull requests merge on local evidence. The rule: before one does,
-`scripts/e2e-for --run --ci-size` runs the e2e tests the change can affect, at CI's window, one at
-a time under nextest, and its summary goes in the pull request. The selection is a table, not
+Pull requests merge on the smoke set (`--smoke`); main's run and the nightly one catch the rest.
+For more, `scripts/e2e-for --run --ci-size` runs the e2e tests the change can affect,
+at CI's window, one at a time under nextest, and its summary goes in the pull request. The selection is a table, not
 analysis: tests the diff adds or changes in `e2e.rs` (and the tests that name a helper it
 changes, through other helpers too), the tests of each changed path's area
 (`scripts/e2e-for.areas`: a path regex, a test-name regex), and a smoke set. `main.rs`,

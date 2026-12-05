@@ -75,7 +75,7 @@ impl Model {
     /// swap since leaves the mark as it was).
     fn mark_level(&mut self, pane: PaneId) {
         let Some(at) = self.tabs.iter().position(|tab| Some(tab.id) == self.tab_of(pane)) else { return };
-        let (tab, leaves) = (self.tabs[at].id, self.tab_panes().swap_remove(at));
+        let (tab, leaves) = (self.tabs[at].id, self.tab_leaves().swap_remove(at));
         let Some(place) = leaves.iter().position(|id| *id == pane) else { return };
         let Some(live) = self.pane(pane).map(|open| open.kind.clone()) else { return };
         let kept = self.agent.kept(pane).and_then(|kept| serde_json::to_value(kept).ok());
