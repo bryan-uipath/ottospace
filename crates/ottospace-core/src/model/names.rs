@@ -184,9 +184,10 @@ impl Model {
     }
 
     /// The summarizer's brief for reply `item` of task `id`, if it reads as one
-    /// (`Summary::parse`: its links only those its input held, on GitHub or `hosts`). Its
+    /// (`Summary::parse`: its links only those its input held, on GitHub or `summarize.hosts`). Its
     /// `needs_you` is the task's needs line.
-    pub(super) fn task_summarized(&mut self, id: TaskId, item: u64, answer: Result<String, String>, hosts: &[String]) {
+    pub(super) fn task_summarized(&mut self, id: TaskId, item: u64, answer: Result<String, String>) {
+        let hosts = &self.brief_hosts;
         let seen = self.brief_urls.iter().find(|(task, at, _)| (*task, *at) == (id, item)).map(|(_, _, urls)| urls);
         let Some(seen) = seen else { return };
         let Ok(brief) = answer.and_then(|answer| crate::summary::Summary::parse(&answer, seen, hosts)) else {
@@ -219,8 +220,15 @@ impl Model {
 
     /// Artifact `n`'s link in task `id`'s brief, if its host is still allowed (`summary::on_hosts`).
     pub fn brief_link(&self, id: TaskId, n: usize) -> Option<&str> {
-        let url = self.brief(id)?.artifacts.get(n)?.url.as_deref()?;
-        crate::summary::on_hosts(url, &self.brief_hosts).then_some(url)
+        self.brief_links(id).into_iter().nth(n).flatten()
+    }
+
+    /// Each artifact's link in task `id`'s brief, `None` where it has none or its host is no
+    /// longer allowed: what is drawn, opened and copied as a link.
+    pub fn brief_links(&self, id: TaskId) -> Vec<Option<&str>> {
+        let Some(brief) = self.brief(id) else { return Vec::new() };
+        let allowed = |url: &&str| crate::summary::on_hosts(url, &self.brief_hosts);
+        brief.artifacts.iter().map(|artifact| artifact.url.as_deref().filter(allowed)).collect()
     }
 
     /// The user's `act` on task `id`'s summary row.
@@ -242,8 +250,8 @@ impl Model {
             Act::Copy => {
                 let Row::Ready(brief) = row else { return };
                 let mut brief = brief.clone();
-                for artifact in &mut brief.artifacts {
-                    artifact.url = artifact.url.take().filter(|url| crate::summary::on_hosts(url, &self.brief_hosts));
+                for (artifact, link) in brief.artifacts.iter_mut().zip(self.brief_links(id)) {
+                    artifact.url = link.map(str::to_string);
                 }
                 let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
                 effects.push(Effect::CopyText { text: brief.markdown(title) });
@@ -504,8 +512,8 @@ mod tests {
     }
 
     fn summarized(m: &mut Model, id: u32, item: u64, answer: &str, hosts: &[&str], origin: Origin) {
-        let hosts = hosts.iter().map(|host| host.to_string()).collect();
-        m.update(Action::TaskSummarized { id, item, answer: Ok(answer.into()), hosts }.sent_by(origin));
+        m.brief_hosts = hosts.iter().map(|host| host.to_string()).collect();
+        m.update(Action::TaskSummarized { id, item, answer: Ok(answer.into()) }.sent_by(origin));
     }
 
     const PR: &str = "https://github.com/o/r/pull/12";
@@ -590,7 +598,7 @@ mod tests {
         hosts(&mut m, r#""made-up.atlassian.net""#);
         let id = m.tasks.list[0].id;
         said(&mut m, id, &format!("Opened {PR} for APP-4 ({JIRA}). Merge?"));
-        let act = |m: &mut Model, act: Act, origin: Origin| m.update(Action::Brief { id, act }.sent_by(origin));
+        let act = |m: &mut Model, does: Act, origin: Origin| m.update(Action::Brief { id, does }.sent_by(origin));
         act(&mut m, Act::Toggle, Origin::User);
         assert!(!m.brief_open(id), "nothing to open yet");
         let (_, item, _) =

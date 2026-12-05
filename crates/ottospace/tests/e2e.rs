@@ -23654,6 +23654,12 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     otto.user_click(middle(otto.control("talk:brief-copy")));
     let copied = now(&otto)["copied"].as_str().unwrap_or_default().to_string();
     assert!(copied.contains(&format!(r"[\#12]({PR})")) && copied.contains("Made-up fix done"), "{copied}");
+    // Its sneak label, typed by the user, is its click: it folds.
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:brief-toggle").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
+    assert_eq!(summary(&now(&otto))["open"], false, "folded by its label");
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
     // ↻ asks again: folded, on its way, and the stand-in is called once more.
     otto.user_click(middle(otto.control("talk:brief-refresh")));
     otto.wait_for("asked again", |o| {
