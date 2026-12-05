@@ -189,7 +189,8 @@ impl Model {
             // The drawer on the transcript, idle or on (the pane's dot, the menu bar's Show): in
             // its pane's tab while one is on.
             Action::ListenShow { on: true } => {
-                if let Some(pane) = self.listen.pane() {
+                // Over the left rail it shows where the user is (`tools_left`), as the drawer rail's did.
+                if let Some(pane) = self.listen.pane().filter(|_| !self.tools_left()) {
                     self.show_tab_of(pane, effects);
                 }
                 self.listen.shown = self.listen_item();

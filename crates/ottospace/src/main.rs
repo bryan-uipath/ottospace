@@ -7238,30 +7238,40 @@ impl Workspace {
             .overflow_hidden()
             .flex()
             .flex_col()
-            // Calendar only while a calendar feed is set.
-            .children(SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate().map(
-                |(i, (section, icon, label))| {
-                    let (section, label) = (*section, *label);
-                    let active = open == Some(section);
-                    let accent = active.then_some(theme::PRIMARY);
-                    let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
-                    ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
-                        .child(svg().path(*icon).size(px(20.)).text_color(rgb(if active {
-                            theme::TEXT
-                        } else {
-                            theme::MUTED
-                        })))
-                        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
-                        .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
-                        .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
-                        .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
-                        .child(self.controls.mark(rail_id(label)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
-                        }))
-                },
-            ))
-            .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER)))
+            // The sections scroll in a short window: the tools under them stay in view.
+            .child(
+                div()
+                    .id("rail-sections")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    // Calendar only while a calendar feed is set.
+                    .children(SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate().map(
+                        |(i, (section, icon, label))| {
+                            let (section, label) = (*section, *label);
+                            let active = open == Some(section);
+                            let accent = active.then_some(theme::PRIMARY);
+                            let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
+                            ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
+                                .child(svg().path(*icon).size(px(20.)).text_color(rgb(if active {
+                                    theme::TEXT
+                                } else {
+                                    theme::MUTED
+                                })))
+                                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
+                                .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+                                .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
+                                .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+                                .child(self.controls.mark(rail_id(label)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
+                                }))
+                        },
+                    ))
+                    .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER))),
+            )
             .children(self.rail_tools(cx))
     }
 

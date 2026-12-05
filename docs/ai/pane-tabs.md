@@ -231,9 +231,11 @@ never an origin of its own.
    - 5c, as built: no drawer rail under the flag (`rail_of` empty, `drawer_rail_width` 0). The
      transcript is a tool at the left rail's foot (`rail:transcript`), under a divider; its click
      shows the transcript over the panes from the left rail, sliding as a section does, and hides
-     it again, as its header's ← does. A section opened takes its place, and it the section's
-     (`settle_overlays`); a click outside hides it. The conversation's keys in its pane hide it no
-     longer (`listen_hidden`). ⌘⇧R and ⌘⌥] / ⌘⌥[ keep their meaning for now.
+     it again, as its header's ← does, without bringing up its source pane's tab. A section
+     opened takes its place, and it the section's, pinned or not (`settle_overlays`); a click
+     outside hides it. The conversation's keys in its pane hide it no longer (`listen_hidden`).
+     The sections scroll in a short window, the tool stays in view. ⌘⇧R and ⌘⌥] / ⌘⌥[ keep their
+     meaning for now: they pick from what the rail held (`rail_items_of`).
 6. The new task's animation.
 7. Flag on by default; the old top-row tabs and drawer deleted.
 

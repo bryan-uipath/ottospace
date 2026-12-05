@@ -127,12 +127,14 @@ impl Workspace {
         // Pinned, the sidebar is beside the panes (`docked`), no overlay: it neither slides nor floats.
         let pinned = self.model.sidebar_pinned;
         let section = self.model.sidebar.filter(|_| !pinned);
-        // The transcript over the left rail (`tools_left`), over a pinned sidebar too.
-        let transcript = self.model.transcript_left() && section.is_none();
+        // The transcript over the left rail (`tools_left`): never with a section open.
+        let transcript = self.model.transcript_left();
         let (left, right) = (section.is_some() || transcript, drawer.is_some());
         let none_kept = self.slides.section.is_none() && !self.slides.transcript;
+        // Pinned, a section neither slides nor floats; the transcript still does.
+        let docked = pinned && !transcript && !self.slides.transcript;
         let ((l, left_moves), (r, right_moves)) = (
-            self.slides.left.step(left, calm || (pinned && !transcript) || (!left && none_kept), SLIDE_MS),
+            self.slides.left.step(left, calm || docked || (!left && none_kept), SLIDE_MS),
             self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),
         );
         if left_moves || right_moves {
@@ -148,6 +150,8 @@ impl Workspace {
             (self.slides.section, self.slides.transcript) = (None, false);
         }
         let width = self.slides.sidebar;
+        // What the drawer noted it drew (`kept`) stays its own: the transcript drawn here is not the drawer's.
+        let kept = self.slides.kept.get();
         let body = match section.or(self.slides.section.filter(|_| left_moves)) {
             Some(section) => Some(self.render_bar(section, cx).into_any_element()),
             None if transcript => self.render_listen_view(width, cx),
@@ -160,6 +164,7 @@ impl Workspace {
             }
             None => None,
         };
+        self.slides.kept.set(kept);
         let bar = body.map(|body| self.overlay(body, true, width, (crate::TOP_BAR, crate::RAIL, l), cx));
         // Docked, only its edge is over the panes.
         let bar =

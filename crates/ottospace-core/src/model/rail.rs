@@ -64,9 +64,14 @@ impl Model {
     /// The rail of space `of`. With tabs in panes there is none: tasks are panes, the transcript
     /// is at the left rail's foot (`transcript_left`).
     pub fn rail_of(&self, of: &Owner) -> Vec<RailItem> {
-        if self.features.on(crate::features::Feature::PaneTabs) {
+        if self.tools_left() {
             return Vec::new();
         }
+        self.rail_items_of(of)
+    }
+
+    /// What the rail holds, drawn or not: ⌘⇧R and ⌘⌥] / ⌘⌥[ pick from it with tabs in panes too.
+    fn rail_items_of(&self, of: &Owner) -> Vec<RailItem> {
         let front = self.front(of);
         let done = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| task.state == State::Done);
         let shown = |id: &TaskId| (Some(*id) == front || !done(id)) && !self.put_away(*id);
@@ -78,7 +83,7 @@ impl Model {
     /// The item the drawer shows, while there is a rail: the transcript while it is shown, else
     /// the task in front.
     pub fn rail_selected(&self) -> Option<RailItem> {
-        let rail = self.rail();
+        let rail = self.rail_items_of(self.space());
         let shown = match self.listen.shown {
             true => Some(RailItem::Transcript),
             false => self.front(self.space()).map(|id| RailItem::Task { id }),
@@ -136,7 +141,7 @@ impl Model {
     /// The inspector closes and the new-task box's line is kept: they were in its place. A
     /// capture's draft stays until kept or discarded. An item not on the rail: nothing.
     pub(super) fn rail_select(&mut self, item: RailItem, effects: &mut Vec<Effect>) {
-        if !self.rail().contains(&item) {
+        if !self.rail_items_of(self.space()).contains(&item) {
             return;
         }
         self.inspector = None;
@@ -162,7 +167,7 @@ impl Model {
     /// The next (positive) or previous item of the rail, from the one selected. It wraps. None
     /// selected (a session's space: no task in front): from the top, or the foot.
     pub(super) fn rail_cycle(&mut self, delta: i32, effects: &mut Vec<Effect>) {
-        let rail = self.rail();
+        let rail = self.rail_items_of(self.space());
         let from = match self.rail_selected().and_then(|item| rail.iter().position(|it| *it == item)) {
             Some(at) => at as i64,
             // Just above the top, or on it: a step lands on the first, or wraps to the last.
@@ -233,6 +238,21 @@ mod tests {
         assert_eq!((m.sidebar, m.listen.shown), (None, true));
         m.update(Action::OverlayDismiss);
         assert!(!m.listen.shown);
+        // Pinned, still one at a time.
+        m.update(Action::SidebarPin);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::ListenShow { on: true });
+        assert_eq!((m.sidebar, m.listen.shown, m.sidebar_pinned), (None, true, true));
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
+        m.update(Action::SidebarPin);
+        m.update(Action::CloseSidebar);
+        // ⌘⇧R and ⌘⌥] keep their meaning without the rail drawn: the transcript, the next task.
+        m.talk = None;
+        m.update(Action::TalkToggle);
+        assert!(m.transcript_left());
+        m.update(Action::TalkCycle { delta: 1 });
+        assert_eq!((m.listen.shown, m.rail_selected()), (false, Some(task(1))));
     }
 
     #[test]

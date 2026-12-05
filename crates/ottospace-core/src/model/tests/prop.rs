@@ -4637,7 +4637,7 @@ fn check_zones(m: &Model) -> Result<(), String> {
     ensure!(placed && transcript.is_some() == (m.listen_item() && !m.tools_left()), "the transcript on {rail:?}");
     // Tabs in panes: no right rail; over the left one, a section or the transcript.
     ensure!(!m.tools_left() || rail.is_empty(), "with tabs in panes, a right rail {rail:?}");
-    let both = m.transcript_left() && m.sidebar.is_some() && !m.sidebar_pinned;
+    let both = m.transcript_left() && m.sidebar.is_some();
     ensure!(!both, "the transcript and section {:?} both over the left rail", m.sidebar);
     let sections = rail.windows(2).all(|two| two[0].section() <= two[1].section());
     ensure!(sections, "the rail's sections out of order: {rail:?}");

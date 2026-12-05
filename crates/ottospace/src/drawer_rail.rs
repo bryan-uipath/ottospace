@@ -237,10 +237,10 @@ impl Workspace {
     /// With tabs in panes, the left rail's foot: under a divider, the transcript, its face as the
     /// drawer rail's was; a click shows it over the panes, again hides it (`tools_left`).
     pub(crate) fn rail_tools(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.model.tools_left() {
+        if !self.model.tools_left() || !self.model.listen_item() {
             return None;
         }
-        let (face, tip) = self.rail_face(RailItem::Transcript).filter(|_| self.model.listen_item())?;
+        let (face, tip) = self.rail_face(RailItem::Transcript)?;
         let shown = self.model.transcript_left();
         let line = div().w(px(20.)).h(px(1.)).bg(rgb(theme::BORDER));
         let divider = div().flex_none().w_full().py(px(8.)).flex().justify_center().border_r_1();
