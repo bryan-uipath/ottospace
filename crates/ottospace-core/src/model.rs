@@ -643,6 +643,8 @@ pub enum Section {
     Projects,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
+    /// The skills the agents can load, global and the workspace's. Only while there is a home.
+    Skills,
 }
 
 impl Section {
@@ -653,6 +655,7 @@ impl Section {
             Section::Apps => Some(Feature::AppsSection),
             Section::Projects => Some(Feature::Projects),
             Section::Routines => Some(Feature::Routines),
+            Section::Skills => Some(Feature::Skills),
             Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
@@ -2500,6 +2503,13 @@ pub enum Action {
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
     },
+    /// There is a home to read skills in (`on`), the workspace folder read (`dir`), and the skills
+    /// as last read (none until a read). The shell's alone.
+    SetSkills {
+        on: bool,
+        dir: Option<String>,
+        listed: Vec<crate::skills::Skill>,
+    },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
     RoutineRun {
@@ -3433,6 +3443,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetSkills { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -3640,6 +3651,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineArm { .. } => Some(Feature::Routines),
+            Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Apps }
             | Action::AppPin { .. }
             | Action::AppHide { .. }
@@ -4056,6 +4068,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetSkills { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -5329,6 +5342,9 @@ pub struct Model {
     /// The Routines section's list. Not in the state: names and files are the user's (`routines_bar`).
     #[serde(skip)]
     pub routines: crate::routines::Routines,
+    /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
+    #[serde(skip)]
+    pub skills: crate::skills::Skills,
     /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
@@ -5615,6 +5631,7 @@ impl Default for Model {
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
+            skills: crate::skills::Skills::default(),
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
@@ -7652,6 +7669,8 @@ impl Model {
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
+            // Nor Skills without a home.
+            Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -8149,6 +8168,12 @@ impl Model {
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine shows its latest run, as a click does.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
+                // ↵ on a skill opens its SKILL.md in a viewer.
+                Some(ListRow::Skill(at)) => {
+                    if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
+                        self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                    }
+                }
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
@@ -8693,7 +8718,8 @@ impl Model {
             Action::ListUndo if self.sidebar == Some(Section::Apps) => self.apps_undo(effects),
             Action::ListUndo if self.sidebar == Some(Section::Workbook) => self.workbook_undo(effects),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
-            Action::ListUndo if matches!(self.sidebar, Some(Section::Projects | Section::Routines)) => {}
+            Action::ListUndo
+                if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
             Action::ListUndo => self.tasks.undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
@@ -9211,6 +9237,13 @@ impl Model {
                 self.routines.set(listed, broken);
                 if !self.routines.on() {
                     self.section_gone(Section::Routines);
+                }
+            }
+            Action::SetSkills { on, dir, listed } => {
+                self.skills.on = on;
+                self.skills.set(dir, listed);
+                if !on {
+                    self.section_gone(Section::Skills);
                 }
             }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
@@ -10695,6 +10728,7 @@ impl Model {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
+            Section::Skills => self.skills.on,
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
@@ -12046,6 +12080,7 @@ impl Model {
                 };
                 self.routines.ordered().into_iter().map(row).collect()
             }
+            Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
             // Each workbook, and the tabs of an unfolded one under it.
             Some(Section::Workbook) => {
                 let mut rows = Vec::new();
@@ -13547,6 +13582,7 @@ mod tests {
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
+        Action::SetSkills { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
@@ -14060,6 +14096,7 @@ mod tests {
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },

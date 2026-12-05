@@ -31,6 +31,7 @@ use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
 use crate::routines::{Armed, Broken, MAX_ROUTINES, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
+use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::transcript::{Event as Said, Outcome, Text, View};
 use crate::workbook::{self, History, Workbook, WorkbookId};
@@ -2428,6 +2429,21 @@ const MAKERS: &[Make] = &[
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
     },
+    |g| {
+        // A few made-up skills, a file sometimes twice, some linked or broken.
+        let skill = |g: &mut Gen| Skill {
+            name: g.text(),
+            description: g.text(),
+            runner: [Group::Agents, Group::Claude, Group::Codex, Group::Plugins][g.rng.below(4)],
+            scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global },
+            at: format!("/listed/{}", g.rng.below(6)),
+            file: format!("/skills/{}/SKILL.md", g.rng.below(6)),
+            source: g.rng.coin().then(|| "/elsewhere".to_string()),
+            why: g.rng.coin().then(|| g.text()),
+        };
+        let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
+        Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
+    },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
@@ -3462,6 +3478,14 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(drawn == rows, "routine rows {drawn} of {rows}");
     let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
     ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");
+
+    // Skills is open, or has the rail's keyboard, only while there is a home; a row each skill.
+    let skills_shown =
+        m.sidebar == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
+    ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
+    ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
+    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.runner, s.scope)).collect();
+    ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
@@ -7707,6 +7731,7 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "Skill",
         "ScreenWindow",
         "Arm",
     ];
@@ -7764,6 +7789,8 @@ fn code(sent: &Envelope) -> String {
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
         ("trigger", "Trigger"),
+        ("runner", "Group"),
+        ("scope", "Scope"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {

@@ -457,8 +457,10 @@ impl Model {
                 .collect(),
             running: self.running_tasks(),
         };
-        // Not the Calendar, Projects or Routines: a build without it could not read the file back.
-        let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects | Section::Routines));
+        // Not the Calendar, Projects, Routines or Skills: a build without it could not read the file back.
+        let section = self
+            .sidebar
+            .filter(|s| !matches!(s, Section::Calendar | Section::Projects | Section::Routines | Section::Skills));
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
         let repos_folded = self.repos_folded.iter().filter(listed).take(MAX_FOLDED).cloned().collect();

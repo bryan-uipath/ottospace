@@ -87,6 +87,7 @@ pub mod setting_ask;
 pub mod settings;
 pub mod shown_rows;
 pub mod sidebar;
+pub mod skills;
 pub mod slot;
 pub mod sneak;
 pub mod sneak_apps;
