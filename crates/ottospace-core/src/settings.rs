@@ -446,6 +446,15 @@ impl Settings {
             if summarize.runner.as_deref().is_some_and(|runner| runner != "claude") {
                 return Err("summarize.runner: only `claude` summarizes (it runs with no tools)".into());
             }
+            // A host as `calendar::host` reads one: letters, digits, dots, dashes; one dot at least.
+            let plain = |host: &String| {
+                host.contains('.')
+                    && *host == host.to_ascii_lowercase()
+                    && crate::calendar::host(&format!("https://{host}")) == Some(host.as_str())
+            };
+            if let Some(bad) = summarize.hosts.iter().find(|host| !plain(host)) {
+                return Err(format!("summarize.hosts: {bad:?} is not a host name (like \"uipath.atlassian.net\")"));
+            }
             if !crate::agents::is_name(summarize.model()) {
                 return Err(not_a_model(&format!("{:?}", summarize.model())));
             }
@@ -750,7 +759,8 @@ pub struct Dictation {
     pub translate_model: Option<String>,
 }
 
-/// What names tasks (`task_names` flag): a few words for a long title.
+/// What names tasks (`task_names` flag): a few words for a long title; and briefs them
+/// (`task_summaries` flag).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summarize {
@@ -760,6 +770,9 @@ pub struct Summarize {
     /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
     #[serde(default)]
     pub model: Option<String>,
+    /// Hosts a brief's links may go to beside `github.com`, exactly: `["uipath.atlassian.net"]`.
+    #[serde(default)]
+    pub hosts: Vec<String>,
 }
 
 impl Summarize {
@@ -1675,7 +1688,7 @@ mod tests {
             wrong,
             [
                 "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names"
+                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
@@ -1710,8 +1723,10 @@ mod tests {
             .with(crate::features::Feature::SystemUsage, false)
             .with(crate::features::Feature::Routines, false)
             .with(crate::features::Feature::AxMode, false)
-            .with(crate::features::Feature::CommentAnywhere, false)
-            .with(crate::features::Feature::TaskNames, false);
+            .with(crate::features::Feature::TaskNames, false)
+            .with(crate::features::Feature::PaneTabs, false)
+            .with(crate::features::Feature::TaskSummaries, false)
+            .with(crate::features::Feature::CommentAnywhere, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
         assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));

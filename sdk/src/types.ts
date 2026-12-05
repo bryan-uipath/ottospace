@@ -193,6 +193,8 @@ export type Feature =
   | "ax_mode"
   | "comment_anywhere"
   | "task_names"
+  | "pane_tabs"
+  | "task_summaries"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -307,7 +309,9 @@ export type PaneKind =
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page (the `web_panes` flag), read-only. Never its URL. */
-  | { type: "web" };
+  | { type: "web" }
+  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -1040,6 +1044,10 @@ export interface RoutineRow {
   next_fire: number | null;
   /** It runs with `bypassPermissions`. */
   bypass: boolean;
+  /** Whether it fires by itself: `changed`, armed but its file changed since (fires nothing). */
+  armed: "off" | "on" | "changed";
+  /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
+  missed: boolean;
   /** Its latest run's task, or null: none yet. */
   run: { task: number; state: TaskState } | null;
   /** Where it was drawn, while the section shows it. */
@@ -1151,6 +1159,8 @@ export interface TaskRow {
   pending: ({ kind: "question"; shown: number; of: number } | { kind: "permission" })[];
   /** The waiting cards past those lines (`+N more`). */
   more: number;
+  /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
+  needs: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */
@@ -1696,6 +1706,8 @@ export interface Model {
   talk: { task: Subject; open: boolean; keys: boolean } | null;
   /** The drawer's width in points. */
   talk_width: number;
+  /** The sidebar's width in points, as dragged. */
+  sidebar_width: number;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */
