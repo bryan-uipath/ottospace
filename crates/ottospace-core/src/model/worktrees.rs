@@ -109,6 +109,16 @@ impl Model {
         self.task_moved(id).or_else(|| self.checkout_at(self.tasks.get(id)?.dir()?))
     }
 
+    /// The Project view's group of a task: its `#project`, else the name of the listed repository
+    /// it works in (a task in a worktree of `ottospace` is in `ottospace`). `None`: neither.
+    pub(crate) fn task_project(&self, task: &crate::tasks::Task) -> Option<String> {
+        if task.project.is_some() {
+            return task.project.clone();
+        }
+        let checkout = self.task_worktree(task.id)?;
+        self.repos.iter().find(|repo| paths(repo).any(|path| path == checkout)).map(|repo| repo.name.clone())
+    }
+
     /// The listed worktree a task's agent moved into, if it did: where it works and starts now.
     pub fn task_moved(&self, id: TaskId) -> Option<&str> {
         let path = self.tasks.get(id)?.worktree.as_deref()?;

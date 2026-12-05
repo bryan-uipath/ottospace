@@ -184,15 +184,20 @@ pub struct TaskSection {
     pub cards: Vec<crate::sessions::Card>,
 }
 
-/// The listed tasks by project, as the Project view groups them: projects by name (whatever the
-/// case of the letters), then the tasks of no project. In each: needs you, running, later, done;
-/// within those, most urgent first, then oldest first. Every task of `inbox` once.
-pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
+/// The listed tasks by project, as the Project view groups them: by `project_of` (its `#project`,
+/// else its repository's name), by name (whatever the case of the letters), then the tasks of
+/// none. In each: needs you, running, later, done; within those, most urgent first, then oldest
+/// first. Every task of `inbox` once.
+pub fn by_project<'a>(
+    inbox: Vec<(Group, &'a Task)>,
+    project_of: impl Fn(&Task) -> Option<String>,
+) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
-        match groups.iter_mut().find(|(project, _)| *project == task.project) {
+        let project = project_of(task);
+        match groups.iter_mut().find(|(p, _)| *p == project) {
             Some((_, tasks)) => tasks.push((group, task)),
-            None => groups.push((task.project.clone(), vec![(group, task)])),
+            None => groups.push((project, vec![(group, task)])),
         }
     }
     let state = |group: Group| Heading::from(group);

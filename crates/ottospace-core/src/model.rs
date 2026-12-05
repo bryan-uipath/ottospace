@@ -11068,10 +11068,10 @@ impl Model {
         }
     }
 
-    /// The Project view as drawn: a group a project, by name, then the tasks of none
-    /// (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
+    /// The Project view as drawn: a group a project (a task of none: its repository), by name,
+    /// then the tasks of neither (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
     pub fn project_groups(&self, now: u64) -> Vec<ProjectGroup> {
-        let groups = tasks::by_project(self.tasks.inbox());
+        let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
         let row = |(group, task): &(tasks::Group, &Task)| self.task_row(task, *group, now);
         groups
             .into_iter()
@@ -11798,7 +11798,7 @@ impl Model {
                 }
             }
             TasksView::Project => {
-                for (project, places) in tasks::by_project(self.tasks.inbox()) {
+                for (project, places) in tasks::by_project(self.tasks.inbox(), |task| self.task_project(task)) {
                     rows.push(ListRow::Project(project.clone()));
                     if folded(&project) {
                         continue;
@@ -18652,6 +18652,29 @@ mod tests {
         m.update(Action::ToggleProject { project: Some("web".into()), done: false });
         assert_eq!(m.project_groups(0)[2].rows.len(), 0);
         assert_eq!(m.list_rows()[4..6], [project(Some("web")), project(None)]);
+    }
+
+    /// The owner: "if the task doesn't have an associated project, we can fall back to the repo as
+    /// the project": see what runs for ottospace vs flow-workbench.
+    #[test]
+    fn the_project_view_groups_a_task_of_no_project_under_its_repository() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        use State::*;
+        filed(
+            &mut m,
+            &[("a", None, Running), ("b", None, Running), ("c", Some("app"), Captured), ("d", None, Captured)],
+        );
+        // a in the repository, b in its worktree, d in neither.
+        m.tasks.list[0].repo = Some("/code/app".into());
+        m.tasks.list[1].folder = Some("/code/app-2".into());
+        let groups = m.project_groups(0);
+        let names: Vec<_> =
+            groups.iter().map(|g| (g.project.as_deref(), g.rows.iter().map(|r| r.id).collect())).collect();
+        assert_eq!(names, [(Some("app"), vec![1, 2, 3]), (None, vec![4])], "with the #app it shares a name with");
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::TasksView { view: TasksView::Project });
+        assert_eq!(m.list_rows()[0], ListRow::Project(Some("app".into())));
     }
 
     #[test]
