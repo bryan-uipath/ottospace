@@ -4841,6 +4841,71 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A saved agent's file names its runner and model: `@bob` starts them (here the agents crate's
+/// stand-in `codex`, in a terminal pane), told its instructions, with the skills its line tags that its
+/// runner loads. Its `@` row says what it starts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
+    let root = support::temp(&format!("ottospace-e2e-saved-agent-{}", std::process::id()));
+    let (bin, record, skills) = (root.join("bin"), root.join("record"), root.join("skills"));
+    for dir in [&bin, &record] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/codex");
+    std::fs::copy(&fake, bin.join("codex")).unwrap();
+    for (folder, name) in [(".codex", "made-up-review"), (".claude", "made-up-tidy")] {
+        std::fs::create_dir_all(skills.join(folder).join("skills").join(name)).unwrap();
+        std::fs::write(skills.join(folder).join("skills").join(name).join("SKILL.md"), "").unwrap();
+    }
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("saved-agent", &settings.to_string());
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    let file = "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nMade-up instructions: answer as \"Bob\".\n";
+    std::fs::write(home.join("agents/bob.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_SKILLS_HOME", skills.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("saved-agent", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+
+    // Its row says what it starts.
+    otto.call(json!({"cmd": "compose", "text": "fix @bo"}));
+    let row = otto.wait_for("bob's row", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["compose_menu"]["rows"].as_array()?.clone();
+        rows.into_iter().find(|row| row["name"] == "bob")
+    });
+    assert_eq!(row["detail"], "saved agent · codex gpt-6-astra");
+    while otto.user_key("escape")["mode"] == "compose" {}
+
+    // Filed: Codex's skill is a tag, Claude's stays in the title.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix it @bob $made-up-review $made-up-tidy"}));
+    let task = &filed["task"];
+    assert_eq!(
+        (&task["title"], &task["agent"], &task["skills"]),
+        (&json!("fix it $made-up-tidy"), &json!("bob"), &json!(["made-up-review"]))
+    );
+    // Started: its runner and model, told its instructions as Codex takes them.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // Codex in a terminal pane: what it was started with is its argv.
+    let argv = otto.wait_for("codex started", |o| {
+        let _ = o.call(json!({"cmd": "state"}));
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| !argv.is_empty())
+    });
+    let argv: Vec<&str> = argv.lines().collect();
+    let told = r#"developer_instructions="Made-up instructions: answer as \"Bob\".""#;
+    assert!(argv.windows(2).any(|w| w == ["-c", told]), "{argv:?}");
+    assert!(argv.windows(2).any(|w| w[1] == "gpt-6-astra" && w[0].starts_with('-')), "{argv:?}");
+    assert!(argv.last().is_some_and(|prompt| prompt.contains("made-up-review")), "{argv:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The dropdown of the new-task box as the state gives it: (the names on its rows, the highlighted row).
 fn menu(reply: &Value) -> (Vec<String>, Option<u64>) {
     let rows = reply["compose_menu"]["rows"].as_array().cloned().unwrap_or_default();

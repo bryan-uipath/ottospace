@@ -1,7 +1,8 @@
 //! What an `@agent` tag names: a runner (`claude`), a runner and a model (`claude-opus-5-5`,
-//! `codex-gpt-6-astra`), or a saved agent. `read` is the one reading of a tag.
+//! `codex-gpt-6-astra`), or a saved agent. `read` is the one reading of a tag; `resolve` reads a
+//! saved agent's too.
 
-use crate::runner::{Introduced, McpAttach, RunnerId, SessionId};
+use crate::runner::{Instructions, Introduced, McpAttach, RunnerId, SessionId};
 use crate::settings::AgentModels;
 
 /// The longest model id, or what follows `claude-` in one typed outright.
@@ -89,6 +90,55 @@ pub fn read(name: &str, models: &Models) -> Agent {
     typed(name).map_or_else(Agent::default, |(runner, id)| Agent { runner: Some(runner), model: Some(id.into()) })
 }
 
+/// A saved agent, `~/.ottospace/agents/<name>.md`: the runner and model it starts, and its file's
+/// body, its instructions. `runner` None: its file names none it can start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub name: String,
+    pub runner: Option<RunnerId>,
+    pub model: Option<String>,
+    pub instructions: String,
+}
+
+impl Saved {
+    /// From its file's `runner:` and `model:`. `runner: codex` with `model: gpt-6-astra`, or
+    /// ottobot's `model: codex/gpt-6-astra@high` (effort dropped; of a list, the first). A model
+    /// alone names its runner if it reads as one's (`claude-opus-5-5`). A model that is no name
+    /// (`is_name`) is dropped: the runner's default.
+    pub fn new(name: String, runner: Option<&str>, model: Option<&str>, instructions: &str) -> Self {
+        let model = model.and_then(|model| model.split('|').next()).map(str::trim).filter(|model| !model.is_empty());
+        let model = model.map(|model| model.split('@').next().unwrap_or(model));
+        let (named, model) = match model.and_then(|model| model.split_once('/')) {
+            Some((runner, model)) => (Some(runner), Some(model)),
+            None => (None, model),
+        };
+        let typed = || model.and_then(typed).map(|(runner, _)| runner);
+        let runner = runner.or(named).and_then(RunnerId::named).or_else(typed);
+        let model = model.filter(|id| is_name(id)).map(str::to_string);
+        Saved { name, runner, model, instructions: instructions.trim().to_string() }
+    }
+}
+
+/// As `read`, and else a saved agent by its name: its file's runner and model. A built-in reading
+/// wins: a file named `claude` is never read (`names` leaves it out).
+pub fn resolve(name: &str, models: &Models, saved: &[Saved]) -> Agent {
+    let agent = read(name, models);
+    match (&agent.runner, find(name, saved)) {
+        (None, Some(found)) => Agent { runner: found.runner, model: found.model.clone() },
+        _ => agent,
+    }
+}
+
+/// A saved agent's instructions, if `name` is one (as `resolve` reads it) and its file has any.
+pub fn instructions<'a>(name: &str, models: &Models, saved: &'a [Saved]) -> Option<&'a str> {
+    let found = find(name, saved).filter(|_| read(name, models).runner.is_none())?;
+    Some(found.instructions.as_str()).filter(|text| !text.is_empty())
+}
+
+fn find<'a>(name: &str, saved: &'a [Saved]) -> Option<&'a Saved> {
+    saved.iter().find(|agent| agent.name.eq_ignore_ascii_case(name))
+}
+
 /// What a name is, for the dropdown's row: `runner`, `claude model`, `saved agent`.
 pub fn kind(name: &str) -> String {
     match (RunnerId::ALL.iter().any(|runner| name.eq_ignore_ascii_case(runner.name())), typed(name)) {
@@ -136,6 +186,8 @@ pub struct Launch {
     pub images: Vec<crate::tasks::Pasted>,
     /// It asks nothing (its runner's `bypass`): only an armed routine's run whose file asks for it.
     pub bypass: bool,
+    /// A saved agent's instructions: given where its runner takes them (`run_args`).
+    pub instructions: Option<String>,
 }
 
 /// How a task's agent comes up in its conversation.
@@ -150,10 +202,12 @@ pub enum Start {
 /// Why a client's request to start, stop or talk to an agent is refused.
 pub const USERS_ALONE: &str = "only the user starts or stops a task's agent";
 
-/// The agent a task's tag (or, with none, `default`) starts. `None`: a saved agent, which
-/// names no runner; nothing is started for it.
-pub fn launch(tag: Option<&str>, default: &str, models: &Models, title: String) -> Option<Launch> {
-    let Agent { runner, model } = read(tag.unwrap_or(default), models);
+/// The agent a task's tag (or, with none, `default`) starts, a saved one (`saved`) with its
+/// instructions. `None`: a saved agent whose file names no runner; nothing is started for it.
+pub fn launch(tag: Option<&str>, default: &str, models: &Models, saved: &[Saved], title: String) -> Option<Launch> {
+    let name = tag.unwrap_or(default);
+    let Agent { runner, model } = resolve(name, models, saved);
+    let instructions = instructions(name, models, saved).map(str::to_string);
     // A bare runner takes the default's model when the default is that runner's: `@claude` with
     // `default_agent` `claude-opus-5-5` starts Opus, not the CLI's own default.
     let fallback = read(default, models);
@@ -168,6 +222,7 @@ pub fn launch(tag: Option<&str>, default: &str, models: &Models, title: String) 
         body: None,
         images: Vec::new(),
         bypass: false,
+        instructions,
     })
 }
 
@@ -200,7 +255,7 @@ impl Launch {
             SessionId::Found { .. } => None,
         };
         let session = flag.into_iter().flat_map(|flag| [flag.to_string(), session.to_string()]);
-        let added = run_args(self.runner, see, mcp).into_iter().chain(self.mode_args());
+        let added = run_args(self.runner, see, mcp, self.instructions.as_deref()).into_iter().chain(self.mode_args());
         let prompt = ["--".to_string(), prompt(&self.title, self.body.as_deref(), brief, &self.skills)];
         let args = model.chain(session).chain(added).chain(prompt).collect();
         Some(Command { program: cli.program, args })
@@ -457,11 +512,40 @@ pub fn added(launch: &Launch, see: bool, served: bool, briefed: bool, folder: Op
 }
 
 /// What ottospace adds to a task's agent's run (`Launch::command`, a native start): its guidance
-/// where its runner takes it, and the MCP server (`mcp_args`).
-pub fn run_args(runner: RunnerId, see: bool, mcp: Option<&McpServer>) -> Vec<String> {
+/// where its runner takes it, a saved agent's `instructions` where its runner takes them (after the
+/// guidance, in one system prompt where both go there), and the MCP server (`mcp_args`).
+pub fn run_args(runner: RunnerId, see: bool, mcp: Option<&McpServer>, instructions: Option<&str>) -> Vec<String> {
     let mut args = guidance_args(runner, see, has_tools(runner, mcp.is_some()));
+    if let Some(text) = instructions.filter(|text| !text.is_empty()) {
+        match runner.spec().instructions {
+            Instructions::SystemPrompt { flag } => match args.iter().position(|arg| arg == flag) {
+                Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
+                // `--flag=text`: text that starts with `-` is never read as an option.
+                None => args.push(format!("{flag}={text}")),
+            },
+            Instructions::Config { flag, key } => {
+                args.extend([flag.to_string(), format!("{key}={}", toml_string(text))])
+            }
+        }
+    }
     args.extend(mcp.map(|server| mcp_args(runner, server)).unwrap_or_default());
     args
+}
+
+/// `text` as a TOML basic string: `a "b"` → `"a \"b\""`, a control character as `\uXXXX`.
+fn toml_string(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Whether a task's agent of `runner` has ottospace's MCP server: `served`, the shell gave it (a
@@ -627,7 +711,7 @@ mod tests {
         let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
         let args = |tag: Option<&str>| {
             let command =
-                launch(tag, "claude", &models, "fix it".into()).and_then(|l| l.command(uuid, None, true, None));
+                launch(tag, "claude", &models, &[], "fix it".into()).and_then(|l| l.command(uuid, None, true, None));
             command.map(|command| format!("{} {}", command.program, command.args.join(" ")))
         };
         // No server here: Claude Code is told of ottospace in its system prompt, Codex not at all.
@@ -642,7 +726,7 @@ mod tests {
         assert!(RunnerId::Claude.spec().chooses_session() && !RunnerId::Codex.spec().chooses_session());
         // A saved agent names no runner: nothing to start.
         assert_eq!(args(Some("ana")), None);
-        assert_eq!(launch(None, "ana", &models, String::new()), None);
+        assert_eq!(launch(None, "ana", &models, &[], String::new()), None);
         // A session id that is no UUID, or a model that is no name, starts nothing.
         let ask = Launch {
             runner: RunnerId::Claude,
@@ -652,6 +736,7 @@ mod tests {
             body: None,
             images: Vec::new(),
             bypass: false,
+            instructions: None,
         };
         for id in ["", "--resume", "8f14e45f-ceea-467f-a8d3-0242ac13000", "8f14e45f-ceea-467f-a8d3-0242ac13000g"] {
             assert_eq!(
@@ -848,13 +933,14 @@ mod tests {
             ]
         );
         // After the runner's own flags; the prompt still last, after `--`.
-        let launch = launch(Some("claude"), "claude", &Models::default(), "fix it".into()).unwrap();
+        let launch = launch(Some("claude"), "claude", &Models::default(), &[], "fix it".into()).unwrap();
         let args = launch.command(uuid, None, false, Some(&server)).unwrap().args;
         assert_eq!((&args[2..6], &args[6]), (&claude[..], &"--".to_string()));
-        let resumed = resume(RunnerId::Codex, uuid, None, run_args(RunnerId::Codex, true, Some(&server))).unwrap().args;
+        let resumed =
+            resume(RunnerId::Codex, uuid, None, run_args(RunnerId::Codex, true, Some(&server), None)).unwrap().args;
         assert_eq!(resumed, [vec!["resume".into(), uuid.into()], codex].concat());
         // A task's resumed with no server (a path that is not text): told again, in its system prompt.
-        let alone = resume(RunnerId::Claude, uuid, None, run_args(RunnerId::Claude, true, None)).unwrap().args;
+        let alone = resume(RunnerId::Claude, uuid, None, run_args(RunnerId::Claude, true, None, None)).unwrap().args;
         assert_eq!(alone, ["--resume", uuid, "--append-system-prompt", &guidance(true, false)]);
         // A model the user picked: right after the session, before the run's own flags.
         let picked = resume(RunnerId::Claude, uuid, Some("claude-haiku-5-5"), Vec::new()).unwrap().args;
@@ -865,7 +951,7 @@ mod tests {
     #[test]
     fn a_bare_runner_takes_the_default_agents_model() {
         let models = Models::default();
-        let model = |tag: Option<&str>, default: &str| launch(tag, default, &models, String::new()).unwrap().model;
+        let model = |tag: Option<&str>, default: &str| launch(tag, default, &models, &[], String::new()).unwrap().model;
         let opus = Some("claude-opus-5-5".to_string());
         assert_eq!(model(Some("claude"), "claude-opus-5-5"), opus);
         assert_eq!(model(None, "claude-opus-5-5"), opus);
@@ -898,7 +984,7 @@ mod tests {
             let title: String = (0..rng.below(5)).map(|_| piece(&mut rng)).collect();
             let tag = format!("{}{}", rng.pick(&["claude", "codex", "claude-", "codex-", ""]), piece(&mut rng));
             let brief = rng.coin().then(|| "/Users/me/.ottospace/materials/7-k3f9a2c41b7d/brief.md");
-            let Some(launch) = launch(Some(&tag), "claude", &Models::default(), title.clone()) else { continue };
+            let Some(launch) = launch(Some(&tag), "claude", &Models::default(), &[], title.clone()) else { continue };
             let see = rng.coin();
             let asked = prompt(&title, None, brief, &[]);
             assert!(asked.starts_with("Task: ") && !asked.chars().any(|c| c.is_control() && c != '\n'), "{asked:?}");
@@ -915,5 +1001,50 @@ mod tests {
                 assert!(pair.len() == 2 && value, "{tag:?}: {args:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_saved_agent_starts_its_files_runner_and_model_with_its_instructions() {
+        let read = |runner, model| {
+            let saved = Saved::new("bob".into(), runner, model, "  Be Bob.\n");
+            (saved.runner, saved.model, saved.instructions)
+        };
+        let codex = (Some(RunnerId::Codex), Some("gpt-6-astra".to_string()), "Be Bob.".to_string());
+        assert_eq!(read(Some("codex"), Some("gpt-6-astra")), codex);
+        // ottobot's form: effort dropped, a list's first.
+        assert_eq!(read(None, Some("codex/gpt-6-astra@high | claude/opus")), codex);
+        // A model alone names its runner; a model that is no name is the runner's default.
+        assert_eq!(read(None, Some("claude-opus-5-5")).0, Some(RunnerId::Claude));
+        assert_eq!(read(Some("codex"), Some("--yolo")).1, None);
+        assert_eq!(read(Some("gemini"), None).0, None);
+
+        let (models, bob) =
+            (Models::default(), [Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob.")]);
+        let started = launch(Some("Bob"), "claude", &models, &bob, "fix".into()).unwrap();
+        assert_eq!(
+            (started.runner, started.model.as_deref(), started.instructions.as_deref()),
+            (RunnerId::Codex, Some("gpt-6-astra"), Some("Be Bob."))
+        );
+        // A built-in name is never a saved agent's; a file with no runner starts nothing.
+        let named = [Saved::new("claude".into(), Some("codex"), None, "x"), Saved::new("ana".into(), None, None, "x")];
+        let claude = launch(Some("claude"), "claude", &models, &named, String::new()).unwrap();
+        assert_eq!((claude.runner, claude.instructions), (RunnerId::Claude, None));
+        assert_eq!(launch(Some("ana"), "claude", &models, &named, String::new()), None);
+
+        // Claude: after the guidance in one system prompt; with the server, alone, never an option.
+        let args = run_args(RunnerId::Claude, true, None, Some("-Be Bob."));
+        assert!(
+            args.len() == 2 && args[0] == "--append-system-prompt" && args[1].ends_with("\n\n-Be Bob."),
+            "{args:?}"
+        );
+        let server = McpServer { program: "/o".into(), socket: "/s".into(), pass_file: "/p".into() };
+        let args = run_args(RunnerId::Claude, true, Some(&server), Some("-Be Bob."));
+        assert_eq!(
+            args.iter().filter(|arg| arg.contains("Be Bob")).collect::<Vec<_>>(),
+            ["--append-system-prompt=-Be Bob."]
+        );
+        // Codex: a config override, its text a TOML string.
+        let args = run_args(RunnerId::Codex, true, None, Some("say \"hi\"\\\nnow"));
+        assert_eq!(args, ["-c", "developer_instructions=\"say \\\"hi\\\"\\\\\\nnow\""]);
     }
 }

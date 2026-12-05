@@ -8,7 +8,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use ottospace_core::agents::{self, Models};
+use ottospace_core::agents::{self, Models, Saved};
 use ottospace_core::compose::{self, Names, PathFound, SkillName};
 use ottospace_routines::skills::Globals;
 
@@ -40,6 +40,8 @@ pub struct Read {
     /// The folder listed, as typed and where it is.
     pub typing: Option<(String, String)>,
     pub names: Option<Names>,
+    /// The saved agents, read with the names: who an `@name` of one starts.
+    pub saved: Option<Vec<Saved>>,
     pub paths: Vec<PathFound>,
     pub entries: Vec<String>,
     /// The repository it was read in, as asked.
@@ -59,6 +61,12 @@ impl Reader {
         let spawned = std::thread::Builder::new().name("tags".into()).spawn(move || {
             let (agents_dir, globals) = (agents_dir(), config::skills_globals());
             let models = Models::with(config::get().settings.agent_models.as_ref());
+            // At start, the names and saved agents: a task filed earlier starts its saved agent's runner.
+            let first = Job { call: 0, line: String::new(), typing: None, repo: None, names: true };
+            if send.send(read(first, &models, agents_dir.as_deref(), globals.as_ref())).is_err() {
+                return;
+            }
+            ottospace_mac::wake::post();
             // Ends when the window is gone.
             while let Ok(first) = queue.recv() {
                 let mut waiting: Vec<Job> = std::iter::once(first).chain(queue.try_iter()).collect();
@@ -96,14 +104,15 @@ impl Reader {
 fn read(job: Job, models: &Models, agents_dir: Option<&Path>, globals: Option<&Globals>) -> Read {
     let asked = job.repo.clone();
     let repo = job.repo.as_deref().map(Path::new);
-    let names = job.names.then(|| Names { agents: agents(models, agents_dir), skills: skills(globals, repo) });
+    let saved = job.names.then(|| agents_dir.map(ottospace_routines::agents::read).unwrap_or_default());
+    let names = saved.as_ref().map(|saved| Names { agents: agents(models, saved), skills: skills(globals, repo) });
     let roots = Roots::now();
     let paths = paths(&compose::path_words(&job.line), repo, &roots);
     // The folder, with where it is: a folder taken from it is there, with no second read.
     let place = |folder: String| Some((roots.place(&folder, repo)?.to_string_lossy().into_owned(), folder));
     let typing = job.typing.and_then(place).map(|(place, folder)| (folder, place));
     let entries = typing.as_ref().map(|(folder, _)| entries(folder, repo, &roots)).unwrap_or_default();
-    Read { call: job.call, line: job.line, typing, names, paths, entries, repo: asked }
+    Read { call: job.call, line: job.line, typing, names, saved, paths, entries, repo: asked }
 }
 
 /// What a path word may reach. `home`: the folder `~` stands for. `inside`: a path in none of
@@ -155,19 +164,9 @@ fn agents_dir() -> Option<PathBuf> {
     config::get().home.as_ref().map(|home| home.join("agents"))
 }
 
-/// The built-in runners and their models, then each `<name>.md` in `dir`, if there is one.
-fn agents(models: &Models, dir: Option<&Path>) -> Vec<String> {
-    let files = dir_names(dir, |path| path.is_file());
-    let mut saved: Vec<String> = files.iter().filter_map(|name| name.strip_suffix(".md").map(str::to_string)).collect();
-    saved.sort();
-    agents::names(models, saved)
-}
-
-/// The names in `dir` whose path passes `keep`. No folder: none.
-fn dir_names(dir: Option<&Path>, keep: impl Fn(&Path) -> bool) -> Vec<String> {
-    let entries = dir.and_then(|dir| std::fs::read_dir(dir).ok());
-    let names = entries.into_iter().flatten().flatten().filter(|entry| keep(&entry.path()));
-    names.filter_map(|entry| entry.file_name().into_string().ok()).collect()
+/// The built-in runners and their models, then the saved agents.
+fn agents(models: &Models, saved: &[Saved]) -> Vec<String> {
+    agents::names(models, saved.iter().map(|agent| agent.name.clone()).collect())
 }
 
 /// The skills, global and the repository's, each with its folders' group (whose runner loads it,
@@ -280,13 +279,14 @@ mod tests {
         let dir = temp("names");
         // No folder: the built-in runners, each with its models.
         let models = Models { claude: vec!["claude-opus-5-5".into()], codex: Vec::new() };
-        assert_eq!(agents(&models, None), ["claude", "claude-opus-5-5", "codex"]);
-        assert_eq!(agents(&models, Some(&dir.join("none"))), ["claude", "claude-opus-5-5", "codex"]);
+        assert_eq!(agents(&models, &[]), ["claude", "claude-opus-5-5", "codex"]);
+        let read_dir = |dir: &Path| agents(&models, &ottospace_routines::agents::read(dir));
+        assert_eq!(read_dir(&dir.join("none")), ["claude", "claude-opus-5-5", "codex"]);
         std::fs::create_dir_all(dir.join("agents/sub.md")).unwrap();
         for file in ["reviewer.md", "claude.md", "claude-opus-5-5.md", "codex-reviewer.md", "notes.txt", "ana.md"] {
             std::fs::write(dir.join("agents").join(file), "").unwrap();
         }
-        let read = agents(&models, Some(&dir.join("agents")));
+        let read = read_dir(&dir.join("agents"));
         assert_eq!(read, ["claude", "claude-opus-5-5", "codex", "ana", "reviewer"]);
 
         // A skill is a folder with a `SKILL.md`, global or the repository's; only its runner's.

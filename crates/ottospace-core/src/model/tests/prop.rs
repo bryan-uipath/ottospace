@@ -2458,6 +2458,18 @@ const MAKERS: &[Make] = &[
         let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
         Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
     },
+    |g| {
+        // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let saved = (0..g.rng.below(3))
+            .map(|_| {
+                let (name, runner, model) =
+                    (g.name(AGENTS), g.rng.pick(&[None, Some("claude"), Some("codex")]), g.rng.pick(&models));
+                crate::agents::Saved::new(name, runner, model, &g.text())
+            })
+            .collect();
+        Action::SetSavedAgents { saved }
+    },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
@@ -7747,6 +7759,7 @@ fn code(sent: &Envelope) -> String {
         "Broken",
         "Skill",
         "SkillName",
+        "Saved",
         "ScreenWindow",
         "Arm",
     ];
