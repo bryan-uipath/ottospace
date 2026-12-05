@@ -1048,6 +1048,8 @@ export interface ProjectsBar {
 export interface RoutinesBar {
   /** There is a routines folder and the flag is on. */
   on: boolean;
+  /** Pause all: no routine fires; runs at work go on. */
+  paused: boolean;
   /** In the section's order: files that did not read first, then the soonest to fire. */
   rows: RoutineRow[];
 }
