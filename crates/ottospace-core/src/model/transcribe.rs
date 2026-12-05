@@ -84,8 +84,10 @@ impl Model {
 
     /// The drawer shows the transcript only while nothing that takes keys is in it: the new-task
     /// box, the conversation with the keyboard and the editor take it back, so no key goes unseen.
+    /// Over the left rail (`tools_left`) the conversation is in its pane, beside it: it hides none.
     pub(crate) fn listen_hidden(&self) -> bool {
-        self.compose.is_some() || self.talk.as_ref().is_some_and(|talk| talk.keys) || self.editing.is_some()
+        let talk = self.talk.as_ref().is_some_and(|talk| talk.keys) && !self.tools_left();
+        self.compose.is_some() || talk || self.editing.is_some()
     }
 
     pub(super) fn settle_listen(&mut self) {

@@ -26,7 +26,7 @@ impl Workspace {
         (icon, key): (&'static str, &'static str),
         tip: &'static str,
     ) -> Stateful<Div> {
-        let tip: gpui::SharedString = format!("{tip} · {key}").into();
+        let tip: gpui::SharedString = if key.is_empty() { tip.into() } else { format!("{tip} · {key}").into() };
         ui::button(ElementId::Name(control.into()), ui::Button::Icon(icon), ui::State::Rest)
             .child(self.controls.mark(control))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))

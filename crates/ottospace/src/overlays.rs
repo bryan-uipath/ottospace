@@ -60,8 +60,9 @@ pub(crate) struct Slides {
     left: Slide,
     right: Slide,
     pub(crate) frames: u64,
-    /// The sidebar's section last drawn: it slides back showing it.
+    /// The sidebar's section last drawn: it slides back showing it. Or the transcript (`tools_left`).
     section: Option<Section>,
+    transcript: bool,
     /// What the drawer drew this frame (`Kept`), noted by what drew it.
     pub(crate) kept: Cell<Option<Kept>>,
     /// While the folded drawer slides back: what to draw in it although the model closed it.
@@ -126,9 +127,12 @@ impl Workspace {
         // Pinned, the sidebar is beside the panes (`docked`), no overlay: it neither slides nor floats.
         let pinned = self.model.sidebar_pinned;
         let section = self.model.sidebar.filter(|_| !pinned);
-        let (left, right) = (section.is_some(), drawer.is_some());
+        // The transcript over the left rail (`tools_left`), over a pinned sidebar too.
+        let transcript = self.model.transcript_left() && section.is_none();
+        let (left, right) = (section.is_some() || transcript, drawer.is_some());
+        let none_kept = self.slides.section.is_none() && !self.slides.transcript;
         let ((l, left_moves), (r, right_moves)) = (
-            self.slides.left.step(left, calm || pinned || (!left && self.slides.section.is_none()), SLIDE_MS),
+            self.slides.left.step(left, calm || (pinned && !transcript) || (!left && none_kept), SLIDE_MS),
             self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),
         );
         if left_moves || right_moves {
@@ -139,14 +143,24 @@ impl Workspace {
             self.slides.inner = inner;
         }
         if left {
-            self.slides.section = section;
+            (self.slides.section, self.slides.transcript) = (section, transcript);
         } else if !left_moves {
-            self.slides.section = None;
+            (self.slides.section, self.slides.transcript) = (None, false);
         }
-        let bar = section.or(self.slides.section.filter(|_| left_moves)).map(|section| {
-            let bar = self.render_bar(section, cx).into_any_element();
-            self.overlay(bar, true, self.slides.sidebar, (crate::TOP_BAR, crate::RAIL, l), cx)
-        });
+        let width = self.slides.sidebar;
+        let body = match section.or(self.slides.section.filter(|_| left_moves)) {
+            Some(section) => Some(self.render_bar(section, cx).into_any_element()),
+            None if transcript => self.render_listen_view(width, cx),
+            // Closed, the transcript slides back drawn.
+            None if left_moves && self.slides.transcript => {
+                self.slides.ghost = Some(Kept::Transcript);
+                let body = self.render_listen_view(width, cx);
+                self.slides.ghost = None;
+                body
+            }
+            None => None,
+        };
+        let bar = body.map(|body| self.overlay(body, true, width, (crate::TOP_BAR, crate::RAIL, l), cx));
         // Docked, only its edge is over the panes.
         let bar =
             bar.or_else(|| self.docked().map(|width| self.sidebar_edge(crate::RAIL + width, cx).into_any_element()));
@@ -160,7 +174,7 @@ impl Workspace {
         });
         let inner = self.slides.inner;
         let drawer =
-            drawer.map(|body| self.overlay(body, false, inner, (crate::TOP_BAR, crate::drawer_rail::WIDTH, r), cx));
+            drawer.map(|body| self.overlay(body, false, inner, (crate::TOP_BAR, self.drawer_rail_width(), r), cx));
         (bar, drawer, l, r)
     }
 
@@ -224,7 +238,7 @@ impl Workspace {
     /// and both rails, the user's click dismisses them (the core says what closes). The click goes
     /// on to what is under it. Over an overlay nothing here is hovered: it never arrives.
     pub(crate) fn overlay_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.model.sidebar.is_some() || !self.model.drawer_collapsed();
+        let open = self.model.sidebar.is_some() || !self.model.drawer_collapsed() || self.model.transcript_left();
         // ⌥-click is the new-task box's reference to what is under it (`compose_point`), not outside it.
         let alt = event.modifiers.alt;
         if !open || alt || event.button != MouseButton::Left || self.on_rails(event.position, window) {
@@ -251,7 +265,7 @@ impl Workspace {
         let foot =
             [true, false].into_iter().filter_map(|left| marks.get(&Mark::Overlay(left))).map(|b| b.bottom()).max();
         let x = f32::from(at.x);
-        (x < crate::RAIL + self.docked().unwrap_or(0.) || x > width - crate::drawer_rail::WIDTH)
+        (x < crate::RAIL + self.docked().unwrap_or(0.) || x > width - self.drawer_rail_width())
             && foot.is_some_and(|foot| at.y <= foot)
     }
 }

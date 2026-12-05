@@ -1661,6 +1661,7 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     rail: list(railRow)(o.rail, `${at}.rail`),
     width: num(o.width, `${at}.width`),
     collapsed: bool(o.collapsed, `${at}.collapsed`),
+    transcript_left: bool(o.transcript_left, `${at}.transcript_left`),
     agents: map(agent)(o.agents, `${at}.agents`),
     native: native(o.native, `${at}.native`),
     line: orNull(agentLine)(o.line, `${at}.line`),

@@ -61,8 +61,12 @@ impl Model {
         self.rail_of(self.space())
     }
 
-    /// The rail of space `of`.
+    /// The rail of space `of`. With tabs in panes there is none: tasks are panes, the transcript
+    /// is at the left rail's foot (`transcript_left`).
     pub fn rail_of(&self, of: &Owner) -> Vec<RailItem> {
+        if self.features.on(crate::features::Feature::PaneTabs) {
+            return Vec::new();
+        }
         let front = self.front(of);
         let done = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| task.state == State::Done);
         let shown = |id: &TaskId| (Some(*id) == front || !done(id)) && !self.put_away(*id);
@@ -85,11 +89,23 @@ impl Model {
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
     /// conversation, the new-task box, a capture's draft nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
-        // A conversation in its pane (`pane_tabs`) is not in the drawer.
+        // A conversation in its pane, the transcript over the left rail (`pane_tabs`): not in the drawer.
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
+        let listen = self.listen.shown && !self.transcript_left();
         let boxed = self.compose.is_some() || self.welcome_shown();
         let elsewhere = self.inspector.is_some() || self.bar_draft().is_some();
-        !(self.listen.shown || talk || boxed || elsewhere)
+        !(listen || talk || boxed || elsewhere)
+    }
+
+    /// With tabs in panes the transcript is a tool of the left rail, drawn over the panes from it
+    /// as a section is: one or the other.
+    pub fn tools_left(&self) -> bool {
+        self.features.on(crate::features::Feature::PaneTabs)
+    }
+
+    /// The transcript is shown over the panes from the left rail (`tools_left`).
+    pub fn transcript_left(&self) -> bool {
+        self.tools_left() && self.listen.shown
     }
 
     /// The selected item while the drawer's place shows it: not while collapsed, nor while the
@@ -202,6 +218,24 @@ mod tests {
     }
 
     #[test]
+    fn with_tabs_in_panes_no_right_rail_and_the_transcript_and_a_section_take_turns_over_the_left() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeSubmit { open: true });
+        m.update(Action::ListenFixture.sent_by(Origin::System));
+        assert_eq!((m.rail(), m.tools_left()), (vec![], true));
+        m.update(Action::ListenShow { on: true });
+        assert!(m.transcript_left() && m.sidebar.is_none());
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
+        m.update(Action::ListenShow { on: true });
+        assert_eq!((m.sidebar, m.listen.shown), (None, true));
+        m.update(Action::OverlayDismiss);
+        assert!(!m.listen.shown);
+    }
+
+    #[test]
     fn the_rail_is_the_tasks_by_urgency_then_the_transcript_always() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -222,7 +256,9 @@ mod tests {
         m.update(Action::ListenStop { at: 2_000 });
         assert_eq!((m.rail(), m.rail_selected()), (vec![task(1), RailItem::Transcript], Some(RailItem::Transcript)));
         // The flag off: the transcript goes, and the drawer leaves it.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Transcripts, false) });
+        m.update(Action::SetFeatures {
+            features: Features::all().with(Feature::Transcripts, false).with(Feature::PaneTabs, false),
+        });
         assert_eq!((m.rail(), m.listen.shown), (vec![task(1)], false));
         // Tasks by urgency: needs you, running, then the rest; done ones go, but the one in front.
         let mut m = three();

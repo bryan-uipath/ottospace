@@ -1319,6 +1319,8 @@ impl Workspace {
             "width": self.drawer.width,
             // Folded into its rail: nothing in its place (`Model::drawer_collapsed`).
             "collapsed": self.model.drawer_collapsed(),
+            // With tabs in panes: the transcript over the panes from the left rail (`transcript_left`).
+            "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).

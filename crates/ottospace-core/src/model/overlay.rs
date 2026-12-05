@@ -97,6 +97,9 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
+        if self.tools_left() {
+            self.listen.shown = false;
+        }
         self.fold_drawer(effects);
     }
 
@@ -158,6 +161,14 @@ impl Model {
 
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
+        // Over the left rail one at a time (`tools_left`): a section opened takes the transcript's
+        // place, the transcript shown an open section's.
+        if self.transcript_left() && self.sidebar.is_some() && !self.sidebar_pinned {
+            match before.sidebar {
+                false => self.listen.shown = false,
+                true => self.close_overlay_sidebar(),
+            }
+        }
         // A client's or a timer's step opens neither by the way (a close that leaves the fresh start's
         // box): only one that asks (a section, the list, a draft; the first launch's Repos).
         // Pinned, it opens by the way neither: the panes would move. But a restore: the user's own.

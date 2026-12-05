@@ -228,7 +228,12 @@ never an origin of its own.
      the conversation; its agent goes on. The user's focus on one puts it in front with the
      keyboard; a client's move of a pane while the chat has the keys is refused. The drawer does
      not draw it. A new task filling its space is stage 6's.
-   - 5c: the right rail removed under the flag, the transcript at the left rail's foot.
+   - 5c, as built: no drawer rail under the flag (`rail_of` empty, `drawer_rail_width` 0). The
+     transcript is a tool at the left rail's foot (`rail:transcript`), under a divider; its click
+     shows the transcript over the panes from the left rail, sliding as a section does, and hides
+     it again, as its header's ← does. A section opened takes its place, and it the section's
+     (`settle_overlays`); a click outside hides it. The conversation's keys in its pane hide it no
+     longer (`listen_hidden`). ⌘⇧R and ⌘⌥] / ⌘⌥[ keep their meaning for now.
 6. The new task's animation.
 7. Flag on by default; the old top-row tabs and drawer deleted.
 

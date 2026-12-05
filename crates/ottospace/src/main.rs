@@ -7262,6 +7262,7 @@ impl Workspace {
                 },
             ))
             .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER)))
+            .children(self.rail_tools(cx))
     }
 
     /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
@@ -10856,7 +10857,7 @@ impl Render for Workspace {
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
-            ottospace_core::model::editor::COLUMNS as f32 * f32::from(self.cell.width) + 10. + drawer_rail::WIDTH;
+            ottospace_core::model::editor::COLUMNS as f32 * f32::from(self.cell.width) + 10. + self.drawer_rail_width();
         let drawer = if self.model.editor_shown() { drawer.max(columns.min(half.max(MIN_DRAWER))) } else { drawer };
         // The btw column widens it, the conversation kept as wide, to three quarters of the window at most.
         let most = f32::from(window.viewport_size().width) * 0.75;
@@ -10880,11 +10881,11 @@ impl Render for Workspace {
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();
         let (right, right_width, drawer_over) = self.render_right(drawer, cx);
-        let inner = (drawer - drawer_rail::WIDTH).max(0.);
+        let inner = (drawer - self.drawer_rail_width()).max(0.);
         let (bar_over, drawer_over, left_in, right_in) = self.overlays_drawn(drawer_over, last, inner, window, cx);
         // The toast keeps clear of an overlay drawer or bar, as far in as it is; over a pulled-out
         // one, as clear as of the drawer at its own width.
-        let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
+        let toast_inner = (drawer.min(normal) - self.drawer_rail_width()).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
         let toast_left = match self.docked() {
             Some(width) => width,

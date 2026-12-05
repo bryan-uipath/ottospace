@@ -415,6 +415,49 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
 }
 
+/// Tabs in panes (`pane_tabs`): no drawer rail; the transcript at the left rail's foot, shown over
+/// the panes from it, taking turns with a section.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
+    let root = support::temp(&format!("ottospace-e2e-tools-left-{}", std::process::id()));
+    let fixture = root.join("fixture.jsonl");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
+    let env =
+        [("OTTOSPACE_FEATURES", "transcripts,pane_tabs"), ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap())];
+    let otto = Otto::launch_with("tools-left", &env);
+    let r = otto.drawn();
+    assert_eq!(r["drawer"]["rail"], json!([]), "no drawer rail");
+    let (tasks, tool) = (otto.control("rail:tasks"), otto.control("rail:transcript"));
+    assert!(tool[0] < 56. && tool[1] > tasks[1], "at the left rail's foot: {tool:?}");
+    otto.user_click(at(tool, 0.5, 0.5));
+    let idle = otto.listen_rect("listen-idle");
+    let r = otto.drawn();
+    assert_eq!(r["drawer"]["transcript_left"], true);
+    assert!(idle[0] < rect(&r["window"])[2] / 2., "over the panes from the left: {idle:?}");
+    // A section takes its place, and it the section's.
+    otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+    let r = otto.drawn();
+    assert_eq!((r["state"]["sidebar"].clone(), r["drawer"]["transcript_left"].clone()), (json!("tasks"), json!(false)));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    let r = otto.drawn();
+    assert_eq!((r["state"]["sidebar"].clone(), r["drawer"]["transcript_left"].clone()), (Value::Null, json!(true)));
+    // Again: hidden; its ← too.
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    otto.wait_for("the transcript at rest", |o| {
+        let r = o.drawn();
+        r["overlays"]["sidebar"]
+            .is_array()
+            .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
+            .then_some(())
+    });
+    otto.user_click(at(otto.control("listen-collapse"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
+}
+
 /// Tabs in panes (`pane_tabs`): a workspace kept with two top-row tabs comes back, the flag on,
 /// as one layout: the first tab's terminal kept behind the focused pane of the second, on show.
 #[test]
@@ -8463,7 +8506,8 @@ impl Otto {
         // The overlays at rest: one sliding in or back moves what is on it.
         self.wait_for("the overlays at rest", |o| {
             let s = o.call(json!({"cmd": "state"}));
-            let open = [s["state"]["sidebar"].is_null(), s["drawer"]["collapsed"] == true];
+            let left = s["state"]["sidebar"].is_null() && s["drawer"]["transcript_left"] != true;
+            let open = [left, s["drawer"]["collapsed"] == true];
             let drawn = [s["overlays"]["sidebar"].is_null(), s["overlays"]["drawer"].is_null()];
             (open == drawn).then_some(())
         });

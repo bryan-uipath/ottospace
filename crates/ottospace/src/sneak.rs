@@ -337,6 +337,7 @@ impl Workspace {
             return;
         }
         let action = match (kind, name) {
+            ("rail", "transcript") => return self.rail_transcript(window, cx),
             ("rail", _) => {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
