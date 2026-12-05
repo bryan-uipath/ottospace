@@ -2433,6 +2433,7 @@ const MAKERS: &[Make] = &[
             last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
+            agent: g.rng.coin().then(|| g.text()),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
             // Two versions of a file: an arm of one is changed by the other.

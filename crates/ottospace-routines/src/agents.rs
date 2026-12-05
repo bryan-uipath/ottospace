@@ -61,7 +61,7 @@ mod tests {
             (".hidden.md", "---\nrunner: codex\n---\n"),
             ("notes.txt", "---\nrunner: codex\n---\n"),
             ("Cy.MD", "---\nmodel: codex-gpt-6-astra\n---\nBe Cy."),
-            ("dee.md", "---\nmodel: claude\n---\nBe Dee."),
+            ("dee.md", "---\nmodel: claude/opus@high\n---\nBe Dee."),
             ("real.txt", "---\nrunner: codex\n---\nBe Eve."),
         ];
         for (file, text) in files {
@@ -74,7 +74,7 @@ mod tests {
         assert_eq!(
             read,
             [
-                // A model alone: a tag's id, or a runner's name.
+                // A model alone: a tag's id. An alias no tag names (`claude/opus`): the runner's default.
                 ("Cy".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Cy.".into()),
                 ("ana".into(), Some(RunnerId::Claude), some("claude-opus-5-5"), "Be Ana.".into()),
                 ("bob".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Bob.".into()),

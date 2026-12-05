@@ -30,6 +30,7 @@ const WATCH_EVERY: Duration = Duration::from_secs(3 * 3600);
 struct Front {
     name: Option<String>,
     model: Option<Model>,
+    agent: Option<String>,
     permission_mode: Option<String>,
     trigger: Spec,
 }
@@ -119,9 +120,10 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
     let name = front.name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(Model::text);
+    let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
     let (permission, body) = (front.permission_mode, body.trim().to_string());
     let (file, hash) = (file.into(), String::new());
-    Ok(Routine { name, file, trigger, last_due, next_fire, model, permission, body, hash })
+    Ok(Routine { name, file, trigger, last_due, next_fire, model, agent, permission, body, hash })
 }
 
 /// The last time at or before `now` (ms) that `pattern` matched, and the first after it, in local
@@ -240,6 +242,10 @@ pub(crate) mod tests {
         assert!(event.bypasses());
         let watch = parse("w.md", "---\ntrigger:\n  watch: anything odd?\n---\n", 0).unwrap().unwrap();
         assert_eq!(watch.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
+        // `agent:` names a saved agent its run starts.
+        let bob = parse("b.md", "---\nagent: bob\nmodel: codex\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap();
+        assert_eq!((bob.agent.as_deref(), bob.agent().as_deref()), (Some("bob"), Some("bob")));
+        assert_eq!(ci.agent, None);
         assert_eq!(parse("Daily.MD", "---\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap().name, "Daily");
     }
 

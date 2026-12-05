@@ -101,33 +101,48 @@ pub struct Saved {
 }
 
 impl Saved {
-    /// From its file's `runner:` and `model:`. `runner: codex` with `model: gpt-6-astra`, or
-    /// ottobot's `model: codex/gpt-6-astra@high` (`candidate`). A model alone names its runner if
-    /// it is one (`codex`) or reads as one's tag (`codex-gpt-6-astra`: its id, `gpt-6-astra`). A
-    /// model that is no name (`is_name`) is dropped: the runner's default.
+    /// From its file's `runner:` and `model:`, read as a routine's are (`model_tag`): `runner: codex`
+    /// with `model: gpt-6-astra`, or ottobot's `model: codex/gpt-6-astra@high`.
     pub fn new(name: String, runner: Option<&str>, model: Option<&str>, instructions: &str) -> Self {
-        let model = model.and_then(candidate);
-        let (named, model) = match model.and_then(|model| model.split_once('/')) {
-            Some((runner, model)) => (Some(runner), Some(model)),
-            None => (None, model),
-        };
-        let (runner, model) = match (runner.or(named).and_then(RunnerId::named), model) {
-            (Some(runner), model) => (Some(runner), model),
-            (None, Some(model)) => match (RunnerId::named(model), typed(model)) {
+        let tag = model_tag(runner, model);
+        let (runner, model) = match tag.as_deref() {
+            Some(tag) => match (RunnerId::named(tag), typed(tag)) {
                 (Some(runner), _) => (Some(runner), None),
-                (None, Some((runner, id))) => (Some(runner), Some(id)),
-                (None, None) => (None, Some(model)),
+                (None, Some((runner, id))) => (Some(runner), Some(id.to_string())),
+                (None, None) => (None, None),
             },
-            (None, None) => (None, None),
+            None => (None, None),
         };
-        let model = model.filter(|id| is_name(id)).map(str::to_string);
         Saved { name, runner, model, instructions: instructions.trim().to_string() }
     }
 }
 
+/// ottobot's `model:` (and a saved agent's `runner:`) as the agent tag it starts, from its first
+/// candidate: `codex/gpt-6-astra@high` → `codex-gpt-6-astra`, `claude/claude-opus-5-5` or
+/// `claude-opus-5-5` → `claude-opus-5-5`, `codex` → `codex`. A model a tag cannot name (`claude/opus`:
+/// an id of Claude's starts `claude-`) runs the runner's default; an alias (`investigate`), an
+/// unknown runner or none: `None`.
+pub fn model_tag(runner: Option<&str>, model: Option<&str>) -> Option<String> {
+    let first = model.and_then(candidate);
+    let (named, model) = match first.and_then(|first| first.split_once('/')) {
+        Some((runner, model)) => (Some(runner), Some(model)),
+        None => (None, first),
+    };
+    let Some(runner) = runner.or(named) else {
+        let model = model?;
+        let runner = RunnerId::named(model).map(|runner| runner.name().to_string());
+        return runner.or_else(|| typed(model).map(|_| model.to_string()));
+    };
+    let runner = RunnerId::named(runner)?;
+    let Some(model) = model else { return Some(runner.name().into()) };
+    let named = !runner.spec().ids_named || model.starts_with(&format!("{}-", runner.name()));
+    let tag = tag(runner, model);
+    Some(if named && typed(&tag).is_some() { tag } else { runner.name().into() })
+}
+
 /// ottobot's `model:` text's first candidate, its effort dropped: `codex/gpt-6-astra@high |
 /// claude` → `codex/gpt-6-astra`.
-pub fn candidate(model: &str) -> Option<&str> {
+fn candidate(model: &str) -> Option<&str> {
     let first = model.split('|').next()?.trim();
     Some(first.split('@').next().unwrap_or(first)).filter(|first| !first.is_empty())
 }
