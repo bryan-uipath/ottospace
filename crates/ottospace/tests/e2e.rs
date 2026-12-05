@@ -2994,10 +2994,13 @@ fn the_new_task_box_files_a_line() {
     std::fs::write(root.join("flow-app/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
     // A path inside it for `/`, and a made-up skill for `$`: never the user's own skill folders.
     std::fs::create_dir_all(root.join("flow-app/src/export")).unwrap();
-    let skills = root.join("skills");
-    std::fs::create_dir_all(skills.join("code-review")).unwrap();
-    std::fs::write(skills.join("code-review/SKILL.md"), "").unwrap();
-    let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), ("OTTOSPACE_SKILLS", skills.to_str().unwrap())];
+    // In both runners' folders: `@codex` and the default (Claude) load it.
+    let home = root.join("home");
+    for runner in [".claude", ".codex"] {
+        std::fs::create_dir_all(home.join(runner).join("skills/code-review")).unwrap();
+        std::fs::write(home.join(runner).join("skills/code-review/SKILL.md"), "").unwrap();
+    }
+    let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("compose", &env);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     otto.call(json!({"cmd": "split"}));
@@ -4795,6 +4798,47 @@ fn the_text_field_moves_selects_and_undoes() {
     assert!(b[3] > 40.0 && x > b[0] && x <= b[0] + b[2], "wrapped, the caret inside: {}", drawn["field"]);
     key("cmd-left");
     assert_eq!(otto.drawn()["field"]["cursor_x"].as_f64(), Some(b[0]));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
+    // Made-up skills: Claude's own, Codex's own, and one in the shared `.agents` folder (Codex's).
+    let root = support::temp(&format!("ottospace-e2e-skill-runner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    for (folder, name) in [(".claude", "made-up-tidy"), (".codex", "made-up-review"), (".agents", "made-up-notes")] {
+        std::fs::create_dir_all(home.join(folder).join("skills").join(name)).unwrap();
+        std::fs::write(home.join(folder).join("skills").join(name).join("SKILL.md"), "").unwrap();
+    }
+    let otto = Otto::launch_with("skill-runner", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    // Filed before the box ever opened: `@codex` is read with the names read for it. A skill
+    // its runner does not load is no tag: it stays in the title.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix @codex $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix $made-up-tidy"), &json!([])));
+    // `task_add`'s skills are its `agent`'s runner's.
+    let added = otto.call(json!({"cmd": "task_add", "title": "a", "agent": "codex", "skills": ["made-up-review"]}));
+    assert_eq!(added["task"]["skills"], json!(["made-up-review"]));
+    let refused = otto.raw(&json!({"cmd": "task_add", "title": "b", "skills": ["made-up-review"]}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("made-up-review")), "{refused}");
+    let offered = |text: &str| {
+        otto.call(json!({"cmd": "compose", "text": text}));
+        let names = otto.wait_for("the dropdown", |o| {
+            let (names, _) = menu(&o.call(json!({"cmd": "state"})));
+            (!names.is_empty()).then_some(names)
+        });
+        while otto.user_key("escape")["mode"] == "compose" {}
+        names
+    };
+    // No agent: the default, Claude, loads its own alone. `@codex`: its own and the shared one.
+    assert_eq!(offered("fix $made"), ["made-up-tidy"]);
+    assert_eq!(offered("fix @codex $made"), ["made-up-notes", "made-up-review"]);
+    // No agent: Claude's own is a tag.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix"), &json!(["made-up-tidy"])));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The dropdown of the new-task box as the state gives it: (the names on its rows, the highlighted row).

@@ -5271,7 +5271,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) glance: Option<(Owner, Subject)>,
     #[serde(skip)]
-    models: agents::Models,
+    pub(crate) models: agents::Models,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -9722,7 +9722,7 @@ impl Model {
     }
 
     /// The agent a task with no `@agent` starts: the settings', else the default runner.
-    fn default_agent(&self) -> &str {
+    pub(crate) fn default_agent(&self) -> &str {
         self.default_agent.as_deref().unwrap_or(RunnerId::DEFAULT.name())
     }
 
@@ -10002,7 +10002,18 @@ impl Model {
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
         let (repo, pointed) =
             (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
-        compose::read(line, repo, pointed, known)
+        compose::read(line, repo, pointed, &self.loaded(line, known, captures))
+    }
+
+    /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
+    /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
+    fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
+        let (repo, pointed) =
+            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
+        let typed = compose::read(line, repo, pointed, known).agent;
+        let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
+        let names = known.names.loaded(self.agent_runner(agent.as_deref()));
+        compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
     }
 
     /// Where the tags of the line in the new-task box are: what it draws as understood.
@@ -10010,7 +10021,7 @@ impl Model {
         let Some(line) = self.compose_line() else { return Vec::new() };
         let (repo, pointed) =
             (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        compose::read_spans(line, repo, pointed, &self.known)
+        compose::read_spans(line, repo, pointed, &self.loaded(line, &self.known, true))
     }
 
     /// Where the new-task box is drawn: in the right bar while a draft is collected there; else in
@@ -10453,7 +10464,10 @@ impl Model {
                 let agents = self.known.names.agents.iter();
                 agents.map(|name| of("agent", name, crate::agents::kind(name))).collect()
             }
-            '$' => self.known.names.skills.iter().map(|name| of("skill", name, String::new())).collect(),
+            '$' => {
+                let skills = self.known.names.loaded(self.compose_runner()).skills;
+                skills.iter().map(|skill| of("skill", &skill.name, String::new())).collect()
+            }
             '^' => {
                 let kind = |kind| match kind {
                     RefKind::Tab => "tab",
@@ -18873,7 +18887,11 @@ mod tests {
         assert_eq!(m.draft(line).title, "review the export @Codex $Code-Review $code-review /src/export ~/gone");
         assert_eq!(m.draft_repo(line).as_deref(), Some("/code/app"));
         let list = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
-        let names = compose::Names { agents: list(&["claude", "codex"]), skills: list(&["code-review", "deploy"]) };
+        // `code-review` Codex's (the line's `@Codex` loads it), `deploy` Claude's.
+        let skill = |name: &str, runner| compose::SkillName { name: name.into(), runner };
+        let skills =
+            vec![skill("code-review", crate::skills::Group::Codex), skill("deploy", crate::skills::Group::Claude)];
+        let names = compose::Names { agents: list(&["claude", "codex"]), skills };
         let found = compose::PathFound { typed: "/src/export".into(), resolved: "/code/app/src/export".into() };
         // What the shell read for a line counts for that line only: an answer that comes after
         // the line has changed is dropped, and a folder's entries while another is typed. The

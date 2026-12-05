@@ -12,7 +12,7 @@ use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
-use crate::compose::{Known, Names, PathFound};
+use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
@@ -774,7 +774,13 @@ impl Gen<'_> {
             |words: Vec<String>| PathFound { resolved: format!("/code/app{}", words[0]), typed: words[0].clone() };
         let paths =
             if self.rng.coin() { compose::path_words(line).into_iter().map(found).collect() } else { Vec::new() };
-        let names = Names { agents: self.names(AGENTS, 3), skills: self.names(SKILLS, 3) };
+        let mut skills = Vec::new();
+        for name in self.names(SKILLS, 3) {
+            use crate::skills::Group::{Agents, Claude, Codex, Plugins};
+            let groups = [Agents, Claude, Codex, Plugins];
+            skills.push(SkillName { name, runner: self.rng.pick(&groups) });
+        }
+        let names = Names { agents: self.names(AGENTS, 3), skills };
         Known { names, paths, entries: self.names(&["/src/", "/src/export", "~/My Notes/"], 3) }
     }
 
@@ -7740,6 +7746,7 @@ fn code(sent: &Envelope) -> String {
         "Routine",
         "Broken",
         "Skill",
+        "SkillName",
         "ScreenWindow",
         "Arm",
     ];

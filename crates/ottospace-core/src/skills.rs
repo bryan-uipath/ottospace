@@ -105,7 +105,24 @@ impl Skills {
     }
 }
 
+/// Whether `runner` loads the skills of `group`'s folders (`RunnerSpec::skills`). None: a saved
+/// agent, whose runner is unknown, may load any.
+pub fn loads(runner: Option<crate::runner::RunnerId>, group: Group) -> bool {
+    runner.is_none_or(|runner| runner.spec().skills.contains(&group))
+}
+
 impl crate::model::Model {
+    /// The runner the line in the new-task box starts (its `@agent`, else the default): whose
+    /// skills `$skill` offers. None: a saved agent.
+    pub(crate) fn compose_runner(&self) -> Option<crate::runner::RunnerId> {
+        self.agent_runner(self.compose_draft().and_then(|draft| draft.agent).as_deref())
+    }
+
+    /// The runner `agent` starts, none named: the default's. None: a saved agent.
+    pub fn agent_runner(&self, agent: Option<&str>) -> Option<crate::runner::RunnerId> {
+        crate::agents::read(agent.unwrap_or(self.default_agent()), &self.models).runner
+    }
+
     /// The folder whose skills the section lists as the workspace's: the shown tab's checkout,
     /// else its space's default worktree, else its task's.
     pub fn skills_folder(&self) -> Option<&str> {
@@ -192,6 +209,41 @@ mod tests {
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         m.update(open);
         assert!(!m.sections().contains(&Section::Skills) && m.sidebar.is_none());
+    }
+
+    #[test]
+    fn each_runner_loads_its_own_folders_and_the_box_says_whose_line_it_is() {
+        use crate::model::{Action, Model};
+        use crate::runner::RunnerId;
+        let (claude, codex) = (Some(RunnerId::Claude), Some(RunnerId::Codex));
+        assert!(loads(claude, Group::Claude) && loads(claude, Group::Plugins) && !loads(claude, Group::Agents));
+        assert!(loads(codex, Group::Codex) && loads(codex, Group::Agents) && !loads(codex, Group::Claude));
+        // A saved agent's runner is unknown: any skill.
+        assert!(loads(None, Group::Codex));
+        // Claude's `tidy`, Codex's `notes`, the shared `review`; read before the box ever opened.
+        let skill = |name: &str, runner| crate::compose::SkillName { name: name.into(), runner };
+        let skills = vec![skill("tidy", Group::Claude), skill("notes", Group::Codex), skill("review", Group::Agents)];
+        let names = crate::compose::Names { agents: vec!["claude".into(), "codex".into()], skills };
+        let known = crate::compose::Known { names, ..Default::default() };
+        let mut m = Model::default();
+        let file = |m: &mut Model, line: &str| {
+            m.update(Action::TaskFromLine { line: line.into(), known: known.clone(), open: false });
+            let task = m.tasks.list.last().expect("filed");
+            (task.title.clone(), task.skills.clone())
+        };
+        // A skill the line's runner does not load is no tag: it stays in the title.
+        assert_eq!(file(&mut m, "fix @codex $tidy"), ("fix $tidy".into(), vec![]));
+        assert_eq!(file(&mut m, "fix @codex $review"), ("fix".into(), vec!["review".into()]));
+        assert_eq!(file(&mut m, "fix $tidy"), ("fix".into(), vec!["tidy".into()]), "no agent: the default's");
+        // The box offers its runner's, at once when the line's agent changes.
+        let names = Some(known.names.clone());
+        m.update(Action::OpenCompose { text: "fix $".into() });
+        m.update(Action::SetKnown { line: "fix $".into(), typing: None, names, paths: vec![], entries: vec![] });
+        let offered =
+            |m: &Model| m.dropdown().map(|menu| menu.rows.into_iter().map(|row| row.name).collect::<Vec<_>>());
+        assert_eq!(offered(&m), Some(vec!["tidy".to_string()]));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "fix @codex $".into() } });
+        assert_eq!((m.compose_runner(), offered(&m)), (codex, Some(vec!["notes".to_string(), "review".to_string()])));
     }
 
     #[test]
