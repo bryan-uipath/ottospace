@@ -68,6 +68,8 @@ pub struct RunnerSpec {
     /// How a task's agent is given ottospace's MCP server for its run, never through its config
     /// files (`agents::mcp_args`). None: not given; its guidance goes where `introduced` says.
     pub mcp: Option<McpAttach>,
+    /// The skills folders it loads (`skills::Group`): what `$skill` offers for it.
+    pub skills: &'static [crate::skills::Group],
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -100,6 +102,8 @@ pub struct Terminal {
     pub session: SessionId,
     /// Before the id of a session to go on with: a flag (`--resume`) or a subcommand (`resume`).
     pub resume: &'static str,
+    /// What a run that asks nothing is started with: an armed routine's `bypassPermissions`.
+    pub bypass: &'static [&'static str],
 }
 
 /// How a new session's id is known.
@@ -140,6 +144,9 @@ pub struct Structured {
     /// A message may carry images: Claude Code as base64 image blocks in its stream-json user
     /// message, Codex as `localImage` paths in `turn/start`.
     pub images: bool,
+    /// The failure codes of a turn its account's usage limit refused: a new process may go on
+    /// with the session on another account (`Action::TalkRestart`).
+    pub limited: &'static [&'static str],
 }
 
 /// How far a structured mode is known to work.
@@ -223,6 +230,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         model_flag: "--model",
         session: SessionId::Chosen { flag: "--session-id" },
         resume: "--resume",
+        bypass: &["--permission-mode", "bypassPermissions"],
     },
     structured: Structured {
         status: Status::Verified,
@@ -240,6 +248,8 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         // model call uses it, and each turn's `system/init` names it.
         set_model: true,
         images: true,
+        // The headless docs' error code: "You've hit your 5-hour limit".
+        limited: &["rate_limit"],
     },
     // `sessions/<pid>.json` names the process; each record carries the `cwd` the agent is in.
     disk: Disk { held: true, cwd: true, cwd_moves: true, waits: true },
@@ -254,6 +264,8 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     introduced: Introduced::SystemPrompt { flag: "--append-system-prompt" },
     // Read from `claude --help` (2.1.331): `--mcp-config <configs...>` "JSON files or strings".
     mcp: Some(McpAttach::ConfigJson),
+    // `.claude/skills` and its plugins' skills; not `.agents/skills`.
+    skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
 };
 
 const CODEX: RunnerSpec = RunnerSpec {
@@ -269,6 +281,8 @@ const CODEX: RunnerSpec = RunnerSpec {
         model_flag: "--model",
         session: SessionId::Found { how: Finding::NewInFolder },
         resume: "resume",
+        // Config overrides: the TUI and `app-server` both take them.
+        bypass: &["-c", r#"approval_policy="never""#, "-c", r#"sandbox_mode="danger-full-access""#],
     },
     // Its `item/tool/requestUserInput` is not read yet.
     structured: Structured {
@@ -284,6 +298,8 @@ const CODEX: RunnerSpec = RunnerSpec {
         set_model: false,
         // Its `localImage` is a path read when the turn starts: off until the file is kept that long.
         images: false,
+        // `CodexErrorInfo` (0.166 schema): the plan's limit, not a throttle (`rateLimitExceeded`).
+        limited: &["usageLimitExceeded"],
     },
     // No process is recorded; `session_meta` carries `cwd`. A `turn_context`'s `cwd` is the
     // client's choice for the turn, never the agent's: ottospace sets none, so it never moves.
@@ -303,6 +319,8 @@ const CODEX: RunnerSpec = RunnerSpec {
     // `-c` overrides any config key (`codex --help`); `codex -c 'mcp_servers.x.command=..' mcp
     // list` lists it (0.171.0, 2026-11-23). A run with it is not probed.
     mcp: Some(McpAttach::Overrides),
+    // `$CODEX_HOME/skills` and the shared `.agents/skills`.
+    skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
 };
 
 #[cfg(test)]

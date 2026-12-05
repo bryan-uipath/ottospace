@@ -1,8 +1,8 @@
 # Routines and agents
 
 Refines #3 of `docs/ideas/1-initial-brainstorm.md` ("The 'routines' ottobot could be subsumed by
-this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1 and 2 of the revised
-plan (below) are built (#653, #666); the rest is a plan. Sections 1 to 8 are the first note's: its
+this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1, 2, 3a and 3b of the revised
+plan (below) are built (#653, #666, #698, and `bypassPermissions` with arms a run cannot use); the rest is a plan. Sections 1 to 8 are the first note's: its
 stages 1, 2b and 3 are replaced by the revised plan; the format, trust rules, overlaps and tray
 still hold.
 
@@ -58,7 +58,9 @@ Slices, each behind the `routines` flag, each shippable:
 |---|---|---|
 | 1. Read-only section | Built | #653 |
 | 2. Run now | Built | #666 |
-| 3. Arming and scheduled fires | Next | |
+| 3a. Arming and scheduled fires | Built | |
+| 3b. `bypassPermissions` honoured, arms written back | Built | |
+| 3c. Pause all, Stop | Built | |
 | 4. Verdicts and reports | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
@@ -102,6 +104,56 @@ Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `
 `the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none` (the agents
 crate's stand-in `claude`); shots `routines` and `routines-run`.
 
+**Slice 3a: arming and scheduled fires.** A cron row's ○ (`Action::RoutineArm`, the user's alone)
+arms the routine as its file is now: `routines::Arm` keeps its name, the whole file's SHA-256
+(`ottospace-routines`, `sha2`), when, and the last scheduled time used, in `<home>/routines.json`
+(`Effect::SaveRoutineArms`; read at start, `SetRoutineArms`, which a client may not send). The row
+says ● armed, ◐ changed since (fires nothing; a click disarms it, never arms the unread file; arming
+again keeps its last fire), ○ off.
+Event and watch triggers are not armed.
+
+| Rule | As built |
+|---|---|
+| Who fires | Only ottospace's own clock: a `Tick` of `Origin::System` (`Model::routine_fires`, after the tick's other work). A client's or the user's tick fires nothing |
+| Due | `Routines::due`: armed and unchanged, the `last_due` of a read taken after that time (so the file run and its hash are no older than the time; a fire is up to a read late), at or after the arming, after the last fire, at most 2 minutes ago (`GRACE_MS`). `Model::due` asks the shell's loop for the tick. A cron more often than the reads fires at most once a read |
+| Once | The time used is recorded and its write comes before any start: a time never fires twice, also after a restart (a write that fails says so) |
+| At work | A run of it starting, or in a turn (also asking the user): the time is passed over, recorded as used. A run whose turn ended, its process idle, does not hold it. A run whose start failed is started again, not filed twice |
+| Missed | A time more than its grace late (ottospace closed or asleep) is used as missed (`Arm::missed`): never made up, also after a clock change, and the row says `missed` until the next time is used |
+| Shown | Never: the run is filed and started in place (`launch`), no space, tab or drawer changes. Its needs-you asks for the user, as any task's |
+| Reads | The folder is read every 30 s while the section is closed and a routine is armed (`routines::read_due`), so a fire runs, and checks the hash of, a file at most that old |
+| Permissions | Every run still asks, armed or not (3b: see below) |
+
+The instructions say who started a run: `the user` or `its schedule`. The state's
+`routines_bar.rows[]` gains `armed` and `missed`.
+
+Tests: core unit (`an_armed_routine_is_due_once_…`, `…missed_not_made_up`,
+`only_the_user_arms_and_only_ottospaces_clock_fires_…`) and property tests (makers for
+`RoutineArm`, `SetRoutineArms`; a `StartAgent` from a System `Tick` only for an armed routine's run;
+`routines.json` written only for the user's arming or a fire); e2e
+`an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it`.
+
+**Slice 3b: `bypassPermissions`, and arms a run cannot use.** Decided (Bryan, 2026-12-04): runs
+must work unattended in repositories (open pull requests), so they cannot all ask; no Keychain
+entry for now.
+
+| Rule | As built |
+|---|---|
+| Who asks nothing | A run (▶ or a fire) ottospace filed this session (`Routines::filed`, never kept) of a routine armed, its file unchanged, asking for `bypassPermissions`, still as filed: title, body, agent and folder the routine's own, no skills or images, no worktree moved into (`Model::routine_bypasses`, read in `agent_start`). A task file edited to name a routine, or a run filed before a restart, asks |
+| How | `agents::Launch::bypass`; each runner's spec says its flags (`Terminal::bypass`): Claude `--permission-mode bypassPermissions`, Codex `-c approval_policy="never" -c sandbox_mode="danger-full-access"`. Both the terminal and the structured launch |
+| The arms' record | ottospace's memory. `routines.json` is read once, at start, and never again while it runs |
+| Written by something else | The shell keeps the bytes it last read or wrote. Unlike them when it reads the folder, before a write, or at quit: `Action::RoutineArmsChanged` (the shell's alone) writes the memory's arms back and files one task, `routines.json was changed outside ottospace`, that needs the user (at quit: written back, logged only: no task) |
+| Two instances on one home | Only the one holding `<home>/routines.lock` (taken at its first look, kept until it exits) lists, fires and writes `routines.json`; another has no Routines section until it starts again |
+
+Known limits, accepted (no Keychain for now):
+
+- The guard holds only while ottospace runs. `routines.json` written while it is closed (or before
+  a crash, after its last check) is trusted at the next start: a run's agent can arm a file of its
+  own that way. Only a key it cannot read (the Keychain) closes that.
+- A run that asks nothing has the user's rights: it can do whatever the user can, as ottobot's
+  runs do by default (Codex's also runs with no sandbox). 3b keeps it from arming routines,
+  nothing more: agent configs it could write (`~/.claude/settings.json`, `~/.codex/config.toml`)
+  are not watched.
+
 Known gaps, none blocking:
 
 - ottobot's model aliases (`config.json` `models`) are not read.
@@ -110,24 +162,20 @@ Known gaps, none blocking:
 - The shell's folder reader repeats the Projects section's shape; a shared reader is a refactor of
   its own.
 
-### Next: slice 3, arming and scheduled fires
+**Slice 3c: Pause all, Stop.**
 
-- **Arming** is the user's act, per routine, from its row. It records the file's hash (whole file:
-  a body change counts, as a run may edit its own instructions). The row shows armed, disarmed,
-  or changed since armed; a changed or new file fires nothing until armed again. Kept beside the
-  tasks, never in the routine file.
-- **Fires** are decided in the core: the shell passes each armed routine's next fire time and the
-  clock (`Tick`); a due routine fires once per scheduled time (the dedupe key: routine and the fire
-  time), never while a run of it is at work, and never twice after a restart (the last fired time
-  is kept). A fire missed while ottospace was closed is not made up; the row says it was missed.
-- **The one exception** to "only the user starts a task's agent": a fire of an armed routine,
-  `Origin::System`, starts its run as Run now does. Nothing else a client or a file can send does.
-- **`bypassPermissions`** is honoured only for an armed routine whose hash still matches, and the
-  row says so before arming.
-- **Pause all**: one key and a rail-cell state that stop every fire; runs at work go on. **Stop** a
-  run from its row.
-- Open: whether a fire opens its run's tab (proposed: no; it is a task like any other, and its
-  needs-you is what asks for the user), and the menu-bar item's place (the tray, below).
+| Rule | As built |
+|---|---|
+| Pause all | `Action::RoutinesPause { on, now }` (the user's alone; `now` the click's time, not the last tick's; refused in effect by an instance with no routines folder, which another holds the lock for): the header's Pause/Resume, and the command "Pause or Resume Routines" (View menu, palette). `Routines::paused`: `fresh` gives no time, so nothing fires and `Model::due` asks for no tick; runs at work go on |
+| Kept | In `routines.json`, now `{"paused", "resumed", "arms"}` (`routines::Kept`; a plain list from 3a/3b reads as not paused), so the write-back guard covers it: a run's agent cannot unpause by writing the file while ottospace runs |
+| Resume | `Routines::resumed`, kept: a time before it never fires, after a restart too, so a time passed while paused is not made up |
+| Shown | Armed rows say `paused` (`paused · needs you` over a run's state), their hover too; the rail's cell shows ⏸; the state's `routines_bar.paused` |
+| Stop | `Action::RoutineStop { name }` (the user's alone): `TaskStop` for each of its runs (an agent's end, or a resume still on its way); the task stays. The row's ▶ is ■ while `Model::routine_stoppable` (an agent runs or resumes), so after a Stop ▶ is back. Sneak labels: `bar:pause`, `routine-stop:<row>` |
+
+### Next: slice 4, verdicts and reports
+
+- Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
+  for the user. Open: the menu-bar item's place (the tray, below).
 
 ## Words
 

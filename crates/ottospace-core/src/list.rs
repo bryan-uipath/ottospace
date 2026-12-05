@@ -36,6 +36,8 @@ pub enum ListRow {
     Routine(String),
     /// A file of the Routines section that did not read, by its path in the folder.
     RoutineFile(String),
+    /// A skill of the Skills section, by its folder as listed (`Skill::at`).
+    Skill(String),
 }
 
 /// What a key does in list mode.

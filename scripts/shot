@@ -12,7 +12,6 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
 `{TODAY+34200}` (09:30 today, local) and `{DATE}` (today, `2026-11-17`) are replaced in both. Lines starting with `#` are comments.
 
   {"shot":"name"}             settle, then take the window: <out>/<scenario>/<name>.png
-                              "window":1: a tab out's window instead (`windows`, by place)
   {"settle":true}             wait for the frame that draws the last request (`settle`:500: and 500 ms)
   {"section":"tasks"}         that sidebar section open, as the user's: toggled only if it is not (a row chosen closes it)
   {"click":"task:1"}          the user's click on a named control (ids: {"controls":true}); "at":[x,y]
@@ -198,17 +197,20 @@ def made_up_repo(at, files, folders, deepest, empty=False):
 def copy_fixtures(name, root):
     """scripts/shots/<name>/ into the instance's folder; `_git` becomes `.git` (git keeps none).
     A folder `_slug-repos-app` is named as Claude Code names its sessions' folder for
-    `{ROOT}/repos/app`: the path, every character but letters and digits as `-`."""
+    `{ROOT}/repos/app`: the path, every character but letters and digits as `-`. A link stays a
+    link, to the same (relative) target."""
     src = os.path.join(SCENARIOS, name)
     if not os.path.isdir(src):
         return
     slug = re.sub(r"[^A-Za-z0-9]", "-", root)
     named = lambda p: ".git" if p == "_git" else slug + p[5:] if p.startswith("_slug") else p
-    for dirpath, _, files in os.walk(src):
+    for dirpath, dirs, files in os.walk(src):
         rel = os.path.relpath(dirpath, src)
         to = os.path.normpath(os.path.join(root, *[named(p) for p in rel.split(os.sep)]))
         os.makedirs(to, exist_ok=True)
-        for file in files:
+        for link in [p for p in dirs + files if os.path.islink(os.path.join(dirpath, p))]:
+            os.symlink(os.readlink(os.path.join(dirpath, link)), os.path.join(to, named(link)))
+        for file in [f for f in files if not os.path.islink(os.path.join(dirpath, f))]:
             with open(os.path.join(dirpath, file), "rb") as f:
                 data = f.read()
             try:
@@ -386,21 +388,20 @@ class Instance:
                   fail=False)
         time.sleep(0.15 + extra_ms / 1000)
 
-    def window_id(self, which=0):
-        path = f"windows.{which}.number" if which else "frame.window"
-        window = path_get(self.state(), path)
+    def window_id(self):
+        window = path_get(self.state(), "frame.window")
         if not isinstance(window, int) or window <= 0:
             raise Failed("could not resolve this instance's window id; no picture taken (never the frontmost window)")
         return window
 
-    def shot(self, path, which=0):
+    def shot(self, path):
         asked = time.time() * 1000
         self.settle()
         if screen_locked():
             raise Failed("the screen is locked: nothing draws. Unlock it and run again")
-        window = self.window_id(which)
+        window = self.window_id()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        if self.recording and not which:
+        if self.recording:
             # While the window is streamed, the window server gives screencapture only the part
             # on screen: the picture is the recording's last frame, one pixel a point.
             frame_png(self.recording, path, asked)
@@ -413,7 +414,7 @@ class Instance:
         if stats["clear"] > 64 * 40 // 20:
             os.remove(path)
             raise Failed(f"{path}: most of the window is missing from the picture (only what is on screen drew)")
-        size = path_get(self.state(), f"windows.{which}.frame" if which else "window") or [0, 0, 0, 0]
+        size = path_get(self.state(), "window") or [0, 0, 0, 0]
         scale = stats["w"] / size[2] if size[2] else 0
         if stats["colors"] <= 1:
             os.remove(path)
@@ -540,7 +541,7 @@ def run_scenario(binary, scenario, out, record=False):
                 inst.ok(step)
             elif "shot" in step:
                 path = os.path.join(folder, step["shot"] + ".png")
-                stats = inst.shot(path, step.get("window", 0))
+                stats = inst.shot(path)
                 shots.append(step["shot"])
                 say(f"  {scenario}/{step['shot']}.png  {stats['w']}x{stats['h']}, {stats['colors']} colours")
             elif "section" in step:

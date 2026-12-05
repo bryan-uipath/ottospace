@@ -110,6 +110,10 @@ pub struct TabRecord {
     /// start. A file without it: none, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Tabs in panes: each pane's tabs in order, by id; the one `layout` shows is on show, the
+    /// others are in `panes` and no tree. An older build reads none and opens the shown alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stacks: Vec<Vec<u32>>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -458,6 +462,37 @@ impl TabRecord {
         leaves.iter().filter_map(|id| self.panes.iter().find(|pane| pane.id == *id)).collect()
     }
 
+    /// Its stacks that hold together, each with its shown id: two or more listed panes, one of
+    /// them shown, none in another stack. Others are left out (a file edited by hand).
+    pub fn stacked(&self) -> Vec<(Vec<u32>, u32)> {
+        let leaves = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let listed = |id: &u32| self.panes.iter().filter(|pane| pane.id == *id).count() == 1;
+        // An id in two stacks: neither is its.
+        let shared = |id: &u32| self.stacks.iter().filter(|tabs| tabs.contains(id)).count() > 1;
+        let mut stacks = Vec::new();
+        for tabs in &self.stacks {
+            let shown: Vec<u32> = tabs.iter().copied().filter(|id| leaves.contains(id)).collect();
+            let mut unique = tabs.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            let fits = tabs.len() >= 2 && unique.len() == tabs.len() && tabs.iter().all(listed);
+            if fits && shown.len() == 1 && !tabs.iter().any(shared) {
+                stacks.push((tabs.clone(), shown[0]));
+            }
+        }
+        stacks
+    }
+
+    /// The recorded panes it holds: those on show, in reading order, then those kept behind
+    /// them, stack by stack.
+    pub fn held(&self) -> Vec<&PaneRecord> {
+        let behind: Vec<u32> = (self.stacked().into_iter())
+            .flat_map(|(tabs, shown)| tabs.into_iter().filter(move |id| *id != shown))
+            .collect();
+        let behind = behind.into_iter().filter_map(|id| self.panes.iter().find(|pane| pane.id == id));
+        self.shown().into_iter().chain(behind).collect()
+    }
+
     /// What is wrong with a record read from disk, if anything.
     pub(crate) fn unsound(&self) -> Option<&'static str> {
         let leaves = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
@@ -751,6 +786,13 @@ impl Marks {
         self.forget(tab, false);
     }
 
+    /// Tab `from` folded into `to` (`pane_tabs`): its marks go to `to`, never rebuilding it.
+    pub(crate) fn retarget_tab(&mut self, from: u32, to: u32) {
+        let marks = self.list.iter_mut().chain(self.removed.as_mut().map(|(_, mark)| mark));
+        let marks = marks.filter(|mark| matches!(mark.target, Target::Tab(_)) && mark.live == Some(from));
+        marks.for_each(|mark| mark.live = Some(to));
+    }
+
     /// Nor is a closed pane: a mark stands for a pane that is there, or for none.
     pub(crate) fn forget_pane(&mut self, pane: PaneId) {
         self.forget(pane, true);
@@ -895,8 +937,14 @@ impl Model {
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
             // A Decisions card ends with its run, a review list is read again from Repos, a web page
-            // (for now) ends with the app: nothing to keep.
-            Kind::Empty | Kind::Decision | Kind::Review { .. } | Kind::Web { .. } => RecordKind::Empty,
+            // (for now) ends with the app, its DevTools with its page, a conversation comes back with
+            // the drawer's (`settle_talk_pane`): nothing to keep.
+            Kind::Empty
+            | Kind::Decision
+            | Kind::Review { .. }
+            | Kind::Web { .. }
+            | Kind::WebTools { .. }
+            | Kind::Conversation { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -939,11 +987,17 @@ impl Model {
                 if pane.kind == Kind::Decision {
                     return Err("a Decisions card ends with its run: nothing to mark".into());
                 }
+                if let Kind::Conversation { .. } = pane.kind {
+                    return Err("a conversation is opened from Tasks again: nothing to mark".into());
+                }
                 if matches!(pane.kind, Kind::Review { .. }) {
                     return Err("a review list is opened from Repos again: nothing to mark".into());
                 }
                 if let Kind::Web { .. } = pane.kind {
                     return Err("a web pane is not marked: its page is kept with its tab".into());
+                }
+                if let Kind::WebTools { .. } = pane.kind {
+                    return Err("a page's DevTools end with its page: nothing to mark".into());
                 }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a
@@ -969,8 +1023,16 @@ impl Model {
                     return Err("a tab with nothing in it has nothing to mark".into());
                 }
                 let (title, task, layout) = (kept_title(&tab.title, 256), tab.space.task(), layout.clone());
-                let mut record =
-                    TabRecord { title: title.clone(), task, focused, layout, panes, folder: None, extra: Extra::new() };
+                let mut record = TabRecord {
+                    title: title.clone(),
+                    task,
+                    focused,
+                    layout,
+                    panes,
+                    folder: None,
+                    stacks: Vec::new(),
+                    extra: Extra::new(),
+                };
                 // A level the user picked: going to the mark may only offer it back.
                 self.keep_levels(&mut record);
                 if let Some(wrong) = record.unsound() {
@@ -1132,7 +1194,7 @@ impl Model {
                 let of = task.map_or(Owner::Home, |id| self.task_space(id));
                 let base = self.next_id;
                 let tab = self.rebuild_tab(record, of, effects);
-                let panes: Vec<PaneId> = (base + 1..).take(record.shown().len()).collect();
+                let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
                 self.wait_for_kept(&panes, record);
                 self.marks.bind(id, tab);
             }
@@ -1158,7 +1220,8 @@ impl Model {
         self.park_active();
         self.push_tab_of(of);
         let mut ids = Vec::new();
-        for pane in record.shown() {
+        // Those kept behind too: their stacks are built below.
+        for pane in record.held() {
             self.next_id += 1;
             let id = self.next_id;
             ids.push((pane.id, id));
@@ -1174,8 +1237,17 @@ impl Model {
         }
         let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
         self.layout = record.layout.as_ref().and_then(|tree| renumber(tree, &ids));
-        let first = self.layout.as_ref().and_then(|tree| tree.leaves().first().copied());
-        self.focused = record.focused.and_then(new_id).or(first);
+        let leaves = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        // A pane on show: a tab kept behind (a file edited by hand) is not focused.
+        self.focused = record.focused.and_then(new_id).filter(|id| leaves.contains(id)).or(leaves.first().copied());
+        for (tabs, shown) in record.stacked() {
+            let (Some(tabs), Some(shown)) = (tabs.into_iter().map(new_id).collect(), new_id(shown)) else { continue };
+            self.stacks.push(crate::model::stacks::Stack { tabs, shown });
+        }
+        // The flag off: tabs kept behind are splits beside the shown one, as when it is turned off.
+        if !self.features.on(crate::features::Feature::PaneTabs) {
+            self.unstack_all();
+        }
         self.retry_unfilled(effects);
         let tab = &mut self.tabs[self.active];
         tab.title = record.title.clone();
@@ -1187,6 +1259,8 @@ impl Model {
     /// if its directory is there; the shell is asked for each app's window, terminals first.
     pub(crate) fn retry_unfilled(&mut self, effects: &mut Vec<Effect>) {
         let shown = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        // Tabs kept behind too: an app's window is parked there, as a tab's not on show.
+        let shown = self.with_stacked(shown);
         let mut hosts = Vec::new();
         for empty in self.marks.unfilled.clone().into_iter().filter(|empty| shown.contains(&empty.pane)) {
             let (pane, gone) = (empty.pane, self.marks.gone(&empty.record));

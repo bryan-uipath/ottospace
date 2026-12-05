@@ -107,6 +107,8 @@ pub enum Request {
     },
     /// A new tab of Workspace, selected.
     NewTab,
+    /// With `pane_tabs`: a new, empty tab in the focused pane, shown; what it showed is kept behind it.
+    PaneTabNew,
     /// Selects a tab by its index in `state.tabs`, and with it its space (a hidden one comes back).
     SelectTab {
         index: usize,
@@ -207,11 +209,8 @@ pub enum Request {
     /// the user's event, not a client's, as on `key`. `"button":"right"`: a `down` or `up` of
     /// the right button (a right click), never a drag. `"button":"middle"`: a `down` or `up` of the
     /// middle button (a mouse's wheel, pressed), and every `move` between them its drag.
-    /// `"tab"`: the window of that tab out instead, `x`, `y` from its top-left.
     Mouse {
         action: MouseAction,
-        #[serde(default)]
-        tab: Option<u32>,
         #[serde(default)]
         button: Button,
         x: f32,
@@ -316,8 +315,8 @@ pub enum Request {
         #[serde(default)]
         open: bool,
     },
-    /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `later`,
-    /// `done`, `sessions`.
+    /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
+    /// `later`, `done`, `sessions`.
     TaskGroup {
         heading: Heading,
     },
@@ -532,6 +531,18 @@ pub enum Request {
         content: Frame,
         tree: Node,
     },
+    /// For tests (`test_refusal`): the windows on screen comment mode finds, frontmost first,
+    /// each with its tree, in place of the real ones (a test run reads none). Never for an
+    /// agent: no client chooses what is under the user's pointer.
+    CommentFixture {
+        windows: Vec<crate::comment::FixtureWindow>,
+    },
+    /// For tests (`test_refusal`): the user's hand in comment mode: `{"at": [x, y]}` (global
+    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends).
+    /// Outside a test run only the user points, sizes and takes a block.
+    CommentInput {
+        input: crate::comment::Input,
+    },
     /// For tests (`test_refusal`): whether the user is in a call, as if seen (null: not known).
     /// A test run never looks at the microphones.
     CalendarCall {
@@ -619,12 +630,8 @@ pub enum Request {
         width: f64,
     },
     /// For tests (`test_refusal`): the window's green button, pressed as the user would: a zoom,
-    /// which fills the display instead. `tab`: tab out `tab`'s window's; else the main one's.
-    /// Refused outside a test run: only the user's hand fills it.
-    ZoomPress {
-        #[serde(default)]
-        tab: Option<u32>,
-    },
+    /// which fills the display instead. Refused outside a test run: only the user's hand fills it.
+    ZoomPress {},
     /// For tests (`test_refusal`): a trackpad pinch at `x`, `y` (window points), `magnification`
     /// nearer (0.1: 10%; negative: farther), as the native hook (`ottospace_mac::magnify`) hands
     /// it over: the zoomed-out canvas or a code city zooms about it. `"as":"user"`: the user's.
@@ -667,7 +674,7 @@ pub enum Request {
     /// top-left origin, `scale`) in place of the real ones from now on, as the watcher would
     /// report them, and the one the main window is on (`main`, a uid; default the first).
     /// Leaving one out unplugs it; putting it back plugs it in again. Never for an agent: it
-    /// would move tabs between the user's displays.
+    /// would make up the user's displays.
     DisplaysSet {
         displays: Vec<MadeUpDisplay>,
         #[serde(default)]
@@ -902,7 +909,7 @@ fn two() -> f32 {
 /// `pinch`: it would zoom the user's canvas or city as their trackpad does.
 /// `modifier_flags`: it would take the keyboard from the user's app and bring ottospace forward.
 /// `display_change`: no client needs it, and it makes the window draw by GPUI's own paths.
-/// `displays_set`: it would fold the user's tabs in and out by displays that are not there.
+/// `displays_set`: it would make up displays that are not there.
 pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     match request {
         _ if e2e => None,
@@ -939,6 +946,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::SneakAppTree { .. } => {
             Some("sneak_app_tree is for tests (OTTOSPACE_E2E): sneak mode reads the app's window itself")
         }
+        Request::CommentFixture { .. } | Request::CommentInput { .. } => {
+            Some("comment_fixture and comment_input are for tests (OTTOSPACE_E2E): only the user points at a window")
+        }
         Request::CalendarCall { .. } => {
             Some("calendar_call is for tests (OTTOSPACE_E2E): ottospace looks whether a call is on itself")
         }
@@ -967,7 +977,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::WindowWidth { .. } => {
             Some("window_width is for tests (OTTOSPACE_E2E): only the user sizes their window")
         }
-        Request::ZoomPress { .. } => {
+        Request::ZoomPress {} => {
             Some("zoom_press is for tests (OTTOSPACE_E2E): only the user's green button fills the display")
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
@@ -990,12 +1000,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 /// no request of its own; what only reads the state answers with its part empty.
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
-        Request::Marks
-        | Request::MarkAdd { .. }
-        | Request::MarkGo { .. }
-        | Request::MarkRemove { .. }
-        | Request::MarkRename { .. } => Feature::Marks,
-        Request::ListenEnd { .. } => Feature::Transcripts,
+        Request::PaneTabNew => Feature::PaneTabs,
         Request::DecisionFile { .. }
         | Request::DecisionWithdraw { .. }
         | Request::Decision { .. }
@@ -1273,10 +1278,11 @@ mod tests {
         assert!(test_refusal(&typing, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&typing, true), None);
         // Nor the green button: it fills the display as the user.
-        for zoom in [r#"{"cmd":"zoom_press"}"#, r#"{"cmd":"zoom_press","tab":2}"#].map(parse) {
-            assert!(test_refusal(&zoom, false).expect("refused").contains("only the user"));
-            assert_eq!(test_refusal(&zoom, true), None);
-        }
+        let zoom = parse(r#"{"cmd":"zoom_press"}"#);
+        assert!(test_refusal(&zoom, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&zoom, true), None);
+        // A tab out's window is gone: its `tab` is refused, not taken as the main window.
+        assert!(serde_json::from_str::<Request>(r#"{"cmd":"zoom_press","tab":2}"#).is_err());
         // Nor a pinch: it would zoom as the user's trackpad.
         let pinch = parse(r#"{"cmd":"pinch","x":10,"y":10,"magnification":0.1,"as":"user"}"#);
         assert!(test_refusal(&pinch, false).expect("refused").contains("only the user"));
@@ -1305,13 +1311,18 @@ mod tests {
         }
         // A request of a feature that is off answers so; on, it is not refused here.
         let off = Features::default();
-        for line in [r#"{"cmd":"marks"}"#, r#"{"cmd":"mark_go","key":"a"}"#, r#"{"cmd":"section","section":"marks"}"#] {
-            assert_eq!(feature_refusal(&parse(line), &off), Some("feature off: marks"), "{line}");
+        for line in [r#"{"cmd":"week_focus"}"#, r#"{"cmd":"decision","id":1}"#] {
+            assert_eq!(feature_refusal(&parse(line), &off), Some("feature off: decision_sources"), "{line}");
             assert_eq!(feature_refusal(&parse(line), &Features::all()), None, "{line}");
         }
-        let apps = parse(r#"{"cmd":"section","section":"apps"}"#);
-        assert_eq!(feature_refusal(&apps, &off), Some("feature off: apps_section"));
-        for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#] {
+        let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
+        assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
+        let always =
+            [r#"{"cmd":"marks"}"#, r#"{"cmd":"section","section":"marks"}"#, r#"{"cmd":"section","section":"apps"}"#];
+        for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#]
+            .into_iter()
+            .chain(always)
+        {
             assert_eq!(feature_refusal(&parse(line), &off), None, "{line}");
         }
         // Nor a directory for the Repos list: it is written to the user's settings.

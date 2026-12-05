@@ -63,7 +63,8 @@ and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB)
 cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
 when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
-with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days.
+with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
+of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
 `osi install main --web` installs it (`docs/install.md`).
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
@@ -102,8 +103,14 @@ Design: [docs/ai/e2e-reliability.md](ai/e2e-reliability.md).
 - `scripts/e2e-for [<base>]` (default `origin/main`) lists the e2e tests your change can affect,
   each with why it was picked; `--run` runs them one at a time under nextest, `--ci-size` at CI's
   window (`OTTOSPACE_E2E_WINDOW=1024x674`; CI's screen is 1024 wide). A path its table
-  (`scripts/e2e-for.areas`) does not know gives the full-suite command instead. Before a pull
-  request merges on local evidence, run `scripts/e2e-for --run --ci-size` and paste its summary.
+  (`scripts/e2e-for.areas`) does not know gives the full-suite command instead, and `--run` runs
+  the full suite; a change no test reads (docs alone) picks none, and its summary says so. `--run`
+  builds first, then holds the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`,
+  shared by every checkout) for the tests; it exits 2 on a taken slot, a locked screen or an e2e
+  run started without it. `--wait` waits in line instead (smallest selection first; after 20
+  minutes waiting, by arrival), one line saying for what. A pull request merges on the smoke set,
+  `scripts/e2e-for --smoke --run --wait --ci-size`, its summary pasted: main's run and the nightly
+  one catch the rest. For a risky change, drop `--smoke`.
 - `OTTOSPACE_E2E_WINDOW=<w>x<h> cargo e2e -- <test>` runs one test at another window size.
 - `scripts/e2e-repeat 5 [filter]` runs the suite 5 times and tallies each test's failures,
   the slowest tests and the slowest waits (`--apps` for `cargo e2e-apps`, which takes the

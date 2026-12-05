@@ -21,7 +21,7 @@ impl Model {
     /// tasks not done (needs-you first).
     pub(crate) fn goto_places(&self) -> GoTo {
         let home = self.home.as_deref();
-        let current = self.tabs[self.main_at()].space.clone();
+        let current = self.tabs[self.active].space.clone();
         let mut rows: Vec<(PlaceRow, Option<Owner>)> = Vec::new();
         for book in self.workbooks.listed() {
             let of = self.workbooks.space_of(&Owner::Workbook { id: book.id });
@@ -87,7 +87,7 @@ impl Model {
     /// worktree, a workspace's default), when the Repos section lists one; ⌫ goes to the places.
     /// Elsewhere it opens on the places.
     pub(crate) fn goto_here(&mut self, effects: &mut Vec<Effect>) {
-        let tab = self.tabs[self.main_at()].id;
+        let tab = self.tabs[self.active].id;
         let Some(folder) = self.empty_folder(crate::model::city::At::Tab(tab)).map(String::from) else { return };
         let Some(goto) = self.palette.as_ref().and_then(|palette| palette.goto.as_ref()) else { return };
         // Its Repos row's (every listed checkout has one), on show: a file opens here without going anywhere.

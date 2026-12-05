@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::marks::{self, Extra, RecordKind, TabRecord, Target};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
+use crate::sidebar;
 use crate::talk::{self, Talk};
 use crate::tasks::TaskId;
 use crate::workbook::{self, History};
@@ -41,6 +42,12 @@ pub struct Layout {
     pub section: Option<Section>,
     #[serde(default)]
     pub drawer: Drawer,
+    /// The sidebar's width in points, as last dragged.
+    #[serde(default = "sidebar_width")]
+    pub sidebar_width: f32,
+    /// The sidebar was pinned beside the panes: it opens again with its section.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_pinned: bool,
     /// The tabs, in row order. A task with no tab has none here: that is normal.
     #[serde(default)]
     pub tabs: Vec<SavedTab>,
@@ -110,6 +117,10 @@ pub struct SavedSpace {
     /// How many tiles it was kept over (none in an older file: fitted again).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_tiles: Option<usize>,
+    /// A task's space made for it (`Space::from_task`). None in an older file: one with no
+    /// workspace bound to its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task: Option<bool>,
 }
 
 /// The right drawer. Its conversation is shown, to go on with; agents that ran are in `running`.
@@ -140,6 +151,15 @@ pub struct Drawer {
 
 fn width() -> f32 {
     talk::WIDTH
+}
+
+fn sidebar_width() -> f32 {
+    sidebar::WIDTH
+}
+
+/// A width asked for (a drag, `layout.json`) within `min..=max`; not a number: `default`.
+pub(crate) fn bounded(asked: f32, min: f32, max: f32, default: f32) -> f32 {
+    if asked.is_finite() { asked.clamp(min, max) } else { default }
 }
 
 impl Default for Drawer {
@@ -305,7 +325,7 @@ impl Layout {
     /// The directories its terminals start in, each once: the shell looks for them.
     pub fn dirs(&self) -> Vec<String> {
         let mut dirs: Vec<String> = Vec::new();
-        let records = self.tabs.iter().flat_map(|saved| saved.tab.shown());
+        let records = self.tabs.iter().flat_map(|saved| saved.tab.held());
         for dir in records.filter(|pane| pane.kind == RecordKind::Terminal).filter_map(|pane| pane.cwd.clone()) {
             if !dirs.contains(&dir) {
                 dirs.push(dir);
@@ -360,6 +380,7 @@ impl Model {
                 front,
                 canvas,
                 canvas_tiles,
+                from_task: space.of.task().map(|_| space.from_task),
             };
             Some((space.of.clone(), space.last, saved))
         };
@@ -368,12 +389,8 @@ impl Model {
         // Home's own tab is not kept: it is always there.
         // Nor Decisions: it ends with the run.
         let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions;
-        // Nor an empty stand-in for a tab out (`idle_stand_in`): the tab takes its place.
-        let stand_in = |id: u32| self.idle_stand_in(id).is_some();
-        let tabs = (self.tabs.iter().enumerate())
-            .filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space) && !stand_in(tab.id));
-        let shown = self.tabs[self.main_at()].id;
-        let shown = self.idle_stand_in(shown).unwrap_or(shown);
+        let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
+        let shown = self.tabs[self.active].id;
         for (index, tab) in tabs.take(MAX_TABS) {
             let Some(mut record) = self.tab_record(index, cwds, &histories) else { continue };
             let space = spaces.iter().position(|(of, ..)| *of == tab.space);
@@ -395,8 +412,9 @@ impl Model {
             let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
             record.layout = record.layout.as_ref().and_then(|tree| marks::renumber(tree, &ids));
             record.focused = record.focused.and_then(new_id);
+            record.stacks =
+                (record.stacks.iter()).filter_map(|tabs| tabs.iter().map(|id| new_id(*id)).collect()).collect();
             record.panes.iter_mut().for_each(|pane| pane.id = new_id(pane.id).unwrap_or(0));
-            // The main window's: a tab out folds in at the next start.
             if tab.id == shown {
                 selected = Some(records.len());
             }
@@ -454,12 +472,14 @@ impl Model {
                 .collect(),
             running: self.running_tasks(),
         };
-        // Not the Calendar, Projects or Routines: a build without it could not read the file back.
-        let section = self.sidebar.filter(|s| !matches!(s, Section::Calendar | Section::Projects | Section::Routines));
+        // Not the Calendar, Projects, Routines or Skills: a build without it could not read the file back.
+        let section = self
+            .sidebar
+            .filter(|s| !matches!(s, Section::Calendar | Section::Projects | Section::Routines | Section::Skills));
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
         let repos_folded = self.repos_folded.iter().filter(listed).take(MAX_FOLDED).cloned().collect();
-        let home = *self.shown_space() == Owner::Home;
+        let home = *self.space() == Owner::Home;
         let (fill, extra) = (self.fill_display, Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
         let cameras = (self.cameras.views.iter())
@@ -480,6 +500,8 @@ impl Model {
             home,
             section,
             drawer,
+            sidebar_width: self.sidebar_width,
+            sidebar_pinned: self.sidebar_pinned,
             tabs,
             spaces,
             repos_folded,
@@ -618,10 +640,10 @@ impl Model {
                 }
             }
             // As a workbook's: each terminal that started shows its history, typed command and all.
-            let panes: Vec<PaneId> = (base + 1..).take(record.shown().len()).collect();
+            let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
             // A level the user picked, for a task still there: it waits for the window.
             self.wait_for_kept(&panes, &record);
-            for (pane, kept) in panes.iter().zip(record.shown()) {
+            for (pane, kept) in panes.iter().zip(record.held()) {
                 let started = self.pane(*pane).is_some_and(|open| open.kind == Kind::Terminal);
                 // The Settings tab's terminal: the editor again, once, with no history. Its title
                 // is the one kept ("Settings").
@@ -662,12 +684,14 @@ impl Model {
                 let tabs = if saved.canvas_tiles == Some(tabs.len()) { tabs } else { Vec::new() };
                 self.canvases.insert(of.clone(), (camera, tabs));
             }
+            let unbound = of.task().is_some_and(|task| self.workbooks.bound_to(task).is_none());
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of && *of != Owner::Home) {
                 space.hidden = saved.hidden;
                 // A task's space only; what is unsound of it (a task twice, one with a space
                 // of its own) goes at the step's end (`settle_joined`).
                 if of.task().is_some() {
                     (space.joined, space.front) = (joined, saved.front);
+                    space.from_task = saved.from_task.unwrap_or(unbound);
                 }
             }
             let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
@@ -692,6 +716,8 @@ impl Model {
         // Not a section that is not on the rail: Calendar with no feed, one behind a flag that is off.
         self.sidebar = layout.section.filter(|s| self.sections().contains(s));
         self.talk_width = talk::width(layout.drawer.width);
+        self.sidebar_width = sidebar::width(layout.sidebar_width);
+        self.sidebar_pinned = layout.sidebar_pinned;
         self.talk_wide = layout.drawer.wide;
         let live = |task: &TaskId| self.tasks.live(*task).is_some();
         let views = layout.drawer.views.iter().filter(|(task, _)| live(task)).map(|(task, view)| (*task, *view));
@@ -726,7 +752,7 @@ impl Model {
     /// Marks and workbooks stand again for the tabs and panes they stood for.
     fn restore_links(&mut self, layout: &Layout, built: &[(u32, Vec<PaneId>)]) {
         for (saved, (tab, panes)) in layout.tabs.iter().zip(built) {
-            let pane_of = |id: u32| saved.tab.shown().iter().position(|pane| pane.id == id).map(|at| panes[at]);
+            let pane_of = |id: u32| saved.tab.held().iter().position(|pane| pane.id == id).map(|at| panes[at]);
             for link in &saved.marks {
                 let mut named = self.marks.list.iter().filter(|mark| mark.uid == link.id);
                 let (Some(mark), None) = (named.next(), named.next()) else { continue };
@@ -880,7 +906,7 @@ mod tests {
         m.update(Action::ZoomOut);
         m.update(Action::ZoomCamera { step: CanvasStep::Zoom { factor: 0.5, about: [0.2, 0.2] } });
         let camera = m.zoom.as_ref().map(|z| z.camera);
-        let of = m.shown_space().clone();
+        let of = m.space().clone();
         m.update(Action::ZoomOut);
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         assert_eq!(file.spaces.iter().filter(|s| s.canvas.is_some()).count(), 1, "{:?}", file.spaces);
@@ -982,9 +1008,125 @@ mod tests {
         assert!(back.is_empty(), "{back:?}");
     }
 
+    /// Tabs in panes: a tab kept behind a pane's shown one is kept, and comes back behind it, its
+    /// terminal started in its folder. An older build reads no `stacks`: the shown tab alone.
+    /// The flag off at the restore: it is a split beside the shown one.
+    #[test]
+    fn a_tab_kept_behind_comes_back_behind_its_panes_shown_one() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(Action::PaneTabNew);
+        assert_eq!((m.layout.as_ref().map(Node::leaves), m.stacks.len()), (Some(vec![1, 3]), 1));
+        let written = write(&m.layout_file(&[(1, "/code/a".into()), (2, "/code/b".into())], &[], 0));
+        let file = parse(&written).unwrap();
+        // Numbered in reading order, those behind last: 1, the empty tab 2, the terminal 3 behind it.
+        assert_eq!(file.tabs[0].tab.stacks, [vec![3, 2]]);
+        let (r, effects) = restored(&m, file.clone(), &[], false);
+        let behind = r.stacks.first().and_then(|stack| stack.tabs.iter().find(|id| **id != stack.shown).copied());
+        let cwd = behind.and_then(|id| r.pane(id)?.cwd.clone());
+        assert_eq!((r.layout.as_ref().map(Node::leaves).map(|l| l.len()), cwd.as_deref()), (Some(2), Some("/code/b")));
+        assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 2, "both terminals");
+        // Written again: the same file.
+        assert_eq!(write(&r.layout_file(&[(1, "/code/a".into()), (3, "/code/b".into())], &[], 0)), written);
+        // An app kept behind asks for its window at once: parked, as a tab's not on show.
+        let mut app = file.clone();
+        if let Some(pane) = app.tabs[0].tab.panes.iter_mut().find(|pane| pane.id == 3) {
+            let name = "Slack".to_string();
+            pane.kind = RecordKind::App { bundle: None, name, title: String::new(), extra: Extra::new() };
+        }
+        let hosts = |effects: &[Effect]| effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).count();
+        let (r, effects) = restored(&m, app, &[], false);
+        let behind = r.stacks.first().and_then(|stack| stack.tabs.iter().find(|id| **id != stack.shown).copied());
+        let into = effects.iter().find_map(|e| match e {
+            Effect::HostWindow { into, .. } => *into,
+            _ => None,
+        });
+        assert_eq!((hosts(&effects), into), (1, behind));
+        // An older build's reading: no stacks, so the tab on show alone.
+        let mut older = file.clone();
+        older.tabs[0].tab.stacks.clear();
+        let (r, _) = restored(&m, older, &[], false);
+        assert_eq!((r.panes.len(), r.stacks.len()), (2, 0));
+        // The flag off: a split beside it.
+        let mut off = Model::default();
+        let features = crate::features::Features::all().with(crate::features::Feature::PaneTabs, false);
+        off.update(Action::SetFeatures { features });
+        off.update(restore(file).sent_by(Origin::System));
+        assert_eq!((off.layout.as_ref().map(|l| l.leaves().len()), off.stacks.len()), (Some(3), 0));
+    }
+
+    /// A file edited by hand: a focus on a tab kept behind focuses the one on show; an id in two
+    /// stacks is in neither. Fifty tabs in a pane, the flag off: splits a file can keep.
+    #[test]
+    fn stacks_a_file_gets_wrong_are_left_out_and_fifty_tabs_unstack_into_a_tree_kept() {
+        let pane = |id| crate::marks::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
+        let split = Node::Split { axis: Right, ratio: 0.5, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) };
+        let mut on = Model::default();
+        on.update(Action::SetFeatures { features: crate::features::Features::all() });
+        let mut file = Model::default().layout_file(&[], &[], 0);
+        let tab = |stacks: Vec<Vec<u32>>, focused, n: u32| SavedTab {
+            tab: TabRecord {
+                title: "t".into(),
+                task: None,
+                focused: Some(focused),
+                folder: None,
+                layout: Some(split.clone()),
+                panes: (1..=n).map(pane).collect(),
+                stacks,
+                extra: Extra::new(),
+            },
+            workbook: None,
+            marks: Vec::new(),
+            settings: None,
+            space: None,
+            placed: None,
+            auto: None,
+        };
+        file.selected = Some(0);
+        file.tabs = vec![tab(vec![vec![2, 3]], 3, 3)];
+        let (r, _) = restored(&on, file.clone(), &[], false);
+        // Its tab, on show or not.
+        let at = r.tab_panes().iter().position(|panes| panes.len() == 3).unwrap_or(r.active);
+        let (layout, focused) =
+            if at == r.active { (&r.layout, r.focused) } else { (&r.tabs[at].layout, r.tabs[at].focused) };
+        let leaves = layout.as_ref().map(Node::leaves).unwrap_or_default();
+        assert!(focused.is_some_and(|id| leaves.contains(&id)), "{focused:?} in {leaves:?}");
+        file.tabs = vec![tab(vec![vec![1, 3], vec![2, 3]], 1, 3)];
+        let (r, _) = restored(&on, file.clone(), &[], false);
+        assert_eq!((r.stacks.len(), r.panes.len()), (0, 2));
+        // Fifty: 2 shown and 49 behind it, the flag off.
+        file.tabs = vec![tab(vec![(2..=51).collect()], 1, 51)];
+        let mut off = Model::default();
+        let features = crate::features::Features::all().with(crate::features::Feature::PaneTabs, false);
+        off.update(Action::SetFeatures { features });
+        off.update(restore(file).sent_by(Origin::System));
+        let again = parse(&write(&off.layout_file(&[], &[], 0))).unwrap();
+        assert_eq!(again.tabs.first().map(|saved| saved.tab.shown().len()), Some(51));
+    }
+
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.
+    #[test]
+    fn a_space_made_for_its_task_is_kept_so_and_an_older_files_is_one_of_no_workspace() {
+        let mut m = Model::default();
+        m.update(Action::TaskFromLine { line: "fix it".into(), known: Default::default(), open: false });
+        let of = Owner::Task { id: 1 };
+        m.update(Action::SpaceOpen { space: of.clone() });
+        let mut file = m.layout_file(&[], &[], 0);
+        let saved = file.spaces.iter().find(|space| space.kind == "task").map(|space| space.from_task);
+        assert_eq!(saved, Some(Some(true)));
+        let made = |m: &Model| m.spaces.iter().find(|space| space.of == of).map(|space| space.from_task);
+        file.spaces.iter_mut().for_each(|space| space.from_task = space.from_task.map(|_| false));
+        assert_eq!(made(&restored(&m, file.clone(), &[], false).0), Some(false));
+        file.spaces.iter_mut().for_each(|space| space.from_task = None);
+        assert_eq!(made(&restored(&m, file, &[], false).0), Some(true));
+    }
+
     fn restored(m: &Model, file: Layout, gone: &[&str], launch: bool) -> (Model, Vec<Effect>) {
         let mut fresh = Model::default();
+        fresh.update(Action::SetFeatures { features: m.features.clone() });
         fresh.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
         fresh.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let gone = gone.iter().map(|dir| dir.to_string()).collect();
@@ -1129,6 +1271,7 @@ mod tests {
                 folder: None,
                 layout: panes.first().map(|pane| Node::Leaf(pane.id)),
                 panes,
+                stacks: Vec::new(),
                 extra: Extra::new(),
             },
             workbook: None,

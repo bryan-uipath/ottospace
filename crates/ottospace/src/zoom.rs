@@ -87,7 +87,7 @@ impl Workspace {
         let whole = Rect { x: 0., y: 0., w: area.size.width.into(), h: area.size.height.into() };
         let spots = self.model.zoom_spots();
         // The tile that grows or shrinks: the tab it opened on, or the one gone into.
-        let main = self.model.tabs[self.model.main_at()].id;
+        let main = self.model.tabs[self.model.active].id;
         let grows = self.model.zoom.as_ref().map_or(main, |zoom| zoom.from);
         let camera = self.model.zoom.as_ref().map(|zoom| zoom.camera).or(self.zooming.camera);
         let Some(camera) = camera else { return (None, false) };
@@ -193,7 +193,6 @@ impl Workspace {
         });
         let zoom = self.model.zoom.as_ref();
         let (from, selected) = (zoom.is_some_and(|z| z.from == id), zoom.is_some_and(|z| z.selected == id));
-        let out = self.model.is_out(id);
         let title = at.map(|at| self.model.tabs[at].title.clone()).unwrap_or_default();
         let ring = if selected { theme::PRIMARY } else { theme::BORDER_STRONG };
         let tile = div()
@@ -230,12 +229,9 @@ impl Workspace {
                 let name = div().size_full().flex().items_center().justify_center().px_1().text_xs();
                 tile.child(name.text_color(rgb(theme::MUTED)).child(cut_text(name_of(place, &title))))
             })
-            // Out on another display: its window shows it; the tile says so.
-            .when(out, |tile| tile.child(div().absolute().inset_0().bg(black().opacity(0.45))))
             .child(self.controls.mark(format!("zoom-tile:{id}")));
         // Its place on the tab row and its name, above it; where it opened, in the accent.
         let words = name_of(place, &title);
-        let words = if out { format!("{words} · out") } else { words };
         let words = if from { format!("{words} · you were here") } else { words };
         let label = div()
             .absolute()

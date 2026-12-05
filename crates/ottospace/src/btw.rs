@@ -32,11 +32,9 @@ pub(crate) fn snapshot(model: &ottospace_core::Model, subject: &Subject) -> serd
 }
 
 impl Workspace {
-    /// The btw column is drawn: open, and the conversation shows (not its brief, nor the editor).
+    /// The btw column is drawn: open, and the conversation shows (not the editor).
     pub(crate) fn btw_drawn(&self) -> bool {
-        let talk = self.model.talk.as_ref();
-        let brief = self.model.brief.is_some() && self.model.brief == talk.and_then(|talk| talk.task.task());
-        self.model.shown_btw().is_some() && !brief && !self.model.editor_shown()
+        self.model.shown_btw().is_some() && !self.model.editor_shown()
     }
 
     /// The composer's "btw": only where the conversation offers one and its column is closed.

@@ -13,12 +13,12 @@ impl Model {
         if !self.features.on(Feature::PlaceBox) || self.welcome() {
             return None;
         }
-        let at = self.main_at();
+        let at = self.active;
         let tab = self.tabs.get(at)?;
         let empty = match self.tree_at(at) {
             None => tab.space != Owner::Home,
             Some(_) => {
-                self.tab_panes().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
+                self.tab_leaves().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
             }
         };
         empty.then_some(tab.id)
@@ -46,10 +46,6 @@ impl Model {
     /// The user arrived at an empty place: its box opens at its foot, with the line put aside
     /// there before. Once per arrival: after Esc it stays blurred until the user asks.
     pub(super) fn settle_place_box(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
-        // A tab out has the keyboard: the main window's empty tab is arrived at once it comes back.
-        if self.away.is_some() {
-            return;
-        }
         let here = self.box_place();
         if here == self.place_seen {
             return;
@@ -79,7 +75,8 @@ mod tests {
     /// A workspace with one terminal, on show.
     fn workspace() -> Model {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all() });
+        // Top-row tabs: with tabs in panes a new tab is one in a pane.
+        m.update(Action::SetFeatures { features: Features::all().with(crate::features::Feature::PaneTabs, false) });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         assert!(m.box_place().is_none() && m.compose.is_none());
         m

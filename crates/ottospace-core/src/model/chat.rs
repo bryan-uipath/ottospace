@@ -410,6 +410,38 @@ impl Model {
         self.drawable(subject) && !busy && !self.is_ending(subject)
     }
 
+    /// "Try another account" under a turn that failed on its account's limit (`Structured::limited`):
+    /// its agent runs here, natively, and idles, with no subtask or side question open; its session
+    /// is known; nothing was said since; and `account_switch` names its runner: only a command of
+    /// the user's (`ja`) picks an account, run again by the new process. None: one account.
+    pub fn restart_offered(&self, subject: &Subject) -> bool {
+        use crate::transcript::{Entry, Notice};
+        let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
+        let Some(runner) = self.runner_of(subject) else { return false };
+        let t = &chat.transcript;
+        let idle =
+            t.live && !t.busy() && !t.waits_on_subtasks() && chat.btw.as_ref().is_none_or(|b| b.asking().is_none());
+        // The notices after the last words, either side's, or this process's start.
+        let mark = |entry: &Entry| {
+            matches!(
+                entry,
+                Entry::User { .. }
+                    | Entry::Assistant { .. }
+                    | Entry::Notice(Notice::Resumed { .. } | Notice::Ended { .. })
+            )
+        };
+        let codes = runner.spec().structured.limited;
+        // The last turn's failure, if any, was the limit's.
+        let last = t.items().rev().take_while(|item| !mark(&item.entry)).find_map(|item| match &item.entry {
+            Entry::Notice(Notice::Failed { kind }) => Some(kind.as_str()),
+            _ => None,
+        });
+        let failed = last.is_some_and(|kind| codes.contains(&kind));
+        let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
+        let picks = self.account_switch.contains_key(&runner);
+        idle && failed && free && picks && self.session_of(subject).is_some()
+    }
+
     /// An agent started: drawn natively, its conversation gets a live transcript (kept from
     /// before, if it had one), and the message that waited on it is sent. `resumed`: its
     /// session was gone on with.
@@ -780,7 +812,7 @@ impl Model {
         if self.drawer_view().shows() || self.inspector.is_some() || self.listen.shown {
             return None;
         }
-        let space = self.shown_spaces().iter().position(|space| space.of == *self.shown_space())?;
+        let space = self.shown_spaces().iter().position(|space| space.of == *self.space())?;
         let chat = self.chat(subject);
         // Its transcript says it while it is fed: drawn natively, or watched.
         let fed = chat.filter(|chat| chat.transcript.live || chat.transcript.watched);
@@ -1184,6 +1216,17 @@ impl Model {
                     _ => {}
                 }
                 effects.push(Effect::AgentSetModel { task: subject, model });
+            }
+            // The view's switch, to the same view: its process ends, then its session goes on.
+            // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
+            Action::TalkRestart => {
+                let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
+                if let Some(chat) = self.chat_mut(&subject) {
+                    chat.transcript.stopping = true;
+                }
+                self.ending.push(subject.clone());
+                self.switching.push(subject.clone());
+                effects.push(Effect::StopAgent { task: subject });
             }
             Action::TalkView { shows } => {
                 let Some(subject) = shown.filter(|subject| self.talk_view(subject) != shows) else { return };
@@ -2088,6 +2131,42 @@ pub(in crate::model) mod tests {
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));
     }
 
+    /// A task whose own agent runs follows its events, not its session's file: a long quiet run
+    /// stays Running, a question keeps it under Needs you while the file is written (task 151).
+    /// Only an idle one, gone on with and nothing sent, needs you once its file is quiet.
+    #[test]
+    fn a_running_agents_session_file_moves_its_task_only_when_idle_and_quiet() {
+        const MINUTE: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) };
+        m.tasks.link(id, link);
+        let seen = |m: &mut Model, now: u64, ago: u64| {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+            let (runner, id) = ("claude".to_string(), "s1".to_string());
+            let seen = vec![crate::sessions::Seen { runner, id, last_activity: now - ago, active: ago <= 30_000 }];
+            m.update(Action::SessionsSeen { seen }.sent_by(Origin::System));
+        };
+        let state = |m: &Model| m.tasks.get(id).map(|t| t.state);
+        // A long background run: the turn goes on, the file quiet for four minutes.
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        seen(&mut m, 10 * MINUTE, 4 * MINUTE);
+        assert_eq!(state(&m), Some(State::Running), "its agent says it works");
+        // It asks: the user's, also while the file is written.
+        events(&mut m, &one, vec![ask(1)]);
+        seen(&mut m, 11 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+        // Gone on with, nothing sent: it runs at once, and is the user's once its file is quiet.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.starting.push((one.clone(), None));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        seen(&mut m, 12 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::Running));
+        seen(&mut m, 16 * MINUTE, 4 * MINUTE);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+    }
+
     /// A turn that ends with a background shell still running is not the user's yet: the agent
     /// goes on when the shell ends.
     #[test]
@@ -2586,6 +2665,72 @@ pub(in crate::model) mod tests {
         let sent = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));
         assert_eq!(sent, [Effect::AgentSend { task: one.clone(), text: "say hello".into() }]);
         assert!(m.chat(&one).is_some_and(|chat| chat.draft.text().is_empty() && chat.transcript.turn.is_some()));
+    }
+
+    /// A turn failed on the account's limit: Restart, the user's alone, ends the process, then the
+    /// session goes on in a new one (where `agent_commands` picks an account). Not offered for
+    /// another failure, once something was said since, nor while it stops.
+    #[test]
+    fn a_turn_failed_on_its_limit_restarts_its_session_in_a_new_process() {
+        let mut m = two_live();
+        let one = first(&m);
+        let id = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let link = crate::sessions::Link { runner: "claude".into(), id: id.into(), state: None };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        let fail = |kind: &str| vec![Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } }];
+        events(&mut m, &one, fail("rate_limit"));
+        assert!(!m.restart_offered(&one), "one account: nothing to switch to");
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
+        events(&mut m, &one, fail("overloaded"));
+        assert!(!m.restart_offered(&one), "not the account's limit");
+        assert_eq!(m.update(Action::TalkRestart), []);
+        events(&mut m, &one, fail("rate_limit"));
+        assert!(m.restart_offered(&one));
+        assert!(!m.restart_offered(&Subject::Task(m.tasks.list[1].id)), "only the one that failed");
+        assert_eq!(m.update(Action::TalkRestart.sent_by(Origin::Socket)), [], "the user's alone");
+        assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
+        assert!(!m.restart_offered(&one), "once");
+        assert_eq!(m.update(Action::TalkRestart), []);
+        let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        let again = matches!(&resumed[..], [Effect::StartAgent { start: crate::agents::Start::Resume { session, .. }, command: Some(command), .. }] if session == id && command == "ja claude");
+        assert!(again, "{resumed:?}");
+        assert_eq!(m.talk_view(&one), View::Native, "in the same view");
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert!(!m.restart_offered(&one), "a new process has not failed");
+        // A later turn that answered: no offer.
+        events(&mut m, &one, fail("rate_limit"));
+        let said = Event::Text { text: crate::transcript::Text::new("ok") };
+        events(&mut m, &one, vec![said, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(!m.restart_offered(&one), "answered since");
+        // Failed again, then the user writes: the offer goes, the message is theirs to send.
+        events(&mut m, &one, fail("rate_limit"));
+        typed(&mut m, "go on");
+        m.update(Action::TalkSend);
+        assert!(!m.restart_offered(&one), "said since");
+    }
+
+    /// A message written while Restart's process ends is the new process's, sent once.
+    #[test]
+    fn a_message_during_a_restart_goes_to_the_new_process_once() {
+        let mut m = two_live();
+        let one = first(&m);
+        let link = crate::sessions::Link {
+            runner: "claude".into(),
+            id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
+            state: None,
+        };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
+        events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } }]);
+        assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
+        typed(&mut m, "go on");
+        assert_eq!(m.update(Action::TalkSend), [], "never to the process that stops");
+        let exited = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        let starts =
+            exited.iter().filter(|e| matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. })).count();
+        assert_eq!(starts, 1, "{exited:?}");
+        let again = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(again, [Effect::AgentSend { task: one.clone(), text: "go on".into() }]);
     }
 
     /// Stop while a switch waits for the process to end: nothing starts after.

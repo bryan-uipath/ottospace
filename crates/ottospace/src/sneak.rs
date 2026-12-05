@@ -342,6 +342,7 @@ impl Workspace {
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
             }
             ("bar", "close") => Some(Action::CloseSidebar),
+            ("bar", "pin") => Some(Action::SidebarPin),
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
             ("zoom-tidy", _) => Some(Action::ZoomTidy),
@@ -370,6 +371,10 @@ impl Workspace {
                     }
                     _ => {}
                 }
+                None
+            }
+            ("bar", "pause") => {
+                self.routines_pause(window, cx);
                 None
             }
             ("bar", "add") => {
@@ -443,6 +448,11 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineRun { name })
             }
+            // Its ■, by its row's place: Stop, the user's own act.
+            ("routine-stop", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineStop { name })
+            }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name
@@ -514,7 +524,7 @@ impl Workspace {
                 self.click_row_menu(name, window, cx);
                 None
             }
-            ("top", "fill") => Some(Action::FillWindow { out: None }),
+            ("top", "fill") => Some(Action::FillDisplay),
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();
@@ -556,10 +566,10 @@ impl Workspace {
                 match (kind, number) {
                     ("tab", Some(tab)) => self.select_tab(tab, window, cx),
                     ("tab-close", Some(tab)) => self.close_tab(tab, window, cx),
-                    ("tab-in", Some(tab)) => {
-                        drop(self.dispatch(Action::TabIn { tab: Some(tab) }, self.input, window, cx))
-                    }
                     ("close", Some(pane)) => self.close_pane(pane, window, cx),
+                    // A pane's tab (`pane_tabs`): shown, or closed.
+                    ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
+                    ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
                     ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),

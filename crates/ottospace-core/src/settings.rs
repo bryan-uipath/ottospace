@@ -54,6 +54,7 @@ impl RepoEntry {
 ///   "session_quiet_minutes": 3,
 ///   "agent_models": { "claude": ["claude-opus-5-5"], "codex": ["gpt-6-astra"] },
 ///   "agent_commands": { "claude": "ja claude" },
+///   "account_switch": { "claude": "ja" },
 ///   "conversation_view": "native",
 ///   "capture_key": "ctrl-alt-cmd-space",
 ///   "return_double_cmd": true,
@@ -133,6 +134,11 @@ pub struct Settings {
     /// `{"claude": "ja claude"}`. Shell text, so an alias works. Only this file sets it.
     #[serde(default)]
     pub agent_commands: Option<std::collections::BTreeMap<String, String>>,
+    /// What picks the account a runner's agent starts on: shell text put before its command at
+    /// every start, `{"claude": "ja"}` (`ja claude`). Set, a turn its account's limit refused
+    /// offers Try another account. Only this file sets it.
+    #[serde(default)]
+    pub account_switch: Option<std::collections::BTreeMap<String, String>>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
@@ -140,9 +146,12 @@ pub struct Settings {
     /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
-    /// Dictation's command card (`dictation` flag): `{"translate": true, "translate_model": "haiku"}`.
+    /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
+    /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
+    #[serde(default)]
+    pub summarize: Option<Summarize>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane (`agent_mode` flag).
     #[serde(default)]
@@ -228,7 +237,7 @@ pub struct Settings {
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
     pub opacity: Option<f32>,
-    /// Feature flags by name, e.g. `{ "marks": true }`: see `features`. One not named keeps its default.
+    /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
     /// Retired: ⌘V never asks. Still read, so a file that has it is not refused; a toast says to
@@ -433,16 +442,36 @@ impl Settings {
                 return Err(not_a_model(&format!("{:?}", dictation.model())));
             }
         }
+        if let Some(summarize) = &settings.summarize {
+            if summarize.runner.as_deref().is_some_and(|runner| runner != "claude") {
+                return Err("summarize.runner: only `claude` summarizes (it runs with no tools)".into());
+            }
+            // A host as `calendar::host` reads one: letters, digits, dots, dashes; one dot at least.
+            let plain = |host: &String| {
+                host.contains('.')
+                    && *host == host.to_ascii_lowercase()
+                    && crate::calendar::host(&format!("https://{host}")) == Some(host.as_str())
+            };
+            if let Some(bad) = summarize.hosts.iter().find(|host| !plain(host)) {
+                return Err(format!("summarize.hosts: {bad:?} is not a host name (like \"uipath.atlassian.net\")"));
+            }
+            if !crate::agents::is_name(summarize.model()) {
+                return Err(not_a_model(&format!("{:?}", summarize.model())));
+            }
+        }
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
             return Err(not_a_model(&format!("{id:?}")));
         }
-        for (runner, command) in settings.agent_commands.iter().flatten() {
+        let commands = settings.agent_commands.iter().flatten().map(|(runner, text)| (runner, text, " {runner}"));
+        let switches = settings.account_switch.iter().flatten().map(|(runner, text)| (runner, text, ""));
+        for (runner, command, after) in commands.chain(switches) {
             if crate::runner::RunnerId::named(runner).is_none() {
                 return Err(format!("{runner:?} is not `claude` or `codex`"));
             }
             // On one line: the arguments follow it on the same line, or they are lost.
             if command.trim().is_empty() || command.chars().any(char::is_control) {
-                return Err(format!("{runner}'s command must be one line, as \"ja {runner}\""));
+                let example = format!("ja{}", after.replace("{runner}", runner));
+                return Err(format!("{runner}'s command must be one line, as \"{example}\""));
             }
         }
         // Never names the link: it may hold a secret.
@@ -536,10 +565,14 @@ impl Settings {
             });
         }
         // Its text may be private: a wrong shape is said without it.
-        let commands = keys.get("agent_commands");
-        if commands.is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string))) {
-            keys.remove("agent_commands");
-            wrong.push("agent_commands: each runner's command as text: { \"claude\": \"ja claude\" }".into());
+        for (key, example) in [("agent_commands", "ja claude"), ("account_switch", "ja")] {
+            let commands = keys.get(key);
+            if commands
+                .is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string)))
+            {
+                keys.remove(key);
+                wrong.push(format!("{key}: each runner's command as text: {{ \"claude\": \"{example}\" }}"));
+            }
         }
         // So does a flag that is wrong: the other flags stay. A retired one is dropped, and only
         // warned of (`retired_flags`): it is no mistake.
@@ -726,6 +759,29 @@ pub struct Dictation {
     pub translate_model: Option<String>,
 }
 
+/// What names tasks (`task_names` flag): a few words for a long title; and briefs them
+/// (`task_summaries` flag).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Summarize {
+    /// The agent CLI: `claude` (default), the one that can run with no tools.
+    #[serde(default)]
+    pub runner: Option<String>,
+    /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Hosts a brief's links may go to beside `github.com`, exactly: `["uipath.atlassian.net"]`.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+impl Summarize {
+    /// The model to name with.
+    pub fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or("haiku")
+    }
+}
+
 impl Dictation {
     /// The model to translate with.
     pub fn model(&self) -> &str {
@@ -759,10 +815,13 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_models,
         // Told to the core again on each good read.
         agent_commands: _,
+        account_switch: _,
         default_agent: _,
         conversation_view: _,
         // Read each time a card translates.
         dictation: _,
+        // Read each time a task is named.
+        summarize: _,
         agent_mode: _,
         capture_key,
         return_double_cmd,
@@ -946,12 +1005,12 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"marks": true}}` and `apps_section` on → both named.
+/// e.g. `{"features": {"routines": true}}` and `ax_mode` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(flags)) => flags,
-        Some(_) => return Err("`features` is not an object: { \"marks\": true }".into()),
+        Some(_) => return Err("`features` is not an object: { \"routines\": true }".into()),
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
@@ -965,7 +1024,7 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one.
-pub const WITHHELD: [&str; 3] = ["calendar_ics", "calendar_email", "agent_commands"];
+pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
 
 /// The file as the `settings` request gives it: `values` (its keys, those of `WITHHELD` left
 /// out), `withheld` (those of them it sets) and `wrong` (what is wrong, `Settings::read`'s lines;
@@ -1113,10 +1172,11 @@ mod tests {
     #[test]
     fn a_client_sees_the_settings_without_their_secrets() {
         let text = r#"{"calendar_ics": "https://cal.example/s3cret.ics", "calendar_email": 7,
-            "agent_commands": {"claude": "ja claude"}, "opacity": 0.8, "nope": 1}"#;
+            "agent_commands": {"claude": "ja claude"}, "account_switch": {"claude": "ja"}, "opacity": 0.8, "nope": 1}"#;
         let seen = for_clients(text);
         assert_eq!(seen["values"], serde_json::json!({ "opacity": 0.8, "nope": 1 }));
-        assert_eq!(seen["withheld"], serde_json::json!(["calendar_ics", "calendar_email", "agent_commands"]));
+        let withheld = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
+        assert_eq!(seen["withheld"], serde_json::json!(withheld));
         let wrong: Vec<&str> = seen["wrong"].as_array().unwrap().iter().filter_map(|l| l.as_str()).collect();
         assert!(wrong.contains(&"calendar_email: not as it should be (its value is withheld)"), "{wrong:?}");
         assert!(wrong.iter().any(|l| l.starts_with("nope:")), "{wrong:?}");
@@ -1250,6 +1310,22 @@ mod tests {
             assert_eq!((settings.agent_commands, settings.sessions, wrong.len()), (None, Some(false), 1), "{text}");
             assert!(wrong[0].starts_with("agent_commands: ") && wrong[0].contains(said), "{wrong:?}");
             assert!(!wrong[0].contains("private"), "its text is never said: {wrong:?}");
+        }
+    }
+
+    #[test]
+    fn account_switch_names_a_runner_and_one_line_each() {
+        let (settings, wrong) = Settings::read(r#"{ "account_switch": { "claude": "ja" } }"#);
+        assert_eq!((settings.account_switch.unwrap().get("claude").map(String::as_str), wrong.len()), (Some("ja"), 0));
+        for (text, said) in [
+            (r#"{ "account_switch": { "gemini": "ja" } }"#, r#""gemini" is not `claude`"#),
+            (r#"{ "account_switch": { "claude": "ja\nx" } }"#, r#"as "ja""#),
+            (r#"{ "account_switch": "TOKEN=private" }"#, "as text"),
+        ] {
+            let (settings, wrong) = Settings::read(text);
+            assert_eq!((settings.account_switch, wrong.len()), (None, 1), "{text}");
+            assert!(wrong[0].starts_with("account_switch: ") && wrong[0].contains(said), "{wrong:?}");
+            assert!(!wrong[0].contains("private"), "{wrong:?}");
         }
     }
 
@@ -1600,10 +1676,10 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"marks": true, "tabs": true, "apps_section": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"routines": true, "tabs": true, "ax_mode": "yes"}}"#);
         assert_eq!(
             settings.features(),
-            crate::features::Features::default().with(crate::features::Feature::Marks, true)
+            crate::features::Features::default().with(crate::features::Feature::Routines, true)
         );
         // In either order: the workspace's serde_json may keep the file's.
         let mut wrong = wrong;
@@ -1611,25 +1687,23 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode"
+                "features: \"ax_mode\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
-        assert!(Settings::parse(r#"{"features": {"marks": 1}}"#).is_err());
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("slots, agent_mode"));
+        assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"marks": true, "slots": false}}"#).0.features_named();
-        assert_eq!(named, crate::features::Features::parse_list("marks").unwrap());
+        let named = Settings::read(r#"{"features": {"routines": true, "slots": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
-        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"marks\": true}\n}\n";
-        let set = with_feature(text, "apps_section", true).unwrap();
+        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
+        let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
-            .with(crate::features::Feature::Transcripts, false)
             .with(crate::features::Feature::Slots, false)
             .with(crate::features::Feature::AgentMode, false)
-            .with(crate::features::Feature::MultiMonitor, false)
             .with(crate::features::Feature::Decisions, false)
             .with(crate::features::Feature::CodeCity, false)
             .with(crate::features::Feature::SessionWaits, false)
@@ -1644,17 +1718,24 @@ mod tests {
             .with(crate::features::Feature::CityKinds, false)
             .with(crate::features::Feature::WebPanes, false)
             .with(crate::features::Feature::CityGoto, false)
-            .with(crate::features::Feature::Dictation, false)
-            .with(crate::features::Feature::SystemUsage, false)
-            .with(crate::features::Feature::Routines, false)
-            .with(crate::features::Feature::AxMode, false);
+            .with(crate::features::Feature::TaskNames, false)
+            .with(crate::features::Feature::PaneTabs, false)
+            .with(crate::features::Feature::TaskSummaries, false)
+            .with(crate::features::Feature::CommentAnywhere, false)
+            .with(crate::features::Feature::Skills, false);
         assert_eq!(Settings::read(&set).0.features(), both);
-        assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
-        assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));
+        assert_eq!(
+            with_feature("", "routines", false).unwrap(),
+            "{\n  \"features\": {\n    \"routines\": false\n  }\n}\n"
+        );
+        assert!(with_feature(r#"{"features": true}"#, "routines", true).unwrap_err().contains("not an object"));
         // A retired flag only warns: the rest of the file still applies.
-        let text = r#"{"features": {"tabs": true, "marks": true}}"#;
+        let text = r#"{"features": {"tabs": true, "routines": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);
         assert!(retired_flags(text, crate::features::RETIRED).is_empty());
+        // A removed feature's flag too.
+        let removed = r#"{"features": {"multi_monitor": true}}"#;
+        assert!(Settings::parse(removed).is_ok() && retired_flags(removed, crate::features::RETIRED).len() == 1);
     }
 
     #[test]

@@ -24,11 +24,13 @@ use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
 use ottospace_core::diff::{self, Change, Diff, Sign};
+use ottospace_core::features::Feature;
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
+use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{
@@ -127,6 +129,9 @@ const LAST_ROWS: usize = 2;
 
 /// A question's context past this many lines folds behind "Show all".
 const FOLD_LINES: usize = 6;
+/// The working line's height, and the summary row's that takes its place when the turn ends:
+/// nothing under the transcript moves.
+const FOOT_ROW: f32 = 26.;
 
 /// A question's markdown, parsed whole: the blocks before the question (context), and the
 /// question itself, its last block. `None`: drawn as plain text, as it came (a line past what
@@ -487,7 +492,8 @@ impl Workspace {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
-                let added = agents::run_args(launch.runner, self.see_apps(), server.as_ref());
+                let mut added = agents::run_args(launch.runner, self.see_apps(), server.as_ref());
+                added.extend(launch.mode_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
             }
@@ -1094,7 +1100,10 @@ impl Workspace {
             !away,
             moved,
         );
-        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar);
+        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
+        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
+        let list =
+            div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).children(brief);
         let latest = away.then(|| {
             let subject = subject.clone();
             self.talk_button("chat-latest", "↓ Jump to latest", "Back to the newest message")
@@ -1114,6 +1123,7 @@ impl Workspace {
             .child(list)
             .children(latest.map(|button| div().flex().justify_center().py_0p5().child(button)))
             .children(self.chat_working(subject, chat))
+            .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
             .child(self.chat_composer(subject, chat, cx))
@@ -2019,8 +2029,8 @@ impl Workspace {
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
             div()
+                .h(px(FOOT_ROW))
                 .px_3()
-                .py_1()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2033,6 +2043,144 @@ impl Workspace {
                 .child(div().flex_1().child(format!("· {}:{:02}", secs / 60, secs % 60)))
                 .children(next),
         )
+    }
+
+    /// Under a task's transcript while it needs you for a reply (`task_summaries`): its brief,
+    /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
+    /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
+    /// the foot never shifts.
+    /// A click on it opens the brief over the transcript (`brief_panel`); never by itself.
+    fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
+        let id = subject.task()?;
+        let t = &chat.transcript;
+        if !self.on(Feature::TaskSummaries) || t.turn.is_some() || t.items().next().is_none() {
+            return None;
+        }
+        // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
+        let row = self.model.brief_row(id);
+        let (said, next, click) = match row {
+            Some(Row::Ready(brief)) => {
+                let next = (!brief.next.is_empty()).then_some(brief.next.as_str());
+                (brief.status.as_str(), next, Some(("brief-toggle", summary::Act::Toggle)))
+            }
+            Some(Row::Pending) => ("…", None, None),
+            Some(Row::Failed) => ("— ↻", None, Some(("brief-refresh", summary::Act::Refresh))),
+            None => ("", None, None),
+        };
+        let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
+        let line = div().id("chat-summary").flex_1().flex().min_w_0().truncate().child(said.to_string()).children(next);
+        let line = match click {
+            Some((name, act)) => line
+                .cursor_pointer()
+                .child(self.controls.mark(format!("talk:{name}")))
+                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, act, window, cx))),
+            None => line,
+        };
+        Some(
+            div()
+                .relative()
+                .h(px(FOOT_ROW))
+                .px_3()
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(rgb(theme::BORDER))
+                .text_xs()
+                .child(line),
+        )
+    }
+
+    /// The opened brief, over the transcript's foot, scrolling where taller: nothing moves. What it
+    /// needs from you, its links (a checked one opens in the browser, else text), Copy and ↻.
+    fn brief_panel(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+        let brief = self.model.brief(id)?;
+        let labelled = |label: &str, text: &str| {
+            div()
+                .flex()
+                .gap_1()
+                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
+                .child(div().flex_1().min_w_0().child(text.to_string()))
+        };
+        let links = self.model.brief_links(id);
+        let chips = brief.artifacts.iter().zip(links).enumerate().map(|(n, (artifact, link))| {
+            let linked = link.is_some();
+            let chip = crate::ui::button(
+                ("brief-link", n),
+                crate::ui::Button::Secondary(artifact.label.clone().into()),
+                crate::ui::State::Rest,
+            );
+            if linked {
+                chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
+                    .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Open(n), window, cx)))
+                    .into_any_element()
+            } else {
+                div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()
+            }
+        });
+        let copy = self
+            .talk_button("brief-copy", "Copy", "The brief as Markdown, its checked links as links")
+            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Copy, window, cx)));
+        let again = self
+            .talk_button("brief-refresh", "↻", "Ask for the brief again")
+            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
+        let panel = div()
+            .id("brief-panel")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .max_h_full()
+            .overflow_y_scroll()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_t_1()
+            .border_color(rgb(theme::BORDER_STRONG))
+            .bg(rgb(theme::RAISED))
+            .text_color(rgb(theme::TEXT))
+            .occlude()
+            .child(brief.status.clone())
+            .children((!brief.next.is_empty()).then(|| labelled("Next", &brief.next)))
+            .children(brief.needs_you.as_deref().map(|needs| labelled("Needs you", needs)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .pt_1()
+                    .children(chips)
+                    .child(div().flex_1())
+                    .child(copy)
+                    .child(again),
+            );
+        Some(panel)
+    }
+
+    /// The user's `act` on task `id`'s summary row.
+    fn brief(
+        &mut self,
+        id: ottospace_core::tasks::TaskId,
+        does: summary::Act,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dispatch(Action::Brief { id, does }, self.input, window, cx);
+        cx.notify();
+    }
+
+    /// What the state says of the summary row: which, and its links by kind. Never its words.
+    fn summary_snapshot(&self, subject: &Subject) -> serde_json::Value {
+        let Some(row) = subject.task().and_then(|id| self.model.brief_row(id)) else { return serde_json::Value::Null };
+        let (state, artifacts) = match row {
+            Row::Pending => ("pending", Vec::new()),
+            Row::Failed => ("failed", Vec::new()),
+            Row::Ready(brief) => ("ready", brief.artifacts.iter().map(|a| a.kind).collect()),
+        };
+        let id = subject.task().unwrap_or_default();
+        let links = self.model.brief_links(id).into_iter().flatten().count();
+        serde_json::json!({ "state": state, "artifacts": artifacts, "open": self.model.brief_open(id), "links": links })
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
@@ -2807,6 +2955,8 @@ impl Workspace {
                     "unread_open": look.is_some_and(|look| look.unread),
                     "dial": self.dial_snapshot(&subject),
                     "working": self.working_snapshot(&subject, chat),
+                    // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
+                    "summary": self.summary_snapshot(&subject),
                     // How much of the transcript is selected, never its text; whether it has the keys.
                     "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),

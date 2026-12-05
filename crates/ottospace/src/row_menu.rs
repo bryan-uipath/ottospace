@@ -52,18 +52,13 @@ impl Workspace {
         Some(format!("space:{place}"))
     }
 
-    /// The controls of the window the open menu is in: the main one's, or its tab out's.
-    fn menu_controls(&self) -> &crate::sneak::Controls {
-        self.row_menu_out.and_then(|tab| self.out_controls.get(&tab)).unwrap_or(&self.controls)
-    }
-
     /// Where a row's … was last painted.
     fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
         // A link's: where it was right-clicked; it has no control of its own.
         if let (MenuOf::Link(..), Some(at)) = (row, self.row_menu_at) {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
-        let control = |name: Option<String>| self.menu_controls().bounds(&name?);
+        let control = |name: Option<String>| self.controls.bounds(&name?);
         let at = control(dots_control(row));
         let at = if self.row_menu_at.is_some() { control(self.clicked_control(row)).or(at) } else { at };
         let [x, y, w, h] = rect(at?);
@@ -87,8 +82,8 @@ impl Workspace {
         self.open_menu_in(row, Some(at), false, window, cx);
     }
 
-    /// Opens `row`'s menu in `window`, at the pointer `at` (a right click's). Refused, the open
-    /// menu keeps its window and place.
+    /// Opens `row`'s menu at the pointer `at` (a right click's). Refused, the open menu keeps its
+    /// place.
     fn open_menu_in(
         &mut self,
         row: MenuOf,
@@ -97,22 +92,13 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let was = (self.row_menu_at, self.row_menu_out);
-        (self.row_menu_at, self.row_menu_out) = (at, self.out_of(window.window_handle()));
+        let was = std::mem::replace(&mut self.row_menu_at, at);
         let dots = self.dots_at(&row);
         let action = Action::RowMenu { row, dots, keys };
         if self.model.refusal(&action, self.input).or(self.model.waits(&action)).is_some() {
-            (self.row_menu_at, self.row_menu_out) = was;
+            self.row_menu_at = was;
         }
         self.row_menu_act(action, window, cx);
-    }
-
-    /// A row menu open in another window than `here` (a tab out's; none: the main one) closes:
-    /// the user went to that window.
-    pub(crate) fn close_menu_away(&mut self, here: Option<u32>, window: &Window, cx: &mut Context<Self>) {
-        if self.model.row_menu().is_some() && self.row_menu_out != here {
-            self.dispatch(Action::RowMenuClose, Origin::User, window, cx);
-        }
     }
 
     /// Sends a menu action as whoever is acting; refused, the status bar says why.
@@ -128,9 +114,7 @@ impl Workspace {
     /// rather than hang under another row. Every tick, and before a key or a press is the menu's.
     pub(crate) fn sync_row_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((menu, _)) = self.model.row_menu() else { return };
-        // Its tab out folded back in: its window, and the menu drawn in it, gone.
-        let gone = self.row_menu_out.is_some_and(|tab| !self.model.is_out(tab));
-        let dots = self.dots_at(&menu.row).filter(|_| !gone);
+        let dots = self.dots_at(&menu.row);
         if dots != menu.dots {
             self.dispatch(Action::RowMenuDrawn { dots }, Origin::System, window, cx);
         }
@@ -201,11 +185,7 @@ impl Workspace {
         };
         let row = row.filter(|_| self.row_menu_at.is_none() || event.button == MouseButton::Right);
         let own = (0..items.len()).map(item_control).chain(row);
-        // A press in another window than the menu's is outside it.
-        let here = self.out_of(window.window_handle()) == self.row_menu_out;
-        let inside = |control: String| {
-            here && self.menu_controls().bounds(&control).is_some_and(|b| b.contains(&event.position))
-        };
+        let inside = |control: String| self.controls.bounds(&control).is_some_and(|b| b.contains(&event.position));
         if own.into_iter().any(inside) {
             return false;
         }
@@ -290,7 +270,7 @@ impl Workspace {
             _ => None,
         };
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
-            let drawn = self.menu_controls().bounds(&item_control(index)).map(rect);
+            let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
             // A model's: its short name (a label, `haiku-5.5`), its check too.
             let label = match item {

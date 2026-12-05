@@ -890,6 +890,12 @@ mod tests {
         assert!(codex.queued.is_empty());
     }
 
+    /// A limit code its spec names is one this reader keeps: else Restart would never be offered.
+    #[test]
+    fn its_limit_codes_are_known_errors() {
+        assert!(RunnerId::Codex.spec().structured.limited.iter().all(|code| ERRORS.contains(code)));
+    }
+
     #[test]
     fn a_resumed_id_and_a_model_are_checked() {
         let cwd = Path::new("/work");

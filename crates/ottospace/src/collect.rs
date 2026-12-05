@@ -102,19 +102,16 @@ pub struct Pending {
 /// What a task was filed with: a capture's brief, or a bug report's (`brief.json` of each).
 pub enum Filed {
     Capture(Brief),
-    Bug(core_bug::Brief),
+    Bug,
 }
 
-/// A brief as the bar shows it: what it says, where its files are, its pictures.
+/// A task's brief, for `task_brief` and `note`: what it was filed with and where its files are.
 pub struct Shown {
     pub brief: Filed,
     /// Its folder's name inside the materials folder, as its task has it.
     pub name: String,
     /// The folder, if anything is kept on disk.
     pub dir: Option<PathBuf>,
-    pub text: String,
-    /// Each capture's annotated picture, by its number, while this run still holds it.
-    pub pictures: Vec<(u32, Arc<gpui::Image>)>,
 }
 
 /// The pixels of an NV12 frame (a full plane of Y, then a half-size plane of Cb and Cr
@@ -178,7 +175,12 @@ fn draft_pid(draft: &str) -> Option<i32> {
     if digits(pid) && digits(time) && rest.is_none() { pid.parse().ok() } else { None }
 }
 
-fn draft_dir(draft: &str) -> Option<PathBuf> {
+/// A new draft's name, as `draft_pid` reads it: `draft-<pid>-<ms>`.
+pub(crate) fn draft_name() -> String {
+    format!("draft-{}-{}", std::process::id(), now_ms())
+}
+
+pub(crate) fn draft_dir(draft: &str) -> Option<PathBuf> {
     config::materials_dir().filter(|_| draft_pid(draft).is_some()).map(|dir| dir.join(draft))
 }
 
@@ -195,9 +197,6 @@ pub(crate) fn new_word() -> Option<String> {
     std::fs::File::open("/dev/urandom").and_then(|mut source| source.read_exact(&mut bytes)).ok()?;
     Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
-
-/// A picture this build wrote is far smaller.
-const MAX_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// macOS's `O_NONBLOCK` and `O_NOFOLLOW`: opening a pipe does not wait, and a link is not followed.
 const OPEN_PLAIN: i32 = 0x0004 | 0x0100;
@@ -230,7 +229,7 @@ pub fn sweep_drafts() {
     }
 }
 
-fn png_image(png: Vec<u8>) -> Arc<gpui::Image> {
+pub(crate) fn png_image(png: Vec<u8>) -> Arc<gpui::Image> {
     Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
 }
 
@@ -301,7 +300,7 @@ impl Workspace {
                 ignored,
             }
         };
-        let shown = self.model.main_panes();
+        let shown = self.model.shown_panes();
         self.model.panes.iter().filter(|pane| shown.contains(&pane.id)).map(fact).collect()
     }
 
@@ -323,7 +322,7 @@ impl Workspace {
         }
         let action = Action::CaptureStart {
             pane,
-            draft: format!("draft-{}-{}", std::process::id(), now_ms()),
+            draft: draft_name(),
             word: new_word().ok_or("capture: the system's random source could not be read")?,
             facts,
             images: config::live().capture.keep_images && config::materials_dir().is_some(),
@@ -545,13 +544,7 @@ impl Workspace {
         if let Some(dir) = &dir {
             let _ = config::write_private(dir, "brief.md", text.as_bytes());
         }
-        let shown = Shown {
-            brief: Filed::Capture(brief.clone()),
-            name: name.to_string(),
-            dir: dir.clone(),
-            text,
-            pictures: Vec::new(),
-        };
+        let shown = Shown { brief: Filed::Capture(brief.clone()), name: name.to_string(), dir: dir.clone() };
         self.briefs.insert(task, shown);
         // What each picture is drawn from: its PNG if it is encoded, else what was frozen.
         let jobs: Vec<Job> = brief
@@ -563,17 +556,18 @@ impl Workspace {
             .collect();
         let (mut brief, name) = (brief.clone(), name.to_string());
         let work = cx.background_executor().spawn(async move {
-            let mut pictures = Vec::new();
             for kept in &mut brief.materials {
-                let job = jobs.iter().find(|job| job.0 == kept.n);
-                let png = job.and_then(|(_, png, pixels, scale)| {
-                    let png =
-                        png.as_ref().map(|image| image.bytes.clone()).or_else(|| encode(pixels.as_ref()?, *scale))?;
-                    let drawn = image::annotate(&png, &kept.annotations, theme::SNEAK, *scale)?;
-                    Some((png, drawn))
-                });
-                // Named in the brief: both files are written, or neither is named.
+                // Named in the brief: both files are written, or neither is named. Drawn only then.
                 if kept.image.is_some() {
+                    let job = jobs.iter().find(|job| job.0 == kept.n).filter(|_| dir.is_some());
+                    let png = job.and_then(|(_, png, pixels, scale)| {
+                        let png = png
+                            .as_ref()
+                            .map(|image| image.bytes.clone())
+                            .or_else(|| encode(pixels.as_ref()?, *scale))?;
+                        let drawn = image::annotate(&png, &kept.annotations, theme::SNEAK, *scale)?;
+                        Some((png, drawn))
+                    });
                     let n = kept.n;
                     let written = dir.as_ref().zip(png.as_ref()).is_some_and(|(dir, (png, drawn))| {
                         let taken = config::write_private(dir, &format!("{n}.png"), png);
@@ -583,13 +577,10 @@ impl Workspace {
                         *kept = kept.clone().without_picture();
                     }
                 }
-                pictures.extend(png.map(|(_, drawn)| (kept.n, drawn)));
             }
             let text = capture::markdown_in(&brief, at.as_deref());
-            let mut files = vec![
-                ("brief.md".to_string(), text.clone()),
-                ("brief.json".to_string(), ottospace_core::pretty_json(&brief)),
-            ];
+            let mut files =
+                vec![("brief.md".to_string(), text), ("brief.json".to_string(), ottospace_core::pretty_json(&brief))];
             files.extend(
                 brief.materials.iter().map(|kept| (format!("{}.json", kept.n), ottospace_core::pretty_json(kept))),
             );
@@ -597,18 +588,17 @@ impl Workspace {
                 files.iter().try_for_each(|(name, text)| config::write_private(dir, name, text.as_bytes()))
             };
             let failed = dir.as_ref().and_then(|dir| write(dir).err());
-            (brief, text, pictures, failed)
+            (brief, failed)
         });
         cx.spawn(async move |this, cx| {
-            let (brief, text, pictures, failed) = work.await;
+            let (brief, failed) = work.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(err) = failed {
                     this.error = Some(format!("capture: could not keep the brief: {err}"));
                 }
-                // The brief as it was written, with the pictures to show beside it.
+                // The brief as it was written: a picture that could not be is out of it.
                 if let Some(shown) = this.briefs.get_mut(&task).filter(|shown| shown.name == name) {
-                    let pictures = pictures.into_iter().map(|(n, png)| (n, png_image(png))).collect();
-                    (shown.brief, shown.text, shown.pictures) = (Filed::Capture(brief), text, pictures);
+                    shown.brief = Filed::Capture(brief);
                 }
                 cx.notify();
             });
@@ -621,11 +611,7 @@ impl Workspace {
     /// plain file of a size this build writes is read, and only if it is this task's.
     pub(crate) fn brief_of(&mut self, task: TaskId) -> Option<&Shown> {
         let name = self.model.tasks.get(task)?.materials_dir()?.to_string();
-        // A bug report's picture is written after its brief: read again until it is there.
-        let waits = |shown: &Shown| {
-            matches!(&shown.brief, Filed::Bug(bug) if bug.annotated.is_some()) && shown.pictures.is_empty()
-        };
-        if self.briefs.get(&task).is_none_or(|shown| shown.name != name || waits(shown)) {
+        if self.briefs.get(&task).is_none_or(|shown| shown.name != name) {
             self.briefs.remove(&task);
             // A brief that could not be read is not read again at every action.
             if self.no_brief.contains(&name) {
@@ -645,11 +631,7 @@ impl Workspace {
                     self.no_brief.insert(name);
                     return None;
                 }
-                let file = dir.join("report.annotated.png");
-                let picture = bug.annotated.as_ref().and_then(|_| read_plain(&file, MAX_PICTURE_BYTES));
-                let pictures = picture.map(|png| (1, png_image(png))).into_iter().collect();
-                let text = core_bug::markdown(&bug, Some(&dir.to_string_lossy()));
-                let shown = Shown { brief: Filed::Bug(bug), name, dir: Some(dir), text, pictures };
+                let shown = Shown { brief: Filed::Bug, name, dir: Some(dir) };
                 self.briefs.insert(task, shown);
                 return self.briefs.get(&task);
             }
@@ -660,18 +642,7 @@ impl Workspace {
                 self.no_brief.insert(name);
                 return None;
             };
-            // Each annotated picture, read the same way, by the capture's number: never by a
-            // name the brief's file holds.
-            let picture = |kept: &capture::Kept| {
-                let file = dir.join(format!("{}.annotated.png", kept.n));
-                kept.annotated
-                    .as_ref()
-                    .and_then(|_| read_plain(&file, MAX_PICTURE_BYTES))
-                    .map(|png| (kept.n, png_image(png)))
-            };
-            let pictures = brief.materials.iter().filter_map(picture).collect();
-            let text = capture::markdown_in(&brief, Some(&dir.to_string_lossy()));
-            self.briefs.insert(task, Shown { brief: Filed::Capture(brief), name, dir: Some(dir), text, pictures });
+            self.briefs.insert(task, Shown { brief: Filed::Capture(brief), name, dir: Some(dir) });
         }
         self.briefs.get(&task)
     }
@@ -689,7 +660,7 @@ impl Workspace {
             Some(false) => {}
         }
         match self.brief_of(id) {
-            Some(Shown { brief: Filed::Bug(_), dir, .. }) => {
+            Some(Shown { brief: Filed::Bug, dir, .. }) => {
                 let path = dir.as_ref().map(|dir| dir.join("brief.md").to_string_lossy().into_owned());
                 control::error(&format!("task {id} is a bug report: read {}", path.unwrap_or_default()))
             }
@@ -740,7 +711,7 @@ impl Workspace {
         }
         let note = self.brief_of(id).and_then(|shown| match &shown.brief {
             Filed::Capture(brief) => brief.note.clone(),
-            Filed::Bug(_) => None,
+            Filed::Bug => None,
         });
         match note {
             Some(note) => serde_json::json!({ "ok": true, "task": id, "note": note }).to_string(),
@@ -837,7 +808,6 @@ impl Workspace {
             ("add", _) => Action::ComposeSubmit { open: false },
             ("start", _) => Action::ComposeSubmit { open: true },
             ("back", _) => Action::CaptureBack,
-            ("brief-close", _) => Action::BriefClose,
             ("edit", Some(n)) => Action::CaptureEdit { material: n },
             ("remove", Some(n)) => Action::CaptureRemove { material: n },
             ("more", _) => {
@@ -1142,117 +1112,12 @@ impl Workspace {
         Some(bar.into_any_element())
     }
 
-    /// A task's brief in the right bar, read-only: how an agent gets it, each capture's picture,
-    /// then the brief as it is written.
-    pub(crate) fn render_brief(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let content = self.brief_content(theme::RAISED, cx)?;
-        Some(self.right_bar(cx).p_0().child(content).into_any_element())
-    }
-
-    /// The brief itself, for the right bar or the drawer: `bg`, the colour behind it.
-    pub(crate) fn brief_content(&self, bg: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let id = self.model.brief?;
-        let shown = self.briefs.get(&id)?;
-        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-        let picture = |at: u32| {
-            // Held since it was drawn, or since the brief was read from the task's folder.
-            let picture = shown.pictures.iter().find(|(n, _)| *n == at).map(|(_, image)| img(image.clone()))?;
-            let frame = div().h(px(170.)).rounded_sm().overflow_hidden().bg(rgb(theme::BACKGROUND));
-            Some(
-                frame
-                    .border_1()
-                    .border_color(rgb(theme::BORDER_STRONG))
-                    .child(picture.size_full().object_fit(ObjectFit::Contain)),
-            )
-        };
-        let item = |label: String, n: u32, said: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().truncate().text_xs().child(label))
-                .children(picture(n))
-                .child(muted(said))
-        };
-        let (title, materials): (String, Vec<Div>) = match &shown.brief {
-            Filed::Capture(brief) => {
-                let materials = brief.materials.iter().map(|kept| {
-                    let taken = &kept.captured.content;
-                    let found: usize = taken.under.iter().map(|under| under.nodes.len() + under.lines.len()).sum();
-                    let said = format!("{} annotations · {found} captured lines", kept.annotations.len());
-                    item(format!("{} · {}", kept.n, taken.source.label()), kept.n, said)
-                });
-                (brief.ask.title.clone(), materials.collect())
-            }
-            // A bug report: its one picture, the marks drawn on it.
-            Filed::Bug(brief) => {
-                let n = brief.marks.len();
-                let said = format!("{n} mark{}", if n == 1 { "" } else { "s" });
-                (brief.title.clone(), vec![item("Bug report · ottospace's window".into(), 1, said)])
-            }
-        };
-        // How its agent reads it: a capture's by `task_brief`, a bug report's by its file alone.
-        let how = match &shown.brief {
-            Filed::Capture(_) => Some((
-                "An agent in this task's terminals has OTTOSPACE_TASK set, and reads the brief with:",
-                format!("ottospace ctl '{{\"cmd\":\"task_brief\",\"id\":{id}}}'"),
-            )),
-            Filed::Bug(_) => None,
-        };
-        let file = shown.dir.as_ref().map(|dir| muted(dir.join("brief.md").to_string_lossy().into_owned()));
-        let lines = shown.text.lines().map(|line| div().min_h(px(8.)).child(line.to_string()));
-        let bar = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(div().text_xs().text_color(rgb(theme::SNEAK)).child(format!("BRIEF · TASK {id}")))
-                    .child(self.capture_button("brief-close", "×".into(), false, cx)),
-            )
-            .child(div().text_sm().child(title))
-            .children(how.map(|(said, fetch)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(muted(said.into()))
-                    .child(div().text_xs().font_family("Menlo").child(fetch))
-            }))
-            .children(file)
-            .child(
-                self.bars.area(
-                    "brief",
-                    div()
-                        .id("brief-text")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(materials)
-                        .child(
-                            div().pt_2().text_xs().font_family("Menlo").text_color(rgb(theme::MUTED)).children(lines),
-                        ),
-                    bg,
-                ),
-            );
-        Some(bar.into_any_element())
-    }
-
-    /// What was drawn of the draft and the brief, for the state: where the bar and the picture
+    /// What was drawn of the draft, for the state: where the bar and the picture
     /// being annotated are, which pictures are encoded, and where the draft's files go.
     pub(crate) fn capture_snapshot(&self) -> serde_json::Value {
         let bar = self.model.capture.as_ref();
-        let shown = self.model.brief.filter(|_| bar.is_none()).and_then(|id| self.briefs.get_key_value(&id));
         // The box's own ✎ draft opens no bar.
-        let open = self.model.bar_draft().is_some() || shown.is_some();
+        let open = self.model.bar_draft().is_some();
         let mut encoded: Vec<u32> = self.shots.iter().filter(|(_, shot)| shot.png.is_some()).map(|(n, _)| *n).collect();
         encoded.sort_unstable();
         serde_json::json!({
@@ -1263,7 +1128,6 @@ impl Workspace {
             // Pictures asked for and not taken yet: the pane is being drawn beside the bar.
             "pending": self.pending.len(),
             "dir": bar.and_then(|bar| draft_dir(&bar.draft)),
-            "brief": shown.map(|(task, shown)| serde_json::json!({ "task": task, "dir": shown.dir })),
         })
     }
 }

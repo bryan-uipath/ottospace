@@ -14,7 +14,7 @@ pub const MAX_WIDTH: f32 = 1600.;
 
 /// Whose a conversation is: a task's, or a session's that no task owns, by runner and id.
 /// Drawn as the task's id, or as `{"runner": "claude", "id": "<uuid>"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Subject {
     Task(TaskId),
@@ -146,7 +146,7 @@ pub fn monograms(titles: &[&str]) -> Vec<String> {
 
 /// A width asked for (a drag of the drawer's edge), as one it may have.
 pub fn width(asked: f32) -> f32 {
-    if asked.is_finite() { asked.clamp(MIN_WIDTH, MAX_WIDTH) } else { WIDTH }
+    crate::layout_file::bounded(asked, MIN_WIDTH, MAX_WIDTH, WIDTH)
 }
 
 /// What the drawer says of its agent apart from the title: the line at its foot, the folder in
