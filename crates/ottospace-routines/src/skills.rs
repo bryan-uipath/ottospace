@@ -33,22 +33,42 @@ struct Root {
     prefix: Option<String>,
 }
 
-/// Every skill in `home`'s and `workspace`'s skills folders, and in the plugins installed for
-/// the user (or for `workspace`), as `installed_plugins.json` lists them. None: none of that place.
-pub fn read(home: Option<&Path>, workspace: Option<&Path>) -> Vec<Skill> {
+/// Where the global skills are: the user's home (its `.agents/skills`), Claude Code's config
+/// folders (`$CLAUDE_CONFIG_DIR`, `~/.claude`) and Codex's (`$CODEX_HOME`, `~/.codex`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Globals {
+    pub home: Option<PathBuf>,
+    pub claude: Vec<PathBuf>,
+    pub codex: Option<PathBuf>,
+}
+
+impl Globals {
+    /// A home's own folders, no config folder named elsewhere.
+    pub fn of_home(home: &Path) -> Self {
+        Globals { home: Some(home.into()), claude: vec![home.join(".claude")], codex: Some(home.join(".codex")) }
+    }
+}
+
+/// Every skill in the global and `workspace`'s skills folders, and in the plugins installed for
+/// the user (or for `workspace`), as `installed_plugins.json` lists them.
+pub fn read(globals: &Globals, workspace: Option<&Path>) -> Vec<Skill> {
     // A workspace that is the home itself lists its skills once, as global.
-    let workspace = workspace.filter(|dir| Some(*dir) != home);
+    let workspace = workspace.filter(|dir| Some(*dir) != globals.home.as_deref());
+    let root = |runner, scope, dir: PathBuf| Root { runner, scope, dir, prefix: None };
     let mut roots = Vec::new();
     for (runner, folder) in FOLDERS {
-        let at = |scope, base: &Path| Root { runner, scope, dir: base.join(folder), prefix: None };
-        roots.extend(workspace.map(|dir| at(Scope::Workspace, dir)));
-        roots.extend(home.map(|dir| at(Scope::Global, dir)));
+        roots.extend(workspace.map(|dir| root(runner, Scope::Workspace, dir.join(folder))));
     }
-    if let Some(home) = home {
+    let global = |runner, dir: PathBuf| root(runner, Scope::Global, dir.join("skills"));
+    roots.extend(globals.home.iter().map(|home| global(Group::Agents, home.join(".agents"))));
+    roots.extend(globals.claude.iter().map(|dir| global(Group::Claude, dir.clone())));
+    if let Some(codex) = &globals.codex {
+        roots.push(global(Group::Codex, codex.clone()));
         // Codex's own skills, kept under a hidden name.
-        let system = home.join(".codex/skills/.system");
-        roots.push(Root { runner: Group::Codex, scope: Scope::Global, dir: system, prefix: None });
-        roots.extend(plugins(home, workspace));
+        roots.push(root(Group::Codex, Scope::Global, codex.join("skills/.system")));
+    }
+    for claude in &globals.claude {
+        roots.extend(plugins(claude, workspace));
     }
     let mut listed = Vec::new();
     for root in roots {
@@ -57,8 +77,9 @@ pub fn read(home: Option<&Path>, workspace: Option<&Path>) -> Vec<Skill> {
     listed
 }
 
-/// The skills folders of plugins installed for the user, or for `workspace`.
-fn plugins(home: &Path, workspace: Option<&Path>) -> Vec<Root> {
+/// The skills folders of plugins installed in Claude Code's config folder `claude` for the user,
+/// or for `workspace`.
+fn plugins(claude: &Path, workspace: Option<&Path>) -> Vec<Root> {
     #[derive(Deserialize)]
     struct Installed {
         plugins: std::collections::BTreeMap<String, Vec<Install>>,
@@ -70,7 +91,7 @@ fn plugins(home: &Path, workspace: Option<&Path>) -> Vec<Root> {
         project_path: Option<PathBuf>,
         install_path: PathBuf,
     }
-    let file = home.join(".claude/plugins/installed_plugins.json");
+    let file = claude.join("plugins/installed_plugins.json");
     let Ok(text) = plain(&file) else { return Vec::new() };
     // JSON is YAML: no second parser.
     let Ok(installed) = serde_norway::from_str::<Installed>(&text) else { return Vec::new() };
@@ -210,14 +231,15 @@ mod tests {
         std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
         std::fs::write(home.join(".claude/plugins/installed_plugins.json"), installed).unwrap();
 
-        let listed = read(Some(&home), Some(&ws));
+        let listed = read(&Globals::of_home(&home), Some(&ws));
         let names: Vec<(&str, Group, Scope, bool)> =
             listed.iter().map(|s| (s.name.as_str(), s.runner, s.scope, s.source.is_some())).collect();
         assert_eq!(
             names,
             [
-                ("shared", Group::Agents, Scope::Global, false),
+                // The workspace's folders first, then the global ones.
                 ("repo-only", Group::Claude, Scope::Workspace, false),
+                ("shared", Group::Agents, Scope::Global, false),
                 ("own-name", Group::Claude, Scope::Global, false),
                 ("shared", Group::Claude, Scope::Global, true),
                 ("stowed", Group::Codex, Scope::Global, false),
@@ -228,19 +250,28 @@ mod tests {
         let linked = &listed[3];
         assert_eq!(linked.source.as_deref(), Some(home.join(".agents/skills/shared").to_str().unwrap()));
         assert_eq!(linked.file, home.join(".agents/skills/shared/SKILL.md").to_str().unwrap());
-        assert_eq!(listed[0].description, "Any agent's.");
+        assert_eq!(listed[1].description, "Any agent's.");
         assert!(listed[4].why.is_none());
         assert_eq!(linked.at, home.join(".claude/skills/shared").to_str().unwrap());
 
         // A runner's whole folder a link: each of its skills is linked.
         std::fs::remove_dir_all(home.join(".codex/skills")).unwrap();
         std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".codex/skills")).unwrap();
-        let codex: Vec<bool> =
-            read(Some(&home), None).iter().filter(|s| s.runner == Group::Codex).map(|s| s.source.is_some()).collect();
+        let codex: Vec<bool> = read(&Globals::of_home(&home), None)
+            .iter()
+            .filter(|s| s.runner == Group::Codex)
+            .map(|s| s.source.is_some())
+            .collect();
         assert_eq!(codex, [true]);
         // Nothing to read: nothing listed.
-        assert!(read(None, None).is_empty());
-        assert!(read(Some(&dir.0.join("none")), None).is_empty());
+        assert!(read(&Globals::default(), None).is_empty());
+        assert!(read(&Globals::of_home(&dir.0.join("none")), None).is_empty());
+        // Claude's config folder named elsewhere (`$CLAUDE_CONFIG_DIR`): its skills, as Claude's.
+        let elsewhere = dir.0.join("claude-config");
+        skill(&elsewhere.join("skills/moved"), "---\nname: moved\n---\n");
+        let globals = Globals { claude: vec![elsewhere], ..Globals::default() };
+        let moved: Vec<(String, Group)> = read(&globals, None).into_iter().map(|s| (s.name, s.runner)).collect();
+        assert_eq!(moved, [("moved".to_string(), Group::Claude)]);
     }
 
     /// `installed_plugins.json` as Claude Code writes it.

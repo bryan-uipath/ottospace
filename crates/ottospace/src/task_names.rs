@@ -68,11 +68,7 @@ impl Workspace {
                 input,
                 ottospace_agents::summarize::brief,
                 "OTTOSPACE_TASK_SUMMARY",
-                // The hosts its links may open, as the settings say when it answers.
-                Box::new(move |answer| {
-                    let hosts = config::live().summarize.clone().unwrap_or_default().hosts;
-                    Action::TaskSummarized { id, item, answer, hosts }
-                }),
+                Box::new(move |answer| Action::TaskSummarized { id, item, answer }),
             ),
             _ => return self.name_next(window, cx),
         };

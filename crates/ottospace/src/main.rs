@@ -1684,7 +1684,7 @@ impl Workspace {
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
                 // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.arms);
+                this.routines.quit(&this.model.routines.kept());
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -2741,8 +2741,8 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::SaveRoutineArms { arms } => {
-                    if let Err(err) = self.routines.save(arms) {
+                Effect::SaveRoutineArms { kept } => {
+                    if let Err(err) = self.routines.save(kept) {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
@@ -2940,18 +2940,18 @@ impl Workspace {
                     "the line has no title".to_string()
                 }
                 Filing::Task { title, priority, state, tab, assign } => {
-                    match compose::unknown(&known.names, assign.agent.as_deref(), &assign.skills) {
+                    // Only the skills its agent's runner loads: `agent`'s, else the default's.
+                    let agent = assign.agent.as_deref().and_then(|agent| compose::agent(&known.names, agent));
+                    let names = known.names.loaded(self.model.agent_runner(agent.as_deref()));
+                    match compose::unknown(&names, assign.agent.as_deref(), &assign.skills) {
                         Some(name) => format!(
                             "`{name}` is not an agent or a skill this ottospace knows; `agent` and `skills` take the names `task_new` completes"
                         ),
                         None => {
                             // As they are spelled where they were read, as `task_new` keeps them.
-                            let spell = |names: &[String], given: String| {
-                                compose::spelled(names, &given).cloned().unwrap_or(given)
-                            };
                             let agent = assign.agent.map(|agent| compose::agent(&known.names, &agent).unwrap_or(agent));
-                            let skills =
-                                assign.skills.into_iter().map(|skill| spell(&known.names.skills, skill)).collect();
+                            let spell = |given: String| names.skill(&given).cloned().unwrap_or(given);
+                            let skills = assign.skills.into_iter().map(spell).collect();
                             let assign = Assign { agent, skills, ..assign };
                             self.dispatch(
                                 Action::TaskAdd { title, priority, state, tab, assign },
@@ -7253,6 +7253,7 @@ impl Workspace {
                         })))
                         .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
                         .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+                        .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
                         .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
                         .child(self.controls.mark(rail_id(label)))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -7310,6 +7311,7 @@ impl Workspace {
             .children((section == Section::Tasks).then(|| self.tasks_view_switch(cx)))
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
+            .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))

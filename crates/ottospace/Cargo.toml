@@ -25,7 +25,7 @@ serde_json = "1"
 # Exactly 0.2.2: the workspace's [patch.crates-io] (its fork, alpha blends over) applies to it alone.
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 # macos_14_0: live stream reconfiguration (resize to pane).
-screencapturekit = { version = "11", features = ["macos_14_0"] }
+screencapturekit = { version = "12", features = ["macos_14_0"] }
 # Same versions gpui uses, so our pixel buffers are its `SurfaceSource` type.
 core-video = "0.4"
 core-foundation = "0.10"

@@ -3027,10 +3027,13 @@ fn the_new_task_box_files_a_line() {
     std::fs::write(root.join("flow-app/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
     // A path inside it for `/`, and a made-up skill for `$`: never the user's own skill folders.
     std::fs::create_dir_all(root.join("flow-app/src/export")).unwrap();
-    let skills = root.join("skills");
-    std::fs::create_dir_all(skills.join("code-review")).unwrap();
-    std::fs::write(skills.join("code-review/SKILL.md"), "").unwrap();
-    let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), ("OTTOSPACE_SKILLS", skills.to_str().unwrap())];
+    // In both runners' folders: `@codex` and the default (Claude) load it.
+    let home = root.join("home");
+    for runner in [".claude", ".codex"] {
+        std::fs::create_dir_all(home.join(runner).join("skills/code-review")).unwrap();
+        std::fs::write(home.join(runner).join("skills/code-review/SKILL.md"), "").unwrap();
+    }
+    let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("compose", &env);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     otto.call(json!({"cmd": "split"}));
@@ -4828,6 +4831,47 @@ fn the_text_field_moves_selects_and_undoes() {
     assert!(b[3] > 40.0 && x > b[0] && x <= b[0] + b[2], "wrapped, the caret inside: {}", drawn["field"]);
     key("cmd-left");
     assert_eq!(otto.drawn()["field"]["cursor_x"].as_f64(), Some(b[0]));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
+    // Made-up skills: Claude's own, Codex's own, and one in the shared `.agents` folder (Codex's).
+    let root = support::temp(&format!("ottospace-e2e-skill-runner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    for (folder, name) in [(".claude", "made-up-tidy"), (".codex", "made-up-review"), (".agents", "made-up-notes")] {
+        std::fs::create_dir_all(home.join(folder).join("skills").join(name)).unwrap();
+        std::fs::write(home.join(folder).join("skills").join(name).join("SKILL.md"), "").unwrap();
+    }
+    let otto = Otto::launch_with("skill-runner", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    // Filed before the box ever opened: `@codex` is read with the names read for it. A skill
+    // its runner does not load is no tag: it stays in the title.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix @codex $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix $made-up-tidy"), &json!([])));
+    // `task_add`'s skills are its `agent`'s runner's.
+    let added = otto.call(json!({"cmd": "task_add", "title": "a", "agent": "codex", "skills": ["made-up-review"]}));
+    assert_eq!(added["task"]["skills"], json!(["made-up-review"]));
+    let refused = otto.raw(&json!({"cmd": "task_add", "title": "b", "skills": ["made-up-review"]}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("made-up-review")), "{refused}");
+    let offered = |text: &str| {
+        otto.call(json!({"cmd": "compose", "text": text}));
+        let names = otto.wait_for("the dropdown", |o| {
+            let (names, _) = menu(&o.call(json!({"cmd": "state"})));
+            (!names.is_empty()).then_some(names)
+        });
+        while otto.user_key("escape")["mode"] == "compose" {}
+        names
+    };
+    // No agent: the default, Claude, loads its own alone. `@codex`: its own and the shared one.
+    assert_eq!(offered("fix $made"), ["made-up-tidy"]);
+    assert_eq!(offered("fix @codex $made"), ["made-up-notes", "made-up-review"]);
+    // No agent: Claude's own is a tag.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix"), &json!(["made-up-tidy"])));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The dropdown of the new-task box as the state gives it: (the names on its rows, the highlighted row).
@@ -23415,7 +23459,7 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     let otto = Otto::launch_with("routines-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
 
     // On, but nothing read before the section opens.
-    assert_eq!(otto.call(json!({"cmd": "state"}))["routines_bar"], json!({"on": true, "rows": []}));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["routines_bar"], json!({"on": true, "paused": false, "rows": []}));
     otto.call(json!({"cmd": "section", "section": "routines"}));
     let rows = otto.wait_for("four routines drawn", |o| {
         let rows = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"].as_array()?.clone();
@@ -23586,7 +23630,7 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
         (row["armed"] == "on" && row["run"]["state"] == "needs_you").then_some(row)
     });
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap();
-    assert_eq!(kept[0]["name"], "made-up-tick", "{kept}");
+    assert_eq!((&kept["arms"][0]["name"], &kept["paused"]), (&json!("made-up-tick"), &json!(false)), "{kept}");
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["state"]["talk"], talk, "a fire shows nothing");
     let tasks = state["state"]["tasks"]["list"].as_array().unwrap().clone();
@@ -23611,14 +23655,14 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     // Something else writes the armed routines (a run's agent arming a file of its own): written
     // back as the user set them, and one question to the user.
     // Compared by arm, not bytes: each second's fire writes its time.
-    let hash = kept[0]["hash"].clone();
+    let hash = kept["arms"][0]["hash"].clone();
     let forged = r#"[{"name":"made-up-tick","hash":"h","at":0},{"name":"forged","hash":"h","at":0}]"#;
     std::fs::write(home.join("routines.json"), forged).unwrap();
     otto.wait_for("the forged arms written back", |o| {
         let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array()?.clone();
         let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside ottospace");
         let arms: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).ok()?).ok()?;
-        let arms = arms.as_array()?;
+        let arms = arms["arms"].as_array()?;
         let as_set = arms.len() == 1 && arms[0]["name"] == "made-up-tick" && arms[0]["hash"] == hash;
         (asked && as_set).then_some(())
     });
@@ -23630,7 +23674,103 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     });
     otto.user_click(arm);
     otto.wait_for("disarmed", |o| (row(o)["armed"] == "off").then_some(()));
-    assert_eq!(std::fs::read_to_string(home.join("routines.json")).unwrap().trim(), "[]");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap();
+    assert_eq!(kept["arms"], json!([]), "{kept}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
+    // A made-up routine due every second whose run asks: armed while paused, it files nothing.
+    let root = support::temp(&format!("ottospace-e2e-routine-pause-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let ask = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh run list","description":"List runs"},"tool_use_id":"toolu_r1"}}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), format!("{ask}\n")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-pause", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file =
+        "---\nname: made-up-tick\nmodel: claude\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-tick.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-pause", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let bar = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"].clone();
+    let tasks =
+        |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+    let kept =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap() };
+    // A control's middle once it is where it was last read: the section slides in.
+    let steady = |o: &Otto, id: &str| {
+        let last = std::cell::Cell::new(None);
+        o.wait_for(&format!("{id} at rest"), |o| {
+            let now = o.control_opt(id)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let pause = steady(&otto, "bar:pause");
+
+    // A client's click pauses nothing; the user's pauses all, kept.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": pause[0], "y": pause[1]}));
+    }
+    assert_eq!(bar(&otto)["paused"], false);
+    otto.user_click(pause);
+    otto.wait_for("paused", |o| (bar(o)["paused"] == true).then_some(()));
+    assert_eq!(kept()["paused"], true);
+
+    // Armed while paused: due every second, it files nothing.
+    let arm = steady(&otto, "routine-arm:0");
+    otto.user_click(arm);
+    otto.wait_for("armed", |o| (bar(o)["rows"][0]["armed"] == "on").then_some(()));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(tasks(&otto), Vec::<Value>::new());
+
+    // Resumed: the next second fires a run, which asks.
+    let resume = steady(&otto, "bar:pause");
+    otto.user_click(resume);
+    let run = otto.wait_for("a fired run needs the user", |o| {
+        let row = bar(o)["rows"][0].clone();
+        (bar(o)["paused"] == false && row["run"]["state"] == "needs_you").then_some(row)
+    });
+    assert_eq!(kept()["paused"], false);
+    let task = run["run"]["task"].as_u64().unwrap();
+    let live = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([task]);
+    otto.wait_for("its agent live", |o| live(o).then_some(()));
+
+    // Pause again so no later second files another run; then ■ stops this one: a client's click
+    // stops nothing, the user's ends its agent and keeps its task.
+    let pause = steady(&otto, "bar:pause");
+    otto.user_click(pause);
+    otto.wait_for("paused again", |o| (bar(o)["paused"] == true).then_some(()));
+    let stop = steady(&otto, "routine-stop:0");
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": stop[0], "y": stop[1]}));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(live(&otto));
+    otto.user_click(stop);
+    otto.wait_for("its agent stopped", |o| (!live(o)).then_some(()));
+    assert_eq!(tasks(&otto).len(), 1);
+    // Its task kept, needing the user: ▶ is back, to run it again.
+    otto.wait_for("▶ back", |o| o.control_opt("routine-run:0"));
+    assert!(otto.control_opt("routine-stop:0").is_none());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
@@ -23706,13 +23846,11 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
     assert!(argv.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--model", "claude-haiku-5-5"]), "{argv}");
     assert!(!argv.contains("bypassPermissions"), "a run asks: {argv}");
 
-    // ▶ again while it waits (the run's conversation put the section away): no second run.
+    // While it waits (the run's conversation put the section away), ■ stands where ▶ was: no
+    // second run can start.
     otto.call(json!({"cmd": "section", "section": "routines"}));
-    let again = otto.wait_for("▶ drawn again", |o| {
-        let now = o.control_opt("routine-run:0")?;
-        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
-    });
-    otto.user_click(again);
+    otto.wait_for("■ drawn", |o| o.control_opt("routine-stop:0"));
+    assert!(otto.control_opt("routine-run:0").is_none());
     let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().unwrap().len();
     assert_eq!(tasks, 1);
     drop(otto);
@@ -23795,7 +23933,8 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
 fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
-    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    const PR: &str = "https://github.com/made-up/app/pull/12";
+    let reply = format!("Done with the made-up fix in {PR}. Shall I merge it, or keep the flag?");
     let said = format!(
         r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
     );
@@ -23803,7 +23942,9 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
     // The brief's stand-in: keeps what it was given, answers one line of JSON once `go` is there (30 s at most).
     let (given, brief, go) = (root.join("given"), root.join("brief"), root.join("go"));
-    let answer = r##"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[{"kind":"pr","ref":"#12","url":null}]}"##;
+    let answer = format!(
+        r##"{{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[{{"kind":"pr","ref":"#12","url":"{PR}"}}]}}"##
+    );
     let body = format!(
         "#!/bin/sh\ncat >> '{}'\ni=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\necho '{answer}'\n",
         given.display(),
@@ -23836,11 +23977,41 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     // The row takes its place at once and keeps its height: the transcript does not move as the brief lands.
     assert_eq!(texts(&state), texts(&pending), "the transcript moved");
     assert_eq!(shown["group"], "needs_you", "{shown}");
-    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"]}), "{state}");
+    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"], "open": false, "links": 1}), "{state}");
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
     assert!(!state.to_string().contains("Made-up fix done"), "the brief's words in the state");
     // One call, the task fenced: its title and the reply.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
     assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
+    // A client's click opens nothing; the user's opens it over the transcript, which stays put.
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    let now = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.click(middle(otto.control("talk:brief-toggle")), 1);
+    assert_eq!(summary(&now(&otto))["open"], false, "a client's click");
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    let open = otto.wait_for("the brief open", |o| Some(now(o)).filter(|s| summary(s)["open"] == true));
+    assert_eq!(texts(&open), texts(&pending), "the transcript moved");
+    // Its checked link opens in the browser; Copy puts it on the clipboard as Markdown.
+    otto.click(middle(otto.control("talk:brief-link:0")), 1);
+    assert_eq!(now(&otto)["counts"]["link_opens"], 0, "a client's click");
+    otto.user_click(middle(otto.control("talk:brief-link:0")));
+    assert_eq!(now(&otto)["counts"]["link_opens"], 1);
+    otto.user_click(middle(otto.control("talk:brief-copy")));
+    let copied = now(&otto)["copied"].as_str().unwrap_or_default().to_string();
+    assert!(copied.contains(&format!(r"[\#12]({PR})")) && copied.contains("Made-up fix done"), "{copied}");
+    // Its sneak label, typed by the user, is its click: it folds.
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:brief-toggle").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
+    assert_eq!(summary(&now(&otto))["open"], false, "folded by its label");
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    // ↻ asks again: folded, on its way, and the stand-in is called once more.
+    otto.user_click(middle(otto.control("talk:brief-refresh")));
+    otto.wait_for("asked again", |o| {
+        (summary(&now(o))["state"] == "ready"
+            && std::fs::read_to_string(&given).unwrap().matches("<task>").count() == 2)
+            .then_some(())
+    });
+    assert_eq!(summary(&now(&otto))["open"], false);
 }

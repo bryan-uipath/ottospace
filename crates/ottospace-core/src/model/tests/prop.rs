@@ -12,7 +12,7 @@ use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
-use crate::compose::{Known, Names, PathFound};
+use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
@@ -774,7 +774,13 @@ impl Gen<'_> {
             |words: Vec<String>| PathFound { resolved: format!("/code/app{}", words[0]), typed: words[0].clone() };
         let paths =
             if self.rng.coin() { compose::path_words(line).into_iter().map(found).collect() } else { Vec::new() };
-        let names = Names { agents: self.names(AGENTS, 3), skills: self.names(SKILLS, 3) };
+        let mut skills = Vec::new();
+        for name in self.names(SKILLS, 3) {
+            use crate::skills::Group::{Agents, Claude, Codex, Plugins};
+            let groups = [Agents, Claude, Codex, Plugins];
+            skills.push(SkillName { name, runner: self.rng.pick(&groups) });
+        }
+        let names = Names { agents: self.names(AGENTS, 3), skills };
         Known { names, paths, entries: self.names(&["/src/", "/src/export", "~/My Notes/"], 3) }
     }
 
@@ -2463,8 +2469,11 @@ const MAKERS: &[Make] = &[
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
         };
-        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
+        let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
+        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
     },
+    |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
+    |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -2613,8 +2622,18 @@ const MAKERS: &[Make] = &[
             "not a brief",
         ];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
-        let hosts = if g.rng.coin() { vec!["uipath.atlassian.net".to_string()] } else { Vec::new() };
-        Action::TaskSummarized { id: g.task(), item: g.rng.below(40) as u64, answer, hosts }
+        // Mostly a brief asked and not answered, so its row reads.
+        let asked = g.m.brief_urls.iter().map(|(id, item, _)| (*id, *item)).collect::<Vec<_>>();
+        let (id, item) = match asked.is_empty() || g.rng.below(4) == 0 {
+            true => (g.task(), g.rng.below(40) as u64),
+            false => g.rng.pick(&asked),
+        };
+        Action::TaskSummarized { id, item, answer }
+    },
+    |g| {
+        use crate::summary::Act;
+        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3)]);
+        Action::Brief { id: g.task(), does }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -6642,8 +6661,10 @@ impl Run {
                         && subject.task().is_some_and(|id| resume_before.contains(&id));
                     let made = made || back;
                     // And ottospace's clock firing a routine the user armed, its file as armed: a new run.
+                    // Never while all are paused.
                     let fired = origin == Origin::System
                         && matches!(action, Action::Tick { .. })
+                        && !m.routines.paused
                         && !resumes
                         && subject
                             .task()
@@ -6790,13 +6811,14 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
-                Effect::SaveRoutineArms { arms } => {
-                    let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
+                Effect::SaveRoutineArms { kept } => {
+                    let armed = origin == Origin::User
+                        && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
-                    ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
+                    ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -7138,7 +7160,10 @@ impl Run {
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
-                    ensure!(link || popped, "{origin:?}'s {action:?} opened {url}");
+                    // A brief's link: the user's click on one it kept, checked.
+                    let briefed = user
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -7153,7 +7178,11 @@ impl Run {
                     // An explorer row's Copy path: the user's menu.
                     let answered = user && matches!(action, Action::CopyAnswer { .. } | Action::RowMenuChoose { .. });
                     let always = matches!(action, Action::CopyAsked { pane, .. } if m.copy_always.contains(&pane));
-                    ensure!(answered || always, "{origin:?}'s {action:?} copied");
+                    // A brief: the user's Copy, its links only those it keeps checked.
+                    let briefed = user
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                    ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the
@@ -7746,6 +7775,7 @@ fn code(sent: &Envelope) -> String {
         "Routine",
         "Broken",
         "Skill",
+        "SkillName",
         "ScreenWindow",
         "Arm",
     ];
@@ -7785,6 +7815,7 @@ fn code(sent: &Envelope) -> String {
         ("id", "Subject"),
         ("shows", "View"),
         ("act", "crate::ask::Act"),
+        ("does", "crate::summary::Act"),
         ("binding", "Binding"),
         ("notice", "crate::notice::Kind"),
         ("space", "Owner"),
@@ -7821,6 +7852,10 @@ fn code(sent: &Envelope) -> String {
         let (areas, provenance) =
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
         return format!("focus_propose({week:?}, {areas:?}, {provenance:?}, {now}).sent_by(Origin::{:?})", sent.origin);
+    }
+    if let Action::SetRoutineArms { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("set_routine_arms({kept:?}).sent_by(Origin::{:?})", sent.origin);
     }
     if let Action::RestoreFocus { kept } = &sent.action {
         let kept = serde_json::to_string(kept).unwrap_or_default();
@@ -8148,6 +8183,11 @@ fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action 
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn set_routine_arms(kept: &str) -> Action {
+    Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn restore_focus(kept: &str) -> Action {
     Action::RestoreFocus { kept: serde_json::from_str(kept).expect("focus.json is JSON") }
 }
@@ -8319,6 +8359,11 @@ fn every_action_can_be_written_as_code() {
             assert!(!written.contains("UNKNOWN::"), "{written}");
         }
     }
+    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open(2) };
+    assert_eq!(
+        code(&brief.sent_by(Origin::User)),
+        "Action::Brief { id: 1, does: crate::summary::Act::Open(2) }.sent_by(Origin::User)"
+    );
     let wants =
         Action::PaneWants { pane: 1, content: [f32::NAN, 600.], outer: [406., f32::NEG_INFINITY], window: [1e9, 0.] };
     assert_eq!(
@@ -8394,6 +8439,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
+#[test]
+fn seed_1663_a_pages_devtools_are_not_marked() {
+    replay(&[
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
+        Action::WebTools { axis: Axis::Right }.sent_by(Origin::User),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('c'), uid: "u1".into(), cwds: vec![] }
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Filing with `place_box` on and no agent to start arrives at the task's empty tab: its box opens there.
 #[test]
