@@ -1159,7 +1159,6 @@ fn a_mark_hosts_its_canary_window_again_and_of_two_windows_the_one_with_its_titl
             ("OTTOSPACE_E2E", "1"),
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
-            ("OTTOSPACE_FEATURES", "marks"),
         ],
     );
     let state = || otto.call(json!({"cmd": "state"}));

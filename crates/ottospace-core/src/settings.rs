@@ -237,7 +237,7 @@ pub struct Settings {
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
     pub opacity: Option<f32>,
-    /// Feature flags by name, e.g. `{ "marks": true }`: see `features`. One not named keeps its default.
+    /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
     /// Retired: ⌘V never asks. Still read, so a file that has it is not refused; a toast says to
@@ -1005,12 +1005,12 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"marks": true}}` and `apps_section` on → both named.
+/// e.g. `{"features": {"routines": true}}` and `ax_mode` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(flags)) => flags,
-        Some(_) => return Err("`features` is not an object: { \"marks\": true }".into()),
+        Some(_) => return Err("`features` is not an object: { \"routines\": true }".into()),
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
@@ -1676,10 +1676,10 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"marks": true, "tabs": true, "apps_section": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"routines": true, "tabs": true, "ax_mode": "yes"}}"#);
         assert_eq!(
             settings.features(),
-            crate::features::Features::default().with(crate::features::Feature::Marks, true)
+            crate::features::Features::default().with(crate::features::Feature::Routines, true)
         );
         // In either order: the workspace's serde_json may keep the file's.
         let mut wrong = wrong;
@@ -1687,19 +1687,19 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"apps_section\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
+                "features: \"ax_mode\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("marks, apps_section"));
-        assert!(Settings::parse(r#"{"features": {"marks": 1}}"#).is_err());
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("transcripts, slots"));
+        assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"marks": true, "slots": false}}"#).0.features_named();
-        assert_eq!(named, crate::features::Features::parse_list("marks").unwrap());
+        let named = Settings::read(r#"{"features": {"routines": true, "slots": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
-        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"marks\": true}\n}\n";
-        let set = with_feature(text, "apps_section", true).unwrap();
+        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
+        let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
             .with(crate::features::Feature::Transcripts, false)
@@ -1721,18 +1721,19 @@ mod tests {
             .with(crate::features::Feature::CityGoto, false)
             .with(crate::features::Feature::Dictation, false)
             .with(crate::features::Feature::SystemUsage, false)
-            .with(crate::features::Feature::Routines, false)
-            .with(crate::features::Feature::AxMode, false)
             .with(crate::features::Feature::TaskNames, false)
             .with(crate::features::Feature::PaneTabs, false)
             .with(crate::features::Feature::TaskSummaries, false)
             .with(crate::features::Feature::CommentAnywhere, false)
             .with(crate::features::Feature::Skills, false);
         assert_eq!(Settings::read(&set).0.features(), both);
-        assert_eq!(with_feature("", "marks", false).unwrap(), "{\n  \"features\": {\n    \"marks\": false\n  }\n}\n");
-        assert!(with_feature(r#"{"features": true}"#, "marks", true).unwrap_err().contains("not an object"));
+        assert_eq!(
+            with_feature("", "routines", false).unwrap(),
+            "{\n  \"features\": {\n    \"routines\": false\n  }\n}\n"
+        );
+        assert!(with_feature(r#"{"features": true}"#, "routines", true).unwrap_err().contains("not an object"));
         // A retired flag only warns: the rest of the file still applies.
-        let text = r#"{"features": {"tabs": true, "marks": true}}"#;
+        let text = r#"{"features": {"tabs": true, "routines": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);
         assert!(retired_flags(text, crate::features::RETIRED).is_empty());
         // A removed feature's flag too.

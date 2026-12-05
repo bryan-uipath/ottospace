@@ -185,8 +185,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "marks"
-  | "apps_section"
   | "transcripts"
   | "slots"
   | "agent_mode"
