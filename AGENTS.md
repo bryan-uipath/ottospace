@@ -535,9 +535,11 @@ Design note: `docs/ai/attention/plan.md`.
 - **An agent merges its own pull request once it is validated**, without asking: it marks the draft
   ready and squash-merges when all four hold, on its latest commit:
   1. Its local `scripts/e2e-for --run --wait --ci-size` summary is green and pasted in the body. After
-     `main` is merged in, a judgment call: a merge that reaches what the change does, or a conflict
-     that took more than keeping each side's lines, runs it again; a minor one runs only the smoke
-     set (`smoke:` in `scripts/e2e-for.areas`), and the body says which ran.
+     `main` is merged in, a judgment call: it runs again when `main` brought changes to the files the
+     change touches or to their tests (`e2e.rs`'s helpers too), or a conflict took more than keeping
+     each side's lines. Otherwise only the smoke set: `scripts/e2e-for HEAD --run --wait --ci-size`
+     on the merged, clean tree (an empty diff picks just `smoke:`), its summary pasted beside the
+     earlier one, which stays; none for a change whose own run picked none.
   2. Its evidence (before and after pictures, or the command's output) is in the body.
   3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
      body pastes that job's own test run locally instead.
