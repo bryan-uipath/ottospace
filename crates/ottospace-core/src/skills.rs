@@ -109,7 +109,7 @@ impl crate::model::Model {
     /// The folder whose skills the section lists as the workspace's: the shown tab's checkout,
     /// else its space's default worktree, else its task's.
     pub fn skills_folder(&self) -> Option<&str> {
-        let tab = self.tabs.get(self.main_at())?;
+        let tab = self.tabs.get(self.active)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
         let space = || self.space_worktree(&tab.space);
         own.or_else(space).or_else(|| self.task_worktree(tab.space.task()?))

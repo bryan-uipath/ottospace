@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-nextest@0.9.149
       - name: Logs folder
@@ -93,11 +93,9 @@ jobs:
           set -o pipefail
           full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked; }
           if [ "$SUBSET" = true ]; then
-            # Exit 3: it ran nothing, the diff reaches every test (a dependency, the harness, a path
-            # its table does not know).
-            rc=0
-            scripts/e2e-for "$(git rev-parse HEAD^1)" --run --ci-size || rc=$?
-            if [ "$rc" = 3 ]; then full; else (exit "$rc"); fi
+            # The full suite itself when the diff reaches every test (a dependency, the harness, a
+            # path its table does not know).
+            scripts/e2e-for "$(git rev-parse HEAD^1)" --run --ci-size
           else
             full
           fi 2>&1 | tee "$RUNNER_TEMP/logs/e2e.log"

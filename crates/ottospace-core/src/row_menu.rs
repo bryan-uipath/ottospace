@@ -52,9 +52,8 @@ pub enum Item {
     /// Re-sort by size: its app's slots there pair their windows again.
     SlotResort,
     SlotClear,
-    /// A tab closed, as its × does; or folded out to another display (`multi_monitor` on).
+    /// A tab closed, as its × does.
     Close,
-    FoldOut,
     /// A Repos row: an explorer of that checkout.
     ExplorerHere,
     /// A Repos row: its change from its base, as a list (`review`).
@@ -102,7 +101,6 @@ impl Item {
             Item::SlotResort => "slot_resort",
             Item::SlotClear => "slot_clear",
             Item::Close => "close",
-            Item::FoldOut => "fold_out",
             Item::ExplorerHere => "explorer_here",
             Item::Review => "review",
             Item::Open => "open",
@@ -137,7 +135,6 @@ impl Item {
             Item::SlotResort => "Re-sort by size",
             Item::SlotClear => "Clear slot",
             Item::Close => "Close",
-            Item::FoldOut => "Fold out",
             Item::ExplorerHere => "Open in explorer",
             Item::Review => "Review changes",
             Item::Open => "Open",
@@ -256,10 +253,6 @@ impl Model {
             // On the top row: Rename, and Keep while it is temporary.
             MenuOf::Space(id) if !self.workbooks.is_kept(*id) => &[Item::Rename, Item::Keep],
             MenuOf::Space(_) => &[Item::Rename],
-            // A tab out has its Fold back in where its × is.
-            MenuOf::Tab(id) if self.features.on(Feature::MultiMonitor) && !self.is_out(*id) => {
-                &[Item::Rename, Item::FoldOut, Item::Close]
-            }
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
             MenuOf::Model(subject) => {
@@ -341,10 +334,10 @@ impl Model {
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
-            // A row of an explorer on show, in the main window or a tab out's.
+            // A row of an explorer on show.
             MenuOf::Explorer(pane, _) => self.shown_panes().contains(pane),
             // On the row of the space on show; never Home's own, nor Decisions'.
-            MenuOf::Tab(id) => self.space_tabs(self.shown_space()).iter().any(|at| {
+            MenuOf::Tab(id) => self.space_tabs(self.space()).iter().any(|at| {
                 self.tabs
                     .get(*at)
                     .is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB && tab.space != Owner::Decisions)
@@ -430,7 +423,6 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
-            (MenuOf::Tab(tab), Item::FoldOut) => return Some(Action::TabOut { tab: Some(*tab) }),
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
@@ -485,7 +477,6 @@ impl Model {
                 }
             }
             Action::TabEdit { tab } => self.tab_edit(tab),
-            Action::TabOut { tab } => self.tab_out(tab, effects),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
             Action::WorkbookRemove { workbook, tab } => self.workbook_remove(workbook, tab),
@@ -769,27 +760,20 @@ mod tests {
         assert!(m.row_menu().is_none());
     }
 
-    /// A right click on a tab: Rename, Fold out (`multi_monitor` on), Close as its × does.
+    /// A right click on a tab: Rename, Close as its × does.
     #[test]
-    fn a_tabs_menu_renames_folds_out_or_closes_it() {
+    fn a_tabs_menu_renames_or_closes_it() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::NewTab);
-        let (first, second) = (m.tabs[m.active - 1].id, m.tabs[m.active].id);
+        let first = m.tabs[m.active - 1].id;
         let items = |m: &Model| m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
         m.update(Action::RowMenu { row: MenuOf::Tab(first), dots: DOTS, keys: true });
-        assert_eq!(items(&m), [Item::Rename, Item::FoldOut, Item::Close]);
-        assert_eq!(m.row_menu_action(Some(2)), Some(Action::CloseTab { index: Some(m.active - 1) }));
-        assert_eq!(m.row_menu_action(Some(1)), Some(Action::TabOut { tab: Some(first) }));
+        assert_eq!(items(&m), [Item::Rename, Item::Close]);
+        assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active - 1) }));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Tab { tab, .. }) if tab == first));
         m.update(Action::MarkCancel);
-        // The flag off: no Fold out.
-        let features = m.features.with(Feature::MultiMonitor, false);
-        m.update(Action::SetFeatures { features });
-        m.update(Action::RowMenu { row: MenuOf::Tab(second), dots: DOTS, keys: false });
-        assert_eq!(items(&m), [Item::Rename, Item::Close]);
-        m.update(Action::RowMenuClose);
         // Home's own tab, or one not on the row on show: none.
         m.update(Action::RowMenu { row: MenuOf::Tab(HOME_TAB), dots: DOTS, keys: false });
         assert!(m.row_menu().is_none());

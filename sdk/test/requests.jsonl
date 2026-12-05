@@ -17,6 +17,7 @@
 {"cmd":"section","section":"tasks"}
 {"cmd":"picker","axis":"down","new_tab":true}
 {"cmd":"new_tab"}
+{"cmd":"pane_tab_new"}
 {"cmd":"select_tab","index":0}
 {"cmd":"cycle_tab","delta":1}
 {"cmd":"select_space","index":1}
@@ -98,7 +99,6 @@
 {"cmd":"audio_probe_stop"}
 {"cmd":"window_width","width":340}
 {"cmd":"zoom_press"}
-{"cmd":"zoom_press","tab":2}
 {"cmd":"pinch","x":400,"y":300,"magnification":0.1,"as":"user"}
 {"cmd":"modifier_flags","changes":[{"at":0,"cmd":true},{"at":80,"cmd":false,"others":false,"input_at":null}]}
 {"cmd":"option_key","down":true}

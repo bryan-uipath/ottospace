@@ -305,6 +305,10 @@ export class Client {
   newTab(): Promise<Snapshot> {
     return this.snapshot({ cmd: "new_tab" });
   }
+  /** With `pane_tabs`: a new empty tab in the focused pane; what it showed is kept behind it (`state.stacks`). */
+  paneTabNew(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "pane_tab_new" });
+  }
   /** `index` is the position in `state.tabs`, not the tab's `id`. Its space is selected with it. */
   selectTab(args: { index: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "select_tab", ...args });
@@ -678,11 +682,10 @@ export class Client {
   }
   /**
    * For tests (`OTTOSPACE_E2E`): the window's green button, pressed as the user would. It fills
-   * that window's display instead of zooming. `tab`: tab out `tab`'s window; else the main one.
-   * Rejects outside a test run: only the user's hand fills it.
+   * the window's display instead of zooming. Rejects outside a test run: only the user's hand fills it.
    */
-  zoomPress(args: { tab?: number } = {}): Promise<Snapshot> {
-    return this.snapshot({ cmd: "zoom_press", ...args });
+  zoomPress(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "zoom_press" });
   }
   /**
    * For tests (`OTTOSPACE_E2E`): a trackpad pinch at `x`, `y` (window points), `magnification`

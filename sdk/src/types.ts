@@ -65,6 +65,8 @@ export interface NativeChat {
   dial: AgentDial;
   /** The working line while a turn runs, else null. */
   working: ChatWorking | null;
+  /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
+  summary: ChatSummary | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -78,6 +80,12 @@ export interface NativeChat {
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+}
+
+/** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
+export interface ChatSummary {
+  state: "pending" | "ready" | "failed";
+  artifacts: ("pr" | "issue" | "ticket" | "url")[];
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
@@ -182,7 +190,6 @@ export type Feature =
   | "transcripts"
   | "slots"
   | "agent_mode"
-  | "multi_monitor"
   | "decisions"
   | "code_city"
   | "city_live_layer"
@@ -192,6 +199,10 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "comment_anywhere"
+  | "task_names"
+  | "pane_tabs"
+  | "task_summaries"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -258,7 +269,7 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "later" | "done_today" | "done" | "sessions";
+export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -307,7 +318,9 @@ export type PaneKind =
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page (the `web_panes` flag), read-only. Never its URL. */
-  | { type: "web" };
+  | { type: "web" }
+  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -461,6 +474,12 @@ export interface PaneFit {
   stuck?: "no_split" | "at_limit";
 }
 
+/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+export interface Stack {
+  tabs: PaneId[];
+  shown: PaneId;
+}
+
 export interface Tab {
   /** Stable. Requests take the index in `tabs`, not this. */
   id: number;
@@ -550,6 +569,8 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
+  /** A few words for a title too long for its row (`task_names`), the summarizer's: the row draws it. Absent: none. */
+  name?: string;
   /** What was captured for it: each capture's file inside the materials folder, e.g. `7-k3f9a2c41b7d/1.json`. */
   materials: string[];
   /** What was open that the task points at (`^name`), as it was when the task was added. Nothing acts on it yet. */
@@ -603,7 +624,8 @@ export type CaptureSource =
 export interface Material {
   /** Its number in the draft, from 1. */
   n: number;
-  pane: PaneId;
+  /** null: a window ottospace does not host (a comment's block). */
+  pane: PaneId | null;
   source: CaptureSource;
   marks: {
     shapes: Shape[];
@@ -1037,6 +1059,10 @@ export interface RoutineRow {
   next_fire: number | null;
   /** It runs with `bypassPermissions`. */
   bypass: boolean;
+  /** Whether it fires by itself: `changed`, armed but its file changed since (fires nothing). */
+  armed: "off" | "on" | "changed";
+  /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
+  missed: boolean;
   /** Its latest run's task, or null: none yet. */
   run: { task: number; state: TaskState } | null;
   /** Where it was drawn, while the section shows it. */
@@ -1168,6 +1194,8 @@ export interface TaskRow {
   pending: ({ kind: "question"; shown: number; of: number } | { kind: "permission" })[];
   /** The waiting cards past those lines (`+N more`). */
   more: number;
+  /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
+  needs: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */
@@ -1511,6 +1539,8 @@ export interface Finish {
   done: boolean;
   snooze: boolean;
   offered: boolean;
+  /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
+  restart: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -1518,6 +1548,7 @@ export interface Finish {
     snooze: Rect | null;
     offer_done: Rect | null;
     offer_snooze: Rect | null;
+    offer_restart: Rect | null;
   };
 }
 
@@ -1571,7 +1602,7 @@ export interface RowMenu {
   worktree: string | null;
   /** An app pane's or a slot's ⋯ (`slots` on), by pane: Create slot…, or Edit slot… and Clear slot. */
   pane: PaneId | null;
-  /** A tab of the tab row, by its `id` (a right click opened it): Rename, Fold out (`multi_monitor` on), Close. */
+  /** A tab of the tab row, by its `id` (a right click opened it): Rename, Close. */
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
@@ -1581,7 +1612,7 @@ export interface RowMenu {
   items: {
     item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
-      | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
+      | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model";
     label: string;
     why: string | null;
@@ -1652,6 +1683,8 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
+  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
   layout: Layout | null;
@@ -1703,8 +1736,6 @@ export interface Model {
   capture: Draft | null;
   /** The app pane the capture key took the keyboard from, while the way back is offered. */
   back_to: PaneId | null;
-  /** The task whose brief the right bar shows. */
-  brief: TaskId | null;
   /**
    * The conversation the right drawer is on, or null. `open` false: closed.
    * `keys`: the keyboard is in it, and keys go to its agent.
@@ -1712,6 +1743,10 @@ export interface Model {
   talk: { task: Subject; open: boolean; keys: boolean } | null;
   /** The drawer's width in points. */
   talk_width: number;
+  /** The sidebar's width in points, as dragged. */
+  sidebar_width: number;
+  /** The sidebar is pinned beside the panes, which make room for it. */
+  sidebar_pinned: boolean;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */
@@ -1736,6 +1771,11 @@ export interface Model {
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
+  /**
+   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * frame in global points and role, never its text) and whether the window's tree is being read.
+   */
+  comment: Comment | null;
   /**
    * Each slot, by its pane's id, filled or not. Never what it selects or a window's title. A slot
    * is the user's: a client cannot make, fill, clear, close, move or swap one.
@@ -1881,6 +1921,12 @@ export interface AgentMode {
   menu: { pane: PaneId; selected: number | null } | null;
 }
 
+/** Comment mode, while on. */
+export interface Comment {
+  outline: { window: number; frame: Frame; role: string } | null;
+  reading: boolean;
+}
+
 /** The extended accessibility mode of each app ottospace has a reason for. */
 export interface AxMode {
   apps: AxModeApp[];
@@ -1986,30 +2032,6 @@ export interface Display {
   scale: number;
   /** The main window is on it. */
   main: boolean;
-}
-
-/** A tab folded out to its own window on another display. */
-export interface TabOut {
-  tab: number;
-  display: number;
-}
-
-/** An ottospace window: the main one (`main`), or a tab out's. */
-export interface AppWindow {
-  main: boolean;
-  /** The tab it shows; null for Home in the main window. */
-  tab: number | null;
-  /** Its display's place in `displays`, if known. */
-  display: number | null;
-  /** The keyboard is there. */
-  key: boolean;
-  /** It fills its display: the main one's `fill_display`, or a tab out's own. */
-  fill: boolean;
-  /** A tab out's window, once open: its frame and the frames it drew. Absent for the main one. */
-  frame?: Rect | null;
-  frames?: number | null;
-  /** Its window number, for `screencapture -l`. */
-  number?: number | null;
 }
 
 /** A display `displaysSet` makes up, in a test run. */
@@ -2137,8 +2159,8 @@ export interface Home {
   counts: Record<Group, number>;
 }
 
-/** Where a city is: the main window's empty tab, an empty pane, or a folded-out tab. */
-export type CityOn = "tab" | { pane: number } | { out: number };
+/** Where a city is: the empty tab on show, or an empty pane. */
+export type CityOn = "tab" | { pane: number };
 
 /** The code city of the first empty place on show that draws one (`code_city`): a picture
  * rendered on the GPU. Counts and rectangles, no name. */
@@ -2511,10 +2533,6 @@ export interface Snapshot {
   window_active: boolean;
   /** The displays, left to right: by place, never a uid or a name. */
   displays: Display[];
-  /** Each tab folded out to another display: its id, and its display's place in `displays`. */
-  out: TabOut[];
-  /** The main window first, then each tab out's. */
-  windows: AppWindow[];
   /** Where parked windows go: `[x, y]`. */
   parking: [number, number];
   return_key: string | null;
@@ -2683,7 +2701,7 @@ export interface Snapshot {
   /** Test runs only: each scroll area laid out (not a terminal), also one that fits, and which edges fade:
    * `top`, `bottom` down a list, `left`, `right` across the tab row. Else null. */
   overflow: Record<string, Record<string, boolean>> | null;
-  /** The capture key, and what was drawn of the draft or the brief in the right bar. */
+  /** The capture key, and what was drawn of the draft in the right bar. */
   capture: {
     /** The registered capture key, or null. */
     key: string | null;
@@ -2696,7 +2714,6 @@ export interface Snapshot {
     encoded: number[];
     /** The draft's folder, or null when nothing is kept on disk. */
     dir: string | null;
-    brief: { task: TaskId; dir: string | null } | null;
   };
   /** The bug button and the report being made over a frozen picture of the window. */
   bug: {
