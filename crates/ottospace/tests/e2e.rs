@@ -18217,7 +18217,7 @@ fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_home() {
     std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
     let home = user_folder("listen-header", r#"{"repos": [], "restore_layout": false}"#);
     let env = [
-        ("OTTOSPACE_FEATURES", "transcripts,pane_tabs"),
+        ("OTTOSPACE_FEATURES", "pane_tabs"),
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
     ];
