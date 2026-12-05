@@ -1385,8 +1385,8 @@ fn repos_are_listed_and_open_a_terminal_there() {
     let repos = otto.call(json!({"cmd": "repos"}))["state"]["repos"].clone();
     // Each worktree is under its repository, not listed a second time, however it is linked.
     let worktrees = json!([
-        {"name": "app-2", "path": at("app-2"), "branch": "fix/zoom"},
-        {"name": "app-3", "path": at("app-3"), "branch": "feat/map"},
+        {"name": "app-2", "path": at("app-2"), "branch": "fix/zoom", "locked": false},
+        {"name": "app-3", "path": at("app-3"), "branch": "feat/map", "locked": false},
     ]);
     assert_eq!(repos, json!([{"name": "app", "path": at("app"), "branch": "main", "worktrees": worktrees}]));
 
