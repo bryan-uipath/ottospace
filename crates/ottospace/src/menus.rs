@@ -32,6 +32,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
+    let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -107,11 +108,11 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .chain(agent.into_iter().filter(|_| agents))
             .chain([MenuItem::separator(), item("Next Tab", NextTab), item("Previous Tab", PrevTab)])
             .chain(zoom_out.then(|| item("Zoom Out or In", zoom::ZoomToggle)))
+            .chain([MenuItem::separator(), item("Go to Home", GoHome)])
+            // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
+            .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
+            .chain((!pane_tabs).then(|| item("Previous Tab Group", PrevSpace)))
             .chain([
-                MenuItem::separator(),
-                item("Go to Home", GoHome),
-                item("Next Tab Group", NextSpace),
-                item("Previous Tab Group", PrevSpace),
                 item("Next in the Drawer's Rail", NextChat),
                 item("Previous in the Drawer's Rail", PrevChat),
                 item("Hide", HideSpace),

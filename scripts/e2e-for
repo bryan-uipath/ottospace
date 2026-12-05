@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The e2e tests worth running for a change: what it touches, by a small table, not the suite.
 
-usage: scripts/e2e-for [<base>] [--head <rev>] [--run [--wait]] [--ci-size]
+usage: scripts/e2e-for [<base>] [--head <rev>] [--smoke] [--run [--wait]] [--ci-size]
        scripts/e2e-for --check
 
   <base>      what the change is against (default origin/main). The diff is from the merge base
@@ -11,6 +11,8 @@ usage: scripts/e2e-for [<base>] [--head <rev>] [--run [--wait]] [--ci-size]
   --wait      with --run: wait for the machine's e2e slot (and an unlocked screen) instead of
               exiting 2.
   --ci-size   run at CI's window, 1024x674 (OTTOSPACE_E2E_WINDOW).
+  --smoke     only the smoke set (a pull request's check before merging), never the full suite;
+              docs alone still run none.
   --check     the table against the tests that exist: a name or regex that matches none, or a
               source file no row knows, fails.
 
@@ -416,6 +418,7 @@ def main(argv):
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--wait", action="store_true")
     parser.add_argument("--ci-size", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--check", action="store_true")
     opts = parser.parse_args(argv[1:])
     head, base = opts.head, opts.base
@@ -444,6 +447,10 @@ def main(argv):
         with open(E2E) as f:
             source = f.read()
     picked, unknown, everything = select(paths, diff, source, table)
+    if opts.smoke and (picked or unknown or everything):
+        # The smoke set alone: what a merge needs; main's run and the nightly one run the rest.
+        names = test_names(source)
+        picked, unknown, everything = {n: ["smoke"] for n in table[0] if n in names}, [], []
 
     where = f"{base} ({since[:8]}) to {head or 'the working tree'}"
     print(f"e2e-for: {len(paths)} changed paths, {where}")
