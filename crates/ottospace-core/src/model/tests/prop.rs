@@ -2622,8 +2622,18 @@ const MAKERS: &[Make] = &[
             "not a brief",
         ];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
-        let hosts = if g.rng.coin() { vec!["uipath.atlassian.net".to_string()] } else { Vec::new() };
-        Action::TaskSummarized { id: g.task(), item: g.rng.below(40) as u64, answer, hosts }
+        // Mostly a brief asked and not answered, so its row reads.
+        let asked = g.m.brief_urls.iter().map(|(id, item, _)| (*id, *item)).collect::<Vec<_>>();
+        let (id, item) = match asked.is_empty() || g.rng.below(4) == 0 {
+            true => (g.task(), g.rng.below(40) as u64),
+            false => g.rng.pick(&asked),
+        };
+        Action::TaskSummarized { id, item, answer }
+    },
+    |g| {
+        use crate::summary::Act;
+        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3)]);
+        Action::Brief { id: g.task(), does }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -7144,7 +7154,10 @@ impl Run {
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
-                    ensure!(link || popped, "{origin:?}'s {action:?} opened {url}");
+                    // A brief's link: the user's click on one it kept, checked.
+                    let briefed = user
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -7159,7 +7172,11 @@ impl Run {
                     // An explorer row's Copy path: the user's menu.
                     let answered = user && matches!(action, Action::CopyAnswer { .. } | Action::RowMenuChoose { .. });
                     let always = matches!(action, Action::CopyAsked { pane, .. } if m.copy_always.contains(&pane));
-                    ensure!(answered || always, "{origin:?}'s {action:?} copied");
+                    // A brief: the user's Copy, its links only those it keeps checked.
+                    let briefed = user
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                    ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the
@@ -7792,6 +7809,7 @@ fn code(sent: &Envelope) -> String {
         ("id", "Subject"),
         ("shows", "View"),
         ("act", "crate::ask::Act"),
+        ("does", "crate::summary::Act"),
         ("binding", "Binding"),
         ("notice", "crate::notice::Kind"),
         ("space", "Owner"),
@@ -8335,6 +8353,11 @@ fn every_action_can_be_written_as_code() {
             assert!(!written.contains("UNKNOWN::"), "{written}");
         }
     }
+    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open(2) };
+    assert_eq!(
+        code(&brief.sent_by(Origin::User)),
+        "Action::Brief { id: 1, does: crate::summary::Act::Open(2) }.sent_by(Origin::User)"
+    );
     let wants =
         Action::PaneWants { pane: 1, content: [f32::NAN, 600.], outer: [406., f32::NEG_INFINITY], window: [1e9, 0.] };
     assert_eq!(
@@ -8410,6 +8433,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
+#[test]
+fn seed_1663_a_pages_devtools_are_not_marked() {
+    replay(&[
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
+        Action::WebTools { axis: Axis::Right }.sent_by(Origin::User),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('c'), uid: "u1".into(), cwds: vec![] }
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Filing with `place_box` on and no agent to start arrives at the task's empty tab: its box opens there.
 #[test]

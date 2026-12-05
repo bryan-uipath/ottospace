@@ -1545,6 +1545,8 @@ function chatSummary(value: unknown, at: string): ChatSummary {
   return {
     state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
     artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+    open: bool(o.open, `${at}.open`),
+    links: num(o.links, `${at}.links`),
   };
 }
 

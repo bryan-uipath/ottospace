@@ -23900,7 +23900,8 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
 fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
-    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    const PR: &str = "https://github.com/made-up/app/pull/12";
+    let reply = format!("Done with the made-up fix in {PR}. Shall I merge it, or keep the flag?");
     let said = format!(
         r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
     );
@@ -23908,7 +23909,9 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
     // The brief's stand-in: keeps what it was given, answers one line of JSON once `go` is there (30 s at most).
     let (given, brief, go) = (root.join("given"), root.join("brief"), root.join("go"));
-    let answer = r##"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[{"kind":"pr","ref":"#12","url":null}]}"##;
+    let answer = format!(
+        r##"{{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[{{"kind":"pr","ref":"#12","url":"{PR}"}}]}}"##
+    );
     let body = format!(
         "#!/bin/sh\ncat >> '{}'\ni=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\necho '{answer}'\n",
         given.display(),
@@ -23941,11 +23944,41 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     // The row takes its place at once and keeps its height: the transcript does not move as the brief lands.
     assert_eq!(texts(&state), texts(&pending), "the transcript moved");
     assert_eq!(shown["group"], "needs_you", "{shown}");
-    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"]}), "{state}");
+    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"], "open": false, "links": 1}), "{state}");
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
     assert!(!state.to_string().contains("Made-up fix done"), "the brief's words in the state");
     // One call, the task fenced: its title and the reply.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
     assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
+    // A client's click opens nothing; the user's opens it over the transcript, which stays put.
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    let now = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.click(middle(otto.control("talk:brief-toggle")), 1);
+    assert_eq!(summary(&now(&otto))["open"], false, "a client's click");
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    let open = otto.wait_for("the brief open", |o| Some(now(o)).filter(|s| summary(s)["open"] == true));
+    assert_eq!(texts(&open), texts(&pending), "the transcript moved");
+    // Its checked link opens in the browser; Copy puts it on the clipboard as Markdown.
+    otto.click(middle(otto.control("talk:brief-link:0")), 1);
+    assert_eq!(now(&otto)["counts"]["link_opens"], 0, "a client's click");
+    otto.user_click(middle(otto.control("talk:brief-link:0")));
+    assert_eq!(now(&otto)["counts"]["link_opens"], 1);
+    otto.user_click(middle(otto.control("talk:brief-copy")));
+    let copied = now(&otto)["copied"].as_str().unwrap_or_default().to_string();
+    assert!(copied.contains(&format!(r"[\#12]({PR})")) && copied.contains("Made-up fix done"), "{copied}");
+    // Its sneak label, typed by the user, is its click: it folds.
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:brief-toggle").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
+    assert_eq!(summary(&now(&otto))["open"], false, "folded by its label");
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    // ↻ asks again: folded, on its way, and the stand-in is called once more.
+    otto.user_click(middle(otto.control("talk:brief-refresh")));
+    otto.wait_for("asked again", |o| {
+        (summary(&now(o))["state"] == "ready"
+            && std::fs::read_to_string(&given).unwrap().matches("<task>").count() == 2)
+            .then_some(())
+    });
+    assert_eq!(summary(&now(&otto))["open"], false);
 }
