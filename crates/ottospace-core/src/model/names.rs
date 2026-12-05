@@ -117,9 +117,14 @@ impl Model {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
             let open = |at: &(TaskId, u64)| {
-                asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !briefs.iter().any(|(t, i, _)| (*t, *i) == *at)
+                let read = briefs.iter().any(|(t, i, brief)| (*t, *i) == *at && brief.is_some());
+                asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read
             };
             self.needs_asked.retain(|at| !open(at));
+        } else {
+            // A reply asked for a line only, before the flag was on: asked again, for a brief.
+            let briefed = &self.brief_urls;
+            self.needs_asked.retain(|at| briefed.iter().any(|(t, i, _)| (*t, *i) == *at));
         }
         if !self.needs_on() {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
@@ -181,19 +186,42 @@ impl Model {
     pub(super) fn task_summarized(&mut self, id: TaskId, item: u64, answer: Result<String, String>, hosts: &[String]) {
         let seen = self.brief_urls.iter().find(|(task, at, _)| (*task, *at) == (id, item)).map(|(_, _, urls)| urls);
         let Some(seen) = seen else { return };
-        let Ok(brief) = answer.and_then(|answer| crate::summary::Summary::parse(&answer, seen, hosts)) else { return };
+        let Ok(brief) = answer.and_then(|answer| crate::summary::Summary::parse(&answer, seen, hosts)) else {
+            // Failed: its row says none will come, unless a brief of that reply came before.
+            if !self.briefs.iter().any(|(task, at, _)| (*task, *at) == (id, item)) {
+                self.briefs.push((id, item, None));
+            }
+            return;
+        };
         let line = brief.needs_you.as_deref().and_then(tasks::needs_from);
         self.needs_lines.retain(|(task, _, _)| *task != id);
         self.needs_lines.extend(line.map(|line| (id, item, line)));
         self.briefs.retain(|(task, _, _)| *task != id);
-        self.briefs.push((id, item, brief));
+        self.briefs.push((id, item, Some(brief)));
     }
 
     /// Task `id`'s brief, while it needs you for the reply that brief read. Model text: drawn
     /// only, never in the state.
     pub fn brief(&self, id: TaskId) -> Option<&crate::summary::Summary> {
+        match self.brief_row(id)? {
+            crate::summary::Row::Ready(brief) => Some(brief),
+            _ => None,
+        }
+    }
+
+    /// The row at the foot of task `id`'s chat (`task_summaries`), while it needs you for a
+    /// reply: its brief, one on its way, or none coming. `None`: no row.
+    pub fn brief_row(&self, id: TaskId) -> Option<crate::summary::Row<'_>> {
+        if !self.features.on(Feature::TaskSummaries) {
+            return None;
+        }
         let (item, _) = self.last_reply(id)?;
-        self.briefs.iter().find(|(task, at, _)| (*task, *at) == (id, item)).map(|(_, _, brief)| brief)
+        let kept = self.briefs.iter().find(|(task, at, _)| (*task, *at) == (id, item));
+        Some(match kept {
+            None => crate::summary::Row::Pending,
+            Some((_, _, Some(brief))) => crate::summary::Row::Ready(brief),
+            Some((_, _, None)) => crate::summary::Row::Failed,
+        })
     }
 
     /// The summarizer's line for reply `item` of task `id`, if it reads as one.
@@ -478,6 +506,42 @@ mod tests {
         assert!(m.briefs.is_empty() && m.brief_urls.is_empty());
         // The brief of that reply was never answered: a line is asked for it.
         assert_eq!(needs_asked(&m.update(Action::Tick { now: 9 })).iter().filter(|(t, _)| *t == id).count(), 1);
+    }
+
+    /// The row at the chat's foot: on its way from the reply, then the brief, or none coming.
+    #[test]
+    fn a_briefs_row_waits_then_reads_or_says_none_will_come() {
+        use crate::summary::Row;
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        assert_eq!(m.brief_row(id), None, "no reply waits");
+        said(&mut m, id, "Done. Merge?");
+        assert_eq!(m.brief_row(id), Some(Row::Pending), "before the tick asks, too");
+        let (_, item, _) =
+            brief_asked(&m.update(Action::Tick { now: 6 })).into_iter().find(|(t, _, _)| *t == id).unwrap();
+        assert_eq!(m.brief_row(id), Some(Row::Pending));
+        summarized(&mut m, id, item, "no JSON", &[], Origin::System);
+        assert_eq!(m.brief_row(id), Some(Row::Failed));
+        summarized(&mut m, id, item, r#"{"status":"Done","next":"Merge"}"#, &[], Origin::System);
+        assert!(matches!(m.brief_row(id), Some(Row::Ready(brief)) if brief.status == "Done"));
+        summarized(&mut m, id, item, "no JSON", &[], Origin::System);
+        assert!(matches!(m.brief_row(id), Some(Row::Ready(_))), "a failure after keeps the brief");
+        m.update(Action::SetFeatures { features: lines_only() });
+        assert_eq!(m.brief_row(id), None, "the flag off");
+    }
+
+    /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.
+    #[test]
+    fn a_reply_lined_before_the_flag_is_briefed_once_it_is_on() {
+        let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::SetFeatures { features: lines_only() });
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, "Done. Merge?");
+        assert_eq!(needs_asked(&m.update(Action::Tick { now: 6 })).iter().filter(|(t, _)| *t == id).count(), 1);
+        m.update(Action::SetFeatures { features: Features::all() });
+        let asked = brief_asked(&m.update(Action::Tick { now: 7 }));
+        assert_eq!(asked.iter().filter(|(t, _, _)| *t == id).count(), 1, "briefed");
+        assert!(brief_asked(&m.update(Action::Tick { now: 8 })).is_empty(), "once");
     }
 
     /// A link in `<…>` is the link, not its escape; an escaped reply keeps to `BRIEF_MOST`.

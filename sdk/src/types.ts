@@ -65,6 +65,8 @@ export interface NativeChat {
   dial: AgentDial;
   /** The working line while a turn runs, else null. */
   working: ChatWorking | null;
+  /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
+  summary: ChatSummary | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -78,6 +80,12 @@ export interface NativeChat {
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+}
+
+/** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
+export interface ChatSummary {
+  state: "pending" | "ready" | "failed";
+  artifacts: ("pr" | "issue" | "ticket" | "url")[];
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
@@ -191,6 +199,7 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "comment_anywhere"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
@@ -614,7 +623,8 @@ export type CaptureSource =
 export interface Material {
   /** Its number in the draft, from 1. */
   n: number;
-  pane: PaneId;
+  /** null: a window ottospace does not host (a comment's block). */
+  pane: PaneId | null;
   source: CaptureSource;
   marks: {
     shapes: Shape[];
@@ -1714,6 +1724,8 @@ export interface Model {
   talk_width: number;
   /** The sidebar's width in points, as dragged. */
   sidebar_width: number;
+  /** The sidebar is pinned beside the panes, which make room for it. */
+  sidebar_pinned: boolean;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */
@@ -1738,6 +1750,11 @@ export interface Model {
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
+  /**
+   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * frame in global points and role, never its text) and whether the window's tree is being read.
+   */
+  comment: Comment | null;
   /**
    * Each slot, by its pane's id, filled or not. Never what it selects or a window's title. A slot
    * is the user's: a client cannot make, fill, clear, close, move or swap one.
@@ -1881,6 +1898,12 @@ export interface AgentMode {
   default: AgentLevel;
   /** The robot's open menu: its pane, the item the keys are on. */
   menu: { pane: PaneId; selected: number | null } | null;
+}
+
+/** Comment mode, while on. */
+export interface Comment {
+  outline: { window: number; frame: Frame; role: string } | null;
+  reading: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */

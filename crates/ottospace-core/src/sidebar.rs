@@ -5,6 +5,11 @@ pub const WIDTH: f32 = 260.;
 pub const MIN_WIDTH: f32 = 200.;
 pub const MAX_WIDTH: f32 = 600.;
 
+/// Why a client's pin of the sidebar, or unpin, is refused: it moves every pane.
+pub const PIN_USERS: &str = "only the user pins the sidebar or floats it again";
+/// Why a client's or a timer's opening or closing of the pinned sidebar is refused: the panes move.
+pub const DOCKED_USERS: &str = "only the user opens or closes the pinned sidebar";
+
 /// The width asked for (a drag, `layout.json`), within bounds; not a number: the default.
 pub fn width(asked: f32) -> f32 {
     crate::layout_file::bounded(asked, MIN_WIDTH, MAX_WIDTH, WIDTH)

@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, CursorStyle, Div, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, div,
+    prelude::*, px,
 };
 use ottospace_core::Action;
 use ottospace_core::model::Section;
@@ -122,10 +123,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>, f32, f32) {
         let calm = crate::dial::calm();
-        let section = self.model.sidebar;
+        // Pinned, the sidebar is beside the panes (`docked`), no overlay: it neither slides nor floats.
+        let pinned = self.model.sidebar_pinned;
+        let section = self.model.sidebar.filter(|_| !pinned);
         let (left, right) = (section.is_some(), drawer.is_some());
         let ((l, left_moves), (r, right_moves)) = (
-            self.slides.left.step(left, calm || (!left && self.slides.section.is_none()), SLIDE_MS),
+            self.slides.left.step(left, calm || pinned || (!left && self.slides.section.is_none()), SLIDE_MS),
             self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),
         );
         if left_moves || right_moves {
@@ -144,6 +147,9 @@ impl Workspace {
             let bar = self.render_bar(section, cx).into_any_element();
             self.overlay(bar, true, self.slides.sidebar, (crate::TOP_BAR, crate::RAIL, l), cx)
         });
+        // Docked, only its edge is over the panes.
+        let bar =
+            bar.or_else(|| self.docked().map(|width| self.sidebar_edge(crate::RAIL + width, cx).into_any_element()));
         // The folded drawer: its conversation or transcript again, as the model still holds it.
         let drawer = drawer.or_else(|| {
             let kept = last.filter(|_| right_moves)?;
@@ -187,13 +193,23 @@ impl Workspace {
         if !left {
             return place.into_any_element();
         }
-        // The sidebar's right edge drags its width: across the boundary, past the clip and clear of a
-        // list's scrollbar. Occluded as the overlay, so a press there dismisses nothing.
-        let edge = div().id("sidebar-edge").absolute().top(px(top)).bottom_0().left(px(inset + width - shift - 3.));
+        let edge = self.sidebar_edge(inset + width - shift, cx);
+        div().absolute().inset_0().child(place).child(edge).into_any_element()
+    }
+
+    /// The sidebar's right edge, at `x` in the window: dragged, it sets its width. Across the
+    /// boundary, past an overlay's clip and clear of a list's scrollbar. Occluded as the overlay, so
+    /// a press there dismisses nothing.
+    fn sidebar_edge(&self, x: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let edge = div().id("sidebar-edge").absolute().top(px(crate::TOP_BAR)).bottom_0().left(px(x - 3.));
         let edge = edge.w(px(6.)).cursor(CursorStyle::ResizeLeftRight).occlude();
         let edge = edge.capture_any_mouse_down(cx.listener(Self::press_first));
-        let edge = edge.on_drag(crate::DraggedSidebarEdge, |_, _, _, cx| cx.new(|_| gpui::EmptyView));
-        div().absolute().inset_0().child(place).child(edge).into_any_element()
+        edge.on_drag(crate::DraggedSidebarEdge, |_, _, _, cx| cx.new(|_| gpui::EmptyView))
+    }
+
+    /// The pinned sidebar's width while it is open beside the panes.
+    pub(crate) fn docked(&self) -> Option<f32> {
+        (self.model.sidebar_pinned && self.model.sidebar.is_some()).then_some(self.slides.sidebar)
     }
 
     /// Whether an open overlay is drawn at `position`: what is under it there is hidden.
@@ -226,7 +242,8 @@ impl Workspace {
         }
     }
 
-    /// Over the left rail or the drawer's: their clicks open, switch and close the overlays themselves.
+    /// Over the left rail (and the pinned sidebar) or the drawer's: their clicks open, switch and close
+    /// the overlays themselves.
     /// They reach as low as the overlays: the status bar under them is outside.
     fn on_rails(&self, at: Point<Pixels>, window: &Window) -> bool {
         let width = f32::from(window.viewport_size().width);
@@ -234,7 +251,8 @@ impl Workspace {
         let foot =
             [true, false].into_iter().filter_map(|left| marks.get(&Mark::Overlay(left))).map(|b| b.bottom()).max();
         let x = f32::from(at.x);
-        (x < crate::RAIL || x > width - crate::drawer_rail::WIDTH) && foot.is_some_and(|foot| at.y <= foot)
+        (x < crate::RAIL + self.docked().unwrap_or(0.) || x > width - crate::drawer_rail::WIDTH)
+            && foot.is_some_and(|foot| at.y <= foot)
     }
 }
 

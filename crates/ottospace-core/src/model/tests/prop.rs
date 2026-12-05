@@ -2394,6 +2394,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
     |g| Action::SidebarResize { width: g.rng.pick(&[0., 320., 9e9, f32::NAN]) },
+    |_| Action::SidebarPin,
     |_| Action::TalkWide,
     |_| Action::DialToggle,
     |g| Action::TalkDrill { id: g.rng.pick(&["a", "b", "x"]).to_string() },
@@ -2448,6 +2449,7 @@ const MAKERS: &[Make] = &[
         };
         Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
     },
+    |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -2631,6 +2633,26 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AxModeFilled { pid: g.ax_pid(), filled: g.rng.coin() },
     |g| Action::AxModeOff { pane: g.app_pane() },
+    |g| Action::CommentStart {
+        draft: g.rng.pick(&["d1", "d2"]).into(),
+        word: "k3f9a2c41b7d".into(),
+        images: g.rng.coin(),
+    },
+    |g| {
+        let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
+        let window = g.rng.coin().then(|| screen_window(g.rng.pick(&[11, 12]), g.rng.pick(&[false, false, true])));
+        Action::CommentPoint { at, window }
+    },
+    |g| {
+        let window = g.m.comment.as_ref().and_then(|c| c.under.as_ref()).map(|u| u.id).filter(|_| g.rng.coin());
+        let asked = g.m.comment.as_ref().map_or(0, |c| c.read);
+        let read = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
+        Action::CommentTree { window: window.unwrap_or(13), read, root: screen_tree(), truncated: g.rng.coin() }
+    },
+    |_| Action::CommentWiden,
+    |_| Action::CommentNarrow,
+    |_| Action::CommentTake,
+    |_| Action::CommentEnd,
     SLOT_MAKERS[0],
     SLOT_MAKERS[1],
     SLOT_MAKERS[2],
@@ -2837,6 +2859,44 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
+/// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
+/// under the pointer, and only once that window's tree is read.
+fn check_comment(m: &Model) -> Result<(), String> {
+    let Some(comment) = &m.comment else { return Ok(()) };
+    ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
+    ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
+    let under = comment.under.as_ref();
+    if let Some(outline) = &comment.outline {
+        ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
+        ensure!(comment.tree.is_some(), "{outline:?} with no tree");
+    }
+    ensure!(!comment.reading || comment.tree.is_none(), "reading a tree it holds");
+    Ok(())
+}
+
+/// A made-up window of another app, at (0, 0), 800x600.
+fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow {
+    let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
+    crate::model::comment::ScreenWindow { id, pid: 501, frame: Frame::new(0.0, 0.0, 800.0, 600.0), source, ignored }
+}
+
+/// Its tree: a list of two messages and a button.
+fn screen_tree() -> crate::ax::Node {
+    fn node(role: &str, f: [f64; 4], children: Vec<crate::ax::Node>) -> crate::ax::Node {
+        crate::ax::Node {
+            role: role.into(),
+            title: Some("made-up".into()),
+            frame: Some(Frame::new(f[0], f[1], f[2], f[3])),
+            children,
+            ..crate::ax::Node::default()
+        }
+    }
+    let message =
+        |y: f64| node("AXGroup", [10.0, y, 400.0, 40.0], vec![node("AXStaticText", [10.0, y, 200.0, 14.0], vec![])]);
+    let list = node("AXList", [0.0, 0.0, 600.0, 200.0], vec![message(10.0), message(50.0)]);
+    node("AXWindow", [0.0, 0.0, 800.0, 600.0], vec![list, node("AXButton", [680.0, 480.0, 80.0, 30.0], vec![])])
+}
+
 /// An app's accessibility mode has an entry only while a reason holds: the user's own sneak mode,
 /// on, on one of that app's panes, with the flag on; one entry a process.
 fn check_ax_mode(m: &Model) -> Result<(), String> {
@@ -2861,7 +2921,7 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
-        let linked = brief.artifacts.iter().filter_map(|a| a.url.as_ref());
+        let linked = brief.iter().flat_map(|brief| &brief.artifacts).filter_map(|a| a.url.as_ref());
         ensure!(linked.into_iter().all(|url| urls.contains(url)), "task {task}'s brief links what it never read");
     }
     Ok(())
@@ -3206,6 +3266,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_ax_mode(m)?;
+    check_comment(m)?;
     check_briefs(m)?;
     check_decisions(m)?;
     check_focus(m)?;
@@ -3982,7 +4043,8 @@ fn check(m: &Model) -> Result<(), String> {
         );
         if let Some(material) = m.annotated() {
             let pane = material.pane;
-            ensure!(shown.contains(&pane) && m.live != Some(pane), "pane {pane} is annotated: not on show, or live");
+            let drawn = pane.is_some_and(|pane| shown.contains(&pane)) && m.live != pane;
+            ensure!(drawn, "pane {pane:?} is annotated: not on show, or live");
         }
         for material in &draft.materials {
             let marks = &material.marks;
@@ -4891,6 +4953,9 @@ impl Run {
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
+        // Decisions' run before the step, and its tab: the user's step may end the run, its tab with it.
+        let deciding = m.decisions.is_some();
+        let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
         let talks = matches!(
             action,
             Action::TaskTalk { .. }
@@ -5068,7 +5133,8 @@ impl Run {
         // Not while something over the workspace waits for the click (the palette, a question, a bug report).
         let over = m.confirm.is_some() || m.bug.is_some();
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
-        let (sidebar_was, collapsed_was) = (m.sidebar.is_some(), m.drawer_collapsed());
+        let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
+        let section_was = m.sidebar;
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5120,8 +5186,21 @@ impl Run {
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
         // No client or timer opens an overlay over the user's work by the way: only by asking for one.
         if origin != Origin::User && !Model::opens_overlay(&action, origin) {
-            ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
+            let restored = m.restores_pinned(&action);
+            ensure!(
+                sidebar_was || restored || m.sidebar.is_none(),
+                "{action:?} from {origin:?} opened the sidebar overlay"
+            );
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+        }
+        // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
+        // and a section gone (its flag off, no feed) closes it.
+        let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
+            ensure!(
+                sidebar_was == m.sidebar.is_some(),
+                "{action:?} from {origin:?} opened or closed the pinned sidebar"
+            );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
@@ -5783,7 +5862,9 @@ impl Run {
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         let made: Vec<u32> = tabs_now.iter().copied().filter(|id| !tabs_before.contains(id)).collect();
-        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id));
+        // e.g. a held card moved at their next step, or a card's row clicked: nothing left to decide.
+        let ended = origin == Origin::User && deciding && m.decisions.is_none() && m.decision_queue().is_empty();
+        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id) && !(ended && decisions_tabs.contains(id)));
         let first =
             |id: &u32| m.tabs.iter().find(|tab| tab.id == *id).is_some_and(|tab| !spaces_before.contains(&tab.space));
         ensure!(!talks || (!closed && made.len() <= 1 && made.iter().all(first)), "{action:?} changed the tabs");
@@ -6541,6 +6622,14 @@ impl Run {
                             .is_some_and(|name| {
                                 m.routines.listed.iter().any(|r| r.name == name && m.routines.armed(r) == Armed::On)
                             });
+                    // A run that asks nothing: only an armed routine's, its file as armed and asking for it.
+                    if let agents::Start::New(launch) = start {
+                        let task = subject.task().and_then(|id| m.tasks.get(id));
+                        let name = task.and_then(|task| task.routine.as_deref());
+                        let routine = name.and_then(|name| m.routines.listed.iter().find(|r| r.name == name));
+                        let honoured = routine.is_some_and(|r| m.routines.armed(r) == Armed::On && r.bypasses());
+                        ensure!(!launch.bypass || honoured, "{action:?} started {subject:?} asking nothing");
+                    }
                     ensure!(
                         user || made || fired || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
@@ -6674,7 +6763,9 @@ impl Run {
                 Effect::SaveRoutineArms { arms } => {
                     let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
-                    ensure!(armed || fired, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or written back over a file something else wrote.
+                    let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
+                    ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
@@ -7058,6 +7149,28 @@ impl Run {
                         matches!(action, Action::QuitAsked { .. } | Action::QuitConfirm | Action::Quit),
                         "a quit by {action:?}"
                     )
+                }
+                // Comment mode: only the user's own steps show it, read a window or take a picture.
+                Effect::CommentOverlay { on } => {
+                    ensure!(*on == m.comment.is_some(), "{action:?} said the overlay is {on}, the mode says otherwise");
+                    ensure!(!on || origin == Origin::User, "{origin:?}'s {action:?} showed the overlay");
+                }
+                Effect::CommentRead { window, .. } => {
+                    let under = m.comment.as_ref().and_then(|c| c.under.as_ref());
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} read window {window}");
+                    ensure!(
+                        under.is_some_and(|u| u.id == *window && !u.ignored),
+                        "{action:?} read {window}, not under"
+                    );
+                }
+                Effect::CommentShot { draft, material, window, .. } => {
+                    ensure!(
+                        origin == Origin::User && action == Action::CommentTake,
+                        "{origin:?}'s {action:?} pictured {window}"
+                    );
+                    let fresh = !self.shell.kept.contains(&(draft.clone(), *material));
+                    ensure!(fresh, "capture {material} of {draft:?} is taken twice");
+                    self.shell.kept.push((draft.clone(), *material));
                 }
                 Effect::Snapshot { draft, material, pane } => {
                     let empty = m.pane(*pane).is_none_or(|p| p.kind == Kind::Empty);
@@ -7602,6 +7715,7 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "ScreenWindow",
         "Arm",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
@@ -8580,6 +8694,55 @@ fn a_cards_row_brings_its_card_to_the_front_and_changes_nothing_else() {
             at: 0,
         }
         .sent_by(Origin::System),
+        Action::TaskCard { id: 1, ticket: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
+/// The same row clicked with Decisions open on that question, its only one: the run ends, its tab
+/// with it.
+#[test]
+fn a_cards_row_that_leaves_nothing_to_decide_may_close_decisions() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![Said::Permission {
+                ticket: 0,
+                tool: "Bash".into(),
+                label: "fix".into(),
+                detail: Text::new(&"x".repeat(28)),
+                len: 9,
+                cut: false,
+                claim: Text::new(""),
+                questions: vec![],
+            }],
+            at: 0,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
         Action::TaskCard { id: 1, ticket: Some(0) }.into(),
     ])
     .unwrap();
@@ -11164,6 +11327,25 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
         Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A card held while the user typed to its task (its question gone by a client's restore) moves at
+/// the user's next step, an adopt here: Decisions ends and its tab closes. Allowed, as held.
+#[test]
+fn a_held_card_moved_by_the_users_next_step_may_close_decisions() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, Said::Permission { ticket: 1, tool: "AskUserQuestion".into(), label: "AskUserQuestion".into(), detail: Text::new(&"x".repeat(0)), len: 0, cut: false, claim: Text::new(&"x".repeat(0)), questions: vec![crate::ask::tests::question(2, false)] }], at: 5 }.sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":2,\"title\":\">y\",\"state\":\"needs_you\",\"priority\":9,\"snoozed_until\":18446744073709551615,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"#\\\\#\",\"worktree\":\"/code/app\",\"agent\":\"\\\"/\u{feff} \",\"paths\":[\"relative\",\"ǅ@z\"],\"resolved\":[\"/Users/me/My Notes\"],\"skills\":[],\"created\":0,\"session\":{\"runner\":\"claude\",\"id\":\"s3\",\"state\":null},\"title_generated\":false,\"materials\":[\"1/1.json\"],\"note\":\"../x\",\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"s1\",\"clock\":{\"ms\":59999,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"not a model\",\"sub\":false,\"input\":0,\"output\":7,\"cached\":30000}],\"context\":60000,\"window\":200000000}],\"colour\":7},{\"id\":1000000001,\"title\":\"zoom\",\"state\":\"captured\",\"priority\":3,\"snoozed_until\":0,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":\"/code/canvas\",\"worktree\":\"/tmp\",\"agent\":\"codex-gpt-6-astra\",\"paths\":[\"p1\\t\",\"\\r\\n@שלום>\"],\"resolved\":[],\"skills\":[\"deploy\",\"code-review\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"'مرحبا\",\"2-k3f9a2c41b7d/1.json\"],\"refs\":[],\"started_at\":200000000,\"work\":[{\"runner\":\"codex\",\"session\":\"s2\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[],\"context\":200000000,\"window\":null}],\"routine\":\"routine-3\",\"tabs\":[1]},{\"id\":2,\"title\":\"fix\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":null,\"agent\":\"codex-gpt-6-astra\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"claude\",\"session\":\"8f14e45f-ceea-467f-a8d3-0242ac130004\",\"clock\":{\"ms\":0,\"last\":null,\"day\":0,\"day_ms\":0},\"tokens\":[],\"context\":60000,\"window\":null},{\"runner\":\"../..qשלום\\u0000\",\"session\":\"s3\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":6000}],\"colour\":255}]", 5).sent_by(Origin::Socket),
+        Action::SessionAdopt { runner: "\u{202e}abc/src/export,$\u{1b}[31m".into(), id: "s1".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
