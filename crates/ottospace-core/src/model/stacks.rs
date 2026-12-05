@@ -1,0 +1,289 @@
+//! Pane tabs (`pane_tabs`, `docs/ai/pane-tabs.md`): contents shown one at a time in one pane's
+//! place. A layout leaf names the shown one; the others are in no layout, kept until shown again.
+
+use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+
+/// A pane's tabs, in order; `shown` is the one its layout leaf names. Two or more: a pane of one
+/// content has no stack.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Stack {
+    pub tabs: Vec<PaneId>,
+    pub shown: PaneId,
+}
+
+impl Model {
+    /// The stack `pane` is a tab of, if any.
+    pub fn stack_of(&self, pane: PaneId) -> Option<&Stack> {
+        self.stacks.iter().find(|stack| stack.tabs.contains(&pane))
+    }
+
+    /// The stack whose shown tab is `id`, the one its leaf names.
+    pub fn stack_shown(&self, id: PaneId) -> Option<&Stack> {
+        self.stacks.iter().find(|stack| stack.shown == id)
+    }
+
+    /// `pane` is a tab kept behind another: in no layout.
+    pub fn stacked_behind(&self, pane: PaneId) -> bool {
+        self.stack_of(pane).is_some_and(|stack| stack.shown != pane)
+    }
+
+    /// `leaves` and, after them, the tabs kept behind each: every content of a tab.
+    pub(crate) fn with_stacked(&self, leaves: Vec<PaneId>) -> Vec<PaneId> {
+        if self.stacks.is_empty() {
+            return leaves;
+        }
+        let behind = leaves.iter().filter_map(|id| self.stack_shown(*id));
+        let behind: Vec<PaneId> =
+            behind.flat_map(|stack| stack.tabs.iter().filter(|id| **id != stack.shown)).copied().collect();
+        leaves.into_iter().chain(behind).collect()
+    }
+
+    /// ⌘T: an empty content in the focused pane's place, the one there kept behind it. No pane
+    /// on show: a first one. On Home: a new workspace, as without the flag.
+    pub(crate) fn pane_tab_new(&mut self, effects: &mut Vec<Effect>) {
+        let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let at = self.focused.filter(|id| shown.contains(id));
+        if *self.space() == Owner::Home {
+            return self.act(Action::NewEmptyTab, effects);
+        }
+        let Some(at) = at else {
+            self.open(Kind::Empty, Axis::Right, None, effects);
+            return;
+        };
+        self.list = None;
+        self.leave(effects);
+        self.leave_visual(effects);
+        self.next_id += 1;
+        let id = self.next_id;
+        self.panes.push(Pane { id, kind: Kind::Empty, cwd: None, fit: None, owned: false });
+        self.stack_onto(at, id);
+        effects.push(Effect::Opened(id));
+    }
+
+    /// Joins `id`, in no layout, to the stack shown at leaf `at`, just after it, and shows it there.
+    pub(crate) fn stack_onto(&mut self, at: PaneId, id: PaneId) {
+        match self.stacks.iter_mut().find(|stack| stack.shown == at) {
+            Some(stack) => {
+                let after = stack.tabs.iter().position(|tab| *tab == at).map_or(stack.tabs.len(), |i| i + 1);
+                stack.tabs.insert(after, id);
+                stack.shown = id;
+            }
+            None => self.stacks.push(Stack { tabs: vec![at, id], shown: id }),
+        }
+        self.replace_leaf(at, id);
+    }
+
+    /// Shows `pane` in its stack's place if it is kept behind: the one shown there goes behind it.
+    pub(crate) fn reveal(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+        let Some(stack) = self.stacks.iter_mut().find(|stack| stack.tabs.contains(&pane) && stack.shown != pane) else {
+            return;
+        };
+        let was = std::mem::replace(&mut stack.shown, pane);
+        // A live window or visual mode behind a tab would have the keyboard off screen.
+        if self.live == Some(was) {
+            self.leave(effects);
+        }
+        if self.visual == Some(was) {
+            self.leave_visual(effects);
+        }
+        self.replace_leaf(was, pane);
+    }
+
+    /// Takes `pane` out of its stack: if it was shown, the tab after it (else before) takes its
+    /// leaf. A stack left with one content is none.
+    pub(crate) fn unstack(&mut self, pane: PaneId) {
+        let Some(at) = self.stacks.iter().position(|stack| stack.tabs.contains(&pane)) else { return };
+        let stack = &mut self.stacks[at];
+        let i = stack.tabs.iter().position(|id| *id == pane).unwrap_or_default();
+        stack.tabs.remove(i);
+        let next = (stack.shown == pane).then(|| stack.tabs[i.min(stack.tabs.len() - 1)]);
+        if let Some(next) = next {
+            stack.shown = next;
+        }
+        if stack.tabs.len() < 2 {
+            self.stacks.remove(at);
+        }
+        if let Some(next) = next {
+            self.replace_leaf(pane, next);
+        }
+    }
+
+    /// The focused pane's tab `delta` on (wrapping), or tab `index`, shown and focused.
+    pub(crate) fn pane_tab_go(&mut self, delta: Option<i32>, index: usize, effects: &mut Vec<Effect>) {
+        let Some(stack) = self.focused.and_then(|id| self.stack_shown(id)) else {
+            return;
+        };
+        let to = match delta {
+            Some(delta) => {
+                let at = stack.tabs.iter().position(|id| *id == stack.shown).unwrap_or_default() as i64;
+                stack.tabs.get((at + delta as i64).rem_euclid(stack.tabs.len() as i64) as usize)
+            }
+            None => stack.tabs.get(index),
+        };
+        if let Some(to) = to.copied() {
+            self.focus(to, effects);
+        }
+    }
+
+    /// Leaf `was` names `now` instead, in whichever tree holds it; focus there on `was` moves to `now`.
+    fn replace_leaf(&mut self, was: PaneId, now: PaneId) {
+        // `now` is in no tree: a swap puts it in `was`'s place.
+        self.swap_panes(was, now);
+    }
+
+    /// `id`, or the tab its stack shows if it is kept behind: what a pane opened beside it is beside.
+    pub(crate) fn shown_of(&self, id: PaneId) -> PaneId {
+        self.stack_of(id).map_or(id, |stack| stack.shown)
+    }
+
+    /// The flag off: every tab kept behind is a pane of its own beside the one shown, as a split.
+    pub(crate) fn unstack_all(&mut self) {
+        for stack in std::mem::take(&mut self.stacks) {
+            let trees = std::iter::once(&mut self.layout).chain(self.tabs.iter_mut().map(|tab| &mut tab.layout));
+            let Some(tree) = trees.flatten().find(|tree| tree.leaves().contains(&stack.shown)) else { continue };
+            let mut at = stack.shown;
+            for id in stack.tabs.into_iter().filter(|id| *id != stack.shown) {
+                tree.split(at, id, Axis::Right, false);
+                at = id;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::{Feature, Features};
+    use crate::layout::{Node, Zone};
+
+    /// A workspace of two terminals, 1 and 2, 2 focused.
+    fn two() -> Model {
+        let mut m = Model::default();
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!((m.layout.as_ref().map(Node::leaves), m.focused), (Some(vec![1, 2]), Some(2)));
+        m
+    }
+
+    fn leaves(m: &Model) -> Vec<PaneId> {
+        m.layout.as_ref().map(Node::leaves).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_new_tab_takes_the_panes_place_and_keeps_what_was_there_behind_it() {
+        let mut m = two();
+        assert_eq!(m.update(Action::PaneTabNew), [Effect::Opened(3)]);
+        assert_eq!(
+            (leaves(&m), m.focused, m.stack_of(3)),
+            (vec![1, 3], Some(3), Some(&Stack { tabs: vec![2, 3], shown: 3 }))
+        );
+        // The tab keys step round it, and ⌘1–9 pick.
+        m.update(Action::PaneTabStep { delta: 1 });
+        assert_eq!((leaves(&m), m.focused), (vec![1, 2], Some(2)));
+        m.update(Action::PaneTabNew);
+        assert_eq!(m.stack_of(4).map(|s| s.tabs.clone()), Some(vec![2, 4, 3]), "just after the shown one");
+        m.update(Action::PaneTabAt { index: 2 });
+        assert_eq!((leaves(&m), m.focused), (vec![1, 3], Some(3)));
+        m.update(Action::PaneTabAt { index: 7 });
+        assert_eq!(m.focused, Some(3), "no such tab");
+        // Every content is in the tab: it is listed, and closing the tab closes it.
+        assert_eq!(m.tab_panes()[m.active], [1, 3, 2, 4]);
+    }
+
+    #[test]
+    fn closing_the_shown_tab_shows_the_next_and_a_last_one_is_a_plain_pane() {
+        let mut m = two();
+        m.update(Action::PaneTabNew);
+        m.update(Action::PaneTabNew);
+        m.update(Action::PaneTabAt { index: 1 });
+        m.update(Action::Close { pane: None });
+        assert_eq!(
+            (leaves(&m), m.focused, m.stack_of(4).map(|s| s.tabs.clone())),
+            (vec![1, 4], Some(4), Some(vec![2, 4]))
+        );
+        m.update(Action::Close { pane: None });
+        assert_eq!((leaves(&m), m.focused, m.stacks.is_empty()), (vec![1, 2], Some(2), true));
+        // A tab kept behind closes without showing.
+        m.update(Action::PaneTabNew);
+        m.update(Action::Close { pane: Some(2) });
+        assert_eq!((leaves(&m), m.stacks.is_empty(), m.pane(2).is_none()), (vec![1, 5], true, true));
+    }
+
+    #[test]
+    fn closing_a_workspace_tab_closes_the_tabs_kept_behind_too() {
+        let mut m = two();
+        m.update(Action::PaneTabNew);
+        let effects = m.update(Action::CloseTab { index: None });
+        let closed: Vec<PaneId> =
+            effects.iter().filter_map(|e| if let Effect::Closed(p) = e { Some(p.id) } else { None }).collect();
+        assert_eq!((closed, m.panes.len(), m.stacks.is_empty()), (vec![1, 3, 2], 0, true));
+    }
+
+    #[test]
+    fn focusing_a_tab_kept_behind_shows_it_and_parks_the_live_one() {
+        let mut m = two();
+        let app = Kind::App { window: 9, title: "w".into(), bundle: None, name: "app".into() };
+        m.update(Action::Open { kind: app, axis: Axis::Right, beside: None });
+        m.update(Action::Enter { pane: 3 });
+        m.update(Action::PaneTabNew);
+        m.update(Action::PaneTabStep { delta: -1 });
+        assert_eq!(m.live, None, "the new tab took the keyboard back");
+        m.update(Action::Enter { pane: 3 });
+        let effects = m.update(Action::Focus { pane: 4 });
+        assert_eq!((leaves(&m), m.live, effects.contains(&Effect::Parked(3))), (vec![1, 2, 4], None, true));
+    }
+
+    #[test]
+    fn a_drop_on_the_centre_joins_the_panes_tabs_and_an_edge_takes_it_out() {
+        let mut m = two();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::DropPane { source: 1, target: 2, zone: Zone::Center });
+        assert_eq!(
+            (leaves(&m), m.focused, m.stack_of(1).cloned()),
+            (vec![1, 3], Some(1), Some(Stack { tabs: vec![2, 1], shown: 1 }))
+        );
+        // Dragged out to an edge, its next tab takes its place.
+        m.update(Action::DropPane { source: 1, target: 3, zone: Zone::Bottom });
+        assert_eq!((leaves(&m), m.stacks.is_empty()), (vec![2, 3, 1], true));
+        // Nothing lands on a tab kept behind.
+        m.update(Action::PaneTabNew);
+        m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Center });
+        assert_eq!((leaves(&m), m.stack_of(2).is_none()), (vec![2, 3, 4], true));
+    }
+
+    #[test]
+    fn a_new_tab_alone_on_show_is_a_lone_empty_place_d_fills() {
+        let mut m = Model::default();
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::PaneTabNew);
+        assert!(m.lone_empty(2), "1 is kept behind: 2 is alone on show");
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!((leaves(&m), m.pane(2).map(|p| p.kind.clone())), (vec![2], Some(Kind::Terminal)));
+    }
+
+    #[test]
+    fn a_window_beside_a_tab_kept_behind_joins_its_stacks_place_in_its_tab() {
+        let mut m = two();
+        m.update(Action::PaneTabNew);
+        m.update(Action::NewTab);
+        let app = Kind::App { window: 9, title: "w".into(), bundle: None, name: "app".into() };
+        m.update(Action::Adopt { kind: app, beside: Some(2), seen: None });
+        assert_eq!((leaves(&m), m.tab_leaves()[0].clone()), (vec![], vec![1, 3, 4]));
+    }
+
+    #[test]
+    fn on_home_a_new_tab_is_a_workspace_and_with_the_flag_off_none_is_made() {
+        let mut m = Model::default();
+        m.update(Action::PaneTabNew);
+        assert_eq!((m.tabs.len(), leaves(&m)), (2, vec![1]));
+        // Turned off, each tab kept behind is a split beside the one shown, focus where it was.
+        let mut m = two();
+        m.update(Action::PaneTabNew);
+        m.update(Action::PaneTabNew);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        assert_eq!((leaves(&m), m.focused, m.stacks.is_empty()), (vec![1, 4, 2, 3], Some(4), true));
+        assert_eq!(m.update(Action::PaneTabNew), []);
+    }
+}

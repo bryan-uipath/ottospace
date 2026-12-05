@@ -83,11 +83,13 @@ pub fn address(typed: &str) -> Option<String> {
 }
 
 impl Model {
-    /// The user's ⌘B (or the picker's Web page, `axis` its way): a web pane beside the focused
-    /// one, its address to type. On a web pane: that pane's address.
+    /// The user's ⌘B or ⌘⇧B (`axis` its way): a web pane beside the focused one, its address to
+    /// type. ⌘B on a web pane: that pane's address.
     pub(crate) fn web_new(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if let Some(id) = web(self) {
+        if axis == crate::layout::Axis::Right
+            && let Some(id) = web(self)
+        {
             return self.web_address_edit(id, effects);
         }
         self.web_beside(axis, effects);
@@ -104,6 +106,25 @@ impl Model {
         self.open(Kind::Web { url: String::new(), profile }, axis, None, effects);
         if let Some(id) = web(self) {
             self.web_address_edit(id, effects);
+        }
+    }
+
+    /// The user's ⌥⌘I or ⌥⌘⇧I: the focused page's DevTools in a pane `axis` of it, or the one open
+    /// already focused. On a DevTools pane: its page, focused. A page with no address has none.
+    pub(crate) fn web_tools(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        let Some(focused) = self.focused else { return };
+        match self.pane(focused).map(|p| &p.kind) {
+            Some(Kind::WebTools { of }) => self.focus(*of, effects),
+            Some(Kind::Web { url, .. }) if !url.is_empty() => {
+                let tools = Kind::WebTools { of: focused };
+                match self.panes.iter().find(|p| p.kind == tools).map(|p| p.id) {
+                    Some(open) => self.focus(open, effects),
+                    None => {
+                        self.open(tools, axis, Some(focused), effects);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -304,20 +325,61 @@ mod tests {
         m.update(Action::PickerChoose { index: Some(0) });
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
         m.update(Action::MarkCancel);
+        // ⌘⇧B on a web pane: a page below it, not its address.
+        let on = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let new = m.focused.unwrap_or_default();
+        let below = |tree: &crate::layout::Node| on.is_some_and(|on| tree.is_split(on, new, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(below)), (before + 3, true));
+        m.update(Action::MarkCancel);
         // ⌘⇧B on another pane: a web pane below it.
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let term = m.focused;
         m.update(Action::WebNew { axis: Axis::Down });
         let below = m.focused.unwrap_or_default();
         let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
-        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 4, true));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
         m.update(Action::MarkCancel);
         // Off: none.
         let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
         m.update(Action::SetFeatures { features: off });
         m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
         m.update(Action::WebNew { axis: Axis::Right });
-        assert_eq!(m.panes.len(), before + 4);
+        assert_eq!(m.panes.len(), before + 5);
+    }
+
+    #[test]
+    fn the_users_key_opens_a_pages_devtools_beside_it_once() {
+        let mut m = Model::default();
+        let page = web(&mut m);
+        let tools = Kind::WebTools { of: page };
+        assert_eq!(m.refusal(&Action::WebTools { axis: Axis::Down }, Origin::Socket), Some(USERS_ALONE));
+        // The key reference has the keyboard: nothing opens under it.
+        let before = m.panes.len();
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Down });
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.panes.len(), before);
+        m.update(Action::WebTools { axis: Axis::Down });
+        let open = m.focused.unwrap_or_default();
+        assert_eq!(m.pane(open).map(|p| &p.kind), Some(&tools));
+        assert!(m.layout.as_ref().is_some_and(|tree| tree.is_split(page, open, Axis::Down, false)));
+        // Its id only in the state: never the page's address.
+        let state = serde_json::to_string(&m.pane(open).map(|p| &p.kind)).unwrap_or_default();
+        assert_eq!(state, format!(r#"{{"type":"web_tools","of":{page}}}"#));
+        // On DevTools: its page. On the page again: the DevTools open, no second.
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.focused, Some(page));
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!((m.focused, m.panes.iter().filter(|p| p.kind == tools).count()), (Some(open), 1));
+        // A page with no address yet, or no page: none.
+        m.update(Action::WebNew { axis: Axis::Right });
+        m.update(Action::MarkCancel);
+        let before = m.panes.len();
+        m.update(Action::WebTools { axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.panes.len(), before + 1);
     }
 
     #[test]

@@ -159,7 +159,7 @@ its centre: the content joins that stack (now: a swap). A pane tab drags the sam
 ## Who may do what
 
 As now: a client may make, close and focus contents (`split`, `close`, `focus`, and new
-`pane_tab_new`, `pane_tab_select`). Only the user's step closes a workspace by itself, changes
+`pane_tab_new`). Only the user's step closes a workspace by itself, changes
 the front task, or moves a conversation between workspaces. The animation follows the core step,
 never an origin of its own.
 
@@ -169,13 +169,35 @@ never an origin of its own.
 1b. Tear-off and the brief's view removed, flag or not: ⌘⇧O, ⌘⇧⌥O, Move Tab to Display, tab outs and their state;
    `multi-monitor.md` marked replaced there. The main window on
    any display, its fill and display plug/unplug stay; a tab out's hosted windows go with it.
-2. Core: `Stack`, `Node::Leaf(StackId)`, `Action::PaneTabNew`, `PaneTabSelect`, `PaneTabClose`;
-   `MovePane` onto a centre joins; ⌘T, ⌘W, ⌘1–9 under the flag; `Action::feature`; property-test
-   makers and the rule "every content is in exactly one stack".
+2. Core: `Stack`, `Action::PaneTabNew`, `PaneTabStep`, `PaneTabAt`; a drop
+   (`DropPane`) onto a centre joins; ⌘T, ⌘}/⌘{, ⌘1–9 under the flag; `Action::feature`;
+   property-test makers and the rule "every content is in at most one stack, its shown one a
+   leaf, the rest in no tree". As built (`model/stacks.rs`), simpler than above:
+   - A leaf still names a content: the shown one of its stack. `Model::stacks` lists only stacks
+     of two or more (`Stack { tabs, shown }`); a pane of one content has none. No `StackId`: every
+     path that names a pane (layout, focus, the socket, marks) is unchanged. Stage 4 may give
+     stacks an id when `Tab` goes.
+   - No `PaneTabClose`: ⌘W (`Close`) closes the shown content and its next tab (else the one
+     before) takes its leaf. Closing a tab or workspace closes its stacks' hidden contents too.
+   - No `PaneTabSelect`: `Focus` of a hidden content shows it (as anything that shows its tab),
+     with `Focus`'s refusals. A pane opened beside one goes beside its stack's shown one.
+   - The flag turned off: every hidden content becomes a split beside its stack's shown one.
+   - Hidden contents are not kept between runs yet (`layout.json`, workspace files): stage 4.
 3. Shell: the stack's tab strip, its clicks and drags; state `panes[n].stack`, `stacks`; the
    requests in `control.rs`, `skill/guide.md`, `sdk/` (`client.ts`, `types.ts`, `parse.ts`,
    `requests.jsonl`); e2e.
-4. Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
+   As built (`crates/ottospace/src/pane_tabs.rs`): the strip takes the title's place in the
+   header; a tab's press shows and focuses it (`Focus`), its × closes it as the header's does, a
+   drag carries it as a header drag carries its pane. State: `stacks` alone (no `panes[n].stack`:
+   a pane's stack is the one listing it). Request: `pane_tab_new`.
+4. Split in three:
+   - 4a, as built: the top row draws Home's icon and the selected workspace alone (its title,
+     badges, ×), no "+N"; ⌘⌃] / ⌘⌃[ / ⌘⌃1–9 do nothing and are not listed, in the palette or the
+     menus (`Command::retired_by`, `Model::binding_on`). Top-row tabs stay until 4c.
+   - 4b: stacks kept in `layout.json` (version 2).
+   - 4c: one layout per space; version 1's extra tabs become stacks.
+   The whole:
+   Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
    version 1 migration.
 5. Conversations as contents; the drawer and its rail removed under the flag, the transcript at

@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 # Reads routine files (ottobot's skill format) and their cron triggers. Read-only files; no
-# network, no async runtime, no writes. The clock comes from the caller.
+# network, no async runtime, no writes. sha2: the hash arming records. The clock comes from the caller.
 [dependencies]
 croner = { version = "5.0.0", default-features = false, features = ["std", "jiff"] }
 jiff = "1.0.3"
@@ -17,3 +17,4 @@ libc = "0.2.191"
 ottospace-core = { path = "../ottospace-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_norway = "0.9.42"
+sha2 = "0.10.9"

@@ -65,6 +65,8 @@ export interface NativeChat {
   dial: AgentDial;
   /** The working line while a turn runs, else null. */
   working: ChatWorking | null;
+  /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
+  summary: ChatSummary | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -78,6 +80,12 @@ export interface NativeChat {
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+}
+
+/** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
+export interface ChatSummary {
+  state: "pending" | "ready" | "failed";
+  artifacts: ("pr" | "issue" | "ticket" | "url")[];
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
@@ -174,7 +182,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
+export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "transcripts"
@@ -189,7 +197,10 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "comment_anywhere"
   | "task_names"
+  | "pane_tabs"
+  | "task_summaries"
   | "session_waits"
   | "projects"
   | "terminal_tasks"
@@ -198,7 +209,8 @@ export type Feature =
   | "web_panes"
   | "dictation"
   | "routines"
-  | "place_box";
+  | "place_box"
+  | "skills";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -304,7 +316,9 @@ export type PaneKind =
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page (the `web_panes` flag), read-only. Never its URL. */
-  | { type: "web" };
+  | { type: "web" }
+  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -458,6 +472,12 @@ export interface PaneFit {
   stuck?: "no_split" | "at_limit";
 }
 
+/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+export interface Stack {
+  tabs: PaneId[];
+  shown: PaneId;
+}
+
 export interface Tab {
   /** Stable. Requests take the index in `tabs`, not this. */
   id: number;
@@ -602,7 +622,8 @@ export type CaptureSource =
 export interface Material {
   /** Its number in the draft, from 1. */
   n: number;
-  pane: PaneId;
+  /** null: a window ottospace does not host (a comment's block). */
+  pane: PaneId | null;
   source: CaptureSource;
   marks: {
     shapes: Shape[];
@@ -1036,8 +1057,32 @@ export interface RoutineRow {
   next_fire: number | null;
   /** It runs with `bypassPermissions`. */
   bypass: boolean;
+  /** Whether it fires by itself: `changed`, armed but its file changed since (fires nothing). */
+  armed: "off" | "on" | "changed";
+  /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
+  missed: boolean;
   /** Its latest run's task, or null: none yet. */
   run: { task: number; state: TaskState } | null;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
+export interface SkillsBar {
+  /** There is a home to read and the flag is on. */
+  on: boolean;
+  /** The workspace on show has a folder: its skills are listed too. */
+  workspace: boolean;
+  /** By runner, the workspace's before the global ones, then by name. Never a name or path. */
+  rows: SkillRow[];
+}
+
+export interface SkillRow {
+  runner: "agents" | "claude" | "codex" | "plugins";
+  scope: "workspace" | "global";
+  /** Listed through a link: drawn dimmed. */
+  linked: boolean;
+  /** Its SKILL.md did not read. */
+  broken: boolean;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }
@@ -1147,6 +1192,8 @@ export interface TaskRow {
   pending: ({ kind: "question"; shown: number; of: number } | { kind: "permission" })[];
   /** The waiting cards past those lines (`+N more`). */
   more: number;
+  /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
+  needs: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */
@@ -1634,6 +1681,8 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
+  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
   layout: Layout | null;
@@ -1692,6 +1741,10 @@ export interface Model {
   talk: { task: Subject; open: boolean; keys: boolean } | null;
   /** The drawer's width in points. */
   talk_width: number;
+  /** The sidebar's width in points, as dragged. */
+  sidebar_width: number;
+  /** The sidebar is pinned beside the panes, which make room for it. */
+  sidebar_pinned: boolean;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */
@@ -1716,6 +1769,11 @@ export interface Model {
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
+  /**
+   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * frame in global points and role, never its text) and whether the window's tree is being read.
+   */
+  comment: Comment | null;
   /**
    * Each slot, by its pane's id, filled or not. Never what it selects or a window's title. A slot
    * is the user's: a client cannot make, fill, clear, close, move or swap one.
@@ -1859,6 +1917,12 @@ export interface AgentMode {
   default: AgentLevel;
   /** The robot's open menu: its pane, the item the keys are on. */
   menu: { pane: PaneId; selected: number | null } | null;
+}
+
+/** Comment mode, while on. */
+export interface Comment {
+  outline: { window: number; frame: Frame; role: string } | null;
+  reading: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
@@ -2569,6 +2633,7 @@ export interface Snapshot {
   repos_bar: ReposGroup[];
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
+  skills_bar: SkillsBar;
   /** Decisions filed from any source (`decision_sources`), null with the flag off. */
   filed: Filed | null;
   /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
