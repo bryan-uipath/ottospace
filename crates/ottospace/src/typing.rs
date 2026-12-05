@@ -185,7 +185,8 @@ impl Workspace {
             if self.model.pane(pane).is_none() {
                 continue;
             }
-            self.dispatch(Action::Close { pane: Some(pane) }, Origin::User, window, cx);
+            // The timer's, not the user's: a task's space it empties stays (`pane_tabs`).
+            self.dispatch(Action::Close { pane: Some(pane) }, Origin::System, window, cx);
             if self.model.pane(pane).is_some()
                 && let Some(terminal) = self.terminals.get(&pane)
             {

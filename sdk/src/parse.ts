@@ -7,15 +7,14 @@ import type {
   ExplorerShape,
   ReviewRow,
   ReviewShape,
-  AppWindow,
   CloneDrawn,
   Display,
-  TabOut,
   BugMark,
   BugReport,
   AgentChip,
   AgentDial,
   ChatSelection,
+  ChatSummary,
   ChatWorking,
   AgentLine,
   Btw,
@@ -74,6 +73,7 @@ import type {
   AgentMode,
   AxMode,
   AxModeApp,
+  Comment,
   AppLookReply,
   WebActReply,
   AppReadReply,
@@ -179,6 +179,8 @@ import type {
   ProjectsBar,
   ProjectRow,
   RoutinesBar,
+  SkillsBar,
+  SkillRow,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -190,6 +192,7 @@ import type {
   SneakTarget,
   KeyReference,
   Snapshot,
+  Stack,
   Station,
   SpaceRow,
   RowMenu,
@@ -295,29 +298,9 @@ function display(value: unknown, at: string): Display {
   };
 }
 
-function appWindow(value: unknown, at: string): AppWindow {
-  const o = fields(value, at);
-  const out: AppWindow = {
-    main: bool(o.main, `${at}.main`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
-    display: orNull(num)(o.display, `${at}.display`),
-    key: bool(o.key, `${at}.key`),
-    fill: bool(o.fill, `${at}.fill`),
-  };
-  if ("frame" in o) out.frame = orNull(rect)(o.frame, `${at}.frame`);
-  if ("frames" in o) out.frames = orNull(num)(o.frames, `${at}.frames`);
-  if ("number" in o) out.number = orNull(num)(o.number, `${at}.number`);
-  return out;
-}
-
 function cutText(value: unknown, at: string): { room: Rect; drawn: number } {
   const o = fields(value, at);
   return { room: rect(o.room, `${at}.room`), drawn: num(o.drawn, `${at}.drawn`) };
-}
-
-function tabOut(value: unknown, at: string): TabOut {
-  const o = fields(value, at);
-  return { tab: num(o.tab, `${at}.tab`), display: num(o.display, `${at}.display`) };
 }
 
 function axis(value: unknown, at: string): Axis {
@@ -337,6 +320,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
+  if (value === "skills") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -393,7 +377,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -506,6 +490,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 
@@ -572,6 +557,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
+  if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -717,6 +703,11 @@ function pane(value: unknown, at: string): Pane {
   return pane;
 }
 
+function stack(value: unknown, at: string): Stack {
+  const o = fields(value, at);
+  return { tabs: list(num)(o.tabs, `${at}.tabs`), shown: num(o.shown, `${at}.shown`) };
+}
+
 function tab(value: unknown, at: string): Tab {
   const o = fields(value, at);
   return { id: num(o.id, `${at}.id`), title: str(o.title, `${at}.title`), space: owner(o.space, `${at}.space`) };
@@ -792,6 +783,7 @@ function task(value: unknown, at: string): Task {
     session: orNull(sessionLink)(o.session, `${at}.session`),
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
@@ -841,7 +833,7 @@ function material(value: unknown, at: string): Material {
   };
   return {
     n: num(o.n, `${at}.n`),
-    pane: num(o.pane, `${at}.pane`),
+    pane: orNull(num)(o.pane, `${at}.pane`),
     source: captureSource(o.source, `${at}.source`),
     marks: {
       shapes: list(shape)(marks.shapes, `${at}.marks.shapes`),
@@ -870,10 +862,6 @@ function draft(value: unknown, at: string): Draft {
 
 function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
   const o = fields(value, at);
-  const shown = (value: unknown, at: string) => {
-    const b = fields(value, at);
-    return { task: num(b.task, `${at}.task`), dir: orNull(str)(b.dir, `${at}.dir`) };
-  };
   return {
     key: orNull(str)(o.key, `${at}.key`),
     pending: num(o.pending, `${at}.pending`),
@@ -881,7 +869,6 @@ function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
     picture: orNull(rect)(o.picture, `${at}.picture`),
     encoded: list(num)(o.encoded, `${at}.encoded`),
     dir: orNull(str)(o.dir, `${at}.dir`),
-    brief: orNull(shown)(o.brief, `${at}.brief`),
   };
 }
 
@@ -1530,6 +1517,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
+    summary: orNull(chatSummary)(o.summary, `${at}.summary`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1550,6 +1538,16 @@ function nativeChat(value: unknown, at: string): NativeChat {
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
   return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+}
+
+function chatSummary(value: unknown, at: string): ChatSummary {
+  const o = fields(value, at);
+  return {
+    state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
+    artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+    open: bool(o.open, `${at}.open`),
+    links: num(o.links, `${at}.links`),
+  };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -1796,7 +1794,11 @@ function projectsBar(value: unknown, at: string): ProjectsBar {
 
 function routinesBar(value: unknown, at: string): RoutinesBar {
   const o = fields(value, at);
-  return { on: bool(o.on, `${at}.on`), rows: list(routineRow)(o.rows, `${at}.rows`) };
+  return {
+    on: bool(o.on, `${at}.on`),
+    paused: bool(o.paused, `${at}.paused`),
+    rows: list(routineRow)(o.rows, `${at}.rows`),
+  };
 }
 
 function routineRow(value: unknown, at: string): RoutineRow {
@@ -1805,7 +1807,29 @@ function routineRow(value: unknown, at: string): RoutineRow {
     kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
     next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
     bypass: bool(o.bypass, `${at}.bypass`),
+    armed: oneOf(["off", "on", "changed"] as const, "a routine's arming")(o.armed, `${at}.armed`),
+    missed: bool(o.missed, `${at}.missed`),
     run: orNull(routineRun)(o.run, `${at}.run`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
+function skillsBar(value: unknown, at: string): SkillsBar {
+  const o = fields(value, at);
+  return {
+    on: bool(o.on, `${at}.on`),
+    workspace: bool(o.workspace, `${at}.workspace`),
+    rows: list(skillRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function skillRow(value: unknown, at: string): SkillRow {
+  const o = fields(value, at);
+  return {
+    runner: oneOf(["agents", "claude", "codex", "plugins"] as const, "a skill's runner")(o.runner, `${at}.runner`),
+    scope: oneOf(["workspace", "global"] as const, "a skill's scope")(o.scope, `${at}.scope`),
+    linked: bool(o.linked, `${at}.linked`),
+    broken: bool(o.broken, `${at}.broken`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }
@@ -1927,11 +1951,11 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode") return value;
+  if (value === "slots" || value === "agent_mode") return value;
+  if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2105,12 +2129,14 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     offered: bool(o.offered, `${at}.offered`),
+    restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
       offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
+      offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
 }
@@ -2241,7 +2267,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const kinds = [
       "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
-      "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
+      "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",
     ] as const;
     const known = kinds.find((k) => k === kind);
@@ -2289,6 +2315,7 @@ function model(value: unknown, at: string): Model {
     copy_asks: map(copyAsk)(o.copy_asks, `${at}.copy_asks`),
     copy_always: list(num)(o.copy_always, `${at}.copy_always`),
     tabs: list(tab)(o.tabs, `${at}.tabs`),
+    stacks: list(stack)(o.stacks, `${at}.stacks`),
     active: orNull(num)(o.active, `${at}.active`),
     layout: orNull(layout)(o.layout, `${at}.layout`),
     focused: orNull(num)(o.focused, `${at}.focused`),
@@ -2324,9 +2351,10 @@ function model(value: unknown, at: string): Model {
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
     capture: orNull(draft)(o.capture, `${at}.capture`),
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
-    brief: orNull(num)(o.brief, `${at}.brief`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
+    sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
+    sidebar_pinned: bool(o.sidebar_pinned, `${at}.sidebar_pinned`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
@@ -2336,6 +2364,7 @@ function model(value: unknown, at: string): Model {
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
+    comment: orNull(comment)(o.comment, `${at}.comment`),
     slots: map(slot)(o.slots, `${at}.slots`),
     offers: list(offer)(o.offers, `${at}.offers`),
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
@@ -2449,6 +2478,15 @@ function agentMode(value: unknown, at: string): AgentMode {
   };
   const open = orNull(menu)(o.menu, `${at}.menu`);
   return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
+}
+
+function comment(value: unknown, at: string): Comment {
+  const o = fields(value, at);
+  const outline = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
+  };
+  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
 }
 
 function axMode(value: unknown, at: string): AxMode {
@@ -2708,8 +2746,7 @@ function home(value: unknown, at: string): Home {
 function cityOn(value: unknown, at: string): CityOn {
   if (value === "tab") return value;
   const o = fields(value, at);
-  if ("pane" in o) return { pane: num(o.pane, `${at}.pane`) };
-  return { out: num(o.out, `${at}.out`) };
+  return { pane: num(o.pane, `${at}.pane`) };
 }
 
 function cityDrawn(value: unknown, at: string): CityDrawn {
@@ -3014,8 +3051,6 @@ export function snapshot(value: unknown): Snapshot {
     window: rect(o.window, "window"),
     window_active: bool(o.window_active, "window_active"),
     displays: list(display)(o.displays, "displays"),
-    out: list(tabOut)(o.out, "out"),
-    windows: list(appWindow)(o.windows, "windows"),
     parking: pair(o.parking, "parking"),
     return_key: orNull(str)(o.return_key, "return_key"),
     version: str(o.version, "version"),
@@ -3071,6 +3106,7 @@ export function snapshot(value: unknown): Snapshot {
     repos_bar: list(reposGroup)(o.repos_bar, "repos_bar"),
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
+    skills_bar: skillsBar(o.skills_bar, "skills_bar"),
     filed: orNull(filed)(o.filed, "filed"),
     // Absent from an older build's reply: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),

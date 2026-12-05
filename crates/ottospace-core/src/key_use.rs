@@ -22,9 +22,11 @@ pub enum Binding {
     PickPane,
     /// ⌘⇧X: a file explorer of the checkout on show.
     FileExplorer,
-    /// ⌘B: a web page beside, its address to type (`web_panes`). ⌘B was Mark Pane's: `mark_pane`'s
-    /// count, of ⌘B and ⌘⇧B, is not read.
+    /// ⌘B, ⌘⇧B: a web page right or below, its address to type (`web_panes`). ⌘B was Mark Pane's:
+    /// `mark_pane`'s count, of ⌘B and ⌘⇧B, is not read.
     NewWebPage,
+    /// ⌥⌘I, ⌥⌘⇧I: the page's DevTools right or below (`web_panes`).
+    WebTools,
     ClosePane,
     FocusNext,
     /// ⌘⌥ arrows. `focus_dir` was ⌘⌃'s: its count is of the old key, so it is not read.
@@ -40,7 +42,6 @@ pub enum Binding {
     TabNumber,
     NextTab,
     CloseTab,
-    FoldTab,
     /// ⌘⇧\, every tab at once (`zoom_out`).
     ZoomOut,
     SaveWorkbook,
@@ -60,8 +61,6 @@ pub enum Binding {
     NextSpace,
     NextChat,
     HideSpace,
-    /// ⌘⇧B. `mark_pane` was ⌘B's and ⌘⇧B's: ⌘B is New Web Page's now, its count not read.
-    MarkTab,
     MarkJump,
     MarkNumber,
     Copy,
@@ -90,6 +89,7 @@ pub const ALL: &[Binding] = &[
     Binding::PickPane,
     Binding::FileExplorer,
     Binding::NewWebPage,
+    Binding::WebTools,
     Binding::ClosePane,
     Binding::FocusNext,
     Binding::FocusWay,
@@ -102,7 +102,6 @@ pub const ALL: &[Binding] = &[
     Binding::TabNumber,
     Binding::NextTab,
     Binding::CloseTab,
-    Binding::FoldTab,
     Binding::ZoomOut,
     Binding::SaveWorkbook,
     Binding::NewTask,
@@ -117,7 +116,6 @@ pub const ALL: &[Binding] = &[
     Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
-    Binding::MarkTab,
     Binding::MarkJump,
     Binding::MarkNumber,
     Binding::Copy,
@@ -146,7 +144,8 @@ impl Binding {
             Binding::SplitDown => &[C::SplitDown],
             Binding::PickPane => &[C::PickPane, C::PickPaneDown],
             Binding::FileExplorer => &[C::FileExplorer],
-            Binding::NewWebPage => &[C::NewWebPage],
+            Binding::NewWebPage => &[C::NewWebPage, C::NewWebPageBelow],
+            Binding::WebTools => &[C::WebTools, C::WebToolsBelow],
             Binding::ClosePane => &[C::ClosePane],
             Binding::FocusNext => &[C::FocusNext, C::FocusPrev],
             Binding::FocusWay => &[C::FocusLeft, C::FocusRight, C::FocusUp, C::FocusDown],
@@ -157,7 +156,6 @@ impl Binding {
             Binding::NewTab => &[C::NewTab],
             Binding::NextTab => &[C::NextTab, C::PrevTab],
             Binding::CloseTab => &[C::CloseTab],
-            Binding::FoldTab => &[C::FoldTab],
             Binding::ZoomOut => &[C::ZoomOut],
             Binding::SaveWorkbook => &[C::SaveWorkbook],
             Binding::NewTask => &[C::NewTask],
@@ -171,7 +169,6 @@ impl Binding {
             Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
-            Binding::MarkTab => &[C::MarkTab],
             Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
@@ -210,6 +207,7 @@ impl Binding {
             | B::PickPane
             | B::FileExplorer
             | B::NewWebPage
+            | B::WebTools
             | B::ClosePane
             | B::FocusNext
             | B::FocusWay
@@ -227,10 +225,8 @@ impl Binding {
             | B::TabNumber
             | B::NextTab
             | B::CloseTab
-            | B::FoldTab
             | B::ZoomOut
             | B::SaveWorkbook
-            | B::MarkTab
             | B::MarkJump
             | B::MarkNumber => Group::Tabs,
             B::NewTask
@@ -259,7 +255,8 @@ impl Binding {
             B::SplitDown => "Terminal below",
             B::PickPane => "New pane, right / below",
             B::FileExplorer => "File explorer of the checkout",
-            B::NewWebPage => "New web page beside",
+            B::NewWebPage => "New web page, right / below",
+            B::WebTools => "Inspect page (DevTools), right / below",
             B::ClosePane => "Close pane",
             B::FocusNext => "Next / previous pane",
             B::FocusWay => "Focus that way",
@@ -272,10 +269,8 @@ impl Binding {
             B::TabNumber => "Go to tab",
             B::NextTab => "Next / previous tab",
             B::CloseTab => "Close tab",
-            B::FoldTab => "Tab out to another display / back in",
             B::ZoomOut => "Every tab at once / back in",
             B::SaveWorkbook => "Save tab as workspace",
-            B::MarkTab => "Mark tab",
             B::MarkJump => "Go to mark by letter",
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
@@ -754,6 +749,7 @@ mod tests {
                 "pick_pane",
                 "file_explorer",
                 "new_web_page",
+                "web_tools",
                 "focus_next",
                 "focus_way",
                 "resize_way",
@@ -819,31 +815,6 @@ mod tests {
         assert!(!m.keys_known_open);
     }
 
-    /// List mode's keys of marks and the Apps section are listed only while those are on.
-    #[test]
-    fn a_modes_keys_of_a_feature_that_is_off_are_not_listed() {
-        use crate::features::Features;
-        use crate::model::{Action, Model, Origin};
-        let notes = |m: &Model| {
-            let reference = m.key_reference(|_| true);
-            let list = reference.groups.into_iter().find(|(group, _)| *group == Group::List);
-            let what = |line: Line| match line {
-                Line::Note { what, .. } => Some(what),
-                Line::Key { .. } => None,
-            };
-            list.map(|(_, lines)| lines.into_iter().filter_map(what).collect::<Vec<_>>()).unwrap_or_default()
-        };
-        let mut m = Model::default();
-        // The user's opening gives its list the keyboard.
-        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
-        assert_eq!(m.mode(), crate::model::Mode::List);
-        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
-        let off = notes(&m);
-        assert!(!off.is_empty() && off.iter().all(|w| !w.starts_with("Mark:") && !w.starts_with("Apps:")), "{off:?}");
-        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
-        assert!(notes(&m).iter().any(|w| w.starts_with("Mark:")) && notes(&m).iter().any(|w| w.starts_with("Apps:")));
-    }
-
     /// A key of a feature that is off is not counted.
     #[test]
     fn a_key_of_a_feature_that_is_off_is_not_counted() {
@@ -851,18 +822,35 @@ mod tests {
         use crate::model::{Action, Model, Origin};
         let mut m = Model::default();
         let on = |m: &mut Model, on: bool| {
-            let features = Features::default().with(Feature::Marks, on);
+            let features = Features::default().with(Feature::ZoomOut, on);
             m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         };
         on(&mut m, false);
-        for binding in [Binding::MarkTab, Binding::MarkJump, Binding::MarkNumber] {
-            assert!(!m.binding_on(binding), "{binding:?}");
-            m.update(Action::KeyUsed { binding, at: T0 });
-        }
+        assert!(!m.binding_on(Binding::ZoomOut));
+        m.update(Action::KeyUsed { binding: Binding::ZoomOut, at: T0 });
         assert!(m.key_use.is_empty() && m.binding_on(Binding::Copy));
         on(&mut m, true);
-        m.update(Action::KeyUsed { binding: Binding::MarkNumber, at: T0 });
-        assert_eq!(m.key_use.score(Binding::MarkNumber, T0), 1.0);
+        m.update(Action::KeyUsed { binding: Binding::ZoomOut, at: T0 });
+        assert_eq!(m.key_use.score(Binding::ZoomOut, T0), 1.0);
+    }
+
+    /// Tabs in panes retire the workspace keys: not counted, listed or in the palette.
+    #[test]
+    fn tabs_in_panes_retire_the_workspace_keys() {
+        use crate::features::{Feature, Features};
+        use crate::model::{Action, Model, Origin};
+        let mut m = Model::default();
+        for on in [true, false] {
+            let features = Features::all().with(Feature::PaneTabs, on);
+            m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+            for binding in [Binding::NextSpace, Binding::SpaceNumber] {
+                assert_eq!(m.binding_on(binding), !on, "{binding:?}");
+            }
+            m.update(Action::PaletteOpen.sent_by(Origin::User));
+            let hidden = m.palette.as_ref().map(|p| p.hidden.clone()).unwrap_or_default();
+            assert_eq!(hidden.contains(&Command::NextSpace), on);
+            m.update(Action::ClosePalette.sent_by(Origin::User));
+        }
     }
 
     /// Ids are the command's own where a binding is one command's: one source for names.

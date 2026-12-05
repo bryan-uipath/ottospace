@@ -10,7 +10,7 @@ ottospace            # opens on the Repos list
 
 - First run: grant your terminal Accessibility (ottospace will not start without it) and Screen Recording (for app panes), in System Settings ▸ Privacy & Security.
 - Repos lists each repository's name over its checkouts, one line each: a dot (lit while an agent works there, amber while a task there needs you, one pulse per commit), the branch, `default` on the repository's own folder. The chevron (or a click on the name) folds a repository; a count shows while folded, and a dot after it while something there works (amber: needs you). → at a name's end, always shown, goes to its own folder's workspace, as a click on its `default` row, folded or not. Point at a name: + makes a worktree (an existing branch, or a new one from HEAD), the trash stops listing it. Click a row: the workspace of that checkout (its default worktree, else one with a task there), else a new workspace for it, named for its branch, with a terminal there. A workspace's new terminals and tasks start in its default worktree; tasks of one workspace in different worktrees name theirs on their rows. A task whose agent makes a worktree and works there follows it (its workspace too, when it is its one task). A row a task works in carries the task's badge until it is done (Terminal, on hover, opens a terminal anyway). A worktree the new-task box made says `done`, its dot an ×, once its tasks are done and its pull request merged (or it never had one): click × to delete it (asked first). A done task shows only in Tasks' Done: not on a row, nor on the top row, where its workspace stays under its name.
-- The status bar's far left names the mode only where nothing else shows where keys go: `APP`, `LIST`, `SELECT` (⌘⇧C), `GO TO` (⌘' waits), `LETTER` (a mark waits for its letter). Else a dimmed `NORMAL`: a palette, a question or a field shows itself. After it, where you are (the folder, `~/code/app · main ●`, a dot for changes in a checkout listed in Repos; a click copies the path), its right end the Mac's load with `system_usage` on (`CPU 23% · GPU 8% · Mem 61% · 412 GB free`, amber or red when high), the next meeting (`Team sync in 12 min`, `now · Join`) and the agents (`● 2 working · ● 1 needs you`, `● 3 working · 1 in a terminal` with an agent at work in a terminal; a click goes to the next that needs you, one on `in a terminal` to that agent); the version is under About ottospace (⌘⇧P, or the app menu) and the hover of the bar's empty middle.
+- The status bar's far left names the mode only where nothing else shows where keys go: `APP`, `LIST`, `SELECT` (⌘⇧C), `GO TO` (⌘' waits), `LETTER` (a mark waits for its letter). Else a dimmed `NORMAL`: a palette, a question or a field shows itself. After it, where you are (the folder, `~/code/app · main ●`, a dot for changes in a checkout listed in Repos; a click copies the path), its right end the Mac's load (`CPU 23% · GPU 8% · Mem 61% · 412 GB free`, amber or red when high), the next meeting (`Team sync in 12 min`, `now · Join`) and the agents (`● 2 working · ● 1 needs you`, `● 3 working · 1 in a terminal` with an agent at work in a terminal; a click goes to the next that needs you, one on `in a terminal` to that agent); the version is under About ottospace (⌘⇧P, or the app menu) and the hover of the bar's empty middle.
 - A card at the window's bottom right, over the status bar (a toast), is a notice: red an error, amber a warning, blue information, indigo a meeting that started. Up to three stack, the most pressing at the foot, the others upward, then `+N more`; nothing moves for them. × dismisses a card, Esc the lowest one; a settings problem offers Open settings, a meeting Join.
 - Stuck in an app? Tap ⌘ twice. Or click ottospace's rail or top bar, or press F18 (see [the return key](reference.md#the-return-key)); `"return_caps_lock": true` makes Caps Lock the return key while ottospace runs (no capitals lock meanwhile). The status bar names the keys in use.
 
@@ -38,7 +38,8 @@ ottospace            # opens on the Repos list
 | Start empty next time | File ▸ Start Fresh. Otherwise the tabs, splits, the tab on show and the drawer come back after quitting (`restore_layout`), and task agents that were running resume |
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
-| Open a web page beside (`web_panes`, web bundle) | ⌘B, type its address, ↵. ‹ › ↻ in its header, ↗ opens it in your browser; click its address to type another; its profile chip picks whose logins |
+| Inspect a web page (DevTools) right / below (`web_panes`, web bundle) | ⌥⌘I / ⌥⌘⇧I on the page; again goes back and forth |
+| Open a web page right / below (`web_panes`, web bundle) | ⌘B / ⌘⇧B, type its address, ↵. ‹ › ↻ in its header, ↗ opens it in your browser; click its address to type another; its profile chip picks whose logins |
 | Browse the checkout's files | ⌘⇧X: the File Explorer. `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff (`review` flag) | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
 | Review a checkout's change (`review` flag) | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file. With `code_city`, its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
@@ -54,7 +55,6 @@ ottospace            # opens on the Repos list
 | Hide the task or workspace on show | ⌘⌃W, or its × on the top row. Its row in Tasks or Workspaces opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
-| Tab out to its own window on another display, and back in (`multi_monitor` flag) | ⌘⇧O; or Fold back in on its tab or in its window's strip. A workspace's only tab leaves an empty one behind until it folds back in |
 | Every tab of the workspace at once, as tiles (`zoom_out` flag) | ⌘⇧\\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |
 | Zoomed out: zoom, pan, fit | A pinch, ⌘-scroll or a wheel zooms, two-finger scroll or a drag pans; ⌘= ⌘- ⌘0 |
 | Zoomed out: place a tile, tidy | Drag a tile; T (or Tidy) puts them all back on the grid |
@@ -67,12 +67,13 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces; Apps, Marks, Projects and Routines behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces, Apps, Marks; Projects, Routines and Skills behind flags)
 
 | I want to | Do |
 |---|---|
 | Open a section | Click its icon on the rail |
 | Collapse the bar, or open it again | ⌘⇧L (the section open last), ← in its header, or a click on the open section's icon; collapsed, a click on an icon opens that section |
+| Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar (⌘K) |
 | Use it from the keyboard | ⌘⌃E (the open section, else Apps, or with it off the first), then `j` `k` move · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
 | Read the lists again | Close and open the section, or ⌘⌃E: Apps and Repos are read when they open |
 | Add something | + in the bar's header: a new task in Tasks, a new empty workspace in Workspaces, a repository in Repos (Local folder…: pick its folder, or one inside it; From GitHub…: clone one; it goes at the end of `repos` in the settings) |
@@ -85,14 +86,12 @@ ottospace            # opens on the Repos list
 | Reorder repositories | Drag a name in Repos, folded or not: a bar shows where it lands, Esc puts it back. Kept in `repos` in the settings |
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
 | See your projects | Set `projects_dir` to your projects folder (the `projects` flag): Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
-| See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions); a click shows its latest run. Nothing fires by itself yet |
+| See your skills | The `skills` flag: Skills on the rail lists every skill your agents can load, by runner (Agents, Claude, Codex, Claude plugins), the workspace's first. A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |
+| See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked once armed. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions, unless armed with `bypass`); a click shows its latest run. ○ arms a cron routine to fire by itself while ottospace runs (● armed, ◐ file changed: disarm, then arm again); `missed` when ottospace was closed. **Pause** in its header stops every fire (⏸ on the rail; Resume makes up no time); ■ on a working row stops its run |
 | Close the bar | × in its header |
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
 
 ## Apps
-
-The Apps section is behind the `apps_section` flag, off by default: turn it on in ⌘⇧P ▸ Features….
-Without it, ⌘E puts an app in a pane.
 
 | I want to | Do |
 |---|---|
@@ -141,12 +140,11 @@ folder. Kept in `~/.ottospace/workbooks`.
 
 ## Marks
 
-A mark is a named way back to a pane or a whole tab. It is kept between runs. Marks are behind
-the `marks` flag, off by default: turn it on in ⌘⇧P ▸ Features….
+A mark is a named way back to a pane or a whole tab. It is kept between runs.
 
 | I want to | Do |
 |---|---|
-| Mark the focused pane / the tab on show | Mark Pane (Pane menu, palette) / ⌘⇧B. Again takes the mark off. A marked pane or tab shows ◆ |
+| Mark the focused pane / the tab on show | Mark Pane (Pane menu) / Mark Tab (View menu), or the palette. Again takes the mark off. A marked pane or tab shows ◆ |
 | Go to a mark | ⌘' then its letter · ⌘⌥1 … ⌘⌥9 for the first nine · click it in Marks on the rail |
 | Give a mark a letter, rename it, remove it | In Marks: click its letter box, ✎ or ×. Or ⌘⌃E, then `m`, `r`, `x` |
 | Put back a mark I took off | Undo on the line at the top of Marks (six seconds), or ⌘⌃E on Marks, then `u`. Marking the same pane or tab again puts back the same mark |
@@ -182,11 +180,12 @@ Key Counts forgets it.
 | See what an agent is doing | The lights in a native conversation's header: the picture, one status sentence, a light per tool station (Files, Shell, Network…), coloured once used, filled while a call runs, a bar for its use, a red dot for a failure since your last message; the context's number from 70% and the context bar on the header's edge. Hover for counts and tokens. A click on the picture or ⌘⇧A collapses the row to a marker beside the title. Sub-agents: faces under the picture, "+n" for the rest; a click shows that sub-agent's own calls, Esc goes back |
 | Chat with Claude Code in the drawer | ↵ send (while the agent works: queued, sent in order when it is done; in a session no task owns, into the turn), ⌘↵ send now (into the running turn), ⇧↵ or ⌥↵ new line, Esc leaves; Esc Esc, or Stop in the header (Done's place) while a turn runs, stops the turn. Once the agent ended, ↵ or Resume session (at the composer's right) goes on with its session; an ended agent says why, a stop and its resume are one thin divider, and Show details opens what its program printed. Hover a message: Copy, Copy as Markdown; a code block has its own Copy, an opened call's input and output one on hover. Drag to select text (double-click a word, triple-click a line), ⌘C copies, ⌘A all of the transcript, Esc clears. An edit shows its diff under its call. A link opens on your click only; right click it for Open link, Copy link. A picture: click to see it big (← → its message's, ↵ in a pane, Esc), ⌘-click a viewer beside. A permission card: `a` allow (this one request), `d` deny, `m` deny with a message, `s` show all (needed before `a` on a long one); ↵ does nothing there. A question card (the agent asks you): ↑↓ or `j`/`k` move, space picks, `1`–`9` pick a row, type on Other… for your own words, ↵ sends (several questions: ↵ answers and goes on, ⇥ / ⇧⇥ between, Review's ↵ sends; one left goes as no answer), Esc declines. ⌘⇧K or "btw" at the composer's foot: a side question to the running agent, in a column beside the conversation (↵ asks, Esc back; "Use as my answer" fills the card's Other… or the composer, unsent; × closes; Claude Code only). `Chat \| Terminal` in the header switches to the CLI's TUI and back (`conversation_view` sets the default). Under the title, where the agent runs: repository › worktree › folder (hover it for the whole path); the model, with a mode that acts unasked, at the drawer's foot (`haiku-5.5 · auto`): click the model to switch the running agent to another, from its next step (Claude Code only); hover the title for mode and time |
 | Finish a task's conversation | ✓ Done in its header (or ⌘↵ in it while the agent idles): done, its agent stopped (mid-turn too), off the rail; Undo on a toast for 6 s, or New task here ⌘N. Its own worktree (made by the box) is removed unless dirty or in use; the branch stays. Hover Done to see which worktree and whether it goes. The composer's Stop stops only the turn |
-| Keep it working, come back later | Snooze in its header (or under the last reply) while its agent runs: off the rail, the agent goes on; last under Needs you; back on the rail at the next thing that needs you (its turn ends, it asks, it exits). Opening its row keeps it snoozed |
+| Keep it working, come back later | Snooze in its header (or under the last reply) while its agent runs: off the rail, the agent goes on; under Snoozed in Tasks (`on reply`; mid-turn, under Running); back on the rail at the next thing that needs you (its turn ends, it asks, it exits). Opening its row keeps it snoozed |
 | Switch between running agents | Click its task on the top row, or ⌘⌃1 … ⌘⌃9 |
 | See a task's tabs | Click its row, or ⌘J for the next that needs you: its space |
 | Let tasks see an app pane (the `agent_mode` flag) | Every app pane is at See and act for every task by default (`agent_mode` setting). The robot in the pane's header, or ⌘⌃V, changes one pane: Off, See, See and act (presses come later). Every read is a row in the reading task's chat |
-| Transcribe an app pane's audio (the `transcripts` flag; macOS 26) | ⌘⌃T starts on the focused app pane, and stops it from anywhere. Any app, in a pane or not: the transcript on the drawer's rail, Transcribe a window… (the app playing sound first). Today's finished ones (a minute or more, a line heard) are listed there, under Earlier today, each a click from read-only. While on: a red dot and Stop in the header of the pane heard (each pane of an app picked), on its workspace and tab, selected or not, and on the drawer's rail (click any for the drawer's lines and the time). The drawer's header shows the level and says Hearing speech, Listening or No sound for 30 s, with Stop, and ⋯ for Pause or Resume (also the palette and the menu bar's dot). Kept as Markdown in `transcripts_dir` (its header names the calendar's meetings on at the start): its path under the header opens it read-only |
+| Transcribe an app pane's audio (macOS 26) | ⌘⌃T starts on the focused app pane, and stops it from anywhere. Any app, in a pane or not: the transcript on the drawer's rail, Transcribe a window… (the app playing sound first). Today's finished ones (a minute or more, a line heard) are listed there, under Earlier today, each a click from read-only. While on: a red dot and Stop in the header of the pane heard (each pane of an app picked), on its workspace and tab, selected or not, and on the drawer's rail (click any for the drawer's lines and the time). The drawer's header shows the level and says Hearing speech, Listening or No sound for 30 s, with Stop, and ⋯ for Pause or Resume (also the palette and the menu bar's dot). Kept as Markdown in `transcripts_dir` (its header names the calendar's meetings on at the start): its path under the header opens it read-only |
+| Dictate | Hold Right ⌥ and talk: the words go into the new-task box, a reply or a terminal, heard on this Mac |
 | Point at something for a task ("this message", "this error") | ⌃⌥⌘Space, from any app: the pane in use freezes as a picture and a draft opens on the right. Drag to circle, ⇧-drag a box, ⌥-drag a line, click to type a note. ↵, type what you want, ↵ starts it (⌘⇧↵ for later). Esc leaves the picture; Esc in the title cancels the draft. The task keeps the pictures and the text under what you circled as its brief: [Capture](reference.md#capture) |
 | Report a bug in ottospace (`developer.ottospace_repo` set) | ⌃⌘B or the bug at the top right: drag a box round it, type a comment; Whole app; ⌘↵ sends it to an agent in a new worktree; Esc cancels |
 | Capture a second pane into the same draft | While drawing, click the other pane. Or press ⌃⌥⌘Space again |
@@ -268,6 +267,7 @@ restart, and the rest applies at once:
   "session_quiet_minutes": 3,
   "agent_models": { "claude": ["claude-opus-5-5"], "codex": ["gpt-6-astra"] },
   "agent_commands": { "claude": "ja claude" },
+  "account_switch": { "claude": "ja" },
   "capture_key": "ctrl-alt-cmd-space",
   "return_double_cmd": true,
   "capture": { "keep_images": true, "ax": true },
@@ -275,7 +275,7 @@ restart, and the rest applies at once:
   "apps_hidden": ["Music"],
   "suggest_dock_apps": true,
   "windows": [{ "app": "us.zoom.xos", "title": "Zoom Meeting", "do": "ignore" }],
-  "features": { "marks": false, "apps_section": false }
+  "features": { "routines": false, "ax_mode": false }
 }
 ```
 
@@ -283,7 +283,7 @@ A mistake in a key (one that does not exist, or a wrong value) shows in a toast:
 takes its default and the others still apply. If the file is not a JSON object at all, every
 setting takes its default.
 
-`sessions`: `false` reads no agent session files. `session_dirs` names where Claude Code and Codex keep them, if not `~/.claude` and `~/.codex`. `session_quiet_minutes`: a task adopted from a session moves to Needs you after the session has been quiet this long (default 3; 0 never). `agent_models`: the models `@` offers after each runner, as its CLI names them, in place of the built-in list. `agent_commands`: what your shell runs in place of a runner's program (`ja claude`: an alias works); only the file sets it.
+`sessions`: `false` reads no agent session files. `session_dirs` names where Claude Code and Codex keep them, if not `~/.claude` and `~/.codex`. `session_quiet_minutes`: a task adopted from a session moves to Needs you after the session has been quiet this long (default 3; 0 never). `agent_models`: the models `@` offers after each runner, as its CLI names them, in place of the built-in list. `agent_commands`: what your shell runs in place of a runner's program (`ja claude`: an alias works); only the file sets it. `account_switch`: what picks your account, put before it at each start (`ja`); with it, a chat a usage limit stopped offers Try another account.
 
 `apps`: the pinned apps, by name or bundle path. `apps_hidden`: Dock apps not to suggest. Pin, Unpin and Hide in Apps write these two and leave the rest of the file as it is. `suggest_dock_apps`: `false` lists no Dock apps.
 

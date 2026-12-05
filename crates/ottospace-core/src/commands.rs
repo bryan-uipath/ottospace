@@ -66,18 +66,28 @@ macro_rules! commands {
             /// The flag it is behind: off, it is not listed, nor is its menu item.
             pub fn feature(self) -> Option<Feature> {
                 match (self, self.group()) {
-                    (_, Group::Marks) => Some(Feature::Marks),
-                    (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
-                    (Command::FoldTab, _) => Some(Feature::MultiMonitor),
-                    (Command::NewWebPage, _) => Some(Feature::WebPanes),
+                    (Command::NewWebPage | Command::NewWebPageBelow | Command::WebTools | Command::WebToolsBelow, _) => {
+                        Some(Feature::WebPanes)
+                    }
                     (Command::ZoomOut, _) => Some(Feature::ZoomOut),
                     (Command::Decisions, _) => Some(Feature::Decisions),
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
+                    (Command::CommentAnywhere, _) => Some(Feature::CommentAnywhere),
+                    (Command::PauseRoutines, _) => Some(Feature::Routines),
                     (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {
                         Some(Feature::AgentMode)
                     }
+                    _ => None,
+                }
+            }
+
+            /// The flag that retires it: on, it is not listed, nor is its menu item.
+            pub fn retired_by(self) -> Option<Feature> {
+                match self {
+                    // Workspaces are switched with ⌘P and the Tasks tab (`docs/ai/pane-tabs.md`).
+                    Command::NextSpace | Command::PrevSpace => Some(Feature::PaneTabs),
                     _ => None,
                 }
             }
@@ -91,6 +101,9 @@ commands! {
     PickPane: "New Pane…", Panes;
     PickPaneDown: "New Pane Below…", Panes;
     NewWebPage: "New Web Page", Panes;
+    NewWebPageBelow: "New Web Page Below", Panes;
+    WebTools: "Inspect Page", Panes;
+    WebToolsBelow: "Inspect Page Below", Panes;
     ClosePane: "Close Pane", Panes;
     FocusLeft: "Focus Left", Panes;
     FocusRight: "Focus Right", Panes;
@@ -115,7 +128,6 @@ commands! {
     RenameTab: "Rename Tab", Tabs;
     FileExplorer: "File Explorer", Panes;
     ReviewChanges: "Review Changes", Panes;
-    FoldTab: "Fold Tab Out or In", Tabs;
     ZoomOut: "Zoom Out or In", View;
     NewTask: "New Task", Tasks;
     QuickNote: "Quick Note", Tasks;
@@ -132,6 +144,7 @@ commands! {
     HideSpace: "Hide", Tabs;
     GoHome: "Go to Home", Tabs;
     CapturePane: "Capture the Pane", Tasks;
+    CommentAnywhere: "Comment on Any Window", Tasks;
     TalkFocus: "Type in the Conversation", Tasks;
     EditMessage: "Edit Message in Editor", Tasks;
     DrawerToggle: "Open or Collapse the Drawer", Tasks;
@@ -149,6 +162,7 @@ commands! {
     MarkTab: "Mark Tab", Marks;
     MarkJump: "Go to Mark…", Marks;
     SidebarToggle: "Open or Collapse the Sidebar", View;
+    SidebarPin: "Pin or Float the Sidebar", View;
     ListMode: "Drive the Bar with the Keyboard", View;
     SneakMode: "Label the Controls", View;
     VisualMode: "Select with the Keyboard", View;
@@ -158,6 +172,7 @@ commands! {
     CalendarBack: "Previous Day in Calendar", View;
     CalendarForward: "Next Day in Calendar", View;
     CalendarToday: "Today in Calendar", View;
+    PauseRoutines: "Pause or Resume Routines", View;
     Transcribe: "Start or Stop Transcribing", View;
     AgentMenu: "Agent Mode…", Panes;
     AgentOff: "Agent Mode: Off", Panes;
@@ -191,7 +206,7 @@ pub struct Palette {
     pub tasks: Option<Vec<TaskChoice>>,
     /// Features…: the flags, each with whether it is on, not commands.
     pub features: Option<Vec<FeatureChoice>>,
-    /// The commands of features that are off: not listed.
+    /// The commands of features that are off, or retired by one on: not listed.
     #[serde(skip)]
     pub hidden: Vec<Command>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.

@@ -19,6 +19,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       copy_asks: {},
       copy_always: [],
       tabs: [{ id: 1, title: "Tab 1", space: { kind: "workbook", id: 1 } }],
+      stacks: [],
       active: 0,
       layout: null,
       focused: null,
@@ -51,9 +52,10 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       mark_input: null,
       capture: null,
       back_to: null,
-      brief: null,
       talk: null,
       talk_width: 480,
+      sidebar_width: 260,
+      sidebar_pinned: false,
       talk_wide: false,
       agents: [],
       features: [],
@@ -63,6 +65,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see" } }, default: "act", menu: null },
       ax_mode: { apps: [{ pid: 501, app: "Slack", by: "ottospace", filled: true, reasons: ["sneak"] }] },
+      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false },
       slots: {},
       offers: [],
       offer_list: null,
@@ -92,8 +95,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     window: [1907, 985, 1400, 900],
     window_active: false,
     displays: [{ id: 0, frame: [0, 0, 1728, 1117], scale: 2, main: true }],
-    out: [],
-    windows: [{ main: true, tab: null, display: 0, key: true, fill: false }],
     parking: [1919, 1079],
     return_key: null,
     version: "0.1.0 · local",
@@ -153,7 +154,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     sessions_bar: { count: 0, total: 0, range: "today", collapsed: true, rows: [], enabled: false, reads: 0, slow_reads: 0 },
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
-    routines_bar: { on: false, rows: [] },
+    routines_bar: { on: false, paused: false, rows: [] },
+    skills_bar: { on: false, workspace: false, rows: [] },
     filed: null,
     week_focus: null,
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
@@ -197,7 +199,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     row_menu: null,
     scrollbars: {},
     overflow: null,
-    capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null, brief: null },
+    capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null },
     bug: { icon: false, report: null, blanked: null, pixels: null, controls: null },
     spaces: [
       { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },
@@ -320,6 +322,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
               switcher: false,
             },
             working: { verb: "Pondering…", shimmer: false },
+            summary: null,
             btw: { offered: true, open: true, keys: false, asked: 2, answered: 1, synthetic: 0, failed: 0, waiting: true },
             asked_tags: 1,
             context: { items: 3, via: "server", tools: 7, briefed: false, folder: true, open: false },
@@ -333,8 +336,9 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         done: true,
         snooze: true,
         offered: false,
+        restart: false,
         tip: "I'm done: stop the agent, finish the task (⌘↵)",
-        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null },
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_done: null, offer_snooze: null, offer_restart: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -387,9 +391,18 @@ test("the field of each owner parses: the Apps section's filter too", () => {
 test("a web pane parses, and its flag: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "dictation"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
+  assert.deepEqual(parsed.state.features, ["web_panes", "routines"]);
+});
+
+test("task_names parses as a flag, and a task's name as its row's words", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, snoozed_until: null, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
+  assert.deepEqual(parsed.state.features, ["task_names"]);
+  assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {

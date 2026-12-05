@@ -11,8 +11,9 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them. Calendar only while a feed is
 /// set: `Model::sections`.
-pub const SECTIONS: [Section; 8] = [
+pub const SECTIONS: [Section; 9] = [
     Section::Repos,
+    Section::Skills,
     Section::Projects,
     Section::Tasks,
     Section::Routines,
@@ -71,6 +72,12 @@ impl Model {
             Some(RailFocus::Right(item)) => Target::DrawerRail(item),
             None if self.list.is_some() => Target::List(self.list.unwrap_or_default()),
             None if self.inspector.as_ref().is_some_and(|inspector| inspector.filtering) => Target::Inspector,
+            // A conversation in its pane (`pane_tabs`) is that pane's: its neighbours lie by the layout.
+            None if let Some(id) =
+                self.talk.as_ref().filter(|talk| talk.keys).and_then(|talk| self.talk_pane(&talk.task)) =>
+            {
+                Target::Pane(id)
+            }
             None if self.talk.as_ref().is_some_and(|talk| talk.keys) || self.drawer_compose() => Target::Drawer,
             None => self.focused.map_or(Target::Nothing, Target::Pane),
         }

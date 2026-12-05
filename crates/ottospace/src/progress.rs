@@ -394,9 +394,11 @@ pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
     let today = model.today(crate::day_start(now));
     let cards: serde_json::Map<String, serde_json::Value> = model
         .tasks
-        .inbox()
+        .list
         .iter()
-        .filter_map(|(_, task)| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
+        // The listed tasks, those snoozed for a time (under Snoozed) too.
+        .filter(|task| task.group().is_some() || (task.snoozed_until.is_some() && task.undone()))
+        .filter_map(|task| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
         .collect();
     serde_json::json!({
         "view": model.tasks_view,

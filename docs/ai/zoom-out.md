@@ -127,8 +127,7 @@ Chosen: a **miniature drawn live from what the shell already holds**, never a ne
   - anything else (a file viewer, an empty pane, a slot, Decisions): its header name over a plain
     body.
 - The current tab (`from`) has the accent ring and "you were here"; the selected tile a ring of
-  the focus colour. A tab out (`multi_monitor`) is a tile marked `out`: ↵ on it goes to its window,
-  as a click on its tab does.
+  the focus colour.
 - Rejected: a picture of ottospace's own window per tab (SCK of ourselves): it is a capture the
   user did not ask for, and a background tab is never drawn to take one.
 - **Cost**: while open, each frame paints every tab's terminals once more (rows × tabs shaped

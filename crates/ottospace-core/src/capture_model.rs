@@ -3,10 +3,11 @@
 
 use serde::Serialize;
 
-use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Source};
+use crate::ax::Frame;
+use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Shape, Shot, Source};
 use crate::complete::Enter;
 use crate::edit::Field;
-use crate::layout::Node;
+use crate::model::comment::ScreenWindow;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
 use crate::tasks::{MAX_TITLE, TaskId};
 
@@ -131,7 +132,9 @@ impl Model {
             | Kind::Explorer { .. }
             | Kind::Review { .. }
             | Kind::Decision
-            | Kind::Web { .. } => None,
+            | Kind::Web { .. }
+            | Kind::WebTools { .. }
+            | Kind::Conversation { .. } => None,
             Kind::Terminal => Some(Source::Terminal {
                 cwd: read.and_then(|f| f.cwd.clone()).or_else(|| pane.cwd.clone()),
                 program: read.and_then(|f| f.program.clone()),
@@ -149,17 +152,13 @@ impl Model {
         // Home's own tab is no tab on the bar.
         let tabs = self.tabs.iter().filter(|tab| tab.id != crate::model::HOME_TAB).map(|tab| tab.title.clone());
         let tabs = tabs.collect();
-        let panes = self.shown().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
+        let panes = self.shown_panes().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
         Open { tabs, panes }
     }
 
     /// What the draft's task would note as open, by what the shell last read.
     pub fn open_windows(&self) -> Option<Open> {
         self.capture.as_ref().map(|bar| self.open_now(&bar.facts))
-    }
-
-    fn shown(&self) -> Vec<PaneId> {
-        self.layout.as_ref().map(Node::leaves).unwrap_or_default()
     }
 
     pub(crate) fn capture_start(
@@ -176,7 +175,7 @@ impl Model {
         }
         // The picture is drawn over its pane: a live window would cover it. The way back is kept.
         self.back_to = self.live.or(self.back_to);
-        let target = pane.or(self.live).or(self.focused).filter(|id| self.shown().contains(id));
+        let target = pane.or(self.live).or(self.focused).filter(|id| self.shown_panes().contains(id));
         let source = target.and_then(|id| self.source_of(self.pane(id)?, &facts));
         // The box's ✎: the draft is the box's, which stays as it was (where it goes, a quick note).
         let pen = std::mem::take(&mut self.compose_pen);
@@ -225,7 +224,16 @@ impl Model {
                     bar.round = bar.round.or(Some(n));
                 }
                 let marks = Marks::default();
-                bar.materials.push(Material { n, pane, source, marks, content: None, picture: None, stale: false, at });
+                bar.materials.push(Material {
+                    n,
+                    pane: Some(pane),
+                    source,
+                    marks,
+                    content: None,
+                    picture: None,
+                    stale: false,
+                    at,
+                });
                 (bar.annotating, bar.typing) = (Some(n), false);
                 // Before anything else is told: the picture is of the pane as it is on show now.
                 // Visual mode's end scrolls its terminal to the bottom, and that comes after.
@@ -240,10 +248,69 @@ impl Model {
         self.leave_visual(effects);
     }
 
+    /// A comment's block, taken: a capture of a window ottospace does not host, its block a box
+    /// on the whole window's picture, its tree the text. It goes into the new-task box as a pill,
+    /// the box opening if it is closed; the shell takes the picture (`Effect::CommentShot`).
+    pub(crate) fn capture_block(
+        &mut self,
+        taken: BlockTaken,
+        (draft, word): (String, String),
+        images: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let w = taken.under.frame;
+        let named = self.capture.is_some() || crate::tasks::materials_dir(0, &word).is_some();
+        if !named || self.bar_draft().is_some() || w.w <= 0.0 || w.h <= 0.0 {
+            return;
+        }
+        // The box opens, or starts empty if someone else wrote in it: a brief's ask is the user's.
+        if self.compose.is_none() || (self.capture.is_none() && self.compose_theirs) {
+            self.open_box(String::new(), false, effects);
+            self.compose_theirs = false;
+        }
+        // A ✎ round still marking ends as ↵ ends it, with what it marked.
+        if self.pen_marking() {
+            self.pen_done(true, effects);
+        }
+        let at = self.now;
+        let bar = self.capture.get_or_insert_with(|| Collection {
+            draft,
+            typing: true,
+            materials: Vec::new(),
+            annotating: None,
+            asked: false,
+            images,
+            word,
+            facts: Vec::new(),
+            next: 0,
+            boxed: true,
+            round: None,
+        });
+        if bar.materials.len() >= MAX_MATERIALS {
+            return;
+        }
+        bar.next += 1;
+        let n = bar.next;
+        let shot = Shot { window: w, crop: 0.0, shown: [w.w, w.h] };
+        // The block in 0..1 of the window's picture, cut to it.
+        let Some(b) = capture::in_picture(&taken.block, &shot) else { return };
+        let mut marks = Marks::default();
+        marks.shapes.push(Shape::Box { rect: [b.x, b.y, b.w, b.h] });
+        let content = Content::App { root: taken.root, shot, truncated: taken.truncated };
+        let (source, window) = (taken.under.source, taken.under.id);
+        let material =
+            Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at };
+        bar.materials.push(material);
+        bar.typing = true;
+        effects.push(Effect::CommentShot { draft: bar.draft.clone(), material: n, window, size: [w.w, w.h] });
+    }
+
     pub(crate) fn capture_edit(&mut self, material: u32, effects: &mut Vec<Effect>) {
-        let shown = self.shown();
+        let shown = self.shown_panes();
         let Some(bar) = &mut self.capture else { return };
-        let Some(pane) = bar.material(material).map(|m| m.pane).filter(|pane| shown.contains(pane)) else { return };
+        let Some(pane) = bar.material(material).and_then(|m| m.pane).filter(|pane| shown.contains(pane)) else {
+            return;
+        };
         bar.stop_annotating();
         (bar.annotating, bar.typing) = (Some(material), false);
         self.leave(effects);
@@ -357,10 +424,9 @@ impl Model {
     }
 
     /// What must hold after every action: a draft has its title; a picture is annotated only
-    /// while its pane is on show and not live; the way back leads to a pane that is there; a
-    /// brief shows only with its task's tabs.
+    /// while its pane is on show and not live; the way back leads to a pane that is there.
     pub(crate) fn settle_capture(&mut self, effects: &mut Vec<Effect>) {
-        let (shown, live) = (self.shown(), self.live);
+        let (shown, live) = (self.shown_panes(), self.live);
         if self.compose.is_none() {
             self.capture_drop(effects);
         }
@@ -371,7 +437,7 @@ impl Model {
         }
         if let Some(bar) = &mut self.capture
             && let Some(n) = bar.annotating
-            && bar.material(n).is_none_or(|m| !shown.contains(&m.pane) || live == Some(m.pane))
+            && bar.material(n).is_none_or(|m| m.pane.is_none_or(|pane| !shown.contains(&pane) || live == Some(pane)))
         {
             bar.stop_annotating();
         }
@@ -384,27 +450,16 @@ impl Model {
             self.leave(effects);
         }
         self.back_to = self.back_to.filter(|pane| self.pane(*pane).is_some());
-        self.settle_brief();
-    }
-
-    /// A brief shows while its task has captures and is on show: its space, or its chat.
-    pub(crate) fn settle_brief(&mut self) {
-        let briefed = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| !task.materials.is_empty());
-        let shown = |id: &TaskId| {
-            self.tab_task() == Some(*id) || self.talk.as_ref().is_some_and(|talk| talk.task.task() == Some(*id))
-        };
-        self.brief = self.brief.filter(|id| shown(id) && briefed(id));
     }
 }
 
-/// How a capture's text shows in the state: its kind, not the text.
-pub(crate) fn content_word<S: serde::Serializer>(content: &Option<Content>, serializer: S) -> Result<S::Ok, S::Error> {
-    let word = content.as_ref().map(|content| match content {
-        Content::App { .. } => "app",
-        Content::Terminal { .. } => "terminal",
-        Content::Missing(_) => "missing",
-    });
-    word.serialize(serializer)
+/// A comment's block, as the core held it when the user's click took it.
+pub(crate) struct BlockTaken {
+    pub(crate) under: ScreenWindow,
+    pub(crate) root: crate::ax::Node,
+    pub(crate) truncated: bool,
+    /// Global points.
+    pub(crate) block: Frame,
 }
 
 #[cfg(test)]
@@ -797,19 +852,6 @@ mod tests {
         assert_eq!(m.tasks.get(1).map(|task| task.materials.clone()), Some(vec!["1-k3f9a2c41b7d/1.json".to_string()]));
         assert_eq!((m.capture.is_none(), m.compose.is_none(), m.mode()), (true, true, Mode::Normal));
         assert_eq!(m.tasks.get(1).map(|task| task.title_generated), Some(false), "its title was typed");
-        // Going to the task's tab shows its brief; with no tab of it on show the brief goes too.
-        m.update(Action::TabPlace { tab: None, at: crate::model::TabAt::End(crate::model::Owner::Task { id: 1 }) });
-        m.update(Action::NewTab);
-        m.update(Action::TaskGo { id: Some(1) });
-        assert_eq!(m.brief, Some(1));
-        m.update(Action::BriefClose);
-        m.update(Action::BriefShow { id: 1 });
-        assert_eq!(m.brief, Some(1));
-        // To the workspace it came from: Home takes no tab.
-        m.update(Action::TabPlace { tab: None, at: crate::model::TabAt::End(crate::model::Owner::Workbook { id: 1 }) });
-        assert_eq!(m.brief, None);
-        m.update(Action::BriefShow { id: 1 });
-        assert_eq!(m.brief, None, "its tabs are not on show");
         // A draft with a title and no capture is a plain task: nothing to keep.
         start(&mut m, Some(99));
         typed(&mut m, "plain");

@@ -95,8 +95,8 @@ fn read(dir: &Path, roots: &[String]) -> Option<Checkout> {
 /// How often the Mac's load is sampled.
 const USAGE_EVERY: Duration = Duration::from_secs(2);
 
-/// Samples the Mac's load on a thread of its own while `system_usage` is on, and wakes the loop
-/// only when what the bar draws changed. Dropped, the thread ends at its next sample.
+/// Samples the Mac's load on a thread of its own, and wakes the loop only when what the bar draws
+/// changed. Dropped, the thread ends at its next sample.
 pub struct UsageReader {
     reads: Receiver<Usage>,
     _alive: Sender<()>,
@@ -190,22 +190,18 @@ impl Workspace {
         }
     }
 
-    /// Starts or ends the sampler as `system_usage` says; takes its samples. A test run reads
-    /// its stand-in instead. Redraws when what is drawn changed.
+    /// Starts the sampler; takes its samples. A test run reads its stand-in instead. Redraws when
+    /// what is drawn changed.
     pub(crate) fn read_status_usage(&mut self, cx: &mut Context<Self>) {
-        let on = self.on(Feature::SystemUsage);
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let before = self.status_usage;
-        match (&self.usage_reader, on && !test) {
-            (None, true) => self.usage_reader = Some(UsageReader::new()),
-            (Some(_), false) => self.usage_reader = None,
-            _ => {}
+        if self.usage_reader.is_none() && !test {
+            self.usage_reader = Some(UsageReader::new());
         }
-        self.status_usage = match (on, test, &self.usage_reader) {
-            (false, ..) => Usage::default(),
-            (true, true, _) => test_usage(),
-            (true, false, Some(reader)) => reader.reads.try_iter().last().unwrap_or(self.status_usage),
-            (true, false, None) => self.status_usage,
+        self.status_usage = match (test, &self.usage_reader) {
+            (true, _) => test_usage(),
+            (false, Some(reader)) => reader.reads.try_iter().last().unwrap_or(self.status_usage),
+            (false, None) => self.status_usage,
         };
         if self.status_usage != before {
             cx.notify();
