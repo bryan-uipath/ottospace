@@ -65,7 +65,7 @@ when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chrom
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
-`osi install main --web` installs it (`docs/install.md`).
+`osi install main` installs it (`docs/install.md`).
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.
