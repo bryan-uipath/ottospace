@@ -149,6 +149,7 @@ mod scrollbar;
 mod seal;
 mod sessions;
 mod signal_pipe;
+mod skills;
 mod slide;
 mod slot_icon;
 mod slot_panes;
@@ -613,6 +614,7 @@ impl AssetSource for Assets {
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
+            "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -761,8 +763,9 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 8] = [
+const SECTIONS: [(Section, &str, &str); 9] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
+    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
@@ -818,6 +821,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Skills section, by its place in the list.
+    Skill(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -1367,6 +1372,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads the skills folders while the Skills section is open.
+    skills: skills::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1924,6 +1931,7 @@ impl Workspace {
                         this.tick_prs(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_skills(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -2149,6 +2157,7 @@ impl Workspace {
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            skills: skills::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -4996,6 +5005,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Skills section (`skills`): `on` while there is a home, `workspace` while the
+            // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
+            "skills_bar": self.skills_bar(),
             // Decisions filed from any source (`decision_sources`), null with the flag off: `open`,
             // `to_sort`, and each one's id, source, `via`, triage, status, revision, times and counts
             // of options and evidence. Never its words: `decision` gives those, labelled untrusted.
@@ -6669,6 +6681,13 @@ impl Workspace {
             Some(Section::Apps) => return Some(self.apps_child(at)),
             // The offer to put a mark back, if it shows, is above the rows.
             Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
+            // A heading over each runner's skills, drawn among the rows.
+            Some(Section::Skills) => {
+                let listed = &self.model.skills.listed;
+                let headings = listed.iter().take(at + 1).enumerate();
+                let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
+                return Some(at + headings);
+            }
             _ => return Some(at),
         }
         // The offer to undo, if it shows; how to add a task, if none is listed; then the headings
@@ -7508,6 +7527,7 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         let width = self.slides.sidebar;

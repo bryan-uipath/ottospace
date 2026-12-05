@@ -197,17 +197,20 @@ def made_up_repo(at, files, folders, deepest, empty=False):
 def copy_fixtures(name, root):
     """scripts/shots/<name>/ into the instance's folder; `_git` becomes `.git` (git keeps none).
     A folder `_slug-repos-app` is named as Claude Code names its sessions' folder for
-    `{ROOT}/repos/app`: the path, every character but letters and digits as `-`."""
+    `{ROOT}/repos/app`: the path, every character but letters and digits as `-`. A link stays a
+    link, to the same (relative) target."""
     src = os.path.join(SCENARIOS, name)
     if not os.path.isdir(src):
         return
     slug = re.sub(r"[^A-Za-z0-9]", "-", root)
     named = lambda p: ".git" if p == "_git" else slug + p[5:] if p.startswith("_slug") else p
-    for dirpath, _, files in os.walk(src):
+    for dirpath, dirs, files in os.walk(src):
         rel = os.path.relpath(dirpath, src)
         to = os.path.normpath(os.path.join(root, *[named(p) for p in rel.split(os.sep)]))
         os.makedirs(to, exist_ok=True)
-        for file in files:
+        for link in [p for p in dirs + files if os.path.islink(os.path.join(dirpath, p))]:
+            os.symlink(os.readlink(os.path.join(dirpath, link)), os.path.join(to, named(link)))
+        for file in [f for f in files if not os.path.islink(os.path.join(dirpath, f))]:
             with open(os.path.join(dirpath, file), "rb") as f:
                 data = f.read()
             try:

@@ -21,6 +21,7 @@ const APPS_SECTION: (&str, &str) = ("OTTOSPACE_FEATURES", "apps_section");
 const BOTH: (&str, &str) = ("OTTOSPACE_FEATURES", "marks,apps_section");
 const PROJECTS: (&str, &str) = ("OTTOSPACE_FEATURES", "projects");
 const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
+const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const DECISION_SOURCES: (&str, &str) = ("OTTOSPACE_FEATURES", "decision_sources");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
@@ -74,6 +75,8 @@ impl Otto {
             .env_remove("OTTOSPACE_HOME")
             // Every feature as by default, unless the test names its flags.
             .env_remove("OTTOSPACE_FEATURES")
+            // Never read skills unless the test names a home of its own.
+            .env_remove("OTTOSPACE_SKILLS_HOME")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
@@ -23403,6 +23406,93 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     assert!(reply.to_string().contains("feature off: routines"), "{reply}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_opens_one() {
+    // A made-up home: a skill of any agent's, Claude's own and a link to the shared one, Codex's,
+    // a plugin's; and a listed repository with a skill of its own.
+    let root = support::temp(&format!("ottospace-e2e-skills-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let root = {
+        std::fs::create_dir_all(&root).unwrap();
+        root.canonicalize().unwrap()
+    };
+    let (home, repo) = (root.join("home"), root.join("app"));
+    let skill = |dir: PathBuf, name: &str| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\ndescription: Made up.\n---\n")).unwrap();
+    };
+    skill(home.join(".agents/skills/made-up-shared"), "made-up-shared");
+    skill(home.join(".claude/skills/made-up-tidy"), "made-up-tidy");
+    std::os::unix::fs::symlink(home.join(".agents/skills/made-up-shared"), home.join(".claude/skills/made-up-shared"))
+        .unwrap();
+    skill(home.join(".codex/skills/made-up-review"), "made-up-review");
+    let plugin = root.join("plugin");
+    skill(plugin.join("skills/made-up-lint"), "made-up-lint");
+    let installed = json!({"version": 2, "plugins": {"tools@made-up": [{"scope": "user", "installPath": plugin}]}});
+    std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+    std::fs::write(home.join(".claude/plugins/installed_plugins.json"), installed.to_string()).unwrap();
+    fake_repo(&repo);
+    skill(repo.join(".claude/skills/made-up-repo"), "made-up-repo");
+    let (home_s, repo_s) = (home.to_str().unwrap(), repo.to_str().unwrap());
+    let env = [("OTTOSPACE_SKILLS_HOME", home_s), ("OTTOSPACE_REPOS", repo_s), SKILLS];
+    let otto = Otto::launch_with("skills-1", &env);
+
+    // On, nothing read before the section opens.
+    assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"], json!({"on": true, "workspace": false, "rows": []}));
+    otto.call(json!({"cmd": "section", "section": "skills"}));
+    let drawn = |o: &Otto, n: usize| {
+        let bar = o.call(json!({"cmd": "state"}))["skills_bar"].clone();
+        let rows = bar["rows"].as_array()?.clone();
+        (rows.len() == n && rows.iter().all(|row| !row["row"].is_null())).then_some((bar, rows))
+    };
+    let (_, rows) = otto.wait_for("five skills drawn", |o| drawn(o, 5));
+    let kinds: Vec<(&str, &str, bool)> = rows
+        .iter()
+        .map(|r| (r["runner"].as_str().unwrap(), r["scope"].as_str().unwrap(), r["linked"] == true))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("agents", "global", false),
+            // By name: the link to the shared one, then Claude's own.
+            ("claude", "global", true),
+            ("claude", "global", false),
+            ("codex", "global", false),
+            ("plugins", "global", false),
+        ]
+    );
+    let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up"), "no name in the state");
+
+    // A tab in the repository: its skill listed first under Claude, as the workspace's.
+    otto.call(json!({"cmd": "open_repo", "path": repo_s}));
+    let (bar, rows) = otto.wait_for("the workspace's skill drawn", |o| drawn(o, 6));
+    assert_eq!(bar["workspace"], true);
+    assert_eq!((rows[1]["runner"].as_str(), rows[1]["scope"].as_str()), (Some("claude"), Some("workspace")));
+
+    // A click on Codex's skill opens its SKILL.md in a viewer.
+    otto.click(at(rect(&rows[4]["row"]), 0.3, 0.5), 1);
+    let file = home.join(".codex/skills/made-up-review/SKILL.md").to_string_lossy().into_owned();
+    otto.wait_for("the skill's file open", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": file})).then_some(())
+    });
+    drop(otto);
+
+    // The flag off: no cell, and the section answers so.
+    let otto = Otto::launch_with("skills-2", &[("OTTOSPACE_SKILLS_HOME", home_s)]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "skills"}).to_string());
+    assert!(reply.to_string().contains("feature off: skills"), "{reply}");
+    drop(otto);
+    // No home named: none read, no cell.
+    let otto = Otto::launch_with("skills-3", &[SKILLS]);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

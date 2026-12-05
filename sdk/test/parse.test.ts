@@ -155,6 +155,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, rows: [] },
+    skills_bar: { on: false, workspace: false, rows: [] },
     filed: null,
     week_focus: null,
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
