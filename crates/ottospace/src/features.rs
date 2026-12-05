@@ -65,4 +65,12 @@ impl Workspace {
     pub fn on(&self, feature: Feature) -> bool {
         self.model.features.on(feature)
     }
+
+    /// ⌘} / ⌘{: the focused pane's next tab with `pane_tabs`, else the space's.
+    pub fn tab_step(&self, delta: i32) -> Action {
+        match self.on(Feature::PaneTabs) {
+            true => Action::PaneTabStep { delta },
+            false => Action::CycleTab { delta },
+        }
+    }
 }

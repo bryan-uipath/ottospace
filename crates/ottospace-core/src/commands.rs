@@ -71,6 +71,15 @@ macro_rules! commands {
                     _ => None,
                 }
             }
+
+            /// The flag that retires it: on, it is not listed, nor is its menu item.
+            pub fn retired_by(self) -> Option<Feature> {
+                match self {
+                    // Workspaces are switched with ⌘P and the Tasks tab (`docs/ai/pane-tabs.md`).
+                    Command::NextSpace | Command::PrevSpace => Some(Feature::PaneTabs),
+                    _ => None,
+                }
+            }
         }
     };
 }
@@ -82,6 +91,8 @@ commands! {
     PickPaneDown: "New Pane Below…", Panes;
     NewWebPage: "New Web Page", Panes;
     NewWebPageBelow: "New Web Page Below", Panes;
+    WebTools: "Inspect Page", Panes;
+    WebToolsBelow: "Inspect Page Below", Panes;
     ClosePane: "Close Pane", Panes;
     FocusLeft: "Focus Left", Panes;
     FocusRight: "Focus Right", Panes;
@@ -139,6 +150,7 @@ commands! {
     MarkTab: "Mark Tab", Marks;
     MarkJump: "Go to Mark…", Marks;
     SidebarToggle: "Open or Collapse the Sidebar", View;
+    SidebarPin: "Pin or Float the Sidebar", View;
     ListMode: "Drive the Bar with the Keyboard", View;
     SneakMode: "Label the Controls", View;
     VisualMode: "Select with the Keyboard", View;
@@ -181,7 +193,7 @@ pub struct Palette {
     pub tasks: Option<Vec<TaskChoice>>,
     /// Features…: the flags, each with whether it is on, not commands.
     pub features: Option<Vec<FeatureChoice>>,
-    /// The commands of features that are off: not listed.
+    /// The commands of features that are off, or retired by one on: not listed.
     #[serde(skip)]
     pub hidden: Vec<Command>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
