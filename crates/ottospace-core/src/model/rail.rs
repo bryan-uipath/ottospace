@@ -466,9 +466,10 @@ mod tests {
         m.update(Action::CloseSidebar);
         assert_eq!(m.sidebar_toggled(), Section::Tasks);
         // A section no longer on the rail: its first.
-        m.update(Action::ToggleSection { section: Section::Marks });
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() });
+        m.update(Action::ToggleSection { section: Section::Routines });
         m.update(Action::CloseSidebar);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Marks, false) });
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::Routines, false) });
         assert_eq!(m.sidebar_toggled(), Section::Repos);
     }
 

@@ -109,7 +109,7 @@ fn filter_rows() -> Div {
         let row = crate::dialog::filter_row(id(format!("filter-one-{name}")), selected);
         case(format!("one line {name}"), width(row.child(crate::cut_text("Terminal Right").flex_1()).child("⌘D")))
     });
-    let flags = [(Feature::Decisions, true), (Feature::Marks, false)];
+    let flags = [(Feature::Decisions, true), (Feature::Routines, false)];
     let two = looks.into_iter().zip(flags).enumerate().map(|(at, ((selected, name), (feature, on)))| {
         let row = crate::dialog::filter_row(id(format!("filter-two-{name}")), selected);
         let row = crate::commands::flag_row(row, 1000 + at, &FeatureChoice { feature, on });

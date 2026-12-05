@@ -17,7 +17,7 @@ pub fn startup() -> Features {
 }
 
 /// The features on as `settings` say, or in a test run as `OTTOSPACE_FEATURES` lists them
-/// (`marks,apps_section`), which no other run reads, and which wins over the file. A test run
+/// (`routines,ax_mode`), which no other run reads, and which wins over the file. A test run
 /// that names none has only those its file turns on: a preview flag is off there too.
 fn of(settings: &Settings) -> Features {
     match listed().map(|list| Features::parse_list(&list)) {
