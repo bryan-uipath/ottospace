@@ -268,12 +268,11 @@ impl Gen<'_> {
         self.rng.coin().then(|| self.rng.pick(&[0, 1, 2, 5, usize::MAX]))
     }
 
-    /// What a reorder drag carries: a workbook's row, a space, a repository or a project, there or not.
+    /// What a reorder drag carries: a space, a repository or a project, there or not.
     fn reorder_item(&mut self) -> ReorderItem {
-        match self.rng.below(4) {
-            0 => ReorderItem::Workbook { id: self.workbook() },
+        match self.rng.below(3) {
             1 => ReorderItem::Repo { path: self.repo_path() },
-            2 => ReorderItem::Project { path: self.project_path() },
+            0 => ReorderItem::Project { path: self.project_path() },
             _ => {
                 let shown: Vec<Owner> = self.m.shown_spaces().iter().map(|space| space.of.clone()).collect();
                 let of = if self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
@@ -318,9 +317,9 @@ impl Gen<'_> {
         }
     }
 
-    /// A row for `RowMenu`: mostly a workbook's or one of its tabs', listed or not; or the transcript's header.
+    /// A row for `RowMenu`: mostly a workspace's item on the top row, there or not; or another's.
     fn menu_row(&mut self) -> MenuOf {
-        match self.rng.below(11) {
+        match self.rng.below(10) {
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
@@ -328,12 +327,10 @@ impl Gen<'_> {
             ),
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
-            1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
-            3 => MenuOf::Space(self.workbook()),
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
-            _ => ListRow::Workbook(self.workbook()).into(),
+            _ => MenuOf::Space(self.workbook()),
         }
     }
 
@@ -1225,7 +1222,7 @@ const MAKERS: &[Make] = &[
     |g| Action::Enter { pane: g.pane() },
     |_| Action::Leave,
     |g| {
-        let section = g.rng.pick(&[Section::Apps, Section::Workbook, Section::Tasks, Section::Repos, Section::Marks]);
+        let section = g.rng.pick(&[Section::Apps, Section::Tasks, Section::Repos, Section::Marks]);
         Action::ToggleSection { section }
     },
     |_| Action::CloseSidebar,
@@ -2084,7 +2081,6 @@ const MAKERS: &[Make] = &[
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookSave { uid: g.rng.pick(BOOK_UIDS).to_string(), cwds: g.read(DIRS), histories: g.histories() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
-    |g| Action::WorkbookAddTab { workbook: g.workbook(), cwds: g.read(DIRS), histories: g.histories() },
     |g| Action::WorkbookSaveAll {
         uid: g.rng.pick(BOOK_UIDS).to_string(),
         cwds: g.read(DIRS),
@@ -2094,7 +2090,6 @@ const MAKERS: &[Make] = &[
     |g| Action::WorkbookEdit { workbook: g.workbook(), tab: g.book_tab() },
     |g| Action::TabEdit { tab: g.rng.coin().then(|| g.tab_id()) },
     |g| Action::WorkbookRemove { workbook: g.workbook(), tab: g.book_tab() },
-    |g| Action::WorkbookFold { workbook: g.workbook() },
     |g| Action::WorkbookKeep { workbook: g.workbook() },
     |g| Action::RowMenu { row: g.menu_row(), dots: g.dots(), keys: g.rng.coin() },
     |g| Action::RowMenuDrawn { dots: g.dots() },
@@ -2102,7 +2097,6 @@ const MAKERS: &[Make] = &[
     |g| Action::RowMenuChoose { index: g.rng.coin().then(|| g.rng.below(3)) },
     |_| Action::RowMenuClose,
     |_| Action::WorkbookUndo,
-    |g| Action::WorkbookReopen { workbook: g.workbook() },
     |g| Action::SetAgents {
         claude: g.names(AGENTS, 2),
         codex: Vec::new(),
@@ -2780,7 +2774,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::WorkbookOpen { .. }
             // A closed temporary workspace's Undo: it is back, selected.
             | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. }
             | Action::ListUndo
             | Action::ListChoose { .. }
             // Go to's ↵: a place's own row's step.
@@ -3162,10 +3155,6 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     ensure!(books.is_sorted(), "the row's workspaces are not in the list's order: {books:?}");
     let Some(Reorder { item, to }) = m.reorder() else { return Ok(()) };
     let len = match item {
-        ReorderItem::Workbook { id } => {
-            ensure!(m.workbooks.listed().any(|book| book.id == *id), "a drag carries workbook {id}, not listed");
-            m.workbooks.listed().count()
-        }
         ReorderItem::Space { of } => {
             let shown = m.shown_spaces().iter().any(|space| space.of == *of);
             ensure!(shown && *of != Owner::Home && *to >= 1, "a drag carries space {of:?} to {to}");
@@ -4649,7 +4638,6 @@ fn check_state(m: &Model) -> Result<(), String> {
     let _ = (m.keyboard_terminal(), m.due(m.now), m.followed_sessions(), m.compose_read(), m.needs());
     let _ = (m.workbook_rows(), m.workbook_save_refusal(), m.workbook_of_tab(), m.workbooks.offered());
     let _: Vec<Vec<String>> = m.workbooks.list.iter().map(|book| m.workbook_gone(book.id, None)).collect();
-    let _: Vec<Option<String>> = m.workbooks.list.iter().map(|book| m.workbook_add_refusal(book.id)).collect();
     let _ = m.workbook_save_all_refusal();
     // A terminal's saved history is kept, and never shown in the state: the rows count it only.
     let rows = serde_json::to_string(&m.workbook_rows()).unwrap_or_default();
@@ -4970,6 +4958,7 @@ impl Run {
         let beside = (m.compose_modal() && m.mode() == Mode::Compose && !m.keys && gated.is_none())
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
+        let users_line = m.compose.clone().filter(|_| !m.compose_theirs);
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
@@ -5301,10 +5290,15 @@ impl Run {
         // line, its cursor and the keyboard; anyone else's waits. No click beside it loses the
         // line: it stays, or is put aside for the box's next opening.
         // A line of the user's put aside stays there until a box takes it back, or a later line
-        // of the user's is put aside: never for an empty line or a client's.
+        // of the user's is put aside: never for an empty line or a client's. That later line may
+        // be taken back in the same step (a new empty place's box opens with it).
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
-            ensure!(aside || m.compose.as_ref() == Some(&line), "{origin:?}'s {action:?} lost the line put aside");
+            let later = m.compose.is_some() && m.compose == users_line;
+            ensure!(
+                aside || later || m.compose.as_ref() == Some(&line),
+                "{origin:?}'s {action:?} lost the line put aside"
+            );
         }
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
@@ -5329,7 +5323,6 @@ impl Run {
                     | Action::RepoClick { .. }
                     | Action::MarkGo { .. }
                     | Action::WorkbookOpen { .. }
-                    | Action::WorkbookAddTab { .. }
                     | Action::AppsFilter { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
@@ -5505,14 +5498,8 @@ impl Run {
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
-            let undone = matches!(
-                action,
-                Action::TaskUndo
-                    | Action::ListUndo
-                    | Action::WorkbookUndo
-                    | Action::WorkbookReopen { .. }
-                    | Action::DoneUndo
-            );
+            let undone =
+                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
             ensure!(
@@ -5594,14 +5581,8 @@ impl Run {
                 action,
                 Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
             );
-            let undone = matches!(
-                action,
-                Action::TaskUndo
-                    | Action::ListUndo
-                    | Action::WorkbookUndo
-                    | Action::WorkbookReopen { .. }
-                    | Action::DoneUndo
-            );
+            let undone =
+                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
                 "{origin:?}'s {action:?} bound a workspace"
@@ -10474,7 +10455,7 @@ fn seed_4049_no_pane_is_dropped_out_of_a_closing_workspace() {
         by(Origin::Socket, Action::Split { axis: Axis::Right, kind: Kind::Empty }),
         Action::SpaceHide { index: None }.into(),
         Action::OpenRepo { path: "İ>y".into(), axis: Axis::Right }.into(),
-        Action::WorkbookReopen { workbook: 1 }.into(),
+        Action::WorkbookUndo.into(),
         Action::SpaceOpen { space: Owner::Workbook { id: 2 } }.into(),
         by(Origin::System, Action::RepoClick { path: "/code/canvas".into(), axis: Axis::Right }),
         Action::SpaceHide { index: None }.into(),
@@ -11479,6 +11460,42 @@ fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
         Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// With the box at an empty place's foot: the user's later line put aside over the one kept, and
+/// taken back by the new workspace's empty place in the same step. The check took it for a loss.
+#[test]
+fn seed_1104_a_later_line_put_aside_and_taken_back_in_one_step() {
+    replay(&[
+        Action::Open {
+            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        set_features(&[
+            "marks",
+            "transcripts",
+            "decisions",
+            "code_city",
+            "projects",
+            "terminal_tasks",
+            "zoom_out",
+            "city_live_layer",
+            "review",
+            "city_behind",
+            "system_usage",
+            "routines",
+            "place_box",
+            "ax_mode",
+        ])
+        .sent_by(Origin::User),
+        Action::OpenCompose { text: ">app\t$deploy\tzoom\t@claude".into() }.sent_by(Origin::User),
+        Action::TabEdit { tab: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "##x#".into() }.sent_by(Origin::User),
+        Action::WorkbookNew { uid: "00000000000000a2".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

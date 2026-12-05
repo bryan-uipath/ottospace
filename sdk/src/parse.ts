@@ -335,7 +335,7 @@ function mode(value: unknown, at: string): Mode {
 }
 
 function section(value: unknown, at: string): Section {
-  if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
+  if (value === "apps" || value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   throw wrong(at, "a section", value);
 }
@@ -744,11 +744,10 @@ function reorder(value: unknown, at: string): { item: ReorderItem; to: number } 
   const o = fields(value, at);
   const item = fields(o.item, `${at}.item`);
   let carried: ReorderItem;
-  if (item.kind === "workbook") carried = { kind: "workbook", id: num(item.id, `${at}.item.id`) };
-  else if (item.kind === "space") carried = { kind: "space", of: owner(item.of, `${at}.item.of`) };
+  if (item.kind === "space") carried = { kind: "space", of: owner(item.of, `${at}.item.of`) };
   else if (item.kind === "repo") carried = { kind: "repo", path: str(item.path, `${at}.item.path`) };
   else if (item.kind === "project") carried = { kind: "project" };
-  else throw wrong(`${at}.item.kind`, "workbook, space, repo or project", item.kind);
+  else throw wrong(`${at}.item.kind`, "space, repo or project", item.kind);
   return { item: carried, to: num(o.to, `${at}.to`) };
 }
 
@@ -2160,14 +2159,13 @@ function mark(value: unknown, at: string): Mark {
   };
 }
 
-function closingWorkbook(value: unknown, at: string): { id: number; name: string; undo: Rect | null } {
+function closingWorkbook(value: unknown, at: string): { id: number; name: string } {
   const o = fields(value, at);
-  return { id: num(o.id, `${at}.id`), name: str(o.name, `${at}.name`), undo: orNull(rect)(o.undo, `${at}.undo`) };
+  return { id: num(o.id, `${at}.id`), name: str(o.name, `${at}.name`) };
 }
 
 function workbook(value: unknown, at: string): Workbook {
   const o = fields(value, at);
-  const buttons = fields(o.buttons, `${at}.buttons`);
   const pane = (value: unknown, at: string): WorkbookPane => {
     const p = fields(value, at);
     const kind = p.kind;
@@ -2181,15 +2179,12 @@ function workbook(value: unknown, at: string): Workbook {
   };
   const tab = (value: unknown, at: string): WorkbookTab => {
     const t = fields(value, at);
-    const words = fields(t.buttons, `${at}.buttons`);
     return {
       title: str(t.title, `${at}.title`),
       panes: list(pane)(t.panes, `${at}.panes`),
       summary: str(t.summary, `${at}.summary`),
       open: bool(t.open, `${at}.open`),
       tab: orNull(num)(t.tab, `${at}.tab`),
-      row: orNull(rect)(t.row, `${at}.row`),
-      buttons: { menu: orNull(rect)(words.menu, `${at}.buttons.menu`) },
     };
   };
   return {
@@ -2200,13 +2195,7 @@ function workbook(value: unknown, at: string): Workbook {
     open: bool(o.open, `${at}.open`),
     tab: orNull(num)(o.tab, `${at}.tab`),
     tabs: list(tab)(o.tabs, `${at}.tabs`),
-    unfolded: bool(o.unfolded, `${at}.unfolded`),
     task: orNull(num)(o.task, `${at}.task`),
-    row: orNull(rect)(o.row, `${at}.row`),
-    buttons: {
-      fold: orNull(rect)(buttons.fold, `${at}.buttons.fold`),
-      menu: orNull(rect)(buttons.menu, `${at}.buttons.menu`),
-    },
   };
 }
 
@@ -2239,7 +2228,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
+      "rename", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",
@@ -2255,7 +2244,6 @@ function rowMenu(value: unknown, at: string): RowMenu {
   };
   return {
     workbook: orNull(num)(o.workbook, `${at}.workbook`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
     space: bool(o.space, `${at}.space`),
     transcript: bool(o.transcript, `${at}.transcript`),
     worktree: orNull(str)(o.worktree, `${at}.worktree`),

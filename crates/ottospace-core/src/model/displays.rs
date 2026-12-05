@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(space_tabs_of(&m, &space), [1, stand_in], "a hide changes no tab");
         m.update(Action::TabOut { tab: Some(1) });
         assert!(m.tabs_out().is_empty() && m.workbooks.closing(book), "its tab stays in");
-        m.update(Action::WorkbookReopen { workbook: book });
+        m.update(Action::WorkbookUndo);
         assert_eq!(space_tabs_of(&m, &space), [1]);
     }
 

@@ -509,8 +509,8 @@ mod tests {
         fn off_a_feature_has_no_rail_cell_section_key_or_command() {
             let mut m = terminal();
             m.update(set(Features::default()));
-            // Repos, Tasks, Workbook: no Apps, no Marks.
-            assert_eq!(m.sections(), [Section::Repos, Section::Tasks, Section::Workbook]);
+            // Repos, Tasks: no Apps, no Marks.
+            assert_eq!(m.sections(), [Section::Repos, Section::Tasks]);
             for section in [Section::Marks, Section::Apps] {
                 assert!(m.update(Action::ToggleSection { section }).is_empty());
                 assert_eq!(m.sidebar, None);

@@ -139,7 +139,6 @@ commands! {
     StopAgent: "Stop the Agent", Tasks;
     DialToggle: "Toggle Agent Dial", Tasks;
     SaveWorkbook: "Save Tab as Workspace", Workbook;
-    AddTabToWorkbook: "Add Tab to Workspace…", Workbook;
     SaveAllWorkbook: "Save All Tabs as Workspace", Workbook;
     KeepWorkbook: "Keep Workspace", Workbook;
     AddToRepos: "Add Folder to Repos", Panes;

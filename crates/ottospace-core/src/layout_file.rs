@@ -37,7 +37,7 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
     /// The left section that was open.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_section")]
     pub section: Option<Section>,
     #[serde(default)]
     pub drawer: Drawer,
@@ -245,6 +245,11 @@ fn empty_unknown_kinds(value: &mut serde_json::Value) {
             *kind = serde_json::json!({ "type": "empty" });
         }
     }
+}
+
+/// The open section, if this build has it: one it does not (`workbook`, since removed) is none.
+fn known_section<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<Section>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(read)?).ok().flatten())
 }
 
 /// The text of `layout.json`.
@@ -1497,6 +1502,16 @@ mod tests {
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
         assert_eq!((m.sidebar, r.sidebar), (Some(Section::Apps), None));
+    }
+
+    /// A file of a build with the Workspaces section, open: it reads, with none open.
+    #[test]
+    fn a_section_this_build_has_not_is_none() {
+        let mut file = serde_json::to_value(workspace().layout_file(&[], &[], 0)).expect("json");
+        file["section"] = "workbook".into();
+        assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(None));
+        file["section"] = "tasks".into();
+        assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(Some(Section::Tasks)));
     }
 
     #[test]

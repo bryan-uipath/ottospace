@@ -1398,8 +1398,7 @@ fn a_workbook_hosts_its_apps_window_again_beside_its_terminal() {
     assert_eq!(alone["spaces"][1]["glyph"], json!({"kind": "app", "name": CANARY}), "{}", alone["spaces"]);
     let beside = otto.call(json!({"cmd": "split"}));
     assert_eq!(beside["spaces"][1]["glyph"], json!({"kind": "name"}));
-    user_key("cmd-shift-s");
-    let saved = user_key("enter");
+    let saved = user_key("cmd-shift-s");
     let book = &saved["workbooks"][0];
     // Kinds and the app; a terminal's kept history (`lines`, `· history`) depends on what its shell printed.
     let saved_panes: Vec<(&Value, &Value)> =
@@ -1408,15 +1407,12 @@ fn a_workbook_hosts_its_apps_window_again_beside_its_terminal() {
     let summary = book["summary"].as_str().unwrap_or_default();
     assert!(summary.starts_with(&format!("1 terminal · {CANARY}")) && book["open"] == json!(true), "{book}");
 
-    // Its tab closes: the window goes back to the app. The row opens it again: the same
+    // Its tab closes: the window goes back to the app. Go-to (⌘P) opens it again: the same
     // split, the app's window in its pane (no title is kept to find it by) and a new shell.
     let closed = otto.call(json!({"cmd": "close_tab", "index": 0}));
     assert_eq!((kinds(&closed), closed["hosted"].as_object().map(|h| h.len())), (vec![], Some(0)));
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    let row = wait_for("the workbook's row", || rect(&state()["workbooks"][0]["row"]));
-    for action in ["down", "up"] {
-        let [x, y] = middle(row);
-        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "as": "user"}));
+    for keys in ["cmd-p", "w o r k", "enter"] {
+        user_key(keys);
     }
     let built =
         wait_for("the window in the workbook's pane", || Some(state()).filter(|s| kinds(s) == ["app", "terminal"]));

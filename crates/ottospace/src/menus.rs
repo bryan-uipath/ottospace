@@ -57,7 +57,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Rename Tab", crate::commands::RenameTab),
                 item("Move Tab to…", MoveTabToTask),
                 item("Save Tab as Workspace", SaveWorkbook),
-                item("Add Tab to Workspace…", AddTabToWorkbook),
                 item("Save All Tabs as Workspace", SaveAllWorkbook),
                 item("Keep Workspace", KeepWorkbook),
                 MenuItem::separator(),

@@ -174,7 +174,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
+export type Section = "apps" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "marks"
@@ -477,8 +477,8 @@ export type Owner =
   /** Decisions (the `decisions` flag): ephemeral, never kept. */
   | { kind: "decisions" };
 
-/** What the user's reorder drag carries: a row of the Workspaces section, or a space of the top row (never Home's). */
-export type ReorderItem = { kind: "workbook"; id: number } | { kind: "space"; of: Owner } | { kind: "repo"; path: string }
+/** What the user's reorder drag carries: a space of the top row (never Home's), or a Repos entry. */
+export type ReorderItem = { kind: "space"; of: Owner } | { kind: "repo"; path: string }
   /** A Projects row: never its path. */
   | { kind: "project" };
 
@@ -1532,17 +1532,13 @@ export interface WorkbookTab {
   /** It is open now: `tab` is that tab's `id`. */
   open: boolean;
   tab: number | null;
-  /** Where the Workspaces section drew its row (while unfolded), or null; `menu`: its …, while it shows (the pointer on the row, list mode's selection, or its menu open). */
-  row: Rect | null;
-  buttons: { menu: Rect | null };
 }
 
 /** The open menu of a row of the bar (its …), or of the drawer's transcript header (its ⋯): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
 export interface RowMenu {
-  /** The workspace whose row it is of; `tab`: that tab's row, by place. */
+  /** The workspace whose item on the top row it is of. */
   workbook: number | null;
-  tab: number | null;
-  /** The workspace's item on the top row's (Rename; a temporary one's also Keep), not its row's. */
+  /** The workspace's item on the top row's (Rename; a temporary one's also Keep). */
   space: boolean;
   /** The transcript header's: Pause, or Resume while paused. */
   transcript: boolean;
@@ -1558,7 +1554,7 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed). */
   items: {
-    item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
+    item: "rename" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model";
@@ -1581,13 +1577,8 @@ export interface Workbook {
   open: boolean;
   tab: number | null;
   tabs: WorkbookTab[];
-  /** Its tabs are listed under its row. */
-  unfolded: boolean;
   /** The task it is bound to (started in it by the user's ↵): its space on the top row is that task's, until the task is dismissed. Null: none. */
   task: number | null;
-  /** Where the Workspaces section drew its row, or null; `fold`: its ▸; `menu`: its …, while it shows (the pointer on the row, list mode's selection, or its menu open). */
-  row: Rect | null;
-  buttons: { fold: Rect | null; menu: Rect | null };
 }
 
 /** A mark: a named, saved way back to a pane or a tab. */
@@ -2651,7 +2642,7 @@ export interface Snapshot {
   /** The user's workspaces, by name. Only the user makes, saves, opens, renames or deletes one. */
   workbooks: Workbook[];
   /** Temporary workspaces the user closed, each with its own Undo (the user's alone) until its time is up. */
-  workbooks_closing: Array<{ id: number; name: string; undo: Rect | null }>;
+  workbooks_closing: Array<{ id: number; name: string }>;
   /** What the toast offers to take back (`kind` `undo`), while it offers. */
   workbook_offer: "deleted" | "updated" | "closed" | null;
   /** The open menu of a row of the bar, or null. */
