@@ -985,6 +985,9 @@ impl Model {
                 if let Kind::Web { .. } = pane.kind {
                     return Err("a web pane is not marked: its page is kept with its tab".into());
                 }
+                if let Kind::WebTools { .. } = pane.kind {
+                    return Err("a page's DevTools end with its page: nothing to mark".into());
+                }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a
                 // directory that is not absolute.

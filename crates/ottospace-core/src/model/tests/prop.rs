@@ -8434,6 +8434,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
+#[test]
+fn seed_1663_a_pages_devtools_are_not_marked() {
+    replay(&[
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
+        Action::WebTools { axis: Axis::Right }.sent_by(Origin::User),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('c'), uid: "u1".into(), cwds: vec![] }
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// Filing with `place_box` on and no agent to start arrives at the task's empty tab: its box opens there.
 #[test]
 fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
