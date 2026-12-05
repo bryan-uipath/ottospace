@@ -30,7 +30,7 @@ use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
-use ottospace_core::summary::Row;
+use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{
@@ -1120,7 +1120,7 @@ impl Workspace {
             .child(list)
             .children(latest.map(|button| div().flex().justify_center().py_0p5().child(button)))
             .children(self.chat_working(subject, chat))
-            .children(self.chat_summary(subject, chat))
+            .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
             .child(self.chat_composer(subject, chat, cx))
@@ -2046,7 +2046,8 @@ impl Workspace {
     /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
     /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
     /// the foot never shifts.
-    fn chat_summary(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
+    /// A click on it opens the brief over the transcript (`brief_panel`); never by itself.
+    fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
         if !self.on(Feature::TaskSummaries) || t.turn.is_some() || t.items().next().is_none() {
@@ -2060,8 +2061,16 @@ impl Workspace {
             None => ("", None),
         };
         let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
+        let line = div().id("chat-summary").flex_1().flex().min_w_0().truncate().child(said.to_string()).children(next);
+        let ready = matches!(self.model.brief_row(id), Some(Row::Ready(_)));
+        let line = line.when(ready, |line| {
+            line.cursor_pointer()
+                .child(self.controls.mark("talk:brief-toggle".to_string()))
+                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Toggle, window, cx)))
+        });
         Some(
             div()
+                .relative()
                 .h(px(FOOT_ROW))
                 .px_3()
                 .flex()
@@ -2069,8 +2078,86 @@ impl Workspace {
                 .border_t_1()
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
-                .child(div().flex().min_w_0().truncate().child(said.to_string()).children(next)),
+                .child(line)
+                .children(self.model.brief_open(id).then(|| self.brief_panel(id, cx)).flatten()),
         )
+    }
+
+    /// The opened brief, floating up over the transcript from its row: nothing moves. What it
+    /// needs from you, its links (a checked one opens in the browser, else text), Copy and ↻.
+    fn brief_panel(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+        let brief = self.model.brief(id)?;
+        let labelled = |label: &str, text: &str| {
+            div()
+                .flex()
+                .gap_1()
+                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
+                .child(div().flex_1().min_w_0().child(text.to_string()))
+        };
+        let chips = brief.artifacts.iter().enumerate().map(|(n, artifact)| {
+            let linked = self.model.brief_link(id, n).is_some();
+            let chip = crate::ui::button(
+                ("brief-link", n),
+                crate::ui::Button::Secondary(artifact.label.clone().into()),
+                crate::ui::State::Rest,
+            );
+            if linked {
+                chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
+                    .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Open(n), window, cx)))
+                    .into_any_element()
+            } else {
+                div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()
+            }
+        });
+        let copy = self
+            .talk_button("brief-copy", "Copy", "The brief as Markdown, its checked links as links")
+            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Copy, window, cx)));
+        let again = self
+            .talk_button("brief-refresh", "↻", "Ask for the brief again")
+            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
+        let panel = div()
+            .id("brief-panel")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(FOOT_ROW - 1.))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_t_1()
+            .border_color(rgb(theme::BORDER_STRONG))
+            .bg(rgb(theme::RAISED))
+            .text_color(rgb(theme::TEXT))
+            .occlude()
+            .child(brief.status.clone())
+            .children((!brief.next.is_empty()).then(|| labelled("Next", &brief.next)))
+            .children(brief.needs_you.as_deref().map(|needs| labelled("Needs you", needs)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .pt_1()
+                    .children(chips)
+                    .child(div().flex_1())
+                    .child(copy)
+                    .child(again),
+            );
+        Some(panel)
+    }
+
+    /// The user's `act` on task `id`'s summary row.
+    fn brief(
+        &mut self,
+        id: ottospace_core::tasks::TaskId,
+        act: summary::Act,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dispatch(Action::Brief { id, act }, self.input, window, cx);
+        cx.notify();
     }
 
     /// What the state says of the summary row: which, and its links by kind. Never its words.
@@ -2081,7 +2168,9 @@ impl Workspace {
             Row::Failed => ("failed", Vec::new()),
             Row::Ready(brief) => ("ready", brief.artifacts.iter().map(|a| a.kind).collect()),
         };
-        serde_json::json!({ "state": state, "artifacts": artifacts })
+        let id = subject.task().unwrap_or_default();
+        let links = (0..artifacts.len()).filter(|n| self.model.brief_link(id, *n).is_some()).count();
+        serde_json::json!({ "state": state, "artifacts": artifacts, "open": self.model.brief_open(id), "links": links })
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the

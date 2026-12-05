@@ -2592,6 +2592,11 @@ const MAKERS: &[Make] = &[
         let hosts = if g.rng.coin() { vec!["uipath.atlassian.net".to_string()] } else { Vec::new() };
         Action::TaskSummarized { id: g.task(), item: g.rng.below(40) as u64, answer, hosts }
     },
+    |g| {
+        use crate::summary::Act;
+        let act = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3)]);
+        Action::Brief { id: g.task(), act }
+    },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
     |g| Action::AgentMenuMove { delta: g.delta() },

@@ -116,6 +116,7 @@ impl Model {
         if !self.features.on(Feature::TaskSummaries) {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
+            self.briefs_open = Vec::new();
             let open = |at: &(TaskId, u64)| {
                 let read = briefs.iter().any(|(t, i, brief)| (*t, *i) == *at && brief.is_some());
                 asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read
@@ -143,6 +144,8 @@ impl Model {
             // A newer reply's brief replaces the older's.
             self.brief_urls.retain(|(task, _, _)| *task != id);
             self.briefs.retain(|(task, _, _)| *task != id);
+            // Never open by itself: a new brief comes folded.
+            self.briefs_open.retain(|open| *open != id);
             self.brief_urls.push((id, item, urls));
             effects.push(Effect::SummarizeTask { id, item, input });
         }
@@ -206,6 +209,50 @@ impl Model {
         match self.brief_row(id)? {
             crate::summary::Row::Ready(brief) => Some(brief),
             _ => None,
+        }
+    }
+
+    /// Whether the user opened task `id`'s summary row (while it has a brief).
+    pub fn brief_open(&self, id: TaskId) -> bool {
+        self.briefs_open.contains(&id) && self.brief(id).is_some()
+    }
+
+    /// Artifact `n`'s link in task `id`'s brief, if its host is still allowed (`summary::on_hosts`).
+    pub fn brief_link(&self, id: TaskId, n: usize) -> Option<&str> {
+        let url = self.brief(id)?.artifacts.get(n)?.url.as_deref()?;
+        crate::summary::on_hosts(url, &self.brief_hosts).then_some(url)
+    }
+
+    /// The user's `act` on task `id`'s summary row.
+    pub(super) fn brief_act(&mut self, id: TaskId, act: crate::summary::Act, effects: &mut Vec<Effect>) {
+        use crate::summary::{Act, Row};
+        let Some(row) = self.brief_row(id) else { return };
+        match act {
+            Act::Toggle if self.briefs_open.contains(&id) => self.briefs_open.retain(|open| *open != id),
+            Act::Toggle if matches!(row, Row::Ready(_)) => self.briefs_open.push(id),
+            Act::Toggle => {}
+            // Asked again at the next tick, as at the reply (one at a time: none while one is on its way).
+            Act::Refresh if !matches!(row, Row::Pending) => {
+                let Some((item, _)) = self.last_reply(id) else { return };
+                self.needs_asked.retain(|at| *at != (id, item));
+                self.briefs.retain(|(task, _, _)| *task != id);
+                self.briefs_open.retain(|open| *open != id);
+            }
+            Act::Refresh => {}
+            Act::Copy => {
+                let Row::Ready(brief) = row else { return };
+                let mut brief = brief.clone();
+                for artifact in &mut brief.artifacts {
+                    artifact.url = artifact.url.take().filter(|url| crate::summary::on_hosts(url, &self.brief_hosts));
+                }
+                let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
+                effects.push(Effect::CopyText { text: brief.markdown(title) });
+            }
+            Act::Open(n) => {
+                if let Some(url) = self.brief_link(id, n) {
+                    effects.push(Effect::OpenWeb { url: url.to_string() });
+                }
+            }
         }
     }
 
@@ -528,6 +575,51 @@ mod tests {
         assert!(matches!(m.brief_row(id), Some(Row::Ready(_))), "a failure after keeps the brief");
         m.update(Action::SetFeatures { features: lines_only() });
         assert_eq!(m.brief_row(id), None, "the flag off");
+    }
+
+    /// The user opens a brief, asks again, copies it and opens its links: only checked ones, on
+    /// the hosts the settings allow now; never a client.
+    #[test]
+    fn the_users_brief_opens_asks_again_copies_and_opens_only_its_checked_links() {
+        use crate::summary::Act;
+        let mut m = crate::model::chat::tests::two_live();
+        let hosts = |m: &mut Model, hosts: &str| {
+            let text = format!(r#"{{"summarize":{{"hosts":[{hosts}]}}}}"#);
+            m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+        };
+        hosts(&mut m, r#""made-up.atlassian.net""#);
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, &format!("Opened {PR} for APP-4 ({JIRA}). Merge?"));
+        let act = |m: &mut Model, act: Act, origin: Origin| m.update(Action::Brief { id, act }.sent_by(origin));
+        act(&mut m, Act::Toggle, Origin::User);
+        assert!(!m.brief_open(id), "nothing to open yet");
+        let (_, item, _) =
+            brief_asked(&m.update(Action::Tick { now: 6 })).into_iter().find(|(t, _, _)| *t == id).unwrap();
+        assert!(act(&mut m, Act::Refresh, Origin::User).is_empty());
+        assert!(brief_asked(&m.update(Action::Tick { now: 7 })).is_empty(), "none again while one is on its way");
+        let answer = format!(
+            r##"{{"status":"PR open","next":"Merge","artifacts":[{{"kind":"pr","ref":"#12","url":"{PR}"}},{{"kind":"ticket","ref":"APP-4","url":"{JIRA}"}}]}}"##
+        );
+        summarized(&mut m, id, item, &answer, &["made-up.atlassian.net"], Origin::System);
+        for origin in [Origin::Socket, Origin::System] {
+            assert!(act(&mut m, Act::Open(1), origin).is_empty() && act(&mut m, Act::Copy, origin).is_empty());
+            act(&mut m, Act::Toggle, origin);
+            assert!(!m.brief_open(id), "a client opens none");
+        }
+        act(&mut m, Act::Toggle, Origin::User);
+        assert!(m.brief_open(id));
+        assert_eq!(act(&mut m, Act::Open(1), Origin::User), [Effect::OpenWeb { url: JIRA.into() }]);
+        assert!(act(&mut m, Act::Open(7), Origin::User).is_empty());
+        // The host taken out of the settings: its link is text now, opened or copied.
+        hosts(&mut m, "");
+        assert!(act(&mut m, Act::Open(1), Origin::User).is_empty() && m.brief_link(id, 1).is_none());
+        let copied = act(&mut m, Act::Copy, Origin::User);
+        let [Effect::CopyText { text }] = &copied[..] else { panic!("{copied:?}") };
+        assert!(text.contains(&format!(r"[\#12]({PR})")) && text.contains("- APP-4") && !text.contains(JIRA), "{text}");
+        // Asked again: folded, on its way, then asked at the next tick, once.
+        act(&mut m, Act::Refresh, Origin::User);
+        assert_eq!((m.brief_open(id), m.brief_row(id)), (false, Some(crate::summary::Row::Pending)));
+        assert_eq!(brief_asked(&m.update(Action::Tick { now: 8 })).iter().filter(|(t, _, _)| *t == id).count(), 1);
     }
 
     /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.

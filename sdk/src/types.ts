@@ -86,6 +86,10 @@ export interface ChatWorking {
 export interface ChatSummary {
   state: "pending" | "ready" | "failed";
   artifacts: ("pr" | "issue" | "ticket" | "url")[];
+  /** The user opened it over the transcript. */
+  open: boolean;
+  /** How many of its links are checked, on the hosts the settings allow now: drawn as links. */
+  links: number;
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */

@@ -2746,6 +2746,12 @@ pub enum Action {
         answer: Result<String, String>,
         hosts: Vec<String>,
     },
+    /// The user's click or key on task `id`'s summary row (`task_summaries`): open or fold it,
+    /// ask again, copy it, open a link. Only the user's.
+    Brief {
+        id: TaskId,
+        act: crate::summary::Act,
+    },
     /// The user's level for an app pane (default: the focused one): what the task of its
     /// workspace may do there (`agent_mode`). Only the user's: a client's is refused.
     AgentLevel {
@@ -3610,7 +3616,8 @@ impl Action {
             | Action::DictateTranslated { .. }
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
-            | Action::TaskSummarized { .. } => false,
+            | Action::TaskSummarized { .. }
+            | Action::Brief { .. } => false,
         }
     }
 
@@ -3715,7 +3722,7 @@ impl Action {
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
-            Action::TaskSummarized { .. } => Some(Feature::TaskSummaries),
+            Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -5081,6 +5088,12 @@ pub struct Model {
     /// Each brief answered, by task and the reply it read: never in the state.
     #[serde(skip)]
     briefs: Vec<(TaskId, u64, Option<crate::summary::Summary>)>,
+    /// Tasks whose summary row the user opened.
+    #[serde(skip)]
+    briefs_open: Vec<TaskId>,
+    /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
+    #[serde(skip)]
+    brief_hosts: Vec<String>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5512,6 +5525,8 @@ impl Default for Model {
             needs_lines: Vec::new(),
             brief_urls: Vec::new(),
             briefs: Vec::new(),
+            briefs_open: Vec::new(),
+            brief_hosts: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -5843,6 +5858,8 @@ impl Model {
             {
                 Some(tasks::NAMES_SHELLS)
             }
+            // A brief's link opens, and its words go to the clipboard, only by the user's hand.
+            Action::Brief { .. } => Some(crate::summary::USERS_ALONE),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -9311,6 +9328,7 @@ impl Model {
             Action::TaskNamed { id, answer } => self.task_named(id, answer),
             Action::TaskNeeds { id, item, answer } => self.task_needs(id, item, answer),
             Action::TaskSummarized { id, item, answer, hosts } => self.task_summarized(id, item, answer, &hosts),
+            Action::Brief { id, act } => self.brief_act(id, act, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -12380,6 +12398,7 @@ impl Model {
         self.notice_hidden.retain(|n| !stale(n) || Some(&n.text) == line.as_ref());
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
+        self.brief_hosts = settings.summarize.as_ref().map(|s| s.hosts.clone()).unwrap_or_default();
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
@@ -13655,6 +13674,7 @@ mod tests {
         Action::TaskNamed { .. },
         Action::TaskNeeds { .. },
         Action::TaskSummarized { .. },
+        Action::Brief { .. },
         Action::AgentLevel { .. },
         Action::AgentMenu { .. },
         Action::AgentMenuMove { .. },
@@ -14170,6 +14190,7 @@ mod tests {
             Action::TaskNamed { id: 1, answer: Err(text()) },
             Action::TaskNeeds { id: 1, item: 0, answer: Err(text()) },
             Action::TaskSummarized { id: 1, item: 0, answer: Err(text()), hosts: Vec::new() },
+            Action::Brief { id: 1, act: crate::summary::Act::Toggle },
             Action::AgentLevel { pane: Some(1), level: crate::agent_mode::Level::See },
             Action::AgentMenu { pane: None, keys: true },
             Action::AgentMenuMove { delta: 1 },
@@ -14757,6 +14778,7 @@ mod tests {
                     {
                         Some(tasks::NAMES_SHELLS)
                     }
+                    Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -22913,6 +22935,7 @@ mod tests {
                     {
                         Some(tasks::NAMES_SHELLS)
                     }
+                    Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
