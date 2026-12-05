@@ -17,6 +17,11 @@ command fits, command is \"\". Never more than one line.";
 /// project's: its hooks would run, its `CLAUDE.md` would steer it), `model`, the system prompt
 /// above. Run from no project's folder (the shell's job). `None`: `model` is no model name.
 pub fn claude(model: &str) -> Option<Argv> {
+    no_tools(model, SYSTEM)
+}
+
+/// `claude -p` as `claude` runs it, told `system`: also the summarizer's (`summarize`).
+pub(crate) fn no_tools(model: &str, system: &str) -> Option<Argv> {
     ottospace_core::agents::is_name(model).then(|| Argv {
         program: "claude",
         args: [
@@ -32,7 +37,7 @@ pub fn claude(model: &str) -> Option<Argv> {
             "--model",
             model,
             "--system-prompt",
-            SYSTEM,
+            system,
         ]
         .map(String::from)
         .to_vec(),

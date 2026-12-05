@@ -28,6 +28,9 @@ actions!(
         RenameTab,
         FileExplorer,
         NewWebPage,
+        NewWebPageBelow,
+        WebTools,
+        WebToolsBelow,
         ReviewChanges,
         CopyState,
         CitySpin,
@@ -84,8 +87,10 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::RenameTab => Box::new(RenameTab),
         Command::FileExplorer => Box::new(FileExplorer),
         Command::NewWebPage => Box::new(NewWebPage),
+        Command::NewWebPageBelow => Box::new(NewWebPageBelow),
+        Command::WebTools => Box::new(WebTools),
+        Command::WebToolsBelow => Box::new(WebToolsBelow),
         Command::ReviewChanges => Box::new(ReviewChanges),
-        Command::FoldTab => Box::new(FoldTab),
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
@@ -98,6 +103,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::DrawerToggle => Box::new(TalkToggle),
         Command::DrawerWide => Box::new(TalkWide),
         Command::SidebarToggle => Box::new(SidebarToggle),
+        Command::SidebarPin => Box::new(SidebarPin),
         Command::StopAgent => Box::new(StopAgent),
         Command::DialToggle => Box::new(DialToggle),
         Command::SaveWorkbook => Box::new(SaveWorkbook),
@@ -636,18 +642,22 @@ mod tests {
     use super::*;
 
     /// Every menu item that is no text-field edit, by name and the action it dispatches.
-    fn menu_items() -> Vec<(String, &'static str)> {
-        fn walk(items: &[MenuItem], out: &mut Vec<(String, &'static str)>) {
-            for item in items {
-                match item {
-                    MenuItem::Action { name, action, os_action: None } => out.push((name.to_string(), action.name())),
-                    MenuItem::Submenu(menu) => walk(&menu.items, out),
-                    _ => {}
-                }
+    fn walk(items: &[MenuItem], out: &mut Vec<(String, &'static str)>) {
+        for item in items {
+            match item {
+                MenuItem::Action { name, action, os_action: None } => out.push((name.to_string(), action.name())),
+                MenuItem::Submenu(menu) => walk(&menu.items, out),
+                _ => {}
             }
         }
+    }
+
+    fn menu_items() -> Vec<(String, &'static str)> {
         let mut out = Vec::new();
-        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
+        // Tabs in panes off: the commands it retires are in the menus.
+        let features =
+            ottospace_core::features::Features::all().with(ottospace_core::features::Feature::PaneTabs, false);
+        for menu in menus::app_menus(&features) {
             walk(&menu.items, &mut out);
         }
         out
@@ -670,6 +680,20 @@ mod tests {
         }
         for command in &commands {
             assert!(items.contains(command), "command {command:?} is in no menu");
+        }
+    }
+
+    /// Tabs in panes on: a command it retires is in no menu, the others are.
+    #[test]
+    fn a_retired_command_is_in_no_menu() {
+        let feature = ottospace_core::features::Feature::PaneTabs;
+        let mut out = Vec::new();
+        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
+            walk(&menu.items, &mut out);
+        }
+        for command in ALL.iter().filter(|c| c.feature().is_none() || c.retired_by().is_some()) {
+            let listed = out.contains(&(command.name().to_string(), action(*command).name()));
+            assert_eq!(listed, command.retired_by() != Some(feature), "{command:?}");
         }
     }
 

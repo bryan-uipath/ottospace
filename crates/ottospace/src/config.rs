@@ -176,9 +176,26 @@ pub fn projects_dir() -> Option<PathBuf> {
 }
 
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
-/// None in a test run with no folder of its own: nothing is read.
+/// None in a test run with no folder of its own: nothing is read. None too in an instance that
+/// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
 pub fn routines_dir() -> Option<PathBuf> {
-    get().home.as_ref().and_then(|home| std::path::absolute(home.join("routines")).ok())
+    let home = get().home.as_ref()?;
+    routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
+}
+
+/// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
+/// until it starts again.
+fn routines_locked(home: &Path) -> bool {
+    static HELD: OnceLock<Option<fs::File>> = OnceLock::new();
+    let take = || {
+        use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+        let flags = libc::O_NOFOLLOW;
+        let mut open = fs::OpenOptions::new();
+        let file =
+            open.write(true).create(true).mode(0o600).custom_flags(flags).open(home.join("routines.lock")).ok()?;
+        (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+    };
+    HELD.get_or_init(take).is_some()
 }
 
 /// Where the global skills are, for the Skills section and `$skill`: the user's home and the
@@ -533,6 +550,21 @@ pub fn save_focus(kept: &ottospace_core::focus::Kept) -> io::Result<()> {
     let Some(home) = get().home.as_ref() else { return Ok(()) };
     let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(home, "focus.json", text.as_bytes(), Some(0o600))
+}
+
+/// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file.
+pub fn routine_arms_bytes() -> Option<Vec<u8>> {
+    let file = get().home.as_ref().map(|home| home.join("routines.json"))?;
+    crate::collect::read_plain(&file, 256 * 1024)
+}
+
+/// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test
+/// run that named no folder.
+pub fn save_routine_arms(arms: &[ottospace_core::routines::Arm]) -> io::Result<Option<Vec<u8>>> {
+    let Some(home) = get().home.as_ref() else { return Ok(None) };
+    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+    write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
+    Ok(Some(text.into_bytes()))
 }
 
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.

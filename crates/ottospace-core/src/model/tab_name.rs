@@ -43,7 +43,7 @@ impl Model {
     /// Starts typing tab `tab`'s name (default: the tab on show) in the tab, all selected. Not
     /// Home's, nor Decisions', whose title says how far through its cards.
     pub(crate) fn tab_edit(&mut self, tab: Option<u32>) {
-        let id = tab.unwrap_or(self.tabs[self.main_at()].id);
+        let id = tab.unwrap_or(self.tabs[self.active].id);
         let Some(found) = self.tabs.iter().find(|open| open.id == id) else { return };
         if id == HOME_TAB || found.space == Owner::Decisions || !self.mark_input_may_start() {
             return;

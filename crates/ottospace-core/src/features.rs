@@ -34,7 +34,6 @@ pub enum Feature {
     Transcripts,
     Slots,
     AgentMode,
-    MultiMonitor,
     Decisions,
     CodeCity,
     SessionWaits,
@@ -54,17 +53,20 @@ pub enum Feature {
     Routines,
     PlaceBox,
     AxMode,
+    CommentAnywhere,
+    TaskNames,
+    PaneTabs,
+    TaskSummaries,
     Skills,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 26] = [
+pub const ALL: [Feature; 29] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
     Feature::Slots,
     Feature::AgentMode,
-    Feature::MultiMonitor,
     Feature::Decisions,
     Feature::CodeCity,
     Feature::SessionWaits,
@@ -84,11 +86,18 @@ pub const ALL: [Feature; 26] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
+    Feature::CommentAnywhere,
+    Feature::TaskNames,
+    Feature::PaneTabs,
+    Feature::TaskSummaries,
     Feature::Skills,
 ];
 
-/// Flags whose feature is stable now: a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &["overlay_panels"];
+/// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
+pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor"];
+
+/// Of `RETIRED`, the flags whose feature was removed.
+const REMOVED: &[&str] = &["multi_monitor"];
 
 impl Feature {
     /// Its key under `features` in `settings.json`.
@@ -99,7 +108,6 @@ impl Feature {
             Feature::Transcripts => "transcripts",
             Feature::Slots => "slots",
             Feature::AgentMode => "agent_mode",
-            Feature::MultiMonitor => "multi_monitor",
             Feature::Decisions => "decisions",
             Feature::CodeCity => "code_city",
             Feature::SessionWaits => "session_waits",
@@ -119,6 +127,10 @@ impl Feature {
             Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
             Feature::AxMode => "ax_mode",
+            Feature::CommentAnywhere => "comment_anywhere",
+            Feature::TaskNames => "task_names",
+            Feature::PaneTabs => "pane_tabs",
+            Feature::TaskSummaries => "task_summaries",
             Feature::Skills => "skills",
         }
     }
@@ -130,7 +142,6 @@ impl Feature {
             | Feature::Transcripts
             | Feature::Slots
             | Feature::AgentMode
-            | Feature::MultiMonitor
             | Feature::Decisions
             | Feature::CodeCity
             | Feature::SessionWaits
@@ -149,6 +160,10 @@ impl Feature {
             | Feature::SystemUsage
             | Feature::Routines
             | Feature::AxMode
+            | Feature::TaskNames
+            | Feature::PaneTabs
+            | Feature::TaskSummaries
+            | Feature::CommentAnywhere
             | Feature::Skills => Stage::Experimental,
             Feature::PlaceBox => Stage::Preview,
         }
@@ -167,7 +182,6 @@ impl Feature {
             Feature::Transcripts => "Transcripts",
             Feature::Slots => "Slots",
             Feature::AgentMode => "Agent mode",
-            Feature::MultiMonitor => "Multi-monitor",
             Feature::Decisions => "Decisions",
             Feature::CodeCity => "Code city",
             Feature::SessionWaits => "Waiting sessions",
@@ -187,6 +201,10 @@ impl Feature {
             Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
             Feature::AxMode => "Fuller accessibility trees",
+            Feature::CommentAnywhere => "Comment anywhere",
+            Feature::TaskNames => "Short task names",
+            Feature::PaneTabs => "Tabs in panes",
+            Feature::TaskSummaries => "Task summaries",
             Feature::Skills => "Skills",
         }
     }
@@ -196,7 +214,6 @@ impl Feature {
         match self {
             Feature::Transcripts => Some("⌘⌃T"),
             Feature::AgentMode => Some("⌘⌃V"),
-            Feature::MultiMonitor => Some("⌘⇧O"),
             Feature::Decisions => Some("⌘J"),
             Feature::ZoomOut => Some("⌘⇧\\"),
             Feature::Dictation => Some("Right ⌥"),
@@ -214,7 +231,6 @@ impl Feature {
             }
             Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
             Feature::AgentMode => "Let every task see the app panes, each one's level set by the robot in its header",
-            Feature::MultiMonitor => "Fold a tab out to its own window on another display",
             Feature::Decisions => "A workspace that shows what waits on you, one question at a time",
             Feature::CodeCity => {
                 "An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time"
@@ -258,13 +274,25 @@ impl Feature {
                 "The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high"
             }
             Feature::Routines => {
-                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task"
+                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself"
             }
             Feature::PlaceBox => {
                 "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
             }
             Feature::AxMode => {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
+            }
+            Feature::CommentAnywhere => {
+                "Pick a block of any window on screen by its accessibility tree (💬), and file it as a task"
+            }
+            Feature::TaskNames => {
+                "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
+            }
+            Feature::PaneTabs => {
+                "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
+            }
+            Feature::TaskSummaries => {
+                "When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. Sends the task's text to that model"
             }
             Feature::Skills => {
                 "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
@@ -284,7 +312,6 @@ impl Feature {
             Feature::Transcripts => "feature off: transcripts",
             Feature::Slots => "feature off: slots",
             Feature::AgentMode => "feature off: agent_mode",
-            Feature::MultiMonitor => "feature off: multi_monitor",
             Feature::Decisions => "feature off: decisions",
             Feature::CodeCity => "feature off: code_city",
             Feature::SessionWaits => "feature off: session_waits",
@@ -304,6 +331,10 @@ impl Feature {
             Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
             Feature::AxMode => "feature off: ax_mode",
+            Feature::CommentAnywhere => "feature off: comment_anywhere",
+            Feature::TaskNames => "feature off: task_names",
+            Feature::PaneTabs => "feature off: pane_tabs",
+            Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Skills => "feature off: skills",
         }
     }
@@ -356,7 +387,10 @@ impl Features {
 
 /// The warning for a flag in `retired` (`RETIRED`, given so a test can name one): no error.
 pub fn retired(name: &str, retired: &[&str]) -> Option<String> {
-    retired.contains(&name).then(|| format!("{name:?} is stable now and has no flag: the setting does nothing"))
+    retired.contains(&name).then(|| match REMOVED.contains(&name) {
+        true => format!("{name:?}'s feature was removed: the setting does nothing"),
+        false => format!("{name:?} is stable now and has no flag: the setting does nothing"),
+    })
 }
 
 /// What is wrong with `"name": value` under `features`: `None` if it is a flag and a bool.
@@ -436,7 +470,6 @@ mod tests {
                 Feature::Transcripts,
                 Feature::Slots,
                 Feature::AgentMode,
-                Feature::MultiMonitor,
                 Feature::Decisions,
                 Feature::CodeCity,
                 Feature::SessionWaits,
@@ -456,6 +489,10 @@ mod tests {
                 Feature::Routines,
                 Feature::PlaceBox,
                 Feature::AxMode,
+                Feature::CommentAnywhere,
+                Feature::TaskNames,
+                Feature::PaneTabs,
+                Feature::TaskSummaries,
                 Feature::Skills
             ])
         );
@@ -465,7 +502,6 @@ mod tests {
                 .with(Feature::Transcripts, true)
                 .with(Feature::Slots, true)
                 .with(Feature::AgentMode, true)
-                .with(Feature::MultiMonitor, true)
                 .with(Feature::Decisions, true)
                 .with(Feature::CodeCity, true)
                 .with(Feature::SessionWaits, true)
@@ -485,10 +521,14 @@ mod tests {
                 .with(Feature::Routines, true)
                 .with(Feature::PlaceBox, true)
                 .with(Feature::AxMode, true)
+                .with(Feature::TaskNames, true)
+                .with(Feature::PaneTabs, true)
+                .with(Feature::TaskSummaries, true)
+                .with(Feature::CommentAnywhere, true)
                 .with(Feature::Skills, true),
             Features::all()
         );
-        let list = " skills,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,multi_monitor,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -594,7 +634,6 @@ mod tests {
                     ("transcripts", false),
                     ("slots", false),
                     ("agent_mode", false),
-                    ("multi_monitor", false),
                     ("decisions", false),
                     ("code_city", false),
                     ("session_waits", false),
@@ -614,6 +653,10 @@ mod tests {
                     ("routines", false),
                     ("place_box", true),
                     ("ax_mode", false),
+                    ("comment_anywhere", false),
+                    ("task_names", false),
+                    ("pane_tabs", false),
+                    ("task_summaries", false),
                     ("skills", false)
                 ]
             );
@@ -639,9 +682,10 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, multi_monitor, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, skills"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());
+        assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
     }
 }

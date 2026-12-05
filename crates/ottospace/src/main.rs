@@ -92,6 +92,8 @@ mod confirm;
 mod control;
 mod conversation;
 mod decisions;
+#[cfg(feature = "web")]
+mod devtools_bridge;
 mod dial;
 mod dialog;
 mod dictate;
@@ -125,8 +127,8 @@ mod mcp;
 mod menus;
 mod new_task;
 mod notices;
-mod out_window;
 mod overlays;
+mod pane_tabs;
 mod pass;
 mod pick;
 mod picture;
@@ -158,6 +160,7 @@ mod status_bar;
 mod syntax;
 mod tags;
 mod talk;
+mod task_names;
 mod terminal;
 mod text_runs;
 mod toast;
@@ -616,8 +619,6 @@ impl AssetSource for Assets {
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
             "icons/split-right.svg" => Some(include_bytes!("../assets/icons/split-right.svg")),
-            "icons/display-out.svg" => Some(include_bytes!("../assets/icons/display-out.svg")),
-            "icons/fold-in.svg" => Some(include_bytes!("../assets/icons/fold-in.svg")),
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
@@ -625,6 +626,7 @@ impl AssetSource for Assets {
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
+            "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
             "icons/slide-right.svg" => Some(include_bytes!("../assets/icons/slide-right.svg")),
@@ -721,14 +723,15 @@ const HOME_SPACE: f32 = 41.;
 const TRAFFIC_LIGHTS: f32 = 80.;
 /// The narrowest a tab shrinks to when the strip is full: a few letters of its title and its ×.
 const MIN_TAB: f32 = 80.;
-/// The left rail's width, and the section list's beside it.
+/// The left rail's width.
 const RAIL: f32 = 56.;
-const SECTION: f32 = 260.;
 /// Height of every rail cell (left and right) and of the section panel's header: the open cell
 /// and the header end on one line.
 const RAIL_CELL: f32 = 40.;
 /// The drawer is never narrower than this, unless the window is.
 const MIN_DRAWER: f32 = ottospace_core::talk::MIN_WIDTH;
+/// What a drag of the sidebar's right edge carries.
+struct DraggedSidebarEdge;
 /// Height of a pane's header (label and close button).
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
@@ -868,7 +871,7 @@ enum Mark {
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
     ConfirmButton(u8),
-    /// A side overlay: the sidebar's (true) or the drawer's.
+    /// A side overlay: the sidebar's (true, also pinned beside the panes) or the drawer's.
     Overlay(bool),
     /// The new-task box centred over the panes.
     CentredBox,
@@ -934,7 +937,6 @@ actions!(
         NextTab,
         PrevTab,
         CloseTab,
-        FoldTab,
         ShowKeys,
         AxOverlay
     ]
@@ -970,7 +972,10 @@ actions!(ottospace, [CapturePane]);
 // The bug button's key: report a bug in ottospace, while `developer.ottospace_repo` is set.
 actions!(ottospace, [ReportBug]);
 // The right drawer: the keyboard in or out, closed or open, the task's workspace, its dial.
-actions!(ottospace, [TalkFocus, TalkToggle, TalkWide, SidebarToggle, TalkGo, StopAgent, EditMessage, DialToggle]);
+actions!(
+    ottospace,
+    [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
+);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -1022,8 +1027,6 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-j", SwapDown, None),
         // The Mac's Enter Full Screen key, free: native full screen is off (`zoom_instead_of_fullscreen`).
         KeyBinding::new("cmd-ctrl-f", FillDisplay, None),
-        // A tab out to another display, and back in (`multi_monitor`).
-        KeyBinding::new("cmd-shift-o", FoldTab, None),
         // Every tab at once, and back in (`zoom_out`): ⌘⇧\, which GPUI reads as the shifted `|`.
         KeyBinding::new("cmd-|", zoom::ZoomToggle, None),
         // Zoomed out: the canvas nearer, farther, every tile (`zoom::canvas_key`).
@@ -1073,9 +1076,13 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
         KeyBinding::new("cmd-ctrl-v", agent_mode::AgentMenuKey, None),
         // Marks: ⌘' waits for a mark's letter. ⌘⌥1..9 go to the first nine (`key_down`).
-        // A web page beside (`web_panes`); Mark Pane, whose key it was, is in the menu and palette.
+        // A web page right or below (`web_panes`); Mark Pane and Mark Tab, whose keys they were, are in
+        // the menu and palette.
         KeyBinding::new("cmd-b", crate::commands::NewWebPage, None),
-        KeyBinding::new("cmd-shift-b", MarkTab, None),
+        KeyBinding::new("cmd-shift-b", crate::commands::NewWebPageBelow, None),
+        // The page's DevTools right or below: Chrome's ⌥⌘I.
+        KeyBinding::new("cmd-alt-i", crate::commands::WebTools, None),
+        KeyBinding::new("cmd-alt-shift-i", crate::commands::WebToolsBelow, None),
         KeyBinding::new("cmd-'", MarkJump, None),
         KeyBinding::new("cmd-h", Hide, None),
         // Asks first while a terminal runs (`ask_quit`): ⌘Q sits next to ⌘W.
@@ -1151,8 +1158,6 @@ struct Workspace {
     held: bool,
     /// Releases a button no request came back for. Replaced, so stopped, by each `mouse` request.
     abandoned: Option<gpui::Task<()>>,
-    /// The tab out's window a test's held press is in (`mouse`'s `tab`): its release goes there.
-    held_out: Option<gpui::AnyWindowHandle>,
     /// The pointer event in hand came from a `mouse` or `drag` request, not from the user.
     injected: bool,
     /// A launched app's window is being looked for, some time after the click that started it.
@@ -1243,22 +1248,8 @@ struct Workspace {
     displays_on: Option<u32>,
     /// A test run's made-up displays stand for the real ones (`displays_set`).
     displays_made_up: bool,
-    /// The window of each tab out (`out_window`).
-    out_windows: out_window::OutWindows,
-    /// The tab out whose window has the keyboard, as last made key.
-    keys_in: Option<u32>,
     /// The window ottospace started with: the main one.
     main_window: gpui::AnyWindowHandle,
-    /// Each tab out's window as last drawn: its frame, and how many frames it drew.
-    out_frames: HashMap<u32, ([f32; 4], u64, isize)>,
-    /// Each tab out's window that fills its display: its frame before, and the one it was given.
-    out_filled: HashMap<u32, (ottospace_core::ax::Frame, ottospace_core::ax::Frame)>,
-    /// Where each tab out's window was last drawn: its hosted windows follow its panes.
-    out_geos: HashMap<u32, Geo>,
-    /// Where the main window was last drawn, for a pane's window placed from a tab out's window.
-    main_geo: Option<Geo>,
-    /// The controls a tab out's window draws, apart from the main window's (`out_window`).
-    out_controls: HashMap<u32, sneak::Controls>,
     /// A terminal's or hosted window's output asked for a frame not drawn yet: a stall too.
     output: bool,
     /// What the home screen last drew, and the lattice lines kept between frames.
@@ -1325,8 +1316,6 @@ struct Workspace {
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
-    /// The tab out whose window the open row menu was opened in, and is drawn in; none: the main one.
-    row_menu_out: Option<u32>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed temporary workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -1373,6 +1362,9 @@ struct Workspace {
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
+    /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
+    naming: Vec<Effect>,
+    naming_busy: bool,
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
@@ -1641,8 +1633,6 @@ impl Workspace {
                     this.left_on_activation = None;
                     return;
                 }
-                // The user came to this window: a row menu open in a tab out's closes.
-                this.close_menu_away(None, window, cx);
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
                 if settled {
                     // The click that caused this may still be on its way: see `click_pane`.
@@ -1693,6 +1683,8 @@ impl Workspace {
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
+                // After them: none can write the armed routines after this.
+                this.routines.quit(&this.model.routines.arms);
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -1802,15 +1794,10 @@ impl Workspace {
                         this.listen_read_past(window, cx);
                     }
                     // The green button, Window ▸ Zoom or a title bar double-click: only the user's hand.
-                    // The window zoomed fills its display: the main one or a tab out's.
                     // SAFETY: GPUI's own view, on the main thread.
                     let main = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
-                    if let Some(zoomed) = ottospace_mac::window::take_zoom() {
-                        let out = this.out_frames.iter().find(|(_, (_, _, n))| *n == zoomed).map(|(tab, _)| *tab);
-                        // A window gone since (its tab folded in) fills nothing.
-                        if out.is_some() || main == Some(zoomed) {
-                            this.dispatch(Action::FillWindow { out }, Origin::User, window, cx);
-                        }
+                    if ottospace_mac::window::take_zoom().is_some_and(|zoomed| main == Some(zoomed)) {
+                        this.dispatch(Action::FillDisplay, Origin::User, window, cx);
                     }
                     if hotkey::take_press() {
                         this.key_used(Binding::ReturnKey);
@@ -1821,7 +1808,6 @@ impl Workspace {
                         this.modifier_changes(changes, window, cx);
                     }
                     let presses = ottospace_mac::right_option::take();
-                    // The main window's keys only: a tab out's box is not dictated into yet.
                     if window.is_window_active() {
                         this.dictate_presses(presses, window, cx);
                     }
@@ -1893,7 +1879,6 @@ impl Workspace {
                         // A display that changed moves no window: looked at, not told.
                         if ticks.every(30, 15) {
                             this.fill_holds(window, cx);
-                            this.out_fills_hold(window, cx);
                         }
                         for (pane, content, outer, kept) in this.sync_layout(window, cx, ticks.every(30, 15)) {
                             if drawn && this.model.wants_changed(pane, content, outer, kept) {
@@ -1988,14 +1973,9 @@ impl Workspace {
 
         let focus = cx.focus_handle();
         window.focus(&focus);
-        // The user went back to the main window: the keyboard goes there from a tab out's.
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.dictate_focus_lost(window, cx);
-            }
-            let main = this.model.tabs.get(this.model.main_at()).map(|tab| tab.id);
-            if let Some(tab) = main.filter(|_| window.is_window_active() && this.model.main_at() != this.model.active) {
-                this.dispatch(Action::KeyWindow { tab }, Origin::User, window, cx);
             }
         })
         .detach();
@@ -2079,7 +2059,6 @@ impl Workspace {
             reorder_room: 0.,
             held: false,
             abandoned: None,
-            held_out: None,
             injected: false,
             launched_later: false,
             marks: Marks::default(),
@@ -2131,14 +2110,7 @@ impl Workspace {
             displays_changed: None,
             displays_on: None,
             displays_made_up: false,
-            out_windows: Vec::new(),
-            keys_in: None,
             main_window: Window::window_handle(window),
-            out_frames: HashMap::new(),
-            out_filled: HashMap::new(),
-            out_geos: HashMap::new(),
-            main_geo: None,
-            out_controls: HashMap::new(),
             output: false,
             home: home::Shared::default(),
             controls: sneak::Controls::default(),
@@ -2180,6 +2152,8 @@ impl Workspace {
             told_day: 0,
             drawn_decision: std::cell::Cell::new(None),
             told: None,
+            naming: Vec::new(),
+            naming_busy: false,
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
@@ -2253,7 +2227,6 @@ impl Workspace {
             row_hovered: None,
             row_menu_spent: false,
             row_menu_at: None,
-            row_menu_out: None,
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
@@ -2504,18 +2477,12 @@ impl Workspace {
         // New marks need looking for; what was found is believed a while, so this is cheap.
         self.check_marks(cx);
         self.load_icons(cx);
-        // A brief that shows is read from its task's folder, once.
-        if let Some(task) = self.model.brief {
-            self.brief_of(task);
-        }
         let held = std::mem::take(&mut self.held_effects);
         if !held.is_empty() {
             self.with_origin(Origin::System, |this| this.carry_out(&held, window, cx));
         }
         // What an effect dispatches in turn (a picked app's pane, a label's control) has the same sender.
         self.with_origin(origin, |this| this.carry_out(&effects, window, cx));
-        self.sync_out_windows(cx);
-        self.follow_keys(cx);
         // Before the next request: a key it types goes to a program already told it has the focus.
         self.tell_focus(cx);
         cx.notify();
@@ -2648,7 +2615,7 @@ impl Workspace {
                 }
                 Effect::Parked(id) => {
                     let live_since = self.live_since.take();
-                    let (geo, keep) = self.pane_geo(*id, window, cx);
+                    let (geo, keep) = self.pane_geo(window, cx);
                     if let Some(hosted) = self.hosted.get_mut(id) {
                         trace::record("park", serde_json::json!({ "pane": id, "window": hosted.window_id }));
                         let rect = geo.on_screen(hosted.bounds.get());
@@ -2774,6 +2741,11 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::SaveRoutineArms { arms } => {
+                    if let Err(err) = self.routines.save(arms) {
+                        self.error = Some(format!("routines.json: {err}"));
+                    }
+                }
                 Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
@@ -2798,6 +2770,9 @@ impl Workspace {
                 Effect::Translate { pane, card, words } => {
                     self.dictate_translate(*pane, *card, words.clone(), window, cx)
                 }
+                Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } | Effect::SummarizeTask { .. } => {
+                    self.summarize_effect(effect, window, cx)
+                }
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
@@ -2812,7 +2787,6 @@ impl Workspace {
                 }
                 Effect::Activate { id } => self.activate(id, window, cx),
                 Effect::FillDisplay { on } => self.fill_display(*on, window, cx),
-                Effect::FillOut { tab, .. } => self.fill_out(*tab, cx),
                 Effect::Run { command } => self.run_command(*command, window, cx),
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
@@ -2879,6 +2853,8 @@ impl Workspace {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                 }
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
+                // No overlay or reader yet: nothing starts comment mode (`comment-anywhere.md`, slices 3–4).
+                Effect::CommentOverlay { .. } | Effect::CommentRead { .. } | Effect::CommentShot { .. } => {}
                 Effect::CaptureDropped { draft, material } => self.drop_capture(draft, *material),
                 Effect::CaptureKept { draft, dir, brief } => self.keep_capture(draft, dir, brief, cx),
                 Effect::NoteKept { dir, brief } => self.keep_note(dir, brief),
@@ -2896,7 +2872,7 @@ impl Workspace {
                 }
                 Effect::Live(id) => {
                     self.went_live += 1;
-                    let (geo, keep) = self.pane_geo(*id, window, cx);
+                    let (geo, keep) = self.pane_geo(window, cx);
                     if let Some(hosted) = self.hosted.get_mut(id) {
                         trace::record("unpark", serde_json::json!({ "pane": id, "window": hosted.window_id }));
                         hosted.pause();
@@ -3183,17 +3159,6 @@ impl Workspace {
         }
         self.displays_on = on;
         let settled = self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
-        // Each tab out's window too is kicked to draw while the change settles (`stall`, #207).
-        if !settled {
-            for handle in self.out_windows.iter().filter_map(|(_, handle)| *handle) {
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| {
-                        // SAFETY: GPUI's own view, on the main thread, outside any update of its window.
-                        ns_view(window).map(|view| unsafe { ottospace_mac::window::redraw(view) })
-                    });
-                });
-            }
-        }
         let mut list = display::list();
         if !settled {
             let known: Vec<String> =
@@ -3348,17 +3313,6 @@ impl Workspace {
                 let _ = reply.send(control::error(CONFIRM_UP));
                 continue;
             }
-            // A tab out's window, when the request names one: checked before a press is held.
-            let out = match &request {
-                Request::Mouse { tab: Some(tab), .. } => match self.out_windows.iter().find(|(id, _)| id == tab) {
-                    Some((_, Some(handle))) => Some(*handle),
-                    _ => {
-                        let _ = reply.send(control::error("no window of that tab out"));
-                        continue;
-                    }
-                },
-                _ => None,
-            };
             // So do pointer events, through the window's own handlers: a drag is GPUI's state.
             let events = match &request {
                 Request::Mouse { action, button, x, y, clicks, modifiers, dx, dy, precise, .. } => {
@@ -3416,8 +3370,7 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                self.held_out = out.filter(|_| self.held);
-                self.inject(events, origin, out, reply, window, cx);
+                self.inject(events, origin, reply, window, cx);
                 continue;
             }
             let mut failure: Option<String> = None;
@@ -3505,6 +3458,7 @@ impl Workspace {
                     None
                 }
                 Request::NewTab => Some(Action::NewTab),
+                Request::PaneTabNew => Some(Action::PaneTabNew),
                 // Home has no tab on the bar: `select_space` 0 goes there.
                 Request::SelectTab { index } if index >= self.model.bar_tabs() => {
                     failure = Some(format!("no tab at place {index} on the tab bar"));
@@ -4175,16 +4129,9 @@ impl Workspace {
                     }
                     None
                 }
-                // A test run only: the green button, of tab out `tab`'s window if named. The next
-                // tick takes the zoom it asks for.
-                Request::ZoomPress { tab } => {
-                    let out = tab.and_then(|tab| self.out_windows.iter().find(|(id, _)| *id == tab)?.1);
-                    let view = match (tab, out) {
-                        (None, _) => ns_view(window),
-                        (Some(_), out) => out.and_then(|out| out.update(cx, |_, window, _| ns_view(window)).ok()?),
-                    };
-                    match view.filter(|_| self.zoom_asks) {
-                        None if tab.is_some() => failure = Some("no window open for that tab out".into()),
+                // A test run only: the green button. The next tick takes the zoom it asks for.
+                Request::ZoomPress {} => {
+                    match ns_view(window).filter(|_| self.zoom_asks) {
                         // SAFETY: GPUI's own view, on the main thread.
                         Some(view) => {
                             if !unsafe { ottospace_mac::window::press_zoom(view) } {
@@ -4728,8 +4675,7 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                let out = this.held_out.take();
-                this.inject(vec![up], Origin::Socket, out, std::sync::mpsc::channel().0, window, cx);
+                this.inject(vec![up], Origin::Socket, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }
@@ -4743,16 +4689,11 @@ impl Workspace {
         &self,
         events: Vec<Mouse>,
         origin: Origin,
-        out: Option<gpui::AnyWindowHandle>,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let view = match out {
-            Some(handle) => handle.update(cx, |_, window, _| ns_view(window)).ok().flatten(),
-            None => ns_view(window),
-        };
-        let Some(view) = view else {
+        let Some(view) = ns_view(window) else {
             return drop(reply.send(control::error("no window to send the pointer to")));
         };
         // A task of its own: the handlers update the app, which this update holds.
@@ -4766,12 +4707,6 @@ impl Workspace {
             for event in events {
                 // An error: the window is gone, and `view` with it.
                 if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
-                    break;
-                }
-                // A tab out's window drawn too: its handlers hit-test its last frame.
-                if let Some(handle) = out
-                    && cx.update_window(handle, |_, window, cx| window.draw(cx).clear()).is_err()
-                {
                     break;
                 }
                 made = unsafe { ottospace_mac::window::send_mouse(view, event) };
@@ -4810,13 +4745,9 @@ impl Workspace {
         let frame = window.bounds();
         let frame: [f32; 4] =
             [frame.origin.x.into(), frame.origin.y.into(), frame.size.width.into(), frame.size.height.into()];
-        // Only panes of the tabs on show are drawn; a background pane's last bounds are stale, and
-        // so are the main window's while zoomed out (`zoom_out`).
-        let mut drawn = self.model.shown_panes();
-        if self.model.zoom.is_some() {
-            let main = self.model.main_panes();
-            drawn.retain(|id| !main.contains(id));
-        }
+        // Only panes of the tab on show are drawn; a background pane's last bounds are stale, and
+        // so are all while zoomed out (`zoom_out`).
+        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
         let drawn_rects = |cells: &HashMap<PaneId, Rc<Cell<Bounds<Pixels>>>>| -> BTreeMap<PaneId, [f32; 4]> {
             cells
                 .iter()
@@ -4942,12 +4873,6 @@ impl Workspace {
                 "id": id, "frame": [d.frame.x, d.frame.y, d.frame.w, d.frame.h], "scale": d.scale,
                 "main": self.model.main_display() == Some(id),
             })).collect::<Vec<_>>(),
-            // Each window: the main one, then each tab out's (`tab`, its display's place, whether
-            // it has the keyboard, its frame and frames drawn once open).
-            "windows": self.windows_state(),
-            // Each tab folded out to another display: its id, and its display's place in `displays`.
-            "out": self.model.tabs_out().into_iter().map(|(tab, display)| serde_json::json!({ "tab": tab, "display": display }))
-                .collect::<Vec<_>>(),
             // Whether that window has the keyboard: a user's wheel over a parked app pane enters only then.
             "window_active": window.is_window_active(),
             // Where parked windows go, so a test can tell "parked" from "moved somewhere".
@@ -5759,7 +5684,7 @@ impl Workspace {
                 }
                 // Only while its app has a pane: an app given back is left alone.
                 rules::Place::Float { offer } if let Some(pane_id) = beside => {
-                    let geo = self.pane_geo(pane_id, window, cx).0;
+                    let geo = self.pane_geo(window, cx).0;
                     let pane = pane.map(|(b, _)| recovery::to_frame(geo.on_screen(b)));
                     let screens = recovery::screens();
                     // Parked: no pane of its app is up and the app is not in front, so ottospace is.
@@ -5801,7 +5726,7 @@ impl Workspace {
         let live = self.model.live;
         // The windows follow their panes as laid out in this frame, each in the window drawing it.
         let geos: HashMap<PaneId, (Geo, Option<ottospace_core::ax::Frame>)> =
-            self.hosted.keys().map(|id| (*id, self.pane_geo(*id, window, cx))).collect();
+            self.hosted.keys().map(|id| (*id, self.pane_geo(window, cx))).collect();
         // While a divider is dragged, no window is resized: once more on release (`divider_released`), not each frame.
         let dragging = self.divider_held(cx).is_some();
         for (id, hosted) in &mut self.hosted {
@@ -6081,10 +6006,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // ⌘⌃1..⌘⌃9 select a space of the top row.
+        // ⌘⌃1..⌘⌃9 select a space of the top row; retired by tabs in panes, they do nothing.
         if let Some(digit) = digit.filter(|_| m.platform && m.control && !m.alt && !m.shift) {
-            self.key_used(Binding::SpaceNumber);
-            self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            if self.model.binding_on(Binding::SpaceNumber) {
+                self.key_used(Binding::SpaceNumber);
+                self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -6093,7 +6020,11 @@ impl Workspace {
             && let Some(digit) = key.key.parse::<usize>().ok().filter(|d| (1..=9).contains(d))
         {
             self.key_used(Binding::TabNumber);
-            self.dispatch(Action::SelectVisibleTab { index: digit - 1 }, self.input, window, cx);
+            let action = match self.on(Feature::PaneTabs) {
+                true => Action::PaneTabAt { index: digit - 1 },
+                false => Action::SelectVisibleTab { index: digit - 1 },
+            };
+            self.dispatch(action, self.input, window, cx);
             cx.stop_propagation();
             return;
         }
@@ -7177,7 +7108,7 @@ impl Workspace {
         }
         // The bars before anything that can fail: nothing leaves them away. `at` was read first:
         // `visible` is what they leave while they show.
-        ottospace_mac::window::hide_bars(self.model.fills_any());
+        ottospace_mac::window::hide_bars(self.model.fill_display);
         // Kept from a turn before whose frame is still to come: its `before` is the true one.
         if let (true, None, Some(at)) = (on, self.filled, at) {
             let frame = fill::frame(at.screen, at.safe_top);
@@ -7216,7 +7147,7 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         let at = ns_view(window).and_then(|view| unsafe { ottospace_mac::window::placement(view) });
         if at.is_some_and(|at| !fill::holds(at.window, fill::frame(at.screen, at.safe_top))) {
-            self.dispatch(Action::FillEnded { out: None }, Origin::System, window, cx);
+            self.dispatch(Action::FillEnded, Origin::System, window, cx);
         }
     }
 
@@ -7225,15 +7156,9 @@ impl Workspace {
         self.filled.filter(|_| self.model.fill_display).map(|filled| filled.visible)
     }
 
-    /// Where pane `id`'s window draws it, and what the bars leave there: a tab out's window, or
-    /// the main one (`window` until it has drawn). Only the main window fills its display.
-    fn pane_geo(&self, id: PaneId, window: &Window, cx: &App) -> (Geo, Option<ottospace_core::ax::Frame>) {
-        if let Some(geo) = self.model.out_tab_of(id).and_then(|tab| self.out_geos.get(&tab)) {
-            return (*geo, None);
-        }
-        let here = window.window_handle() == self.main_window;
-        let geo = self.main_geo.filter(|_| !here).unwrap_or_else(|| Geo::of(window, cx));
-        (geo, self.bars_leave())
+    /// Where a pane's window draws it, and what the bars leave there.
+    fn pane_geo(&self, window: &Window, cx: &App) -> (Geo, Option<ottospace_core::ax::Frame>) {
+        (Geo::of(window, cx), self.bars_leave())
     }
 
     /// A click on a pane body. An app pane goes live, then the click is replayed so it lands in
@@ -7241,7 +7166,7 @@ impl Workspace {
     /// What a click on an app pane does is the core's `hosted::click` (`hosting` here).
     fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated, a click on another pane is a capture of that one.
-        if self.model.annotated().is_some_and(|material| material.pane != id) {
+        if self.model.annotated().is_some_and(|material| material.pane != Some(id)) {
             self.error = self.capture_pane(Some(id), self.input, window, cx).err();
             return cx.notify();
         }
@@ -7392,6 +7317,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
+            .child(self.sidebar_pin_button(cx))
             .child(
                 self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
                     cx.listener(|this, _, window, cx| {
@@ -7604,13 +7530,14 @@ impl Workspace {
             Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
+        let width = self.slides.sidebar;
         div()
             .id("bar")
-            .w(px(SECTION))
+            .w(px(width))
             // Min and max too: the layout first sizes a flex item by its content, ignoring `w`. Text
             // measured then with no width is never cut, and `truncate` shows no ellipsis.
-            .min_w(px(SECTION))
-            .max_w(px(SECTION))
+            .min_w(px(width))
+            .max_w(px(width))
             .h_full()
             .flex()
             .flex_col()
@@ -7626,6 +7553,16 @@ impl Workspace {
             )
             .child(header)
             .child(body)
+    }
+
+    /// What names `pane` where a word must (a drag's chip, a pane tab): its title, else its kind's.
+    pub(crate) fn pane_label(&self, pane: &Pane) -> SharedString {
+        label_of(&pane.kind, self.pane_title(pane))
+    }
+
+    /// The sidebar's edge dragged to `x` in the window: its width reaches from the rail to there.
+    fn sidebar_edge_moved(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
@@ -7650,6 +7587,7 @@ impl Workspace {
             Kind::Web { url, .. } => {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
+            Kind::WebTools { .. } => "DevTools".into(),
         }
     }
 
@@ -8022,7 +7960,7 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .when(row.current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .children(task_title_cells(task))
+                            .children(task_title_cells(task, self.on(Feature::TaskNames)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact))),
                     )
@@ -8030,7 +7968,11 @@ impl Workspace {
                         self.task_live(row)
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
-                    .children(self.task_pending(id, row, cx)),
+                    .children(self.task_pending(id, row, cx))
+                    // What its agent's last reply needs, summarized: the agent's words, drawn only.
+                    .children(
+                        self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                    ),
             )
             .child(actions)
             .child(self.controls.mark(format!("task:{id}")))
@@ -8586,21 +8528,10 @@ impl Workspace {
         let tint = clip.is_some_and(|clip| clip.verb == Verb::Pasted);
         let clip = clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip.text.clone()));
         // The pane being annotated has its tools in its header.
-        let drawn_on = self.model.annotated().filter(|m| m.pane == id && self.shots.contains_key(&m.n));
+        let drawn_on = self.model.annotated().filter(|m| m.pane == Some(id) && self.shots.contains_key(&m.n));
         let strip = drawn_on.map(|material| self.annotate_strip(material, cx));
         // flex_none: a short pane must not squeeze the header, or a raised bar would overlap the pane above.
-        let label: SharedString = match &pane.kind {
-            _ if !title.is_empty() => title.clone().into(),
-            Kind::App { name, .. } => name.clone().into(),
-            Kind::Terminal => "Terminal".into(),
-            Kind::Empty => "Empty pane".into(),
-            Kind::Slot { name, .. } => format!("Slot · {name}").into(),
-            Kind::File { .. } => "File".into(),
-            Kind::Explorer { .. } => "Explorer".into(),
-            Kind::Review { .. } => "Review".into(),
-            Kind::Decision => ottospace_core::model::decisions::NAME.into(),
-            Kind::Web { .. } => "Web".into(),
-        };
+        let label = label_of(&pane.kind, title.clone());
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
@@ -8618,16 +8549,9 @@ impl Workspace {
             None => (None, None),
         };
         // The header is the pane's handle: a drag of it carries the pane to a drop zone or a tab.
-        let workspace = cx.weak_entity();
         let header = div()
             .id(("header", id))
-            .on_drag(DraggedPane(id), move |_, offset, window, cx| {
-                // The move that starts the drag is already over a pane: `on_drag_move` saw it
-                // before the drag began, so note the drop zone here.
-                let at = window.mouse_position();
-                let _ = workspace.update(cx, |this, cx| this.pane_drag_move(id, at, window, cx));
-                cx.new(|_| DragChip { label: label.clone(), offset })
-            })
+            .on_drag(DraggedPane(id), pane_drag(cx.weak_entity(), id, label))
             .flex_none()
             .h(px(titlebar::header(bar, PANE_HEADER)))
             .px_2()
@@ -8657,9 +8581,21 @@ impl Workspace {
                     .overflow_hidden()
                     .items_center()
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
-                    .child(match &pane.kind {
-                        Kind::Web { url, profile } => self.web_header(id, url, profile.as_deref(), cx),
-                        _ => cut_text(title).into_any_element(),
+                    // A pane of several tabs (`pane_tabs`): their strip in the title's place.
+                    .child(match (self.pane_tab_strip(id, cx), &pane.kind) {
+                        // A web page's address and buttons stay beside its strip.
+                        (Some(strip), Kind::Web { url, profile }) => div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .child(strip)
+                            .child(self.web_header(id, url, profile.as_deref(), cx))
+                            .into_any_element(),
+                        (Some(strip), _) => strip,
+                        (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
+                        (None, _) => cut_text(title).into_any_element(),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
                     // A filled slot says so.
@@ -8709,7 +8645,7 @@ impl Workspace {
             .children(line);
         // Once its picture is taken. Until then the pane draws as ever, beside the bar.
         let taken = |material: &&ottospace_core::capture::Material| self.shots.contains_key(&material.n);
-        let annotated = self.model.annotated().filter(|material| material.pane == id).filter(taken);
+        let annotated = self.model.annotated().filter(|material| material.pane == Some(id)).filter(taken);
         let content = if let Some(material) = annotated {
             self.render_annotate(material, cx)
         } else if let Some(hosted) = self.hosted.get(&id) {
@@ -8777,6 +8713,11 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::WebTools { of } = &pane.kind {
+            match self.model.pane(*of) {
+                Some(_) => self.web_body(id, "", cx),
+                None => div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its page closed").into_any_element(),
+            }
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -9048,13 +8989,15 @@ impl Workspace {
         (reserve, whole): (f32, f32),
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let selected = self.model.shown_space().clone();
+        let selected = self.model.space().clone();
         let shown = self.model.shown_spaces();
         // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
         // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
+        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        let header = self.on(Feature::PaneTabs);
+        let others = shown.iter().filter(|space| !header && space.of != selected && space.of != Owner::Home).count();
         let titled = usize::from(selected != Owner::Home);
         let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
         let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
@@ -9112,8 +9055,9 @@ impl Workspace {
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
-            let heard = dots
-                .contains(&ottospace_core::listen::Dot::Space(of.clone()))
+            // As the header, Home's icon carries the dot of a space not drawn.
+            let heard = (dots.contains(&ottospace_core::listen::Dot::Space(of.clone()))
+                || (header && dot_in_more && of == Owner::Home))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
@@ -9263,8 +9207,8 @@ impl Workspace {
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed.
-                .when(of != Owner::Home && !renaming, |d| {
+                // Home's is not carried: nothing goes before it. Nor one whose name is typed, nor the header's.
+                .when(of != Owner::Home && !renaming && !header, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -9324,7 +9268,8 @@ impl Workspace {
                 .child(
                     self.controls.mark_key(
                         format!("space:{place}"),
-                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                        number_key(Binding::SpaceNumber, place + 1)
+                            .filter(|_| !on && self.model.binding_on(Binding::SpaceNumber)),
                     ),
                 )
                 .children(bar)
@@ -9507,7 +9452,7 @@ impl Workspace {
         let tip = if on { "Back from the whole display  ⌃⌘F" } else { "Fill the whole display  ⌃⌘F" };
         let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip, key(&FillDisplay))
             .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::FillWindow { out: None }, this.input, window, cx);
+                this.dispatch(Action::FillDisplay, this.input, window, cx);
             }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
@@ -9525,7 +9470,7 @@ impl Workspace {
     /// The second row: the selected space's tabs, only while it has more than one. The one on
     /// show is underlined in the space's colour. A tab drags onto another tab or a space.
     fn render_space_tabs(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let of = self.model.shown_space().clone();
+        let of = self.model.space().clone();
         let places = self.model.space_tabs(&of);
         // One tab: no strip, unless its name is being typed (Rename Tab).
         let renaming = matches!(self.model.mark_input, Some(MarkInput::Tab { .. }));
@@ -9539,7 +9484,7 @@ impl Workspace {
         let dots = self.model.listen_dots();
         // The tab on show scrolls into view once, when it changes: a scroll may move it out again.
         // Asked after the row's layout: `scroll_to_item` reads the row's bounds of the frame before.
-        let main = self.model.main_at();
+        let main = self.model.active;
         let at = places.iter().position(|place| *place == main);
         let on_show = at.and_then(|_| self.model.tabs.get(main)).map(|tab| tab.id);
         let changed = self.tabs_shown.replace(on_show) != on_show;
@@ -9557,7 +9502,6 @@ impl Workspace {
             .filter_map(|(n, place)| Some((n, place, self.model.tabs.get(place)?)))
             .map(|(n, place, tab)| {
                 let (active, id) = (place == main, tab.id);
-                let out = self.model.is_out(id);
                 let title = SharedString::from(tab.title.clone());
                 // Its name being typed: the field in its title's place, and no drag (a drag selects text).
                 let renaming = matches!(&self.model.mark_input, Some(MarkInput::Tab { tab, .. }) if *tab == id);
@@ -9622,11 +9566,6 @@ impl Workspace {
                             AnyView::from(cx.new(|_| Tooltip(format!("Workspace: {book}").into())))
                         })
                     })
-                    // Out on another display: its mark, and Fold back in where its × is.
-                    .when(out, |d| {
-                        let icon = svg().path("icons/display-out.svg").size(px(12.)).flex_none();
-                        d.child(icon.text_color(rgb(colour)))
-                    })
                     .child(match renaming {
                         true => div()
                             .flex()
@@ -9638,25 +9577,22 @@ impl Workspace {
                     })
                     // ⌘1–9 select the first nine (`SelectVisibleTab`).
                     .child(self.controls.mark_key(format!("tab:{}", tab.id), number_key(Binding::TabNumber, n + 1)))
-                    .when(out, |d| d.child(self.fold_in_button(id, cx)))
-                    .when(!out, |d| {
-                        d.child(
-                            div()
-                                .id(("tab-close", tab.id))
-                                .flex_none()
-                                .px_1()
-                                .rounded_sm()
-                                .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::ERROR)))
-                                .child("×")
-                                .child(self.controls.mark(format!("tab-close:{}", tab.id)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    // Do not also select the tab that is going away.
-                                    cx.stop_propagation();
-                                    this.close_tab(id, window, cx);
-                                })),
-                        )
-                    })
-                    // A right click: its menu at the pointer (Rename, Fold out, Close).
+                    .child(
+                        div()
+                            .id(("tab-close", tab.id))
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::ERROR)))
+                            .child("×")
+                            .child(self.controls.mark(format!("tab-close:{}", tab.id)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                // Do not also select the tab that is going away.
+                                cx.stop_propagation();
+                                this.close_tab(id, window, cx);
+                            })),
+                    )
+                    // A right click: its menu at the pointer (Rename, Close).
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -9837,11 +9773,12 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
     dir.into_iter().chain(program.map(str::to_string)).collect::<Vec<_>>().join(" · ")
 }
 
-/// A task's priority and title, as cells of a row.
-fn task_title_cells(task: &Task) -> impl Iterator<Item = Div> {
+/// A task's priority and title (its name, if it has one and `named`: `task_names` on), as cells of a row.
+fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
     // Only P1 is said: the other priorities are on the card.
     let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    priority.into_iter().chain([cut_text(task.title.clone()).flex_1()])
+    let title = if named { task.row_title() } else { &task.title };
+    priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
 }
 
 /// A task's tags as a cell at the end of its row, no wider than `width`. No tags: no cell.
@@ -10051,6 +9988,37 @@ fn mods(m: gpui::Modifiers) -> Mods {
 /// One line of `text`, cut with "…" where it does not fit. GPUI 0.2.2 keeps a text's first
 /// measure, which for a flex item has no width: laid over a box of the row's height, it has one.
 /// The box is as wide as the whole text, drawn clear, so it may shrink to fit as well as grow.
+/// `title`, else the word for `kind`: what names a pane where a word must.
+fn label_of(kind: &Kind, title: String) -> SharedString {
+    match kind {
+        _ if !title.is_empty() => title.into(),
+        Kind::App { name, .. } => name.clone().into(),
+        Kind::Terminal => "Terminal".into(),
+        Kind::Empty => "Empty pane".into(),
+        Kind::Slot { name, .. } => format!("Slot · {name}").into(),
+        Kind::File { .. } => "File".into(),
+        Kind::Explorer { .. } => "Explorer".into(),
+        Kind::Review { .. } => "Review".into(),
+        Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+        Kind::Web { .. } => "Web".into(),
+        Kind::WebTools { .. } => "DevTools".into(),
+    }
+}
+
+/// A drag of pane `id` by its header or its tab: the drop zone it starts over noted (the move that
+/// starts it is already over a pane, and `on_drag_move` saw it before the drag began), its chip.
+pub(crate) fn pane_drag(
+    workspace: gpui::WeakEntity<Workspace>,
+    id: PaneId,
+    label: SharedString,
+) -> impl Fn(&DraggedPane, gpui::Point<Pixels>, &mut Window, &mut App) -> gpui::Entity<DragChip> + 'static {
+    move |_, offset, window, cx| {
+        let at = window.mouse_position();
+        let _ = workspace.update(cx, |this, cx| this.pane_drag_move(id, at, window, cx));
+        cx.new(|_| DragChip { label: label.clone(), offset })
+    }
+}
+
 pub(crate) fn cut_text(text: impl Into<SharedString>) -> Div {
     // One line, as the cut shows: a line break would make the box taller and hide what follows it.
     let text: SharedString = text.into();
@@ -10297,8 +10265,7 @@ fn pane_rect(rect: CGRect, keep: Option<ottospace_core::ax::Frame>, live: bool, 
     recovery::to_rect(fill::app_rect(recovery::to_frame(rect), keep, live, crop))
 }
 
-/// Where an ottospace window is, as last drawn: what puts its panes on screen. The main window's
-/// and each tab out's: a hosted window follows the pane of the window that draws it.
+/// Where the window is, as last drawn: what puts its panes on screen.
 #[derive(Clone, Copy)]
 struct Geo {
     /// Its display's global origin: gpui window bounds are relative to the display.
@@ -10341,8 +10308,7 @@ fn own_frame(window: &Window, cx: &App) -> CGRect {
 }
 
 impl Workspace {
-    /// The keys, actions and pointer handlers of a window's root: the main window's and each tab
-    /// out's. Each runs in the workspace, for the window it fires in.
+    /// The keys, actions and pointer handlers of the window's root.
     fn input_handlers(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_key_down(cx.listener(Self::key_down))
             // A key let go: the page with the keyboard hears it (`web::Pages::key`).
@@ -10385,6 +10351,9 @@ impl Workspace {
             }))
             .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<talk::DraggedEdge>, window, cx| {
                 this.drawer_edge_moved(f32::from(e.event.position.x), window, cx);
+            }))
+            .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<DraggedSidebarEdge>, window, cx| {
+                this.sidebar_edge_moved(f32::from(e.event.position.x), window, cx);
             }))
             // A release ends the drag, so a later drag elsewhere does not extend this selection.
             // The user's release also ends a `mouse` request's hold.
@@ -10477,6 +10446,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &TalkWide, window, cx| this.drawer_pull(window, cx)))
             .on_action(cx.listener(|this, _: &SidebarToggle, window, cx| this.sidebar_toggle(window, cx)))
+            .on_action(cx.listener(|this, _: &SidebarPin, window, cx| this.sidebar_pin(window, cx)))
             .on_action(cx.listener(|this, _: &DialToggle, window, cx| {
                 this.dispatch(Action::DialToggle, this.input, window, cx);
             }))
@@ -10537,10 +10507,8 @@ impl Workspace {
                     false => cx.propagate(),
                 },
             ))
-            // With no bug button its key is no key of ottospace's: it goes on as unbound. Only the
-            // main window, where the report is drawn: not a tab out on another display.
+            // With no bug button its key is no key of ottospace's: it goes on as unbound.
             .on_action(cx.listener(|this, _: &ReportBug, window, cx| match this.model.bug_icon() {
-                true if Window::window_handle(window) != this.main_window => {}
                 true => {
                     this.error = this.bug_start(this.input, window, cx).err();
                     cx.notify();
@@ -10613,10 +10581,8 @@ impl Workspace {
             }))
             // As the green button: `zoom_asks` turns it into Fill the Whole Display.
             .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
-            // The window it was pressed in: the main one or a tab out's.
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
-                let out = this.out_of(Window::window_handle(window));
-                this.dispatch(Action::FillWindow { out }, this.input, window, cx);
+                this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.ask_quit(window, cx)))
             .on_action(cx.listener(|this, _: &ShowKeys, window, cx| {
@@ -10629,15 +10595,22 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.dispatch(Action::NewEmptyTab, this.input, window, cx);
+                let action = if this.on(Feature::PaneTabs) { Action::PaneTabNew } else { Action::NewEmptyTab };
+                this.dispatch(action, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &MoveTabToTask, window, cx| {
                 this.dispatch(Action::PaletteTasks, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {
@@ -10653,20 +10626,38 @@ impl Workspace {
                 this.dispatch(Action::SpaceSelect { index: 0 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                this.dispatch(Action::CycleTab { delta: 1 }, this.input, window, cx);
+                this.dispatch(this.tab_step(1), this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
-                this.dispatch(Action::CycleTab { delta: -1 }, this.input, window, cx);
+                this.dispatch(this.tab_step(-1), this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.ask_close_tab(None, window, cx);
             }))
             .on_action(cx.listener(
                 |this, _: &crate::commands::NewWebPage, window, cx| match this.on(Feature::WebPanes) {
-                    true => drop(this.dispatch(Action::WebNew, this.input, window, cx)),
+                    true => drop(this.dispatch(Action::WebNew { axis: Axis::Right }, this.input, window, cx)),
                     false => cx.propagate(),
                 },
             ))
+            .on_action(cx.listener(|this, _: &crate::commands::NewWebPageBelow, window, cx| {
+                match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebNew { axis: Axis::Down }, this.input, window, cx)),
+                    false => cx.propagate(),
+                }
+            }))
+            .on_action(cx.listener(
+                |this, _: &crate::commands::WebTools, window, cx| match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Right }, this.input, window, cx)),
+                    false => cx.propagate(),
+                },
+            ))
+            .on_action(cx.listener(|this, _: &crate::commands::WebToolsBelow, window, cx| {
+                match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx)),
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))
@@ -10675,10 +10666,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FoldTab, window, cx| match this.on(Feature::MultiMonitor) {
-                true => drop(this.dispatch(Action::TabOut { tab: None }, this.input, window, cx)),
-                false => cx.propagate(),
             }))
             .on_action(
                 cx.listener(|this, _: &zoom::CanvasNearer, window, cx| {
@@ -10758,11 +10745,14 @@ impl Render for Workspace {
             }
             _ => None,
         });
-        self.web.sync(webs.collect());
+        let tools = self.model.panes.iter().filter_map(|p| match p.kind {
+            Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
+            _ => None,
+        });
+        self.web.sync(webs.collect(), tools.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
-        self.main_geo = Some(Geo::of(window, cx));
         // Each state drawn: the program whose terminal got or lost the focus hears it.
         self.tell_focus(cx);
         // A frame: the tick runs each frame for a while, to take what follows it.
@@ -10834,12 +10824,11 @@ impl Render for Workspace {
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
             home::Floor::Pane(id) => self.model.pane(id).is_some(),
-            home::Floor::Out(tab) => self.model.is_out(tab),
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
-        // The main window's tab: the live tree, unless the keyboard is in a tab out's window.
-        let tree = self.model.tree_at(self.model.main_at()).filter(|_| !covered).map(|root| self.render_node(root, cx));
+        // The tab on show: the live tree.
+        let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -10851,6 +10840,9 @@ impl Render for Workspace {
         // The sidebar and the drawer are overlays: the panes lie as with both collapsed.
         let left = RAIL;
         let half = f32::from(window.viewport_size().width) / 2.;
+        // A width dragged in a wider window leaves the panes and its edge in reach in this one.
+        let widest = ((f32::from(window.viewport_size().width) - RAIL) / 2.).max(ottospace_core::sidebar::MIN_WIDTH);
+        self.slides.sidebar = self.model.sidebar_width.min(widest);
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
@@ -10864,7 +10856,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() { SECTION } else { 0. };
+        let shown_left = left + if self.model.sidebar.is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
@@ -10884,7 +10876,17 @@ impl Render for Workspace {
         // one, as clear as of the drawer at its own width.
         let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
-        let toast_left = if bar_over.is_some() { SECTION * left_in } else { 0. };
+        let toast_left = match self.docked() {
+            Some(width) => width,
+            None if bar_over.is_some() => self.slides.sidebar * left_in,
+            None => 0.,
+        };
+        // Pinned and open: the bar beside the panes, which make room for it.
+        let docked = self.model.sidebar.filter(|_| self.docked().is_some()).map(|section| {
+            let bar = self.render_bar(section, cx).into_any_element();
+            // Its bounds as the sidebar's (`Mark::Overlay`): a click there is on the rails.
+            div().h_full().flex_none().flex().child(bar).child(mark(&self.marks, Mark::Overlay(true)))
+        });
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
@@ -10941,6 +10943,7 @@ impl Render for Workspace {
                                     .flex_1()
                                     .min_h_0()
                                     .flex()
+                                    .children(docked)
                                     .child(
                                         div()
                                             .flex_1()
@@ -10973,7 +10976,7 @@ impl Render for Workspace {
                     )
                     // The side zones sit above the workspace: each casts a soft shadow onto it.
                     // Drawn last, so it lies over the panes. A live app's window is above it all.
-                    .child(zone_shadow(left, true))
+                    .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
                     .child(zone_shadow(right_width, false))
                     // The overlays, over the panes and their shadows.
                     .children(bar_over)
@@ -10991,7 +10994,7 @@ impl Render for Workspace {
                 self.ax_overlay
                     .as_ref()
                     .filter(|o| self.model.ax_overlay && self.model.live != Some(o.pane))
-                    .filter(|o| self.model.main_panes().contains(&o.pane))
+                    .filter(|o| self.model.shown_panes().contains(&o.pane))
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
@@ -10999,7 +11002,7 @@ impl Render for Workspace {
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
-            .children(self.render_row_menu(window, cx).filter(|_| self.row_menu_out.is_none()))
+            .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
             .children(self.render_week_focus(cx))
@@ -11249,7 +11252,7 @@ fn main() {
                 false
             });
         });
-        // Only the main window's closing quits: a tab out's folds in.
+        // Only the main window's closing quits.
         let main: gpui::AnyWindowHandle = workspace.into();
         cx.on_window_closed(move |cx| {
             if !cx.windows().contains(&main) {

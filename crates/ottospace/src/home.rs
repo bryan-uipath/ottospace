@@ -1,6 +1,6 @@
-//! Draws the lattice: the home screen, and the one empty state of an empty tab, an empty pane
-//! and a folded-out tab with no pane. Where tasks sit, and what an empty place shows, are the
-//! core's (`ottospace_core::home`, `ottospace_core::empty`); this file only draws.
+//! Draws the lattice: the home screen, and the one empty state of an empty tab and an empty
+//! pane. Where tasks sit, and what an empty place shows, are the core's (`ottospace_core::home`,
+//! `ottospace_core::empty`); this file only draws.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -37,13 +37,11 @@ const ROOM: f32 = TARGET + 4.;
 /// Where the text is until a first frame has measured it: the box, then the legend.
 const FIRST_GUESS: [Rect; 2] = [Rect { x: 0.26, y: 0., w: 0.48, h: 0.63 }, Rect { x: 0., y: 0.9, w: 0.36, h: 0.1 }];
 
-/// Where a lattice is drawn: the main window's tab (Home, or an empty tab), an empty pane, or a
-/// folded-out tab with no pane.
+/// Where a lattice is drawn: the tab on show (Home, or an empty tab), or an empty pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Floor {
     Main,
     Pane(PaneId),
-    Out(u32),
 }
 
 impl Floor {
@@ -51,7 +49,6 @@ impl Floor {
     pub(crate) fn surface(self, model: &ottospace_core::Model) -> Surface {
         match self {
             Floor::Pane(id) => model.empty_surface(id),
-            Floor::Out(_) => Surface::OutTab,
             Floor::Main => Surface::Tab,
         }
     }
@@ -86,7 +83,7 @@ pub struct Drawn {
 pub type Shared = Rc<RefCell<Drawn>>;
 
 impl Drawn {
-    /// Forgets the key caps of empty panes and folded-out tabs no longer there.
+    /// Forgets the key caps of empty panes no longer there.
     pub(crate) fn keep_floors(&mut self, there: impl Fn(Floor) -> bool) {
         self.bare.retain(|floor, _| there(*floor));
     }
@@ -316,7 +313,7 @@ fn empty_hints(on_home: bool, folder: bool) -> &'static [empty::Hint] {
 }
 
 impl Workspace {
-    /// An empty pane, or a folded-out tab with no pane: the one empty state, as an empty tab's.
+    /// An empty pane: the one empty state, as an empty tab's.
     /// Its key caps just above the middle, `above` over them (why a mark left it empty), and the
     /// lattice behind, none in a pane too small for it (`empty::SMALL`). `held`: the modifiers
     /// down now.
@@ -329,7 +326,6 @@ impl Workspace {
     ) -> AnyElement {
         let surface = floor.surface(&self.model);
         let (prefix, pane) = match floor {
-            Floor::Out(tab) => (format!("empty-out:{tab}"), None),
             Floor::Pane(id) => (format!("empty:{id}"), Some(id)),
             Floor::Main => ("home".to_string(), None),
         };
@@ -374,9 +370,8 @@ impl Workspace {
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
         let Some(tab) = self.model.box_place() else { return false };
         match floor {
-            Floor::Main => self.model.tree_at(self.model.main_at()).is_none(),
+            Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
-            Floor::Out(_) => false,
         }
     }
 
@@ -525,7 +520,7 @@ impl Workspace {
                     .on_click(open_task(task.id, cx))
                     .child(self.controls.mark(format!("home-row:{}", task.id)))
                     .child(dot(theme::task(Group::NeedsYou)))
-                    .children(task_title_cells(task))
+                    .children(task_title_cells(task, self.on(ottospace_core::features::Feature::TaskNames)))
                     .children(task_tags_cell(self.model.task_tags(task), 140.))
             })
             .collect();
@@ -628,7 +623,7 @@ impl Workspace {
             },
         );
         // A task's empty tab, with the `code_city` flag and its files read: the city is the floor.
-        let tab = At::Tab(self.model.tabs[self.model.main_at()].id);
+        let tab = At::Tab(self.model.tabs[self.model.active].id);
         let floor = self.render_city(Floor::Main, tab, lines.absolute().size_full().into_any_element(), cx);
         div()
             .relative()
