@@ -146,7 +146,7 @@ pub fn monograms(titles: &[&str]) -> Vec<String> {
 
 /// A width asked for (a drag of the drawer's edge), as one it may have.
 pub fn width(asked: f32) -> f32 {
-    if asked.is_finite() { asked.clamp(MIN_WIDTH, MAX_WIDTH) } else { WIDTH }
+    crate::layout_file::bounded(asked, MIN_WIDTH, MAX_WIDTH, WIDTH)
 }
 
 /// What the drawer says of its agent apart from the title: the line at its foot, the folder in

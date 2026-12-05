@@ -936,8 +936,10 @@ impl Model {
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
             // A Decisions card ends with its run, a review list is read again from Repos, a web page
-            // (for now) ends with the app: nothing to keep.
-            Kind::Empty | Kind::Decision | Kind::Review { .. } | Kind::Web { .. } => RecordKind::Empty,
+            // (for now) ends with the app, its DevTools with its page: nothing to keep.
+            Kind::Empty | Kind::Decision | Kind::Review { .. } | Kind::Web { .. } | Kind::WebTools { .. } => {
+                RecordKind::Empty
+            }
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));

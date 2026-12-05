@@ -93,11 +93,9 @@ jobs:
           set -o pipefail
           full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked; }
           if [ "$SUBSET" = true ]; then
-            # Exit 3: it ran nothing, the diff reaches every test (a dependency, the harness, a path
-            # its table does not know).
-            rc=0
-            scripts/e2e-for "$(git rev-parse HEAD^1)" --run --ci-size || rc=$?
-            if [ "$rc" = 3 ]; then full; else (exit "$rc"); fi
+            # The full suite itself when the diff reaches every test (a dependency, the harness, a
+            # path its table does not know).
+            scripts/e2e-for "$(git rev-parse HEAD^1)" --run --ci-size
           else
             full
           fi 2>&1 | tee "$RUNNER_TEMP/logs/e2e.log"

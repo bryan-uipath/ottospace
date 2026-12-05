@@ -177,6 +177,13 @@ fn text(text: &str) -> String {
     text.split(' ').map(word).collect::<Vec<_>>().join(" ")
 }
 
+/// `text` fenced as data for the summarizer: `<tag>…</tag>`, its own `&`, `<`, `>` escaped so it
+/// cannot close the fence.
+pub fn fence(tag: &str, text: &str) -> String {
+    let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<{tag}>{text}</{tag}>\n")
+}
+
 /// Markdown's own characters escaped, so the text stays text.
 fn escape(text: &str) -> String {
     text.chars().fold(String::new(), |mut out, c| {
@@ -186,44 +193,6 @@ fn escape(text: &str) -> String {
         out.push(c);
         out
     })
-}
-
-/// How long a task is idle before its summary is due.
-pub const IDLE_MS: u64 = 30_000;
-/// The most summaries started in an hour, app-wide.
-pub const PER_HOUR: usize = 12;
-const HOUR_MS: u64 = 60 * 60 * 1000;
-
-/// When summaries were started, for the hour's budget, and the one in flight.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Budget {
-    starts: Vec<u64>,
-    pub in_flight: bool,
-}
-
-impl Budget {
-    /// Whether one may start at `now`: none in flight, fewer than `PER_HOUR` in the last hour.
-    pub fn allows(&self, now: u64) -> bool {
-        !self.in_flight && self.starts.iter().filter(|at| now.saturating_sub(**at) < HOUR_MS).count() < PER_HOUR
-    }
-
-    /// One started at `now`.
-    pub fn start(&mut self, now: u64) {
-        self.starts.retain(|at| now.saturating_sub(*at) < HOUR_MS);
-        self.starts.push(now);
-        self.in_flight = true;
-    }
-
-    /// The one in flight ended, answered or not.
-    pub fn end(&mut self) {
-        self.in_flight = false;
-    }
-}
-
-/// Whether a task's summary is due at `now`: idle since `idle_since` for `IDLE_MS`, its transcript
-/// at `mark`, and no summary of that mark tried yet (`tried`: answered, failed or timed out alike).
-pub fn due(now: u64, idle_since: Option<u64>, mark: u64, tried: Option<u64>) -> bool {
-    idle_since.is_some_and(|since| now.saturating_sub(since) >= IDLE_MS) && tried != Some(mark)
 }
 
 #[cfg(test)]
@@ -331,23 +300,5 @@ mod tests {
                  now\n\nNext: Merge\n\nNeeds you: Approve?\n- [\\#712]({PR})\n- APP-42"
             )
         );
-    }
-
-    #[test]
-    fn a_summary_is_due_once_a_mark_after_the_idle_wait_within_the_hours_budget() {
-        assert!(!due(IDLE_MS - 1, Some(0), 7, None), "not idle long enough");
-        assert!(due(IDLE_MS, Some(0), 7, None));
-        assert!(!due(IDLE_MS, Some(0), 7, Some(7)), "that mark was tried");
-        assert!(due(IDLE_MS, Some(0), 8, Some(7)), "a new turn");
-        assert!(!due(IDLE_MS, None, 8, None), "not idle");
-        let mut budget = Budget::default();
-        for n in 0..PER_HOUR as u64 {
-            assert!(budget.allows(n));
-            budget.start(n);
-            assert!(!budget.allows(n), "one in flight");
-            budget.end();
-        }
-        assert!(!budget.allows(PER_HOUR as u64), "the hour's budget spent");
-        assert!(budget.allows(HOUR_MS), "the first start an hour ago no longer counts");
     }
 }
