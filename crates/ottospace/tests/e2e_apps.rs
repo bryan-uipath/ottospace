@@ -1159,7 +1159,6 @@ fn a_mark_hosts_its_canary_window_again_and_of_two_windows_the_one_with_its_titl
             ("OTTOSPACE_E2E", "1"),
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
-            ("OTTOSPACE_FEATURES", "marks"),
         ],
     );
     let state = || otto.call(json!({"cmd": "state"}));
@@ -2220,7 +2219,6 @@ fn canary_transcribed(name: &str, child: bool) -> Option<String> {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", home.to_str().expect("a plain path")),
-            ("OTTOSPACE_FEATURES", "transcripts"),
         ],
     );
     let reply = otto.call(json!({"cmd": "open_app", "name": CANARY}));

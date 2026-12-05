@@ -525,7 +525,7 @@ Test-only, under `OTTOSPACE_E2E` (`control::test_refusal`, documented in CLAUDE.
   exists, the flag off implies none on, the ring is bounded, state never holds text.
 - **The brief**: the capture fence property test extended to a transcript material (hostile
   strings as heard text).
-- **e2e** (`cargo e2e`, `OTTOSPACE_FEATURES=transcripts`): a test run hosts no window, so it has
+- **e2e** (`cargo e2e`): a test run hosts no window, so it has
   no app pane; `ListenFixture` lets a terminal pane be the source. The test starts by the user's
   click (`"as":"user"`) and checks: the indicator's bounds in the header and top row, the drawer's
   rows (`listen_lines`), a client's start and close refused, stop when the user closes the pane;

@@ -655,12 +655,15 @@ impl Section {
     /// The flag the section is behind, if any.
     pub fn feature(self) -> Option<Feature> {
         match self {
-            Section::Marks => Some(Feature::Marks),
-            Section::Apps => Some(Feature::AppsSection),
             Section::Projects => Some(Feature::Projects),
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
-            Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Marks
+            | Section::Apps
+            | Section::Workbook
+            | Section::Tasks
+            | Section::Repos
+            | Section::Calendar => None,
         }
     }
 }
@@ -3667,16 +3670,6 @@ impl Action {
             Action::WebNew { .. } | Action::WebTools { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
                 Some(Feature::WebPanes)
             }
-            Action::ToggleSection { section: Section::Marks }
-            | Action::MarkAdd { .. }
-            | Action::MarkToggle { .. }
-            | Action::MarkUndo
-            | Action::MarkRemove { .. }
-            | Action::MarkRename { .. }
-            | Action::MarkGo { .. }
-            | Action::MarkBind { .. }
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. } => Some(Feature::Marks),
             Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
@@ -3685,13 +3678,6 @@ impl Action {
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::ToggleSection { section: Section::Apps }
-            | Action::AppPin { .. }
-            | Action::AppHide { .. }
-            | Action::AppsUndo
-            | Action::ListPin
-            | Action::AppsToggle { .. }
-            | Action::AppsFilter { .. } => Some(Feature::AppsSection),
             Action::CityCamera { .. } | Action::CityOpen { .. } | Action::SessionEvents { .. } => {
                 Some(Feature::CodeCity)
             }
@@ -3734,31 +3720,6 @@ impl Action {
             | Action::ZoomCamera { .. }
             | Action::ZoomPlace { .. }
             | Action::ZoomTidy => Some(Feature::ZoomOut),
-            Action::ListenStart { .. }
-            | Action::ListenToggle { .. }
-            | Action::ListenPause { .. }
-            | Action::ListenResume { .. }
-            | Action::ListenStop { .. }
-            | Action::ListenShow { .. }
-            | Action::ListenFixture
-            | Action::ListenBegan { .. }
-            | Action::ListenFailed { .. }
-            | Action::ListenHeard { .. }
-            | Action::ListenWindows { .. }
-            | Action::ListenEnded { .. }
-            | Action::ListenPicker { .. }
-            | Action::ListenPast { .. }
-            | Action::ListenOpenPast { .. } => Some(Feature::Transcripts),
-            Action::DictateKey { .. }
-            | Action::DictateToggle { .. }
-            | Action::DictateCancel
-            | Action::DictateHeard { .. }
-            | Action::DictateEnded { .. }
-            | Action::DictateClosed { .. }
-            | Action::DictateCard { .. }
-            | Action::DictateCardKey { .. }
-            | Action::DictateCardDrop
-            | Action::DictateTranslated { .. } => Some(Feature::Dictation),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             Action::AgentLevel { .. }
@@ -3821,12 +3782,52 @@ impl Action {
             | Action::Unfilled { .. }
             | Action::SetApps { .. }
             | Action::SetAppSettings { .. }
-            | Action::SetDock { .. }
-            // Whether this Mac has the recogniser: kept for when the flag turns on.
-            | Action::ListenAvailable { .. } => None,
+            | Action::SetDock { .. } => None,
             Action::ToggleSection {
-                section: Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar,
+                section:
+                    Section::Marks | Section::Apps | Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar,
             }
+            | Action::MarkAdd { .. }
+            | Action::MarkToggle { .. }
+            | Action::MarkUndo
+            | Action::MarkRemove { .. }
+            | Action::MarkRename { .. }
+            | Action::MarkGo { .. }
+            | Action::MarkBind { .. }
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+            | Action::AppPin { .. }
+            | Action::AppHide { .. }
+            | Action::AppsUndo
+            | Action::ListPin
+            | Action::AppsToggle { .. }
+            | Action::AppsFilter { .. }
+            | Action::ListenStart { .. }
+            | Action::ListenToggle { .. }
+            | Action::ListenPause { .. }
+            | Action::ListenResume { .. }
+            | Action::ListenStop { .. }
+            | Action::ListenShow { .. }
+            | Action::ListenFixture
+            | Action::ListenBegan { .. }
+            | Action::ListenFailed { .. }
+            | Action::ListenHeard { .. }
+            | Action::ListenWindows { .. }
+            | Action::ListenEnded { .. }
+            | Action::ListenPicker { .. }
+            | Action::ListenPast { .. }
+            | Action::ListenOpenPast { .. }
+            | Action::ListenAvailable { .. }
+            | Action::DictateKey { .. }
+            | Action::DictateToggle { .. }
+            | Action::DictateCancel
+            | Action::DictateHeard { .. }
+            | Action::DictateEnded { .. }
+            | Action::DictateClosed { .. }
+            | Action::DictateCard { .. }
+            | Action::DictateCardKey { .. }
+            | Action::DictateCardDrop
+            | Action::DictateTranslated { .. }
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::Adopt { .. }
@@ -8179,9 +8180,7 @@ impl Model {
             Action::FocusList if self.list.is_some() => self.list = None,
             Action::FocusList => {
                 self.leave(effects);
-                // The Apps section, or with it off the rail's first.
-                let first = if self.features.on(Feature::AppsSection) { Section::Apps } else { self.sections()[0] };
-                self.sidebar = self.sidebar.or(Some(first));
+                self.sidebar = self.sidebar.or(Some(Section::Apps));
                 self.list = Some(0);
                 self.list = Some(self.first_row());
             }
@@ -9398,7 +9397,7 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => self.set_features(features, effects),
+            Action::SetFeatures { features } => self.set_features(features),
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -9473,18 +9472,11 @@ impl Model {
 
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
-    fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
+    fn set_features(&mut self, features: Features) {
         self.features = features;
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
-        }
-        if !self.features.on(Feature::Transcripts) {
-            self.listen_end(None, None, effects);
-            self.listen.lost = None;
-            // Its picker goes too: a pick would start one with the flag off.
-            self.picker = self.picker.take().filter(|picker| !picker.transcribe);
-            self.listen.apps.clear();
         }
         let sections = self.sections();
         if self.sidebar.is_some_and(|section| !sections.contains(&section)) {
@@ -9494,21 +9486,6 @@ impl Model {
             && !sections.contains(&section)
         {
             self.rail_focus = Some(zones::RailFocus::Left(Section::Tasks));
-        }
-        let marking = !matches!(
-            self.mark_input,
-            None | Some(
-                MarkInput::Workbook { .. }
-                    | MarkInput::Tab { .. }
-                    | MarkInput::Worktree { .. }
-                    | MarkInput::Address { .. }
-            )
-        );
-        if marking && !self.features.on(Feature::Marks) {
-            self.mark_input = None;
-        }
-        if !self.features.on(Feature::AppsSection) {
-            self.app_lists.filtering = false;
         }
         let (hidden, on) = (self.hidden_commands(), self.features.clone());
         if let Some(palette) = &mut self.palette {
@@ -11636,24 +11613,14 @@ impl Model {
             _ => None,
         };
         let listed = |binding| has_key(binding) && self.binding_on(binding);
-        let mut reference = self.key_use.reference(self.now, mode, listed, self.keys_known_open);
-        // A mode's keys of a feature that is off are not listed: "Mark: …", "Apps: …".
-        let on = |what: &str| {
-            (self.features.on(Feature::Marks) || !what.starts_with("Mark:"))
-                && (self.features.on(Feature::AppsSection) || !what.starts_with("Apps:"))
-        };
-        for (_, lines) in &mut reference.groups {
-            lines.retain(|line| !matches!(line, key_use::Line::Note { what, .. } if !on(what)));
-        }
-        reference
+        self.key_use.reference(self.now, mode, listed, self.keys_known_open)
     }
 
     /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off, or
     /// a feature that retires it is on.
     pub fn binding_on(&self, binding: Binding) -> bool {
-        // ⌘⌥1–9 go to marks, and are no command's; ⌘⌃1–9 to workspaces, retired by tabs in panes.
+        // ⌘⌃1–9 go to workspaces, and are no command's: retired by tabs in panes.
         let (feature, retired) = match binding {
-            Binding::MarkNumber => (Some(Feature::Marks), None),
             Binding::SpaceNumber => (None, Command::NextSpace.retired_by()),
             _ => (
                 binding.commands().iter().find_map(|command| command.feature()),

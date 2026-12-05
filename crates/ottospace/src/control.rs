@@ -1000,12 +1000,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 /// no request of its own; what only reads the state answers with its part empty.
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
-        Request::Marks
-        | Request::MarkAdd { .. }
-        | Request::MarkGo { .. }
-        | Request::MarkRemove { .. }
-        | Request::MarkRename { .. } => Feature::Marks,
-        Request::ListenEnd { .. } => Feature::Transcripts,
         Request::PaneTabNew => Feature::PaneTabs,
         Request::DecisionFile { .. }
         | Request::DecisionWithdraw { .. }
@@ -1317,13 +1311,18 @@ mod tests {
         }
         // A request of a feature that is off answers so; on, it is not refused here.
         let off = Features::default();
-        for line in [r#"{"cmd":"marks"}"#, r#"{"cmd":"mark_go","key":"a"}"#, r#"{"cmd":"section","section":"marks"}"#] {
-            assert_eq!(feature_refusal(&parse(line), &off), Some("feature off: marks"), "{line}");
+        for line in [r#"{"cmd":"week_focus"}"#, r#"{"cmd":"decision","id":1}"#] {
+            assert_eq!(feature_refusal(&parse(line), &off), Some("feature off: decision_sources"), "{line}");
             assert_eq!(feature_refusal(&parse(line), &Features::all()), None, "{line}");
         }
-        let apps = parse(r#"{"cmd":"section","section":"apps"}"#);
-        assert_eq!(feature_refusal(&apps, &off), Some("feature off: apps_section"));
-        for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#] {
+        let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
+        assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
+        let always =
+            [r#"{"cmd":"marks"}"#, r#"{"cmd":"section","section":"marks"}"#, r#"{"cmd":"section","section":"apps"}"#];
+        for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#]
+            .into_iter()
+            .chain(always)
+        {
             assert_eq!(feature_refusal(&parse(line), &off), None, "{line}");
         }
         // Nor a directory for the Repos list: it is written to the user's settings.

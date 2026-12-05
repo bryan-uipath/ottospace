@@ -66,8 +66,6 @@ macro_rules! commands {
             /// The flag it is behind: off, it is not listed, nor is its menu item.
             pub fn feature(self) -> Option<Feature> {
                 match (self, self.group()) {
-                    (_, Group::Marks) => Some(Feature::Marks),
-                    (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
                     (Command::NewWebPage | Command::NewWebPageBelow | Command::WebTools | Command::WebToolsBelow, _) => {
                         Some(Feature::WebPanes)
                     }

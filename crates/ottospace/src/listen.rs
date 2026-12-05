@@ -310,17 +310,6 @@ impl Workspace {
         }
     }
 
-    /// A transcript a turned-off flag ended, outside a dispatch: its file's end, its streams' close.
-    pub(crate) fn listen_ended(&mut self, effects: &[Effect], cx: &App) {
-        for effect in effects {
-            match effect {
-                Effect::ListenWrite { id, records } => self.listen_write(id, records),
-                Effect::ListenClose { id } => self.listen_close(id, cx),
-                _ => {}
-            }
-        }
-    }
-
     /// The file's records: `Begin` makes it, an end or a failure is its last.
     fn listen_write(&mut self, id: &str, records: &[Record]) {
         for record in records {

@@ -8,11 +8,9 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
     MenuItem::action(name, action)
 }
 
-/// The menu bar. A feature that is off has no item: Marks' go with `marks`.
+/// The menu bar. A feature that is off has no item.
 pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
-    let marks = features.on(ottospace_core::features::Feature::Marks);
     let web = features.on(ottospace_core::features::Feature::WebPanes);
-    let transcripts = features.on(ottospace_core::features::Feature::Transcripts);
     let transcribe = [
         MenuItem::separator(),
         item("Start or Stop Transcribing", listen::Transcribe),
@@ -105,8 +103,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Next Day in Calendar", commands::CalendarForward),
                 item("Today in Calendar", commands::CalendarToday),
             ])
-            .chain(mark_tab.into_iter().filter(|_| marks))
-            .chain(transcribe.into_iter().filter(|_| transcripts))
+            .chain(mark_tab)
+            .chain(transcribe)
             .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
             .chain(agent.into_iter().filter(|_| agents))
             .chain([MenuItem::separator(), item("Next Tab", NextTab), item("Previous Tab", PrevTab)])
@@ -135,7 +133,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .chain(web.then(|| item("New Web Page Below", crate::commands::NewWebPageBelow)))
             .chain(web.then(|| item("Inspect Page", crate::commands::WebTools)))
             .chain(web.then(|| item("Inspect Page Below", crate::commands::WebToolsBelow)))
-            .chain(marks.then(|| item("Mark Pane", MarkPane)))
+            .chain([item("Mark Pane", MarkPane)])
             .chain([
                 MenuItem::separator(),
                 item("Focus Left", FocusLeft),
