@@ -1789,7 +1789,11 @@ function projectsBar(value: unknown, at: string): ProjectsBar {
 
 function routinesBar(value: unknown, at: string): RoutinesBar {
   const o = fields(value, at);
-  return { on: bool(o.on, `${at}.on`), rows: list(routineRow)(o.rows, `${at}.rows`) };
+  return {
+    on: bool(o.on, `${at}.on`),
+    paused: bool(o.paused, `${at}.paused`),
+    rows: list(routineRow)(o.rows, `${at}.rows`),
+  };
 }
 
 function routineRow(value: unknown, at: string): RoutineRow {

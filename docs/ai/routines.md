@@ -60,7 +60,7 @@ Slices, each behind the `routines` flag, each shippable:
 | 2. Run now | Built | #666 |
 | 3a. Arming and scheduled fires | Built | |
 | 3b. `bypassPermissions` honoured, arms written back | Built | |
-| 3c. Pause all, Stop | Next | |
+| 3c. Pause all, Stop | Built | |
 | 4. Verdicts and reports | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
@@ -162,10 +162,18 @@ Known gaps, none blocking:
 - The shell's folder reader repeats the Projects section's shape; a shared reader is a refactor of
   its own.
 
-### Next: slice 3c, pause, stop
+**Slice 3c: Pause all, Stop.**
 
-- **Pause all**: one key and a rail-cell state that stop every fire; runs at work go on. **Stop** a
-  run from its row.
+| Rule | As built |
+|---|---|
+| Pause all | `Action::RoutinesPause { on }` (the user's alone): the header's Pause/Resume, and the command "Pause or Resume Routines" (View menu, palette). `Routines::paused`: `fresh` gives no time, so nothing fires and `Model::due` asks for no tick; runs at work go on |
+| Kept | In `routines.json`, now `{"paused", "arms"}` (`routines::Kept`; a plain list from 3a/3b reads as not paused), so the write-back guard covers it: a run's agent cannot unpause by writing the file while ottospace runs |
+| Resume | `Routines::resumed` (memory only): a time before it never fires, so a time passed while paused is not made up |
+| Shown | Armed rows say `paused`; the rail's cell shows ⏸; the state's `routines_bar.paused` |
+| Stop | `Action::RoutineStop { name }` (the user's alone): `TaskStop` for each of its runs whose agent runs; the task stays. The row's ▶ is ■ while its run is `running` or `needs you` |
+
+### Next: slice 4, verdicts and reports
+
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).
 

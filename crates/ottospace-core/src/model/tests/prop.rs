@@ -2439,8 +2439,10 @@ const MAKERS: &[Make] = &[
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
         };
-        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
+        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect(), paused: g.rng.one_in(4) }
     },
+    |g| Action::RoutinesPause { on: g.rng.coin() },
+    |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -6604,8 +6606,10 @@ impl Run {
                         && subject.task().is_some_and(|id| resume_before.contains(&id));
                     let made = made || back;
                     // And ottospace's clock firing a routine the user armed, its file as armed: a new run.
+                    // Never while all are paused.
                     let fired = origin == Origin::System
                         && matches!(action, Action::Tick { .. })
+                        && !m.routines.paused
                         && !resumes
                         && subject
                             .task()
@@ -6752,13 +6756,15 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
-                Effect::SaveRoutineArms { arms } => {
-                    let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
+                Effect::SaveRoutineArms { arms, paused } => {
+                    let armed = origin == Origin::User
+                        && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
+                    ensure!(*paused == m.routines.paused, "{action:?} wrote a pause the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
                 Effect::SaveHiddenSessions { hidden } => {

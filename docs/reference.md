@@ -1891,6 +1891,12 @@ each write, and at quit (then written back and logged, with no task). It guards 
 (also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
 minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.
+**Pause** in the section's header (or Pause or Resume Routines, in the View menu and the palette)
+stops every fire: armed rows say `paused`, the rail's cell shows ⏸, and runs at work go on. It is
+kept in `routines.json` over a restart. **Resume** fires from the next scheduled time: a time
+passed while paused is not made up. While a run is at work (`running`, `needs you`), ■ replaces
+▶ and stops its agent, as its conversation's Stop does; the task stays. Only you pause, resume or
+stop: a client's click does none of them.
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden

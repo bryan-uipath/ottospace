@@ -1677,7 +1677,9 @@ impl Workspace {
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
                 // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.arms);
+                let routines = &this.model.routines;
+                this.routines
+                    .quit(&ottospace_core::routines::Kept { arms: routines.arms.clone(), paused: routines.paused });
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -2732,8 +2734,9 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::SaveRoutineArms { arms } => {
-                    if let Err(err) = self.routines.save(arms) {
+                Effect::SaveRoutineArms { arms, paused } => {
+                    let kept = ottospace_core::routines::Kept { arms: arms.clone(), paused: *paused };
+                    if let Err(err) = self.routines.save(&kept) {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
@@ -7232,6 +7235,7 @@ impl Workspace {
                         })))
                         .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
                         .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+                        .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
                         .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
                         .child(self.controls.mark(rail_id(label)))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -7289,6 +7293,7 @@ impl Workspace {
             .children((section == Section::Tasks).then(|| self.tasks_view_switch(cx)))
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
+            .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))

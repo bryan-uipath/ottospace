@@ -32,6 +32,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
+    let routines = features.on(ottospace_core::features::Feature::Routines);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -104,6 +105,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             ])
             .chain(mark_tab.into_iter().filter(|_| marks))
             .chain(transcribe.into_iter().filter(|_| transcripts))
+            .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
             .chain(agent.into_iter().filter(|_| agents))
             .chain([MenuItem::separator(), item("Next Tab", NextTab), item("Previous Tab", PrevTab)])
             .chain(zoom_out.then(|| item("Zoom Out or In", zoom::ZoomToggle)))

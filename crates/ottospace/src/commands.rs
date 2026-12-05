@@ -45,7 +45,8 @@ actions!(
         ResetKeyCounts,
         CalendarBack,
         CalendarForward,
-        CalendarToday
+        CalendarToday,
+        PauseRoutines
     ]
 );
 
@@ -138,6 +139,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::AgentSee => Box::new(crate::agent_mode::AgentSee),
         Command::AgentAct => Box::new(crate::agent_mode::AgentAct),
         Command::PauseTranscript => Box::new(crate::listen::PauseTranscribing),
+        Command::PauseRoutines => Box::new(PauseRoutines),
         Command::OpenSettings => Box::new(OpenSettings),
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
@@ -201,6 +203,13 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
+            .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| match this.on(Feature::Routines) {
+                true => {
+                    let pause = Action::RoutinesPause { on: !this.model.routines.paused };
+                    this.dispatch(pause, this.input, window, cx);
+                }
+                false => cx.propagate(),
+            }))
             .on_action(
                 cx.listener(|this, _: &TypingTime, window, cx| {
                     this.typing_start(this.input, (false, false), window, cx)

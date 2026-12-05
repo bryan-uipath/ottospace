@@ -548,9 +548,9 @@ pub fn routine_arms_bytes() -> Option<Vec<u8>> {
 
 /// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test
 /// run that named no folder.
-pub fn save_routine_arms(arms: &[ottospace_core::routines::Arm]) -> io::Result<Option<Vec<u8>>> {
+pub fn save_routine_arms(kept: &ottospace_core::routines::Kept) -> io::Result<Option<Vec<u8>>> {
     let Some(home) = get().home.as_ref() else { return Ok(None) };
-    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+    let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
     Ok(Some(text.into_bytes()))
 }
