@@ -851,7 +851,10 @@ impl Model {
             Some(empty) => PaneRecord { id: pane.id, ..empty.record.clone() },
             None => self.record(pane, cwds),
         };
-        let mut panes: Vec<PaneRecord> = leaves.iter().filter_map(|id| self.pane(*id)).map(record).collect();
+        // Tabs kept behind a pane's shown one too, and the stacks that say so (`pane_tabs`).
+        let stacks: Vec<Vec<u32>> = leaves.iter().filter_map(|id| Some(self.stack_shown(*id)?.tabs.clone())).collect();
+        let held = self.with_stacked(leaves);
+        let mut panes: Vec<PaneRecord> = held.iter().filter_map(|id| self.pane(*id)).map(record).collect();
         // A saved pane is a new record: no keys a waiting one kept from its file (a URL, say). A
         // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
@@ -880,7 +883,7 @@ impl Model {
         }
         let title = marks::kept_title(&tab.title, 256);
         let folder = tab.folder.clone();
-        Some(TabRecord { title, task: None, focused, layout, panes, folder, extra: Extra::new() })
+        Some(TabRecord { title, task: None, focused, layout, panes, folder, stacks, extra: Extra::new() })
     }
 
     /// Why the tab on show cannot be saved, for the shell to say.
@@ -1109,7 +1112,7 @@ impl Model {
     pub fn workbook_gone(&self, id: WorkbookId, tab: Option<usize>) -> Vec<String> {
         let Some(book) = self.workbooks.get(id) else { return Vec::new() };
         let closed = |at: &usize| self.open_tab(book.live(*at)).is_none() && tab.is_none_or(|tab| tab == *at);
-        let records = (0..book.tabs.len()).filter(closed).flat_map(|at| book.tabs[at].shown());
+        let records = (0..book.tabs.len()).filter(closed).flat_map(|at| book.tabs[at].held());
         let dirs = records.filter(|pane| pane.kind == RecordKind::Terminal).filter_map(|pane| pane.cwd.clone());
         let mut gone: Vec<String> = Vec::new();
         for dir in dirs.filter(|dir| self.marks.missing().contains(&Need::Dir(dir.clone()))) {
@@ -1169,7 +1172,7 @@ impl Model {
             let base = self.next_id;
             let tab = self.rebuild_tab(&record, of.clone(), effects);
             // Each terminal that started shows its history, in panes numbered from `base` in reading order.
-            for (pane, kept) in (base + 1..).zip(record.shown()) {
+            for (pane, kept) in (base + 1..).zip(record.held()) {
                 let started = self.pane(pane).is_some_and(|open| open.kind == Kind::Terminal);
                 if let Some(history) = history_of(kept).filter(|_| started) {
                     effects.push(Effect::History { pane, history });

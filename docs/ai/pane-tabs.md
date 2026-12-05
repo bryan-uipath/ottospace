@@ -194,7 +194,13 @@ never an origin of its own.
    - 4a, as built: the top row draws Home's icon and the selected workspace alone (its title,
      badges, ×), no "+N"; ⌘⌃] / ⌘⌃[ / ⌘⌃1–9 do nothing and are not listed, in the palette or the
      menus (`Command::retired_by`, `Model::binding_on`). Top-row tabs stay until 4c.
-   - 4b: stacks kept in `layout.json` (version 2).
+   - 4b, as built: a tab record (`TabRecord`, `layout.json`'s and a workbook's alike) keeps
+     `stacks`, each pane's tabs by id, and those kept behind in `panes`, in no tree. No version
+     2: an older build reads `panes` by the tree, so it opens the shown tabs alone. A stack that
+     does not hold together (a file edited by hand) is left out (`TabRecord::stacked`). Restored,
+     a terminal behind starts at once; an app asks for its window when it shows. The flag off
+     at the restore: splits, as when it is turned off. A tab's mark keeps the shown tabs only,
+     until marks move to stacks (4c).
    - 4c: one layout per space; version 1's extra tabs become stacks.
    The whole:
    Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,

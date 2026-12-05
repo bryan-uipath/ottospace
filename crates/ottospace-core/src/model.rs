@@ -12201,10 +12201,15 @@ impl Model {
 
     /// Brings forward the tab that holds `id`, if it is a background tab, and `id` in its stack.
     fn show_tab_of(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        let behind = self.stacked_behind(id);
         self.reveal(id, effects);
         let holds = |tab: &Tab| tab.layout.as_ref().is_some_and(|l| l.leaves().contains(&id));
         if let Some(index) = self.tabs.iter().position(holds) {
             self.select_tab(index, effects);
+        }
+        // A restored app kept behind asks for its window once it shows (`retry_unfilled`).
+        if behind && self.marks.unfilled().iter().any(|empty| empty.pane == id) {
+            self.retry_unfilled(effects);
         }
     }
 

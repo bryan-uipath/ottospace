@@ -322,6 +322,39 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     assert_eq!(drawn(&otto.drawn()), [0, other]);
 }
 
+/// Pane tabs (`pane_tabs`): a tab kept behind a pane's shown one is there after a restart, still
+/// behind it; shown, its terminal runs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tab_kept_behind_is_kept_behind_after_a_restart() {
+    let home = user_folder("pane-tabs-kept", r#"{"repos": [], "workbook_scrollback_lines": 0}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "pane_tabs")];
+    {
+        let mut otto = Otto::launch_with("pane-tabs-kept-1", &env);
+        otto.user_key("cmd-t");
+        otto.call(json!({"cmd": "split", "axis": "right"}));
+        otto.call(json!({"cmd": "split", "axis": "right"}));
+        let reply = otto.user_key("cmd-t");
+        assert_eq!(reply["state"]["stacks"], json!([{"tabs": [2, 3], "shown": 3}]));
+        otto.call(json!({"cmd": "quit"}));
+        exits(&mut otto);
+    }
+    let otto = Otto::launch_with("pane-tabs-kept-2", &env);
+    let again = otto.call(json!({"cmd": "state"}));
+    let stacks = again["state"]["stacks"].as_array().cloned().unwrap_or_default();
+    assert_eq!((pane_ids(&again).len(), stacks.len()), (3, 1), "{again}");
+    let stack = &stacks[0];
+    let behind = stack["tabs"].as_array().and_then(|tabs| tabs.iter().find(|id| **id != stack["shown"]).cloned());
+    let behind = behind.and_then(|id| id.as_u64()).expect("a tab behind");
+    otto.bounds(&[1, stack["shown"].as_u64().unwrap_or_default()]);
+    otto.call(json!({"cmd": "focus", "pane": behind}));
+    otto.bounds(&[1, behind]);
+    otto.call(json!({"cmd": "type", "pane": behind, "text": "echo up-$((6*7))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": behind, "pattern": "^up-42$", "timeout_ms": 40000}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn focus_and_close_follow_the_layout() {

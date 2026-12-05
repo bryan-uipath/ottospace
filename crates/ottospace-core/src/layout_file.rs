@@ -297,7 +297,7 @@ impl Layout {
     /// The directories its terminals start in, each once: the shell looks for them.
     pub fn dirs(&self) -> Vec<String> {
         let mut dirs: Vec<String> = Vec::new();
-        let records = self.tabs.iter().flat_map(|saved| saved.tab.shown());
+        let records = self.tabs.iter().flat_map(|saved| saved.tab.held());
         for dir in records.filter(|pane| pane.kind == RecordKind::Terminal).filter_map(|pane| pane.cwd.clone()) {
             if !dirs.contains(&dir) {
                 dirs.push(dir);
@@ -383,6 +383,8 @@ impl Model {
             let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
             record.layout = record.layout.as_ref().and_then(|tree| marks::renumber(tree, &ids));
             record.focused = record.focused.and_then(new_id);
+            record.stacks =
+                (record.stacks.iter()).filter_map(|tabs| tabs.iter().map(|id| new_id(*id)).collect()).collect();
             record.panes.iter_mut().for_each(|pane| pane.id = new_id(pane.id).unwrap_or(0));
             if tab.id == shown {
                 selected = Some(records.len());
@@ -605,10 +607,10 @@ impl Model {
                 }
             }
             // As a workbook's: each terminal that started shows its history, typed command and all.
-            let panes: Vec<PaneId> = (base + 1..).take(record.shown().len()).collect();
+            let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
             // A level the user picked, for a task still there: it waits for the window.
             self.wait_for_kept(&panes, &record);
-            for (pane, kept) in panes.iter().zip(record.shown()) {
+            for (pane, kept) in panes.iter().zip(record.held()) {
                 let started = self.pane(*pane).is_some_and(|open| open.kind == Kind::Terminal);
                 // The Settings tab's terminal: the editor again, once, with no history. Its title
                 // is the one kept ("Settings").
@@ -713,7 +715,7 @@ impl Model {
     /// Marks and workbooks stand again for the tabs and panes they stood for.
     fn restore_links(&mut self, layout: &Layout, built: &[(u32, Vec<PaneId>)]) {
         for (saved, (tab, panes)) in layout.tabs.iter().zip(built) {
-            let pane_of = |id: u32| saved.tab.shown().iter().position(|pane| pane.id == id).map(|at| panes[at]);
+            let pane_of = |id: u32| saved.tab.held().iter().position(|pane| pane.id == id).map(|at| panes[at]);
             for link in &saved.marks {
                 let mut named = self.marks.list.iter().filter(|mark| mark.uid == link.id);
                 let (Some(mark), None) = (named.next(), named.next()) else { continue };
@@ -969,6 +971,53 @@ mod tests {
         assert!(back.is_empty(), "{back:?}");
     }
 
+    /// Tabs in panes: a tab kept behind a pane's shown one is kept, and comes back behind it, its
+    /// terminal started in its folder. An older build reads no `stacks`: the shown tab alone.
+    /// The flag off at the restore: it is a split beside the shown one.
+    #[test]
+    fn a_tab_kept_behind_comes_back_behind_its_panes_shown_one() {
+        let mut m = Model::default();
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(Action::PaneTabNew);
+        assert_eq!((m.layout.as_ref().map(Node::leaves), m.stacks.len()), (Some(vec![1, 3]), 1));
+        let written = write(&m.layout_file(&[(1, "/code/a".into()), (2, "/code/b".into())], &[], 0));
+        let file = parse(&written).unwrap();
+        // Numbered in reading order, those behind last: 1, the empty tab 2, the terminal 3 behind it.
+        assert_eq!(file.tabs[0].tab.stacks, [vec![3, 2]]);
+        let (r, effects) = restored(&m, file.clone(), &[], false);
+        let behind = r.stacks.first().and_then(|stack| stack.tabs.iter().find(|id| **id != stack.shown).copied());
+        let cwd = behind.and_then(|id| r.pane(id)?.cwd.clone());
+        assert_eq!((r.layout.as_ref().map(Node::leaves).map(|l| l.len()), cwd.as_deref()), (Some(2), Some("/code/b")));
+        assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 2, "both terminals");
+        // Written again: the same file.
+        assert_eq!(write(&r.layout_file(&[(1, "/code/a".into()), (3, "/code/b".into())], &[], 0)), written);
+        // An app kept behind asks for its window once it shows, not before.
+        let mut app = file.clone();
+        if let Some(pane) = app.tabs[0].tab.panes.iter_mut().find(|pane| pane.id == 3) {
+            let name = "Slack".to_string();
+            pane.kind = RecordKind::App { bundle: None, name, title: String::new(), extra: Extra::new() };
+        }
+        let hosts = |effects: &[Effect]| effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).count();
+        let (mut r, effects) = restored(&m, app, &[], false);
+        let behind = r.stacks.first().and_then(|stack| stack.tabs.iter().find(|id| **id != stack.shown).copied());
+        assert_eq!(hosts(&effects), 0);
+        let effects = r.update(Action::Focus { pane: behind.unwrap_or_default() });
+        assert_eq!(hosts(&effects), 1);
+        // An older build's reading: no stacks, so the tab on show alone.
+        let mut older = file.clone();
+        older.tabs[0].tab.stacks.clear();
+        let (r, _) = restored(&m, older, &[], false);
+        assert_eq!((r.panes.len(), r.stacks.len()), (2, 0));
+        // The flag off: a split beside it.
+        let mut off = Model::default();
+        let features = crate::features::Features::all().with(crate::features::Feature::PaneTabs, false);
+        off.update(Action::SetFeatures { features });
+        off.update(restore(file).sent_by(Origin::System));
+        assert_eq!((off.layout.as_ref().map(|l| l.leaves().len()), off.stacks.len()), (Some(3), 0));
+    }
+
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.
     fn restored(m: &Model, file: Layout, gone: &[&str], launch: bool) -> (Model, Vec<Effect>) {
         let mut fresh = Model::default();
@@ -1116,6 +1165,7 @@ mod tests {
                 folder: None,
                 layout: panes.first().map(|pane| Node::Leaf(pane.id)),
                 panes,
+                stacks: Vec::new(),
                 extra: Extra::new(),
             },
             workbook: None,
