@@ -107,8 +107,9 @@ Design: [docs/ai/e2e-reliability.md](ai/e2e-reliability.md).
   builds first, then holds the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`,
   shared by every checkout) for the tests; it exits 2 on a taken slot, a locked screen or an e2e
   run started without it. `--wait` waits in line instead (smallest selection first; after 20
-  minutes waiting, by arrival), one line saying for what. Before a pull request merges on local
-  evidence, run `scripts/e2e-for --run --wait --ci-size` and paste its summary.
+  minutes waiting, by arrival), one line saying for what. A pull request needs none to merge:
+  main's run and the nightly one catch a regression. For a risky change, run
+  `scripts/e2e-for --run --wait --ci-size` and paste its summary.
 - `OTTOSPACE_E2E_WINDOW=<w>x<h> cargo e2e -- <test>` runs one test at another window size.
 - `scripts/e2e-repeat 5 [filter]` runs the suite 5 times and tallies each test's failures,
   the slowest tests and the slowest waits (`--apps` for `cargo e2e-apps`, which takes the
