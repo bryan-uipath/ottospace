@@ -103,13 +103,11 @@ jobs:
           TAG: main-latest
         run: |
           set -euo pipefail
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "No $TAG release yet (build.yml makes it): not publishing."
-            exit 0
-          fi
-          # As build.yml: a run that finishes late must not replace a newer web build.
-          was="$(gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p BUILD-web -O - 2>/dev/null | sed -n 's/^commit=//p' || true)"
-          if [ -n "$was" ]; then
+          # As build.yml: a run that finishes late must not replace a newer web build. A failed
+          # lookup fails the job (no main-latest yet too: build.yml makes it).
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          if grep -qxF BUILD-web <<<"$assets"; then
+            was="$(gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p BUILD-web -O - | sed -n 's/^commit=//p')"
             rel="$(gh api "repos/$GITHUB_REPOSITORY/compare/$was...$GITHUB_SHA" --jq .status || echo unknown)"
             if [ "$rel" != ahead ] && [ "$rel" != identical ]; then
               tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
@@ -120,8 +118,11 @@ jobs:
             fi
           fi
           mv dist/BUILD dist/BUILD-web
-          mv dist/SHA256SUMS dist/SHA256SUMS-web
-          # osi checks every file against SHA256SUMS-web: an install during the upload fails and
-          # changes nothing.
-          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          sed 's/  BUILD$/  BUILD-web/' dist/SHA256SUMS >dist/SHA256SUMS-web
+          rm dist/SHA256SUMS
+          (cd dist && shasum -a 256 -c SHA256SUMS-web)
+          # The files first, BUILD-web (what a late run compares with) last. A download during the
+          # upload fails SHA256SUMS-web's check.
+          gh release upload "$TAG" dist/ottospace-aarch64-apple-darwin-web.app.zip dist/osi --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" dist/SHA256SUMS-web dist/BUILD-web --repo "$GITHUB_REPOSITORY" --clobber
           cat dist/BUILD-web
