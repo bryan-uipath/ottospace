@@ -121,6 +121,10 @@ impl Model {
                 asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read
             };
             self.needs_asked.retain(|at| !open(at));
+        } else {
+            // A reply asked for a line only, before the flag was on: asked again, for a brief.
+            let briefed = &self.brief_urls;
+            self.needs_asked.retain(|at| briefed.iter().any(|(t, i, _)| (*t, *i) == *at));
         }
         if !self.needs_on() {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
@@ -524,6 +528,20 @@ mod tests {
         assert!(matches!(m.brief_row(id), Some(Row::Ready(_))), "a failure after keeps the brief");
         m.update(Action::SetFeatures { features: lines_only() });
         assert_eq!(m.brief_row(id), None, "the flag off");
+    }
+
+    /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.
+    #[test]
+    fn a_reply_lined_before_the_flag_is_briefed_once_it_is_on() {
+        let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::SetFeatures { features: lines_only() });
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, "Done. Merge?");
+        assert_eq!(needs_asked(&m.update(Action::Tick { now: 6 })).iter().filter(|(t, _)| *t == id).count(), 1);
+        m.update(Action::SetFeatures { features: Features::all() });
+        let asked = brief_asked(&m.update(Action::Tick { now: 7 }));
+        assert_eq!(asked.iter().filter(|(t, _, _)| *t == id).count(), 1, "briefed");
+        assert!(brief_asked(&m.update(Action::Tick { now: 8 })).is_empty(), "once");
     }
 
     /// A link in `<…>` is the link, not its escape; an escaped reply keeps to `BRIEF_MOST`.

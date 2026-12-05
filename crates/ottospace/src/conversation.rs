@@ -24,6 +24,7 @@ use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
 use ottospace_core::diff::{self, Change, Diff, Sign};
+use ottospace_core::features::Feature;
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
@@ -1118,7 +1119,7 @@ impl Workspace {
             .child(list)
             .children(latest.map(|button| div().flex().justify_center().py_0p5().child(button)))
             .children(self.chat_working(subject, chat))
-            .children(self.chat_summary(subject))
+            .children(self.chat_summary(subject, chat))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
             .child(self.chat_composer(subject, chat, cx))
@@ -2042,11 +2043,20 @@ impl Workspace {
 
     /// Under a task's transcript while it needs you for a reply (`task_summaries`): its brief,
     /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
-    fn chat_summary(&self, subject: &Subject) -> Option<Div> {
-        let (said, next) = match self.model.brief_row(subject.task()?)? {
-            Row::Ready(brief) => (clean(&brief.status), (!brief.next.is_empty()).then(|| clean(&brief.next))),
-            Row::Pending => ("…".to_string(), None),
-            Row::Failed => ("—".to_string(), None),
+    /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
+    /// the foot never shifts.
+    fn chat_summary(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
+        let id = subject.task()?;
+        let t = &chat.transcript;
+        if !self.on(Feature::TaskSummaries) || t.turn.is_some() || t.items().next().is_none() {
+            return None;
+        }
+        // `Summary::parse` cleaned its text.
+        let (said, next) = match self.model.brief_row(id) {
+            Some(Row::Ready(brief)) => (brief.status.as_str(), (!brief.next.is_empty()).then_some(brief.next.as_str())),
+            Some(Row::Pending) => ("…", None),
+            Some(Row::Failed) => ("—", None),
+            None => ("", None),
         };
         let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
         Some(
@@ -2058,7 +2068,7 @@ impl Workspace {
                 .border_t_1()
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
-                .child(div().flex().min_w_0().truncate().child(said).children(next)),
+                .child(div().flex().min_w_0().truncate().child(said.to_string()).children(next)),
         )
     }
 

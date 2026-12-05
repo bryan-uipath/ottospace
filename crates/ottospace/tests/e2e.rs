@@ -23515,9 +23515,14 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     otto.start_task(1);
     // The row at the chat's foot: on its way, then the brief; its links' kinds, never its words.
     let summary = |reply: &Value| reply["drawer"]["native"]["chats"]["1"]["summary"].clone();
-    otto.wait_for("the brief on its way", |o| (summary(&row(o).1)["state"] == "pending").then_some(()));
+    let texts = |reply: &Value| reply["drawer"]["native"]["chats"]["1"]["selection"]["texts"].clone();
+    let pending =
+        otto.wait_for("the brief on its way", |o| Some(row(o).1).filter(|s| summary(s)["state"] == "pending"));
+    assert!(texts(&pending).as_array().is_some_and(|t| !t.is_empty()), "the transcript drawn: {pending}");
     std::fs::write(&go, "").unwrap();
     let (shown, state) = otto.wait_for("the brief's line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    // The row takes its place at once and keeps its height: the transcript does not move as the brief lands.
+    assert_eq!(texts(&state), texts(&pending), "the transcript moved");
     assert_eq!(shown["group"], "needs_you", "{shown}");
     assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"]}), "{state}");
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
