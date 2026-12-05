@@ -300,6 +300,32 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
+    let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    for _ in 0..3 {
+        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    }
+    // Drawn: Home's icon and the selected workspace; the others are reached with ⌘P and Tasks.
+    let drawn = |reply: &Value| -> Vec<usize> {
+        let rects = reply["space_rects"].as_array().cloned().unwrap_or_default();
+        rects.iter().enumerate().filter(|(_, r)| !r.is_null()).map(|(place, _)| place).collect()
+    };
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let before = otto.drawn();
+    let at = selected(&before).expect("a workspace selected");
+    assert_eq!((before["spaces"].as_array().map(Vec::len), drawn(&before)), (Some(4), vec![0, at]));
+    // The space keys are retired: they select nothing.
+    for key in ["cmd-ctrl-]", "cmd-ctrl-[", "cmd-ctrl-1"] {
+        assert_eq!(selected(&otto.user_key(key)), Some(at), "{key}");
+    }
+    let other = if at == 1 { 2 } else { 1 };
+    otto.call(json!({"cmd": "select_space", "index": other}));
+    assert_eq!(drawn(&otto.drawn()), [0, other]);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn focus_and_close_follow_the_layout() {
     let otto = Otto::launch("focus");
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -18226,6 +18252,30 @@ fn transcripts_are_absent_with_the_flag_off_and_silent_with_no_source() {
     assert_eq!(split["listen_rects"], json!({}), "{split}");
     let key = on.user_key("cmd-ctrl-t");
     assert_eq!((&key["state"]["listen"], &key["notice"]), (&Value::Null, &json!("focus an app pane to transcribe it")));
+}
+
+/// With tabs in panes the top row draws the selected workspace alone: the heard pane's space, not
+/// drawn, puts its dot on Home's icon.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_home() {
+    let fixture = support::temp(&format!("ottospace-e2e-listen-fixture-header-{}", std::process::id()));
+    std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
+    let home = user_folder("listen-header", r#"{"repos": [], "restore_layout": false}"#);
+    let env = [
+        ("OTTOSPACE_FEATURES", "transcripts,pane_tabs"),
+        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("listen-header", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-ctrl-t");
+    otto.listen_rect("listen-header:1");
+    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    let drawn = otto.drawn();
+    let ids = drawn["listen_rects"].as_object().map(|ids| ids.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let dots: Vec<String> = ids.into_iter().filter(|id| id.starts_with("listen-dot")).collect();
+    assert_eq!(dots, ["listen-dot:space:0"], "{}", drawn["listen_rects"]);
 }
 
 /// The owner: "The Zoom workspace tab doesn't show 'recording' when selected". The pane heard

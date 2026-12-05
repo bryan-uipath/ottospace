@@ -5994,10 +5994,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // ⌘⌃1..⌘⌃9 select a space of the top row.
+        // ⌘⌃1..⌘⌃9 select a space of the top row; retired by tabs in panes, they do nothing.
         if let Some(digit) = digit.filter(|_| m.platform && m.control && !m.alt && !m.shift) {
-            self.key_used(Binding::SpaceNumber);
-            self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            if self.model.binding_on(Binding::SpaceNumber) {
+                self.key_used(Binding::SpaceNumber);
+                self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -8973,7 +8975,9 @@ impl Workspace {
         // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
+        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        let header = self.on(Feature::PaneTabs);
+        let others = shown.iter().filter(|space| !header && space.of != selected && space.of != Owner::Home).count();
         let titled = usize::from(selected != Owner::Home);
         let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
         let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
@@ -9031,8 +9035,9 @@ impl Workspace {
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
-            let heard = dots
-                .contains(&ottospace_core::listen::Dot::Space(of.clone()))
+            // As the header, Home's icon carries the dot of a space not drawn.
+            let heard = (dots.contains(&ottospace_core::listen::Dot::Space(of.clone()))
+                || (header && dot_in_more && of == Owner::Home))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
@@ -9182,8 +9187,8 @@ impl Workspace {
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed.
-                .when(of != Owner::Home && !renaming, |d| {
+                // Home's is not carried: nothing goes before it. Nor one whose name is typed, nor the header's.
+                .when(of != Owner::Home && !renaming && !header, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -9243,7 +9248,8 @@ impl Workspace {
                 .child(
                     self.controls.mark_key(
                         format!("space:{place}"),
-                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                        number_key(Binding::SpaceNumber, place + 1)
+                            .filter(|_| !on && self.model.binding_on(Binding::SpaceNumber)),
                     ),
                 )
                 .children(bar)
@@ -10576,9 +10582,15 @@ impl Workspace {
                 this.dispatch(Action::PaletteTasks, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {

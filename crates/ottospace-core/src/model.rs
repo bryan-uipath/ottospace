@@ -9401,7 +9401,10 @@ impl Model {
 
     /// The commands of features that are off: the palette does not list them.
     fn hidden_commands(&self) -> Vec<Command> {
-        let off = |command: &Command| command.feature().is_some_and(|feature| !self.features.on(feature));
+        let off = |command: &Command| {
+            command.feature().is_some_and(|feature| !self.features.on(feature))
+                || command.retired_by().is_some_and(|feature| self.features.on(feature))
+        };
         commands::ALL.iter().copied().filter(off).collect()
     }
 
@@ -11496,14 +11499,20 @@ impl Model {
         reference
     }
 
-    /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off.
+    /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off, or
+    /// a feature that retires it is on.
     pub fn binding_on(&self, binding: Binding) -> bool {
-        // ⌘⌥1–9 go to marks, and are no command's.
-        let feature = match binding {
-            Binding::MarkNumber => Some(Feature::Marks),
-            _ => binding.commands().iter().find_map(|command| command.feature()),
+        // ⌘⌥1–9 go to marks, and are no command's; ⌘⌃1–9 to workspaces, retired by tabs in panes.
+        let (feature, retired) = match binding {
+            Binding::MarkNumber => (Some(Feature::Marks), None),
+            Binding::SpaceNumber => (None, Command::NextSpace.retired_by()),
+            _ => (
+                binding.commands().iter().find_map(|command| command.feature()),
+                binding.commands().iter().find_map(|command| command.retired_by()),
+            ),
         };
         feature.is_none_or(|feature| self.features.on(feature))
+            && retired.is_none_or(|feature| !self.features.on(feature))
     }
 
     /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, the task's
