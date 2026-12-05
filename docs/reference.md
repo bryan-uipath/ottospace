@@ -744,7 +744,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   runner, or `claude-…` or `codex-…`, is not offered: the name means the runner or its model.
   Name saved agents otherwise.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
-  `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped), its
+  `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
+  alone, `codex` or `codex-gpt-6-astra` names the runner too; a link is read as its file), its
   body the agent's instructions. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's

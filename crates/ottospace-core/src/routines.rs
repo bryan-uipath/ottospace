@@ -322,8 +322,7 @@ impl Routine {
     /// `claude` → `claude`. A model a tag cannot name (`claude/opus`, an id of Claude's starts
     /// `claude-`) runs the runner's default; an alias (`investigate`) or none: the default agent.
     pub fn agent(&self) -> Option<String> {
-        let first = self.model.as_deref()?.split('|').next()?.trim();
-        let first = first.split('@').next().unwrap_or(first);
+        let first = agents::candidate(self.model.as_deref()?)?;
         let Some((runner, model)) = first.split_once('/') else {
             let runner = RunnerId::named(first).map(|r| r.name().to_string());
             return runner.or_else(|| agents::typed(first).map(|_| first.to_string()));

@@ -102,21 +102,34 @@ pub struct Saved {
 
 impl Saved {
     /// From its file's `runner:` and `model:`. `runner: codex` with `model: gpt-6-astra`, or
-    /// ottobot's `model: codex/gpt-6-astra@high` (effort dropped; of a list, the first). A model
-    /// alone names its runner if it reads as one's (`claude-opus-5-5`). A model that is no name
-    /// (`is_name`) is dropped: the runner's default.
+    /// ottobot's `model: codex/gpt-6-astra@high` (`candidate`). A model alone names its runner if
+    /// it is one (`codex`) or reads as one's tag (`codex-gpt-6-astra`: its id, `gpt-6-astra`). A
+    /// model that is no name (`is_name`) is dropped: the runner's default.
     pub fn new(name: String, runner: Option<&str>, model: Option<&str>, instructions: &str) -> Self {
-        let model = model.and_then(|model| model.split('|').next()).map(str::trim).filter(|model| !model.is_empty());
-        let model = model.map(|model| model.split('@').next().unwrap_or(model));
+        let model = model.and_then(candidate);
         let (named, model) = match model.and_then(|model| model.split_once('/')) {
             Some((runner, model)) => (Some(runner), Some(model)),
             None => (None, model),
         };
-        let typed = || model.and_then(typed).map(|(runner, _)| runner);
-        let runner = runner.or(named).and_then(RunnerId::named).or_else(typed);
+        let (runner, model) = match (runner.or(named).and_then(RunnerId::named), model) {
+            (Some(runner), model) => (Some(runner), model),
+            (None, Some(model)) => match (RunnerId::named(model), typed(model)) {
+                (Some(runner), _) => (Some(runner), None),
+                (None, Some((runner, id))) => (Some(runner), Some(id)),
+                (None, None) => (None, Some(model)),
+            },
+            (None, None) => (None, None),
+        };
         let model = model.filter(|id| is_name(id)).map(str::to_string);
         Saved { name, runner, model, instructions: instructions.trim().to_string() }
     }
+}
+
+/// ottobot's `model:` text's first candidate, its effort dropped: `codex/gpt-6-astra@high |
+/// claude` → `codex/gpt-6-astra`.
+pub fn candidate(model: &str) -> Option<&str> {
+    let first = model.split('|').next()?.trim();
+    Some(first.split('@').next().unwrap_or(first)).filter(|first| !first.is_empty())
 }
 
 /// As `read`, and else a saved agent by its name: its file's runner and model. A built-in reading
@@ -523,29 +536,14 @@ pub fn run_args(runner: RunnerId, see: bool, mcp: Option<&McpServer>, instructio
                 // `--flag=text`: text that starts with `-` is never read as an option.
                 None => args.push(format!("{flag}={text}")),
             },
+            // A TOML basic string is a JSON string: quoted, escaped.
             Instructions::Config { flag, key } => {
-                args.extend([flag.to_string(), format!("{key}={}", toml_string(text))])
+                args.extend([flag.to_string(), format!("{key}={}", serde_json::Value::from(text))])
             }
         }
     }
     args.extend(mcp.map(|server| mcp_args(runner, server)).unwrap_or_default());
     args
-}
-
-/// `text` as a TOML basic string: `a "b"` → `"a \"b\""`, a control character as `\uXXXX`.
-fn toml_string(text: &str) -> String {
-    let mut out = String::from('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// Whether a task's agent of `runner` has ottospace's MCP server: `served`, the shell gave it (a
