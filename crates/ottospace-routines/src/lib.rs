@@ -1,6 +1,6 @@
 //! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
-//! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the next cron fire
-//! after a time the caller passes. Read-only; never follows a link.
+//! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the cron fires either
+//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -10,6 +10,8 @@ use jiff::{SignedDuration, Timestamp};
 use ottospace_core::projects::md_stem;
 use ottospace_core::routines::{Broken, MAX_ROUTINES, Routine, Trigger};
 use serde::Deserialize;
+
+pub mod skills;
 
 /// The largest routine file read; a larger one is broken.
 pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -81,7 +83,7 @@ pub(crate) fn parse(file: &str, text: &str, now: u64) -> Option<Result<Routine, 
         Ok(value) => value.get("trigger").is_some(),
         Err(_) => front.contains("trigger"),
     };
-    keyed.then(|| routine(file, front, body, now))
+    keyed.then(|| routine(file, front, body, now).map(|routine| Routine { hash: hash(text), ..routine }))
 }
 
 fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, String> {
@@ -92,13 +94,13 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         None => Ok(default),
     };
     let ms = |every: Duration| every.as_millis() as u64;
-    let (trigger, next_fire) = match (cron, event, watch) {
+    let (trigger, (last_due, next_fire)) = match (cron, event, watch) {
         (Some(pattern), None, None) => {
-            let next = next_fire(&pattern, now)?;
-            (Trigger::Cron { pattern }, next)
+            let fires = fires(&pattern, now)?;
+            (Trigger::Cron { pattern }, fires)
         }
-        (None, Some(_), None) => (Trigger::Event { watch: false, every_ms: ms(every(EVENT_EVERY)?) }, None),
-        (None, None, Some(_)) => (Trigger::Event { watch: true, every_ms: ms(every(WATCH_EVERY)?) }, None),
+        (None, Some(_), None) => (Trigger::Event { watch: false, every_ms: ms(every(EVENT_EVERY)?) }, (None, None)),
+        (None, None, Some(_)) => (Trigger::Event { watch: true, every_ms: ms(every(WATCH_EVERY)?) }, (None, None)),
         _ => return Err("trigger needs exactly one of cron, event, watch".into()),
     };
     let stem = file.rsplit('/').next().unwrap_or(file);
@@ -109,18 +111,28 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         Model::Many(many) => many.join(" | "),
     });
     let (permission, body) = (front.permission_mode, body.trim().to_string());
-    Ok(Routine { name, file: file.into(), trigger, next_fire, model, permission, body })
+    let (file, hash) = (file.into(), String::new());
+    Ok(Routine { name, file, trigger, last_due, next_fire, model, permission, body, hash })
 }
 
-/// The first time after `now` (ms) that `pattern` matches, in local time. Read as ottobot's
-/// croner 2 reads it: 5 or 6 fields (seconds first), no year, `0/10` as `0-59/10`.
-pub(crate) fn next_fire(pattern: &str, now: u64) -> Result<Option<u64>, String> {
+/// The last time at or before `now` (ms) that `pattern` matched, and the first after it, in local
+/// time. Read as ottobot's croner 2 reads it: 5 or 6 fields (seconds first), no year, `0/10` as
+/// `0-59/10`.
+pub(crate) fn fires(pattern: &str, now: u64) -> Result<(Option<u64>, Option<u64>), String> {
     use croner::parser::{CronParser, Seconds, Year};
     let parser = CronParser::builder().seconds(Seconds::Optional).year(Year::Disallowed).sloppy_ranges(true);
     let cron = parser.build().parse(pattern).map_err(|e| format!("cron {pattern:?}: {e}"))?;
-    let Ok(after) = Timestamp::from_millisecond(now as i64) else { return Ok(None) };
-    let next = cron.find_next_occurrence(&after.to_zoned_datetime(TimeZone::system()), false).ok();
-    Ok(next.map(|at| at.timestamp().as_millisecond().max(0) as u64))
+    let Ok(at) = Timestamp::from_millisecond(now as i64) else { return Ok((None, None)) };
+    let at = at.to_zoned_datetime(TimeZone::system());
+    let ms = |at: jiff::ZonedDateTime| at.timestamp().as_millisecond().max(0) as u64;
+    let last = cron.find_previous_occurrence(&at, true).ok().map(ms);
+    Ok((last, cron.find_next_occurrence(&at, false).ok().map(ms)))
+}
+
+/// A file's SHA-256, hex: what arming records. A run may edit its own file, so no weaker hash.
+fn hash(text: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// ottobot's durations (humantime's): `30m`, `2h`, `1h 30m`, `90s`, `7d`. None: not one, or not
@@ -131,7 +143,7 @@ fn duration(text: &str) -> Option<Duration> {
 }
 
 /// The frontmatter between a first line `---` and the next line `---`, and what follows it.
-fn frontmatter(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn frontmatter(text: &str) -> Option<(&str, &str)> {
     let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
     let end = rest.find("\n---")?;
     let after = rest[end + 4..].trim_start_matches('-');
@@ -162,7 +174,7 @@ fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mu
 
 /// A file's text, if it is small and UTF-8. Opened once, never through a link nor blocking on a
 /// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
-fn plain(path: &Path) -> Result<String, String> {
+pub(crate) fn plain(path: &Path) -> Result<String, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let mut open = std::fs::OpenOptions::new();
@@ -243,11 +255,12 @@ mod tests {
             at.unwrap().timestamp().as_millisecond() as u64
         };
         let (now, tomorrow) = (local(1), local(2));
-        let next = next_fire("30 7 * * *", now).unwrap().unwrap();
-        assert_eq!(next, tomorrow);
+        let next_fire = |pattern: &str, now| fires(pattern, now).map(|(_, next)| next);
+        assert_eq!(fires("30 7 * * *", now).unwrap(), (Some(now), Some(tomorrow)));
+        assert_eq!(fires("30 7 * * *", now + 1).unwrap(), (Some(now), Some(tomorrow)));
         // ottobot's croner: `0/10` reads, a year does not.
         assert!(next_fire("0/10 * * * *", now).unwrap().is_some());
-        assert!(next_fire("0 0 0 1 1 * 2030", now).is_err());
+        assert!(fires("0 0 0 1 1 * 2030", now).is_err());
         assert_eq!(next_fire("0/10 * * * *", now).unwrap(), Some(now + 10 * 60_000));
         // Six fields: seconds first.
         assert_eq!(next_fire("*/10 * * * * *", now).unwrap(), Some(now + 10_000));
@@ -269,6 +282,9 @@ mod tests {
         std::os::unix::fs::symlink(root.join("superfans/ci.md"), root.join("linked.md")).unwrap();
         let (listed, broken) = read(root, 0);
         assert_eq!(listed.iter().map(|r| r.file.as_str()).collect::<Vec<_>>(), ["superfans/ci.md"]);
+        // The whole file's hash: a body change counts.
+        assert_eq!(listed[0].hash, hash(CI));
+        assert_ne!(hash(CI), hash(&CI.replace("Body.", "Body!")));
         let broken: Vec<&str> = broken.iter().map(|b| b.file.as_str()).collect();
         assert_eq!(broken, ["bad.md", "big.md"]);
         assert_eq!(read(&root.join("none"), 0), (Vec::new(), Vec::new()));

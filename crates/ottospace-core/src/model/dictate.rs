@@ -26,7 +26,7 @@ impl Model {
     pub(super) fn dictate_open(&self, target: &Target) -> bool {
         match target {
             Target::Terminal(pane) => {
-                let shown = self.tab_panes().get(self.active).is_some_and(|panes| panes.contains(pane));
+                let shown = self.shown_panes().contains(pane);
                 shown && self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal)
             }
             field => self.dictate_field(field).is_some(),

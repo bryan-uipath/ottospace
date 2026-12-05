@@ -18,7 +18,7 @@ impl Model {
         let empty = match self.tree_at(at) {
             None => tab.space != Owner::Home,
             Some(_) => {
-                self.tab_panes().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
+                self.tab_leaves().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
             }
         };
         empty.then_some(tab.id)

@@ -2131,6 +2131,42 @@ pub(in crate::model) mod tests {
         assert_eq!(m.tasks.get(one.task().unwrap_or_default()).map(|t| t.state), Some(State::NeedsYou));
     }
 
+    /// A task whose own agent runs follows its events, not its session's file: a long quiet run
+    /// stays Running, a question keeps it under Needs you while the file is written (task 151).
+    /// Only an idle one, gone on with and nothing sent, needs you once its file is quiet.
+    #[test]
+    fn a_running_agents_session_file_moves_its_task_only_when_idle_and_quiet() {
+        const MINUTE: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) };
+        m.tasks.link(id, link);
+        let seen = |m: &mut Model, now: u64, ago: u64| {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+            let (runner, id) = ("claude".to_string(), "s1".to_string());
+            let seen = vec![crate::sessions::Seen { runner, id, last_activity: now - ago, active: ago <= 30_000 }];
+            m.update(Action::SessionsSeen { seen }.sent_by(Origin::System));
+        };
+        let state = |m: &Model| m.tasks.get(id).map(|t| t.state);
+        // A long background run: the turn goes on, the file quiet for four minutes.
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        seen(&mut m, 10 * MINUTE, 4 * MINUTE);
+        assert_eq!(state(&m), Some(State::Running), "its agent says it works");
+        // It asks: the user's, also while the file is written.
+        events(&mut m, &one, vec![ask(1)]);
+        seen(&mut m, 11 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+        // Gone on with, nothing sent: it runs at once, and is the user's once its file is quiet.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.starting.push((one.clone(), None));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        seen(&mut m, 12 * MINUTE, 0);
+        assert_eq!(state(&m), Some(State::Running));
+        seen(&mut m, 16 * MINUTE, 4 * MINUTE);
+        assert_eq!(state(&m), Some(State::NeedsYou));
+    }
+
     /// A turn that ends with a background shell still running is not the user's yet: the agent
     /// goes on when the shell ends.
     #[test]

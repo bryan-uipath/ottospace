@@ -14,6 +14,7 @@ import type {
   AgentChip,
   AgentDial,
   ChatSelection,
+  ChatSummary,
   ChatWorking,
   AgentLine,
   Btw,
@@ -72,6 +73,7 @@ import type {
   AgentMode,
   AxMode,
   AxModeApp,
+  Comment,
   AppLookReply,
   WebActReply,
   AppReadReply,
@@ -177,6 +179,8 @@ import type {
   ProjectsBar,
   ProjectRow,
   RoutinesBar,
+  SkillsBar,
+  SkillRow,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -188,6 +192,7 @@ import type {
   SneakTarget,
   KeyReference,
   Snapshot,
+  Stack,
   Station,
   SpaceRow,
   RowMenu,
@@ -315,6 +320,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
+  if (value === "skills") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -484,6 +490,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 
@@ -550,6 +557,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
+  if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -695,6 +703,11 @@ function pane(value: unknown, at: string): Pane {
   return pane;
 }
 
+function stack(value: unknown, at: string): Stack {
+  const o = fields(value, at);
+  return { tabs: list(num)(o.tabs, `${at}.tabs`), shown: num(o.shown, `${at}.shown`) };
+}
+
 function tab(value: unknown, at: string): Tab {
   const o = fields(value, at);
   return { id: num(o.id, `${at}.id`), title: str(o.title, `${at}.title`), space: owner(o.space, `${at}.space`) };
@@ -820,7 +833,7 @@ function material(value: unknown, at: string): Material {
   };
   return {
     n: num(o.n, `${at}.n`),
-    pane: num(o.pane, `${at}.pane`),
+    pane: orNull(num)(o.pane, `${at}.pane`),
     source: captureSource(o.source, `${at}.source`),
     marks: {
       shapes: list(shape)(marks.shapes, `${at}.marks.shapes`),
@@ -1504,6 +1517,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
+    summary: orNull(chatSummary)(o.summary, `${at}.summary`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1524,6 +1538,14 @@ function nativeChat(value: unknown, at: string): NativeChat {
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
   return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+}
+
+function chatSummary(value: unknown, at: string): ChatSummary {
+  const o = fields(value, at);
+  return {
+    state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
+    artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+  };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -1779,7 +1801,29 @@ function routineRow(value: unknown, at: string): RoutineRow {
     kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
     next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
     bypass: bool(o.bypass, `${at}.bypass`),
+    armed: oneOf(["off", "on", "changed"] as const, "a routine's arming")(o.armed, `${at}.armed`),
+    missed: bool(o.missed, `${at}.missed`),
     run: orNull(routineRun)(o.run, `${at}.run`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
+function skillsBar(value: unknown, at: string): SkillsBar {
+  const o = fields(value, at);
+  return {
+    on: bool(o.on, `${at}.on`),
+    workspace: bool(o.workspace, `${at}.workspace`),
+    rows: list(skillRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function skillRow(value: unknown, at: string): SkillRow {
+  const o = fields(value, at);
+  return {
+    runner: oneOf(["agents", "claude", "codex", "plugins"] as const, "a skill's runner")(o.runner, `${at}.runner`),
+    scope: oneOf(["workspace", "global"] as const, "a skill's scope")(o.scope, `${at}.scope`),
+    linked: bool(o.linked, `${at}.linked`),
+    broken: bool(o.broken, `${at}.broken`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }
@@ -1903,7 +1947,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "slots" || value === "agent_mode") return value;
   if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode" || value === "task_names") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2265,6 +2309,7 @@ function model(value: unknown, at: string): Model {
     copy_asks: map(copyAsk)(o.copy_asks, `${at}.copy_asks`),
     copy_always: list(num)(o.copy_always, `${at}.copy_always`),
     tabs: list(tab)(o.tabs, `${at}.tabs`),
+    stacks: list(stack)(o.stacks, `${at}.stacks`),
     active: orNull(num)(o.active, `${at}.active`),
     layout: orNull(layout)(o.layout, `${at}.layout`),
     focused: orNull(num)(o.focused, `${at}.focused`),
@@ -2302,6 +2347,8 @@ function model(value: unknown, at: string): Model {
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
+    sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
+    sidebar_pinned: bool(o.sidebar_pinned, `${at}.sidebar_pinned`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
@@ -2311,6 +2358,7 @@ function model(value: unknown, at: string): Model {
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
+    comment: orNull(comment)(o.comment, `${at}.comment`),
     slots: map(slot)(o.slots, `${at}.slots`),
     offers: list(offer)(o.offers, `${at}.offers`),
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
@@ -2424,6 +2472,15 @@ function agentMode(value: unknown, at: string): AgentMode {
   };
   const open = orNull(menu)(o.menu, `${at}.menu`);
   return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
+}
+
+function comment(value: unknown, at: string): Comment {
+  const o = fields(value, at);
+  const outline = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
+  };
+  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
 }
 
 function axMode(value: unknown, at: string): AxMode {
@@ -3043,6 +3100,7 @@ export function snapshot(value: unknown): Snapshot {
     repos_bar: list(reposGroup)(o.repos_bar, "repos_bar"),
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
+    skills_bar: skillsBar(o.skills_bar, "skills_bar"),
     filed: orNull(filed)(o.filed, "filed"),
     // Absent from an older build's reply: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),

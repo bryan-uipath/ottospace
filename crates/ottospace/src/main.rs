@@ -92,6 +92,8 @@ mod confirm;
 mod control;
 mod conversation;
 mod decisions;
+#[cfg(feature = "web")]
+mod devtools_bridge;
 mod dial;
 mod dialog;
 mod dictate;
@@ -126,6 +128,7 @@ mod menus;
 mod new_task;
 mod notices;
 mod overlays;
+mod pane_tabs;
 mod pass;
 mod pick;
 mod picture;
@@ -146,6 +149,7 @@ mod scrollbar;
 mod seal;
 mod sessions;
 mod signal_pipe;
+mod skills;
 mod slide;
 mod slot_icon;
 mod slot_panes;
@@ -610,6 +614,7 @@ impl AssetSource for Assets {
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
+            "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -621,6 +626,7 @@ impl AssetSource for Assets {
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
+            "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
             "icons/slide-right.svg" => Some(include_bytes!("../assets/icons/slide-right.svg")),
@@ -717,14 +723,15 @@ const HOME_SPACE: f32 = 41.;
 const TRAFFIC_LIGHTS: f32 = 80.;
 /// The narrowest a tab shrinks to when the strip is full: a few letters of its title and its ×.
 const MIN_TAB: f32 = 80.;
-/// The left rail's width, and the section list's beside it.
+/// The left rail's width.
 const RAIL: f32 = 56.;
-const SECTION: f32 = 260.;
 /// Height of every rail cell (left and right) and of the section panel's header: the open cell
 /// and the header end on one line.
 const RAIL_CELL: f32 = 40.;
 /// The drawer is never narrower than this, unless the window is.
 const MIN_DRAWER: f32 = ottospace_core::talk::MIN_WIDTH;
+/// What a drag of the sidebar's right edge carries.
+struct DraggedSidebarEdge;
 /// Height of a pane's header (label and close button).
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
@@ -756,8 +763,9 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 8] = [
+const SECTIONS: [(Section, &str, &str); 9] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
+    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
@@ -813,6 +821,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Skills section, by its place in the list.
+    Skill(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -861,7 +871,7 @@ enum Mark {
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
     ConfirmButton(u8),
-    /// A side overlay: the sidebar's (true) or the drawer's.
+    /// A side overlay: the sidebar's (true, also pinned beside the panes) or the drawer's.
     Overlay(bool),
     /// The new-task box centred over the panes.
     CentredBox,
@@ -962,7 +972,10 @@ actions!(ottospace, [CapturePane]);
 // The bug button's key: report a bug in ottospace, while `developer.ottospace_repo` is set.
 actions!(ottospace, [ReportBug]);
 // The right drawer: the keyboard in or out, closed or open, the task's workspace, its dial.
-actions!(ottospace, [TalkFocus, TalkToggle, TalkWide, SidebarToggle, TalkGo, StopAgent, EditMessage, DialToggle]);
+actions!(
+    ottospace,
+    [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
+);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -1067,6 +1080,9 @@ fn keymap() -> Vec<KeyBinding> {
         // the menu and palette.
         KeyBinding::new("cmd-b", crate::commands::NewWebPage, None),
         KeyBinding::new("cmd-shift-b", crate::commands::NewWebPageBelow, None),
+        // The page's DevTools right or below: Chrome's ⌥⌘I.
+        KeyBinding::new("cmd-alt-i", crate::commands::WebTools, None),
+        KeyBinding::new("cmd-alt-shift-i", crate::commands::WebToolsBelow, None),
         KeyBinding::new("cmd-'", MarkJump, None),
         KeyBinding::new("cmd-h", Hide, None),
         // Asks first while a terminal runs (`ask_quit`): ⌘Q sits next to ⌘W.
@@ -1346,8 +1362,8 @@ struct Workspace {
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
-    /// Tasks waiting for the summarizer's name (`task_names`), and whether a call runs.
-    naming: Vec<(TaskId, String)>,
+    /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
+    naming: Vec<Effect>,
     naming_busy: bool,
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
@@ -1356,6 +1372,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads the skills folders while the Skills section is open.
+    skills: skills::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1665,6 +1683,8 @@ impl Workspace {
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();
                 this.drawer.stopping.clear();
+                // After them: none can write the armed routines after this.
+                this.routines.quit(&this.model.routines.arms);
                 // Accessibility modes off before the windows move back: Chrome's animate with it on.
                 this.ax_mode_quit();
                 this.hosted.drain().for_each(|(_, hosted)| {
@@ -1911,6 +1931,7 @@ impl Workspace {
                         this.tick_prs(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_skills(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -2136,6 +2157,7 @@ impl Workspace {
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            skills: skills::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -2718,6 +2740,11 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::SaveRoutineArms { arms } => {
+                    if let Err(err) = self.routines.save(arms) {
+                        self.error = Some(format!("routines.json: {err}"));
+                    }
+                }
                 Effect::RemoveWorktree { task, repo, path, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
@@ -2742,7 +2769,9 @@ impl Workspace {
                 Effect::Translate { pane, card, words } => {
                     self.dictate_translate(*pane, *card, words.clone(), window, cx)
                 }
-                Effect::NameTask { id, title } => self.name_task(*id, title.clone(), window, cx),
+                Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } | Effect::SummarizeTask { .. } => {
+                    self.summarize_effect(effect, window, cx)
+                }
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
                 Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
@@ -2823,6 +2852,8 @@ impl Workspace {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                 }
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
+                // No overlay or reader yet: nothing starts comment mode (`comment-anywhere.md`, slices 3–4).
+                Effect::CommentOverlay { .. } | Effect::CommentRead { .. } | Effect::CommentShot { .. } => {}
                 Effect::CaptureDropped { draft, material } => self.drop_capture(draft, *material),
                 Effect::CaptureKept { draft, dir, brief } => self.keep_capture(draft, dir, brief, cx),
                 Effect::NoteKept { dir, brief } => self.keep_note(dir, brief),
@@ -3426,6 +3457,7 @@ impl Workspace {
                     None
                 }
                 Request::NewTab => Some(Action::NewTab),
+                Request::PaneTabNew => Some(Action::PaneTabNew),
                 // Home has no tab on the bar: `select_space` 0 goes there.
                 Request::SelectTab { index } if index >= self.model.bar_tabs() => {
                     failure = Some(format!("no tab at place {index} on the tab bar"));
@@ -4972,6 +5004,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Skills section (`skills`): `on` while there is a home, `workspace` while the
+            // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
+            "skills_bar": self.skills_bar(),
             // Decisions filed from any source (`decision_sources`), null with the flag off: `open`,
             // `to_sort`, and each one's id, source, `via`, triage, status, revision, times and counts
             // of options and evidence. Never its words: `decision` gives those, labelled untrusted.
@@ -5968,10 +6003,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // ⌘⌃1..⌘⌃9 select a space of the top row.
+        // ⌘⌃1..⌘⌃9 select a space of the top row; retired by tabs in panes, they do nothing.
         if let Some(digit) = digit.filter(|_| m.platform && m.control && !m.alt && !m.shift) {
-            self.key_used(Binding::SpaceNumber);
-            self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            if self.model.binding_on(Binding::SpaceNumber) {
+                self.key_used(Binding::SpaceNumber);
+                self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -5980,7 +6017,11 @@ impl Workspace {
             && let Some(digit) = key.key.parse::<usize>().ok().filter(|d| (1..=9).contains(d))
         {
             self.key_used(Binding::TabNumber);
-            self.dispatch(Action::SelectVisibleTab { index: digit - 1 }, self.input, window, cx);
+            let action = match self.on(Feature::PaneTabs) {
+                true => Action::PaneTabAt { index: digit - 1 },
+                false => Action::SelectVisibleTab { index: digit - 1 },
+            };
+            self.dispatch(action, self.input, window, cx);
             cx.stop_propagation();
             return;
         }
@@ -6637,6 +6678,13 @@ impl Workspace {
             Some(Section::Apps) => return Some(self.apps_child(at)),
             // The offer to put a mark back, if it shows, is above the rows.
             Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
+            // A heading over each runner's skills, drawn among the rows.
+            Some(Section::Skills) => {
+                let listed = &self.model.skills.listed;
+                let headings = listed.iter().take(at + 1).enumerate();
+                let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
+                return Some(at + headings);
+            }
             _ => return Some(at),
         }
         // The offer to undo, if it shows; how to add a task, if none is listed; then the headings
@@ -7115,7 +7163,7 @@ impl Workspace {
     /// What a click on an app pane does is the core's `hosted::click` (`hosting` here).
     fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated, a click on another pane is a capture of that one.
-        if self.model.annotated().is_some_and(|material| material.pane != id) {
+        if self.model.annotated().is_some_and(|material| material.pane != Some(id)) {
             self.error = self.capture_pane(Some(id), self.input, window, cx).err();
             return cx.notify();
         }
@@ -7266,6 +7314,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
+            .child(self.sidebar_pin_button(cx))
             .child(
                 self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
                     cx.listener(|this, _, window, cx| {
@@ -7475,15 +7524,17 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
+        let width = self.slides.sidebar;
         div()
             .id("bar")
-            .w(px(SECTION))
+            .w(px(width))
             // Min and max too: the layout first sizes a flex item by its content, ignoring `w`. Text
             // measured then with no width is never cut, and `truncate` shows no ellipsis.
-            .min_w(px(SECTION))
-            .max_w(px(SECTION))
+            .min_w(px(width))
+            .max_w(px(width))
             .h_full()
             .flex()
             .flex_col()
@@ -7499,6 +7550,16 @@ impl Workspace {
             )
             .child(header)
             .child(body)
+    }
+
+    /// What names `pane` where a word must (a drag's chip, a pane tab): its title, else its kind's.
+    pub(crate) fn pane_label(&self, pane: &Pane) -> SharedString {
+        label_of(&pane.kind, self.pane_title(pane))
+    }
+
+    /// The sidebar's edge dragged to `x` in the window: its width reaches from the rail to there.
+    fn sidebar_edge_moved(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
@@ -7523,6 +7584,7 @@ impl Workspace {
             Kind::Web { url, .. } => {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
+            Kind::WebTools { .. } => "DevTools".into(),
         }
     }
 
@@ -7903,7 +7965,11 @@ impl Workspace {
                         self.task_live(row)
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
-                    .children(self.task_pending(id, row, cx)),
+                    .children(self.task_pending(id, row, cx))
+                    // What its agent's last reply needs, summarized: the agent's words, drawn only.
+                    .children(
+                        self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                    ),
             )
             .child(actions)
             .child(self.controls.mark(format!("task:{id}")))
@@ -8459,21 +8525,10 @@ impl Workspace {
         let tint = clip.is_some_and(|clip| clip.verb == Verb::Pasted);
         let clip = clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip.text.clone()));
         // The pane being annotated has its tools in its header.
-        let drawn_on = self.model.annotated().filter(|m| m.pane == id && self.shots.contains_key(&m.n));
+        let drawn_on = self.model.annotated().filter(|m| m.pane == Some(id) && self.shots.contains_key(&m.n));
         let strip = drawn_on.map(|material| self.annotate_strip(material, cx));
         // flex_none: a short pane must not squeeze the header, or a raised bar would overlap the pane above.
-        let label: SharedString = match &pane.kind {
-            _ if !title.is_empty() => title.clone().into(),
-            Kind::App { name, .. } => name.clone().into(),
-            Kind::Terminal => "Terminal".into(),
-            Kind::Empty => "Empty pane".into(),
-            Kind::Slot { name, .. } => format!("Slot · {name}").into(),
-            Kind::File { .. } => "File".into(),
-            Kind::Explorer { .. } => "Explorer".into(),
-            Kind::Review { .. } => "Review".into(),
-            Kind::Decision => ottospace_core::model::decisions::NAME.into(),
-            Kind::Web { .. } => "Web".into(),
-        };
+        let label = label_of(&pane.kind, title.clone());
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
         let marked = self.model.mark_of(MarkOf::Pane(Some(id)));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
@@ -8491,16 +8546,9 @@ impl Workspace {
             None => (None, None),
         };
         // The header is the pane's handle: a drag of it carries the pane to a drop zone or a tab.
-        let workspace = cx.weak_entity();
         let header = div()
             .id(("header", id))
-            .on_drag(DraggedPane(id), move |_, offset, window, cx| {
-                // The move that starts the drag is already over a pane: `on_drag_move` saw it
-                // before the drag began, so note the drop zone here.
-                let at = window.mouse_position();
-                let _ = workspace.update(cx, |this, cx| this.pane_drag_move(id, at, window, cx));
-                cx.new(|_| DragChip { label: label.clone(), offset })
-            })
+            .on_drag(DraggedPane(id), pane_drag(cx.weak_entity(), id, label))
             .flex_none()
             .h(px(titlebar::header(bar, PANE_HEADER)))
             .px_2()
@@ -8530,9 +8578,21 @@ impl Workspace {
                     .overflow_hidden()
                     .items_center()
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
-                    .child(match &pane.kind {
-                        Kind::Web { url, profile } => self.web_header(id, url, profile.as_deref(), cx),
-                        _ => cut_text(title).into_any_element(),
+                    // A pane of several tabs (`pane_tabs`): their strip in the title's place.
+                    .child(match (self.pane_tab_strip(id, cx), &pane.kind) {
+                        // A web page's address and buttons stay beside its strip.
+                        (Some(strip), Kind::Web { url, profile }) => div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .child(strip)
+                            .child(self.web_header(id, url, profile.as_deref(), cx))
+                            .into_any_element(),
+                        (Some(strip), _) => strip,
+                        (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
+                        (None, _) => cut_text(title).into_any_element(),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
                     // A filled slot says so.
@@ -8582,7 +8642,7 @@ impl Workspace {
             .children(line);
         // Once its picture is taken. Until then the pane draws as ever, beside the bar.
         let taken = |material: &&ottospace_core::capture::Material| self.shots.contains_key(&material.n);
-        let annotated = self.model.annotated().filter(|material| material.pane == id).filter(taken);
+        let annotated = self.model.annotated().filter(|material| material.pane == Some(id)).filter(taken);
         let content = if let Some(material) = annotated {
             self.render_annotate(material, cx)
         } else if let Some(hosted) = self.hosted.get(&id) {
@@ -8650,6 +8710,11 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::WebTools { of } = &pane.kind {
+            match self.model.pane(*of) {
+                Some(_) => self.web_body(id, "", cx),
+                None => div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its page closed").into_any_element(),
+            }
         } else if let Some(terminal) = self.terminals.get(&id) {
             let screen = terminal.screen();
             let cell = self.cell;
@@ -8927,7 +8992,9 @@ impl Workspace {
         // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
+        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        let header = self.on(Feature::PaneTabs);
+        let others = shown.iter().filter(|space| !header && space.of != selected && space.of != Owner::Home).count();
         let titled = usize::from(selected != Owner::Home);
         let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
         let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
@@ -8985,8 +9052,9 @@ impl Workspace {
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
-            let heard = dots
-                .contains(&ottospace_core::listen::Dot::Space(of.clone()))
+            // As the header, Home's icon carries the dot of a space not drawn.
+            let heard = (dots.contains(&ottospace_core::listen::Dot::Space(of.clone()))
+                || (header && dot_in_more && of == Owner::Home))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
@@ -9136,8 +9204,8 @@ impl Workspace {
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed.
-                .when(of != Owner::Home && !renaming, |d| {
+                // Home's is not carried: nothing goes before it. Nor one whose name is typed, nor the header's.
+                .when(of != Owner::Home && !renaming && !header, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -9197,7 +9265,8 @@ impl Workspace {
                 .child(
                     self.controls.mark_key(
                         format!("space:{place}"),
-                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                        number_key(Binding::SpaceNumber, place + 1)
+                            .filter(|_| !on && self.model.binding_on(Binding::SpaceNumber)),
                     ),
                 )
                 .children(bar)
@@ -9915,6 +9984,37 @@ fn mods(m: gpui::Modifiers) -> Mods {
 /// One line of `text`, cut with "…" where it does not fit. GPUI 0.2.2 keeps a text's first
 /// measure, which for a flex item has no width: laid over a box of the row's height, it has one.
 /// The box is as wide as the whole text, drawn clear, so it may shrink to fit as well as grow.
+/// `title`, else the word for `kind`: what names a pane where a word must.
+fn label_of(kind: &Kind, title: String) -> SharedString {
+    match kind {
+        _ if !title.is_empty() => title.into(),
+        Kind::App { name, .. } => name.clone().into(),
+        Kind::Terminal => "Terminal".into(),
+        Kind::Empty => "Empty pane".into(),
+        Kind::Slot { name, .. } => format!("Slot · {name}").into(),
+        Kind::File { .. } => "File".into(),
+        Kind::Explorer { .. } => "Explorer".into(),
+        Kind::Review { .. } => "Review".into(),
+        Kind::Decision => ottospace_core::model::decisions::NAME.into(),
+        Kind::Web { .. } => "Web".into(),
+        Kind::WebTools { .. } => "DevTools".into(),
+    }
+}
+
+/// A drag of pane `id` by its header or its tab: the drop zone it starts over noted (the move that
+/// starts it is already over a pane, and `on_drag_move` saw it before the drag began), its chip.
+pub(crate) fn pane_drag(
+    workspace: gpui::WeakEntity<Workspace>,
+    id: PaneId,
+    label: SharedString,
+) -> impl Fn(&DraggedPane, gpui::Point<Pixels>, &mut Window, &mut App) -> gpui::Entity<DragChip> + 'static {
+    move |_, offset, window, cx| {
+        let at = window.mouse_position();
+        let _ = workspace.update(cx, |this, cx| this.pane_drag_move(id, at, window, cx));
+        cx.new(|_| DragChip { label: label.clone(), offset })
+    }
+}
+
 pub(crate) fn cut_text(text: impl Into<SharedString>) -> Div {
     // One line, as the cut shows: a line break would make the box taller and hide what follows it.
     let text: SharedString = text.into();
@@ -10248,6 +10348,9 @@ impl Workspace {
             .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<talk::DraggedEdge>, window, cx| {
                 this.drawer_edge_moved(f32::from(e.event.position.x), window, cx);
             }))
+            .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<DraggedSidebarEdge>, window, cx| {
+                this.sidebar_edge_moved(f32::from(e.event.position.x), window, cx);
+            }))
             // A release ends the drag, so a later drag elsewhere does not extend this selection.
             // The user's release also ends a `mouse` request's hold.
             .on_mouse_up(
@@ -10339,6 +10442,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &TalkWide, window, cx| this.drawer_pull(window, cx)))
             .on_action(cx.listener(|this, _: &SidebarToggle, window, cx| this.sidebar_toggle(window, cx)))
+            .on_action(cx.listener(|this, _: &SidebarPin, window, cx| this.sidebar_pin(window, cx)))
             .on_action(cx.listener(|this, _: &DialToggle, window, cx| {
                 this.dispatch(Action::DialToggle, this.input, window, cx);
             }))
@@ -10471,15 +10575,22 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.dispatch(Action::NewEmptyTab, this.input, window, cx);
+                let action = if this.on(Feature::PaneTabs) { Action::PaneTabNew } else { Action::NewEmptyTab };
+                this.dispatch(action, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &MoveTabToTask, window, cx| {
                 this.dispatch(Action::PaletteTasks, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {
@@ -10495,10 +10606,10 @@ impl Workspace {
                 this.dispatch(Action::SpaceSelect { index: 0 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                this.dispatch(Action::CycleTab { delta: 1 }, this.input, window, cx);
+                this.dispatch(this.tab_step(1), this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
-                this.dispatch(Action::CycleTab { delta: -1 }, this.input, window, cx);
+                this.dispatch(this.tab_step(-1), this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.ask_close_tab(None, window, cx);
@@ -10512,6 +10623,18 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::NewWebPageBelow, window, cx| {
                 match this.on(Feature::WebPanes) {
                     true => drop(this.dispatch(Action::WebNew { axis: Axis::Down }, this.input, window, cx)),
+                    false => cx.propagate(),
+                }
+            }))
+            .on_action(cx.listener(
+                |this, _: &crate::commands::WebTools, window, cx| match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Right }, this.input, window, cx)),
+                    false => cx.propagate(),
+                },
+            ))
+            .on_action(cx.listener(|this, _: &crate::commands::WebToolsBelow, window, cx| {
+                match this.on(Feature::WebPanes) {
+                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx)),
                     false => cx.propagate(),
                 }
             }))
@@ -10602,7 +10725,11 @@ impl Render for Workspace {
             }
             _ => None,
         });
-        self.web.sync(webs.collect());
+        let tools = self.model.panes.iter().filter_map(|p| match p.kind {
+            Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
+            _ => None,
+        });
+        self.web.sync(webs.collect(), tools.collect());
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -10693,6 +10820,9 @@ impl Render for Workspace {
         // The sidebar and the drawer are overlays: the panes lie as with both collapsed.
         let left = RAIL;
         let half = f32::from(window.viewport_size().width) / 2.;
+        // A width dragged in a wider window leaves the panes and its edge in reach in this one.
+        let widest = ((f32::from(window.viewport_size().width) - RAIL) / 2.).max(ottospace_core::sidebar::MIN_WIDTH);
+        self.slides.sidebar = self.model.sidebar_width.min(widest);
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
@@ -10706,7 +10836,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() { SECTION } else { 0. };
+        let shown_left = left + if self.model.sidebar.is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
@@ -10726,7 +10856,17 @@ impl Render for Workspace {
         // one, as clear as of the drawer at its own width.
         let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
-        let toast_left = if bar_over.is_some() { SECTION * left_in } else { 0. };
+        let toast_left = match self.docked() {
+            Some(width) => width,
+            None if bar_over.is_some() => self.slides.sidebar * left_in,
+            None => 0.,
+        };
+        // Pinned and open: the bar beside the panes, which make room for it.
+        let docked = self.model.sidebar.filter(|_| self.docked().is_some()).map(|section| {
+            let bar = self.render_bar(section, cx).into_any_element();
+            // Its bounds as the sidebar's (`Mark::Overlay`): a click there is on the rails.
+            div().h_full().flex_none().flex().child(bar).child(mark(&self.marks, Mark::Overlay(true)))
+        });
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
@@ -10783,6 +10923,7 @@ impl Render for Workspace {
                                     .flex_1()
                                     .min_h_0()
                                     .flex()
+                                    .children(docked)
                                     .child(
                                         div()
                                             .flex_1()
@@ -10815,7 +10956,7 @@ impl Render for Workspace {
                     )
                     // The side zones sit above the workspace: each casts a soft shadow onto it.
                     // Drawn last, so it lies over the panes. A live app's window is above it all.
-                    .child(zone_shadow(left, true))
+                    .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
                     .child(zone_shadow(right_width, false))
                     // The overlays, over the panes and their shadows.
                     .children(bar_over)
