@@ -2453,6 +2453,8 @@ pub enum Action {
     SidebarResize {
         width: f32,
     },
+    /// Pin the sidebar beside the panes, or float it over them again.
+    SidebarPin,
     /// Pull the drawer out over the panes, an edge of them left showing, or back.
     TalkWide,
     /// Collapse the shown conversation's dial to its marker, or open it again: kept per task.
@@ -3393,6 +3395,7 @@ impl Action {
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::SidebarPin
             | Action::TalkWide
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -4001,6 +4004,7 @@ impl Action {
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::SidebarPin
             | Action::DialToggle
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -4866,6 +4870,8 @@ pub struct Model {
     pub sidebar: Option<Section>,
     /// The sidebar's width in points (`sidebar::width`).
     pub sidebar_width: f32,
+    /// The sidebar is pinned beside the panes, which make room for it, and stays open after use.
+    pub sidebar_pinned: bool,
     /// The section open last: where ⌘⇧L opens the bar again.
     #[serde(skip)]
     sidebar_last: Option<Section>,
@@ -5390,6 +5396,7 @@ impl Default for Model {
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
+            sidebar_pinned: false,
             sidebar_last: None,
             overlay_back: false,
             compose: None,
@@ -5723,6 +5730,9 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
+            // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
+            // its section moves none.
+            _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
             // A timer's draft never opens the drawer the user folded: it waits behind the rail.
             Action::OpenCompose { .. } if origin == Origin::System && self.drawer_collapsed() => {
                 Some(rail::DRAWER_USERS)
@@ -5782,6 +5792,7 @@ impl Model {
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
             Action::TalkToggle => Some(rail::DRAWER_USERS),
             Action::TalkWide => Some(overlay::WIDE_USERS),
+            Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
             Action::TalkKeys { on: true } if self.listen.shown => Some(rail::RAIL_USERS),
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
@@ -9108,6 +9119,7 @@ impl Model {
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
             Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
+            Action::SidebarPin => self.sidebar_pinned = !self.sidebar_pinned,
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
@@ -13433,6 +13445,7 @@ mod tests {
         Action::TalkKeys { .. },
         Action::TalkResize { .. },
         Action::SidebarResize { .. },
+        Action::SidebarPin,
         Action::TalkWide,
         Action::DialToggle,
         Action::TalkDrill { .. },
@@ -13938,6 +13951,7 @@ mod tests {
             Action::TalkKeys { on: true },
             Action::TalkResize { width: 400. },
             Action::SidebarResize { width: 320. },
+            Action::SidebarPin,
             Action::TalkWide,
             Action::DialToggle,
             Action::TalkDrill { id: "a".into() },
@@ -14796,6 +14810,7 @@ mod tests {
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
+                    Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
@@ -22951,6 +22966,7 @@ mod tests {
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
+                    Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),

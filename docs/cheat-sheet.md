@@ -73,6 +73,7 @@ ottospace            # opens on the Repos list
 |---|---|
 | Open a section | Click its icon on the rail |
 | Collapse the bar, or open it again | ⌘⇧L (the section open last), ← in its header, or a click on the open section's icon; collapsed, a click on an icon opens that section |
+| Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar (⌘K) |
 | Use it from the keyboard | ⌘⌃E (the open section, else Apps, or with it off the first), then `j` `k` move · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
 | Read the lists again | Close and open the section, or ⌘⌃E: Apps and Repos are read when they open |
 | Add something | + in the bar's header: a new task in Tasks, a new empty workspace in Workspaces, a repository in Repos (Local folder…: pick its folder, or one inside it; From GitHub…: clone one; it goes at the end of `repos` in the settings) |

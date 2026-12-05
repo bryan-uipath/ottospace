@@ -126,9 +126,12 @@ impl Model {
         }
     }
 
+    /// Pinned, it stays open: only the keyboard leaves it.
     fn close_overlay_sidebar(&mut self) {
         let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_));
-        self.sidebar = None;
+        if !self.sidebar_pinned {
+            self.sidebar = None;
+        }
         if left {
             (self.list, self.rail_focus) = (None, None);
         }
@@ -136,13 +139,32 @@ impl Model {
         self.settle_app_filter();
     }
 
+    /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them.
+    pub fn moves_docked(&self, action: &Action) -> bool {
+        let open = self.sidebar.is_some();
+        self.sidebar_pinned
+            && match action {
+                Action::ToggleSection { section } => !open || self.sidebar == Some(*section),
+                Action::FocusList | Action::ListSection { .. } => !open,
+                Action::CloseSidebar => open,
+                _ => false,
+            }
+    }
+
+    /// A restore of `layout.json` with the sidebar pinned: it opens again as the user left it.
+    pub fn restores_pinned(&self, action: &Action) -> bool {
+        self.sidebar_pinned && matches!(action, Action::RestoreLayout { .. })
+    }
+
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
         // A client's or a timer's step opens neither by the way (a close that leaves the fresh start's
         // box): only one that asks (a section, the list, a draft; the first launch's Repos).
+        // Pinned, it opens by the way neither: the panes would move. But a restore: the user's own.
         if before.origin != Origin::User && !Self::opens_overlay(&before.action, before.origin) {
-            if !before.sidebar && self.sidebar.is_some() {
+            if !before.sidebar && self.sidebar.is_some() && !self.restores_pinned(&before.action) {
                 self.close_overlay_sidebar();
+                self.sidebar = None;
             }
             if before.collapsed && !self.drawer_collapsed() {
                 self.fold_drawer(effects);
@@ -289,6 +311,60 @@ mod tests {
             m.update(close.clone());
             assert_eq!((m.sidebar, m.focus_target()), (None, Target::Pane(1)), "{close:?}");
         }
+    }
+
+    /// Pinned, the sidebar stays open after a click outside, a move from it, Esc or a restore: only
+    /// the keyboard leaves it. Its toggle still closes it. Only the user pins it.
+    #[test]
+    fn a_pinned_sidebar_stays_open_and_only_its_toggle_closes_it() {
+        let mut m = workspace();
+        assert_eq!(m.refusal(&Action::SidebarPin, Origin::Socket), Some(crate::sidebar::PIN_USERS));
+        m.update(Action::SidebarPin);
+        m.update(Action::NewTab);
+        let outside = [
+            Action::Focus { pane: 2 },
+            Action::OverlayDismiss,
+            Action::FocusDir { dir: Dir::Right },
+            Action::LeaveList,
+            Action::SelectTab { index: 0 },
+            Action::TaskTalk { id: 1 },
+        ];
+        for step in outside {
+            if m.sidebar.is_none() {
+                m.update(Action::ToggleSection { section: Section::Tasks });
+            }
+            if m.mode() != Mode::List {
+                m.update(Action::FocusList);
+            }
+            assert_eq!(m.mode(), Mode::List, "{step:?}");
+            m.update(step.clone());
+            assert_eq!((m.sidebar, m.list), (Some(Section::Tasks), None), "{step:?}");
+            assert_ne!(m.mode(), Mode::List, "{step:?}: the keyboard left it");
+        }
+        // Kept by a restart: it opens again, though a restore (no user's act) opens no overlay.
+        let file = crate::layout_file::write(&m.layout_file(&[], &[], 0));
+        let mut back = Model::default();
+        let layout = Box::new(crate::layout_file::parse(&file).unwrap());
+        back.update(
+            Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+        );
+        assert_eq!((back.sidebar_pinned, back.sidebar), (true, Some(Section::Tasks)));
+        // A client's opening or closing of it is refused (the panes would move); its switch is not.
+        let refused = |m: &Model, a: Action| m.refusal(&a, Origin::Socket);
+        assert_eq!(refused(&m, Action::CloseSidebar), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(refused(&m, Action::ToggleSection { section: Section::Tasks }), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(refused(&m, Action::ToggleSection { section: Section::Repos }), None);
+        // Its toggle and ← close it; unpinned, a click outside closes it again.
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!(refused(&m, Action::FocusList), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(m.sidebar, None);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::CloseSidebar);
+        assert_eq!(m.sidebar, None);
+        m.update(Action::SidebarPin);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::OverlayDismiss);
+        assert_eq!((m.sidebar_pinned, m.sidebar), (false, None));
     }
 
     #[test]

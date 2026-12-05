@@ -86,6 +86,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             name: "View".into(),
             items: [
                 item("Open or Collapse the Sidebar", SidebarToggle),
+                item("Pin or Float the Sidebar", SidebarPin),
                 item("Drive the Bar with the Keyboard", ListMode),
                 item("Label the Controls", SneakMode),
                 item("Fill the Whole Display", FillDisplay),

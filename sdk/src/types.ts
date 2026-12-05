@@ -1714,6 +1714,8 @@ export interface Model {
   talk_width: number;
   /** The sidebar's width in points, as dragged. */
   sidebar_width: number;
+  /** The sidebar is pinned beside the panes, which make room for it. */
+  sidebar_pinned: boolean;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */
