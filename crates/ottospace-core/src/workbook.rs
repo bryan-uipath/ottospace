@@ -1158,6 +1158,11 @@ impl Model {
             self.list = None;
             return self.open_space(of, effects);
         };
+        // Tabs in panes: its space open is all of it (a place folded there is open), so none is built.
+        if self.features.on(crate::features::Feature::PaneTabs) && !self.space_tabs(&of).is_empty() {
+            self.list = None;
+            return self.open_space(of, effects);
+        }
         let was_open = self.open_tab(book.live(first)).is_some();
         let missing = self.marks.missing().to_vec();
         let closed: Vec<usize> = places.into_iter().filter(|at| self.open_tab(book.live(*at)).is_none()).collect();
@@ -2218,6 +2223,18 @@ mod tests {
         // An empty bar has nothing to save.
         let empty = Model::default();
         assert_eq!(empty.workbook_save_all_refusal().as_deref(), Some("no tab of this space has anything to save"));
+    }
+
+    #[test]
+    fn with_tabs_in_panes_reopening_a_workspace_open_builds_none_of_its_tabs() {
+        let mut m = two_tabs();
+        let panes = m.panes.len();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        for tab in [None, Some(1)] {
+            let effects = m.update(Action::WorkbookOpen { workbook: 1, tab, home: None });
+            assert!(!effects.iter().any(|effect| matches!(effect, Effect::Opened(_))), "{effects:?}");
+            assert_eq!(m.panes.len(), panes);
+        }
     }
 
     #[test]

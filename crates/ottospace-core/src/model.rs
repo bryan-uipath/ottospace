@@ -5665,8 +5665,13 @@ impl Default for Model {
             focus_edit: None,
             setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off).
-            // Every flag but `place_box`, which opens the box on every empty tab: its own tests turn it on.
-            features: if cfg!(test) { Features::all().with(Feature::PlaceBox, false) } else { Features::default() },
+            // Every flag but `place_box`, which opens the box on every empty tab, and `pane_tabs`, which
+            // folds a space's tabs into one: their own tests turn them on.
+            features: if cfg!(test) {
+                Features::all().with(Feature::PlaceBox, false).with(Feature::PaneTabs, false)
+            } else {
+                Features::default()
+            },
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
@@ -6746,6 +6751,7 @@ impl Model {
         self.settle_decisions(origin, drawer_keys, &mut effects);
         self.settle_changed(answer);
         self.settle_spaces(origin, &home);
+        self.settle_one_layout(&mut effects);
         self.settle_selected();
         self.settle_zoom();
         // Once the tab on show is known, before what the box's opening changes is settled.
@@ -7525,6 +7531,13 @@ impl Model {
                     Some(id) => self.close_pane(id, effects),
                     None => {}
                 }
+            }
+            // Tabs in panes: a new tab in a workspace is one in its focused pane (a space has one
+            // layout, `settle_one_layout`).
+            Action::NewTab | Action::NewEmptyTab
+                if self.features.on(Feature::PaneTabs) && *self.space() != Owner::Home =>
+            {
+                self.pane_tab_new(effects)
             }
             Action::NewTab => {
                 // The user's joins the selected space; a client's is no space's: `settle_home`
@@ -12560,12 +12573,13 @@ impl Model {
 
     /// Pane ids each tab draws, in reading order: no tab kept behind another.
     pub(crate) fn tab_leaves(&self) -> Vec<Vec<PaneId>> {
-        let leaves = |layout: &Option<Node>| layout.as_ref().map(Node::leaves).unwrap_or_default();
-        self.tabs
-            .iter()
-            .enumerate()
-            .map(|(i, tab)| if i == self.active { leaves(&self.layout) } else { leaves(&tab.layout) })
-            .collect()
+        (0..self.tabs.len()).map(|at| self.leaves_of(at)).collect()
+    }
+
+    /// Pane ids tab `at` draws: the one on show's live layout, another's kept one.
+    pub(crate) fn leaves_of(&self, at: usize) -> Vec<PaneId> {
+        let layout = if at == self.active { &self.layout } else { &self.tabs[at].layout };
+        layout.as_ref().map(Node::leaves).unwrap_or_default()
     }
 
     /// The name of the listed repository or worktree at `path`.
@@ -15085,6 +15099,8 @@ mod tests {
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } => false,
+                    // Of a feature off (`pane_tabs` in these tests): it does nothing.
+                    _ if action.feature().is_some_and(|feature| !m.features.on(feature)) => false,
                     _ => origin == Origin::User,
                 };
                 assert_eq!(m.sneak.is_none(), ends, "{action:?} from {origin:?}");
