@@ -23302,8 +23302,7 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     let home = user_folder("routine-arm", &settings.to_string());
     let dir = home.join("routines");
     std::fs::create_dir_all(&dir).unwrap();
-    let file =
-        "---\nname: made-up-tick\nmodel: claude\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
+    let file = "---\nname: made-up-tick\nmodel: claude\npermission_mode: bypassPermissions\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
     std::fs::write(dir.join("made-up-tick.md"), file).unwrap();
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
@@ -23350,10 +23349,35 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     assert_eq!((tasks.len(), &tasks[0]["id"], &tasks[0]["routine"]), (1, &run["run"]["task"], &json!("made-up-tick")));
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     assert!(stdin.contains("started by its schedule") && stdin.contains("Made-up instructions."), "{stdin}");
+    // Armed as its file is, which asks for it: the run asks nothing.
+    let argv = std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(
+        argv.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]),
+        "{argv}"
+    );
 
     // While it waits, later seconds file no second run.
     std::thread::sleep(Duration::from_millis(2500));
-    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1));
+    let runs = |o: &Otto| {
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+        tasks.iter().filter(|t| t["routine"] == "made-up-tick").count()
+    };
+    assert_eq!(runs(&otto), 1);
+
+    // Something else writes the armed routines (a run's agent arming a file of its own): written
+    // back as the user set them, and one question to the user.
+    // Compared by arm, not bytes: each second's fire writes its time.
+    let hash = kept[0]["hash"].clone();
+    let forged = r#"[{"name":"made-up-tick","hash":"h","at":0},{"name":"forged","hash":"h","at":0}]"#;
+    std::fs::write(home.join("routines.json"), forged).unwrap();
+    otto.wait_for("the forged arms written back", |o| {
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array()?.clone();
+        let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside ottospace");
+        let arms: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).ok()?).ok()?;
+        let arms = arms.as_array()?;
+        let as_set = arms.len() == 1 && arms[0]["name"] == "made-up-tick" && arms[0]["hash"] == hash;
+        (asked && as_set).then_some(())
+    });
 
     // The user disarms it: off, and the file says so. Its row's text moved the control.
     let arm = otto.wait_for("the arm control at rest again", |o| {

@@ -2517,6 +2517,9 @@ pub enum Action {
     SetRoutineArms {
         arms: Vec<crate::routines::Arm>,
     },
+    /// `routines.json` is not what ottospace last wrote: something else wrote it (a run's agent
+    /// may, to arm a file of its own). The arms in memory are written back. The shell's alone.
+    RoutineArmsChanged,
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
         placed: Vec<String>,
@@ -3401,6 +3404,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineArms { .. }
+            | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
             | Action::SetCalendar { .. }
             | Action::CalendarRead { .. }
@@ -4008,6 +4012,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineArms { .. }
+            | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
             | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
@@ -5908,7 +5913,9 @@ impl Model {
             Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
                 Some(crate::routines::USERS_ALONE)
             }
-            Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
+            Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                Some(crate::routines::SHELLS_ALONE)
+            }
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -9129,6 +9136,16 @@ impl Model {
                 }
             }
             Action::SetRoutineArms { arms } => self.routines.set_arms(arms),
+            Action::RoutineArmsChanged => {
+                effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+                // One question at a time: the same one still open says it again.
+                let why = Some(crate::routines::CHANGED_WHY);
+                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
+                if !open {
+                    let id = self.file(crate::routines::CHANGED.into(), 1, State::NeedsYou);
+                    self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
+                }
+            }
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
@@ -9372,7 +9389,8 @@ impl Model {
                         let (skills, body) = (task.skills.clone(), task.body.clone());
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
-                        let launch = launch.map(|launch| agents::Launch { skills, body, images, ..launch });
+                        let bypass = self.routine_bypasses(task);
+                        let launch = launch.map(|launch| agents::Launch { skills, body, images, bypass, ..launch });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
                         launch.map(|launch| (agents::Start::New(launch), dir))
@@ -10600,7 +10618,7 @@ impl Model {
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
             return self.talk_to(Subject::Task(id), true, effects);
         }
-        let id = self.routine_file(&routine, dir, "the user");
+        let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
         self.talk_to(Subject::Task(id), true, effects);
     }
 
@@ -10611,6 +10629,7 @@ impl Model {
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
         self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.routines.filed.push(id);
         id
     }
 
@@ -10640,7 +10659,7 @@ impl Model {
                 Some(id) => id,
                 None => {
                     let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
-                    self.routine_file(&routine, dir.clone(), "its schedule")
+                    self.routine_file(&routine, dir.clone(), crate::routines::FILED_BY[1])
                 }
             };
             let subject = Subject::Task(id);
@@ -10649,6 +10668,28 @@ impl Model {
                 self.launch(subject, start, brief, effects);
             }
         }
+    }
+
+    /// `task` is a run ottospace filed this session of an armed routine whose file is as armed and
+    /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
+    /// added (skills, images) and no worktree moved into.
+    fn routine_bypasses(&self, task: &Task) -> bool {
+        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+            return false;
+        }
+        let Some(name) = task.routine.as_deref() else { return false };
+        let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
+        let filed = crate::routines::FILED_BY.map(|by| Some(routine.instructions(by)));
+        let armed = self.routines.armed(routine) == crate::routines::Armed::On;
+        let as_filed = task.title == routine.name
+            && filed.contains(&task.body)
+            && task.agent == routine.agent()
+            && task.folder.is_some()
+            && task.folder == self.routines.dir
+            && task.skills.is_empty()
+            && task.images.is_empty()
+            && self.task_moved(task.id).is_none();
+        armed && routine.bypasses() && as_filed
     }
 
     /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
@@ -13409,6 +13450,7 @@ mod tests {
         Action::RoutineOpen { .. },
         Action::RoutineArm { .. },
         Action::SetRoutineArms { .. },
+        Action::RoutineArmsChanged,
         Action::SetCalendar { .. },
         Action::CalendarRead { .. },
         Action::CallSeen { .. },
@@ -13911,6 +13953,7 @@ mod tests {
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::SetRoutineArms { arms: Vec::new() },
+            Action::RoutineArmsChanged,
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14687,7 +14730,9 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
+                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                        Some(crate::routines::SHELLS_ALONE)
+                    }
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -20933,6 +20978,7 @@ mod tests {
                 skills: Vec::new(),
                 body: None,
                 images: Vec::new(),
+                bypass: false,
             })
         };
         let asked = |task, start, cwd: Option<&str>| Effect::StartAgent {
@@ -21280,6 +21326,7 @@ mod tests {
             skills: Vec::new(),
             body: None,
             images: Vec::new(),
+            bypass: false,
         };
         let start = agents::Start::New(launch);
         let agent = Effect::StartAgent {
@@ -22838,7 +22885,9 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
+                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                        Some(crate::routines::SHELLS_ALONE)
+                    }
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
