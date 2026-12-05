@@ -1904,8 +1904,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode" || value === "task_names") return value;
-  if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "decision_sources" || value === "routines" || value === "place_box") return value;
+  if (value === "code_city" || value === "city_live_layer") return value;
+  if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3043,8 +3043,9 @@ export function snapshot(value: unknown): Snapshot {
     repos_bar: list(reposGroup)(o.repos_bar, "repos_bar"),
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
+    // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
-    // Absent from an older build's reply: no focus.
+    // Null from an older build with `decision_sources` off; absent from an older one still: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),
     home: orNull(home)(o.home, "home"),
     home_drawn: homeDrawn(o.home_drawn, "home_drawn"),

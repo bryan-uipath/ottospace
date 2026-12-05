@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::{fs, thread};
 
 use ottospace_core::ax::{Frame, Node};
-use ottospace_core::features::{Feature, Features};
+use ottospace_core::features::Features;
 use ottospace_core::model::Owner;
 use ottospace_core::tasks::{Heading, State, TaskId};
 use ottospace_core::{Axis, Dir, PaneId, Section, Zone};
@@ -325,7 +325,7 @@ pub enum Request {
         runner: String,
         id: String,
     },
-    /// Stops listing a session until the app starts again.
+    /// Stops listing a session and its card, until it asks again in a new turn; kept across restarts.
     SessionHide {
         runner: String,
         id: String,
@@ -983,12 +983,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 /// no request of its own; what only reads the state answers with its part empty.
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
-        Request::DecisionFile { .. }
-        | Request::DecisionWithdraw { .. }
-        | Request::Decision { .. }
-        | Request::WeekFocus
-        | Request::FocusSet { .. }
-        | Request::SettingsPropose { .. } => Feature::DecisionSources,
         Request::Section { section, .. } => section.feature()?,
         _ => return None,
     };
@@ -1285,14 +1279,17 @@ mod tests {
         }
         // A request of a feature that is off answers so; on, it is not refused here.
         let off = Features::default();
-        for line in [r#"{"cmd":"week_focus"}"#, r#"{"cmd":"decision","id":1}"#] {
-            assert_eq!(feature_refusal(&parse(line), &off), Some("feature off: decision_sources"), "{line}");
-            assert_eq!(feature_refusal(&parse(line), &Features::all()), None, "{line}");
-        }
         let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
         assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
-        let always =
-            [r#"{"cmd":"marks"}"#, r#"{"cmd":"section","section":"marks"}"#, r#"{"cmd":"section","section":"apps"}"#];
+        assert_eq!(feature_refusal(&routines, &Features::all()), None);
+        let always = [
+            r#"{"cmd":"marks"}"#,
+            r#"{"cmd":"section","section":"marks"}"#,
+            r#"{"cmd":"section","section":"apps"}"#,
+            r#"{"cmd":"section","section":"projects"}"#,
+            r#"{"cmd":"week_focus"}"#,
+            r#"{"cmd":"decision","id":1}"#,
+        ];
         for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#]
             .into_iter()
             .chain(always)

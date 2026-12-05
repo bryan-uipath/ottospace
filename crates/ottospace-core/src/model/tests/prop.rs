@@ -2884,14 +2884,8 @@ fn drawn(material: &crate::capture::Material) -> Vec<crate::capture::Shape> {
     marks.shapes.iter().cloned().chain(typed).collect()
 }
 
-/// A waiting session counts once, as a task's or by itself; with its flag off, not at all.
+/// Agents in a terminal are part of the working count.
 fn check_waits(m: &Model) -> Result<(), String> {
-    let (all, free) = (m.agents().needs_you, m.waits_unadopted().count());
-    ensure!(all >= free, "needs you {all}, fewer than the {free} waits");
-    ensure!(m.panes_read() || free == 0, "{free} waits counted with the flags off");
-    let adopted = m.waits_unadopted().filter(|(at, _)| m.tasks.adopted(&at.runner, &at.id)).count();
-    ensure!(adopted == 0, "{adopted} waits of a task's session counted besides its task");
-    // Agents in a terminal are part of the working count, never a task's nor one that waits.
     let agents = m.agents();
     let running = crate::tasks::Segments::of(&m.tasks.inbox()).running;
     ensure!(
@@ -2900,24 +2894,14 @@ fn check_waits(m: &Model) -> Result<(), String> {
         agents.working,
         agents.in_terminal
     );
-    let twice = m
-        .in_terminal()
-        .iter()
-        .filter(|s| {
-            m.tasks.adopted(&s.runner, &s.id)
-                || m.waits_unadopted().any(|(at, _)| (&at.runner, &at.id) == (&s.runner, &s.id))
-        })
-        .count();
-    ensure!(twice == 0, "{twice} agents in a terminal counted twice");
     Ok(())
 }
 
-/// Terminal sessions' cards (`terminal_tasks`): none with the flag off; each once, never a task's
-/// or a hidden one, never also an Elsewhere row; counted as their state says, an ended one nowhere.
+/// Terminal sessions' cards: each once, never a task's or a hidden one, never also an Elsewhere
+/// row; counted as their state says, an ended one nowhere.
 fn check_cards(m: &Model) -> Result<(), String> {
     use crate::sessions::CardState;
     let cards = m.session_cards();
-    ensure!(m.features.on(Feature::TerminalTasks) || cards.is_empty(), "{} cards with the flag off", cards.len());
     let keys: Vec<(&str, &str)> = cards.iter().map(|c| (c.row.runner.as_str(), c.row.id.as_str())).collect();
     ensure!(unique(&keys), "a session twice among the cards: {keys:?}");
     for (runner, id) in &keys {
@@ -2940,10 +2924,8 @@ fn check_cards(m: &Model) -> Result<(), String> {
     let tasks = m.tasks.needs_you() - m.snoozed_needing();
     ensure!(m.needs_you() == tasks + count(CardState::NeedsYou), "needs you is not tasks + cards");
     ensure!(m.agents().needs_you >= tasks, "the status bar counts {} of {tasks} tasks", m.agents().needs_you);
-    if m.features.on(Feature::TerminalTasks) {
-        let agents = m.agents();
-        ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
-    }
+    let agents = m.agents();
+    ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
     let ended = cards.iter().filter(|c| c.state == CardState::Ended);
     ensure!(
         ended.clone().all(|c| c.row.pane.is_none() && c.row.waits_for.is_none()),
@@ -2953,11 +2935,11 @@ fn check_cards(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Decisions: none with the flag off; while open, its card is the queue's first, the queue not
+/// Decisions: while open, its card is the queue's first, the queue not
 /// empty, its one card pane in its one tab, "at of of" its title; closed, nothing of it is left.
 fn check_decisions(m: &Model) -> Result<(), String> {
-    // The rank: every open, sorted (or trusted) decision once and no triage item, with the flag;
-    // the focus tier never inverted.
+    // The rank: every open, sorted (or trusted) decision once and no triage item; the focus tier
+    // never inverted.
     {
         use crate::filed::Triage;
         use crate::rank::Card;
@@ -2965,9 +2947,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         let mut filed: Vec<u64> =
             ranked.iter().filter_map(|e| if let Card::Filed(id) = e.card { Some(id) } else { None }).collect();
         filed.sort_unstable();
-        let on = m.features.on(Feature::DecisionSources);
         let want: Vec<u64> =
-            m.filed.list.iter().filter(|d| on && d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
+            m.filed.list.iter().filter(|d| d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
         ensure!(filed == want, "ranked filed {filed:?}, open and sorted {want:?}");
         ensure!(ranked.windows(2).all(|w| w[0].why.tier() <= w[1].why.tier()), "a focus tier inverted");
     }
@@ -2978,7 +2959,6 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         ensure!(!m.spaces.iter().any(|s| s.of == Owner::Decisions), "a Decisions space with no run");
         return Ok(());
     };
-    ensure!(m.features.on(Feature::Decisions), "Decisions open with its flag off");
     let queue = m.decision_queue();
     ensure!(run.queue == queue, "the run's queue {:?} is not the queue {queue:?}", run.queue);
     // Held while the person types to its task in the drawer: it moves on at their next step.
@@ -2993,7 +2973,6 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
-        ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
         let waits = |id: u64| m.filed.get(id).is_some_and(|d| d.to_sort(m.now));
         ensure!(sort.item.is_none_or(waits), "triage shows item {:?}, which waits for nothing", sort.item);
         let all_sorted = sort.item.is_none() && !sort.undo.is_empty();
@@ -3039,7 +3018,6 @@ fn check_focus(m: &Model) -> Result<(), String> {
         ensure!(once && edit.ticked.len() <= crate::focus::MAX_AREAS, "ticked {:?}", edit.ticked);
         ensure!(edit.ticked.iter().all(|r| *r < edit.count) && edit.count == edit.rows.len(), "ticks past the rows");
         ensure!(edit.cursor < edit.count.max(1), "cursor {} of {}", edit.cursor, edit.count);
-        ensure!(m.features.on(Feature::DecisionSources), "the editor open with its flag off");
     }
     Ok(())
 }
@@ -6510,7 +6488,7 @@ impl Run {
                     let key = format!("{pane} {path:?} {role}");
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
-                // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
+                // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
                     // Or a read that ended a hide (it worked and asked again): the read decides, as
                     // the hide's own rule says, whoever sent it (no request of a client is a read).
@@ -6519,10 +6497,7 @@ impl Run {
                         action,
                         Action::SetSessions { .. } | Action::SessionsInPanes { .. } | Action::Tick { .. }
                     );
-                    ensure!(
-                        (asked || read) && m.features.on(Feature::TerminalTasks),
-                        "{action:?} wrote the hidden sessions"
-                    );
+                    ensure!(asked || read, "{action:?} wrote the hidden sessions");
                     ensure!(hidden.len() <= sessions::MAX_HIDDEN, "{} hidden sessions kept", hidden.len());
                     // A hide takes the card off the list in that step.
                     if let Action::SessionHide { runner, id } = &action {
@@ -8190,18 +8165,8 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
         }
         .sent_by(Origin::System),
         Action::NewEmptyTab.sent_by(Origin::User),
-        set_features(&[
-            "decisions",
-            "code_city",
-            "projects",
-            "decision_sources",
-            "city_live_layer",
-            "city_behind",
-            "city_wall_names",
-            "city_goto",
-            "place_box",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["code_city", "city_live_layer", "city_behind", "city_wall_names", "city_goto", "place_box"])
+            .sent_by(Origin::User),
         Action::DictateCancel.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -8420,7 +8385,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["decisions", "code_city"]).sent_by(Origin::System),
+        set_features(&["code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8432,7 +8397,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["decisions"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -10964,16 +10929,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
-        set_features(&[
-            "session_waits",
-            "projects",
-            "terminal_tasks",
-            "decision_sources",
-            "city_live_layer",
-            "city_kinds",
-            "ax_mode",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["city_live_layer", "city_kinds", "ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -11025,16 +10981,7 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         .sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
-        set_features(&[
-            "decisions",
-            "code_city",
-            "session_waits",
-            "city_wall_names",
-            "city_kinds",
-            "routines",
-            "place_box",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["code_city", "city_wall_names", "city_kinds", "routines", "place_box"]).sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
@@ -11083,18 +11030,8 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
-        set_features(&[
-            "decisions",
-            "session_waits",
-            "projects",
-            "decision_sources",
-            "city_live_layer",
-            "review",
-            "city_wall_names",
-            "city_kinds",
-            "place_box",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["city_live_layer", "review", "city_wall_names", "city_kinds", "place_box"])
+            .sent_by(Origin::System),
         Action::Focus { pane: 3 }.sent_by(Origin::User),
         Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
         Action::SpaceHideAsked {

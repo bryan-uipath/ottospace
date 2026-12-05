@@ -151,8 +151,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, rows: [] },
-    filed: null,
-    week_focus: null,
+    filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
+    week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
     home_drawn: { area: [0, 30, 1400, 846], panel: [80, 300, 520, 120], nodes: {}, heading: "Home", lattice_builds: 1, lattice_paints: 2 },
     city: {

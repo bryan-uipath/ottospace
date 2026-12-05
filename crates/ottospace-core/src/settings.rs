@@ -89,7 +89,7 @@ pub struct Settings {
     /// beside the settings file (`~/.ottospace/transcripts`).
     #[serde(default)]
     pub transcripts_dir: Option<String>,
-    /// The folder of projects the Projects section lists (`projects` flag): each folder in it, or
+    /// The folder of projects the Projects section lists: each folder in it, or
     /// lone `.md` file, is one. Only read, never written. None (the default): nothing is read.
     #[serde(default)]
     pub projects_dir: Option<String>,
@@ -1675,10 +1675,10 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are decisions, code_city, session_waits, projects, terminal_tasks, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, city_goto, routines, place_box, ax_mode, task_names"
+                "features: \"tabs\" is not a feature: the features are code_city, city_live_layer, review, city_behind, city_wall_names, city_kinds, city_goto, routines, place_box, ax_mode, task_names"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("decisions, code_city"));
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("code_city, city_live_layer"));
         assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
@@ -1689,12 +1689,7 @@ mod tests {
         let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
-            .with(crate::features::Feature::Decisions, false)
             .with(crate::features::Feature::CodeCity, false)
-            .with(crate::features::Feature::SessionWaits, false)
-            .with(crate::features::Feature::Projects, false)
-            .with(crate::features::Feature::TerminalTasks, false)
-            .with(crate::features::Feature::DecisionSources, false)
             .with(crate::features::Feature::CityLiveLayer, false)
             .with(crate::features::Feature::Review, false)
             .with(crate::features::Feature::CityBehind, false)
