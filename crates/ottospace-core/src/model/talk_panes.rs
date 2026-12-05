@@ -8,7 +8,7 @@ use crate::talk::{Subject, Talk};
 
 impl Model {
     /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
-    pub(crate) fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
+    pub fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
         let panes = self.tab_panes().get(self.active).cloned().unwrap_or_default();
         let holds = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject: s }) if s == subject);
         panes.into_iter().find(holds)
