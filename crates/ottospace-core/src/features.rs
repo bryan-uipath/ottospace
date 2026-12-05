@@ -57,10 +57,11 @@ pub enum Feature {
     TaskNames,
     PaneTabs,
     TaskSummaries,
+    Skills,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 28] = [
+pub const ALL: [Feature; 29] = [
     Feature::Marks,
     Feature::AppsSection,
     Feature::Transcripts,
@@ -89,6 +90,7 @@ pub const ALL: [Feature; 28] = [
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
+    Feature::Skills,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -129,6 +131,7 @@ impl Feature {
             Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
+            Feature::Skills => "skills",
         }
     }
 
@@ -160,7 +163,8 @@ impl Feature {
             | Feature::TaskNames
             | Feature::PaneTabs
             | Feature::TaskSummaries
-            | Feature::CommentAnywhere => Stage::Experimental,
+            | Feature::CommentAnywhere
+            | Feature::Skills => Stage::Experimental,
             Feature::PlaceBox => Stage::Preview,
         }
     }
@@ -201,6 +205,7 @@ impl Feature {
             Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
+            Feature::Skills => "Skills",
         }
     }
 
@@ -289,6 +294,9 @@ impl Feature {
             Feature::TaskSummaries => {
                 "When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
             }
+            Feature::Skills => {
+                "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
+            }
         }
     }
 
@@ -327,6 +335,7 @@ impl Feature {
             Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
+            Feature::Skills => "feature off: skills",
         }
     }
 }
@@ -483,7 +492,8 @@ mod tests {
                 Feature::CommentAnywhere,
                 Feature::TaskNames,
                 Feature::PaneTabs,
-                Feature::TaskSummaries
+                Feature::TaskSummaries,
+                Feature::Skills
             ])
         );
         let three = Features::default().with(Feature::Marks, true).with(Feature::AppsSection, true);
@@ -514,10 +524,11 @@ mod tests {
                 .with(Feature::TaskNames, true)
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
-                .with(Feature::CommentAnywhere, true),
+                .with(Feature::CommentAnywhere, true)
+                .with(Feature::Skills, true),
             Features::all()
         );
-        let list = " comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
+        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts,apps_section,marks ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert!(Features::parse_list("marks,tabs").unwrap_err().contains("marks, apps_section, transcripts, slots"));
@@ -645,7 +656,8 @@ mod tests {
                     ("comment_anywhere", false),
                     ("task_names", false),
                     ("pane_tabs", false),
-                    ("task_summaries", false)
+                    ("task_summaries", false),
+                    ("skills", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -670,7 +682,7 @@ mod tests {
         assert_eq!(wrong("marks", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries"
+            "\"bookmarks\" is not a feature: the features are marks, apps_section, transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
         );
         assert_eq!(wrong("marks", &serde_json::json!("on")).unwrap(), "\"marks\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_none());

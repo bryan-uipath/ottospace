@@ -21,6 +21,7 @@ const APPS_SECTION: (&str, &str) = ("OTTOSPACE_FEATURES", "apps_section");
 const BOTH: (&str, &str) = ("OTTOSPACE_FEATURES", "marks,apps_section");
 const PROJECTS: (&str, &str) = ("OTTOSPACE_FEATURES", "projects");
 const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
+const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const DECISION_SOURCES: (&str, &str) = ("OTTOSPACE_FEATURES", "decision_sources");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
@@ -74,6 +75,8 @@ impl Otto {
             .env_remove("OTTOSPACE_HOME")
             // Every feature as by default, unless the test names its flags.
             .env_remove("OTTOSPACE_FEATURES")
+            // Never read skills unless the test names a home of its own.
+            .env_remove("OTTOSPACE_SKILLS_HOME")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
@@ -250,7 +253,9 @@ fn a_panes_tab_strip_shows_and_closes_its_tabs() {
     assert_eq!((pane_ids(&reply), &reply["state"]["stacks"]), (vec![2], &json!([])));
     assert_eq!(otto.control_opt("pane-tab:2"), None, "no strip");
     // A tab kept behind, dragged by its tab under another pane: a frame between each step, as a
-    // hand gives, and it goes there; its pane shows the tab left.
+    // hand gives, and it goes there; its pane shows the tab left. The lone empty 2 is filled by the
+    // first split (as ⌘D fills a lone empty place), then 3 beside it.
+    otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "focus", "pane": 2}));
     otto.call(json!({"cmd": "pane_tab_new"}));
@@ -294,6 +299,65 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
     let reply = otto.user_key("cmd-w");
     assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2], &json!(2)));
     otto.bounds(&[1, 2]);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
+    let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    for _ in 0..3 {
+        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    }
+    // Drawn: Home's icon and the selected workspace; the others are reached with ⌘P and Tasks.
+    let drawn = |reply: &Value| -> Vec<usize> {
+        let rects = reply["space_rects"].as_array().cloned().unwrap_or_default();
+        rects.iter().enumerate().filter(|(_, r)| !r.is_null()).map(|(place, _)| place).collect()
+    };
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let before = otto.drawn();
+    let at = selected(&before).expect("a workspace selected");
+    assert_eq!((before["spaces"].as_array().map(Vec::len), drawn(&before)), (Some(4), vec![0, at]));
+    // The space keys are retired: they select nothing.
+    for key in ["cmd-ctrl-]", "cmd-ctrl-[", "cmd-ctrl-1"] {
+        assert_eq!(selected(&otto.user_key(key)), Some(at), "{key}");
+    }
+    let other = if at == 1 { 2 } else { 1 };
+    otto.call(json!({"cmd": "select_space", "index": other}));
+    assert_eq!(drawn(&otto.drawn()), [0, other]);
+}
+
+/// Pane tabs (`pane_tabs`): a tab kept behind a pane's shown one is there after a restart, still
+/// behind it; shown, its terminal runs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tab_kept_behind_is_kept_behind_after_a_restart() {
+    let home = user_folder("pane-tabs-kept", r#"{"repos": [], "workbook_scrollback_lines": 0}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "pane_tabs")];
+    {
+        let mut otto = Otto::launch_with("pane-tabs-kept-1", &env);
+        otto.user_key("cmd-t");
+        otto.call(json!({"cmd": "split", "axis": "right"}));
+        otto.call(json!({"cmd": "split", "axis": "right"}));
+        let reply = otto.user_key("cmd-t");
+        assert_eq!(reply["state"]["stacks"], json!([{"tabs": [2, 3], "shown": 3}]));
+        otto.call(json!({"cmd": "quit"}));
+        exits(&mut otto);
+    }
+    let otto = Otto::launch_with("pane-tabs-kept-2", &env);
+    let again = otto.call(json!({"cmd": "state"}));
+    let stacks = again["state"]["stacks"].as_array().cloned().unwrap_or_default();
+    assert_eq!((pane_ids(&again).len(), stacks.len()), (3, 1), "{again}");
+    let stack = &stacks[0];
+    let behind = stack["tabs"].as_array().and_then(|tabs| tabs.iter().find(|id| **id != stack["shown"]).cloned());
+    let behind = behind.and_then(|id| id.as_u64()).expect("a tab behind");
+    otto.bounds(&[1, stack["shown"].as_u64().unwrap_or_default()]);
+    otto.call(json!({"cmd": "focus", "pane": behind}));
+    otto.bounds(&[1, behind]);
+    otto.call(json!({"cmd": "type", "pane": behind, "text": "echo up-$((6*7))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": behind, "pattern": "^up-42$", "timeout_ms": 40000}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -2930,10 +2994,13 @@ fn the_new_task_box_files_a_line() {
     std::fs::write(root.join("flow-app/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
     // A path inside it for `/`, and a made-up skill for `$`: never the user's own skill folders.
     std::fs::create_dir_all(root.join("flow-app/src/export")).unwrap();
-    let skills = root.join("skills");
-    std::fs::create_dir_all(skills.join("code-review")).unwrap();
-    std::fs::write(skills.join("code-review/SKILL.md"), "").unwrap();
-    let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), ("OTTOSPACE_SKILLS", skills.to_str().unwrap())];
+    // In both runners' folders: `@codex` and the default (Claude) load it.
+    let home = root.join("home");
+    for runner in [".claude", ".codex"] {
+        std::fs::create_dir_all(home.join(runner).join("skills/code-review")).unwrap();
+        std::fs::write(home.join(runner).join("skills/code-review/SKILL.md"), "").unwrap();
+    }
+    let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("compose", &env);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     otto.call(json!({"cmd": "split"}));
@@ -4731,6 +4798,47 @@ fn the_text_field_moves_selects_and_undoes() {
     assert!(b[3] > 40.0 && x > b[0] && x <= b[0] + b[2], "wrapped, the caret inside: {}", drawn["field"]);
     key("cmd-left");
     assert_eq!(otto.drawn()["field"]["cursor_x"].as_f64(), Some(b[0]));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
+    // Made-up skills: Claude's own, Codex's own, and one in the shared `.agents` folder (Codex's).
+    let root = support::temp(&format!("ottospace-e2e-skill-runner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    for (folder, name) in [(".claude", "made-up-tidy"), (".codex", "made-up-review"), (".agents", "made-up-notes")] {
+        std::fs::create_dir_all(home.join(folder).join("skills").join(name)).unwrap();
+        std::fs::write(home.join(folder).join("skills").join(name).join("SKILL.md"), "").unwrap();
+    }
+    let otto = Otto::launch_with("skill-runner", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    // Filed before the box ever opened: `@codex` is read with the names read for it. A skill
+    // its runner does not load is no tag: it stays in the title.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix @codex $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix $made-up-tidy"), &json!([])));
+    // `task_add`'s skills are its `agent`'s runner's.
+    let added = otto.call(json!({"cmd": "task_add", "title": "a", "agent": "codex", "skills": ["made-up-review"]}));
+    assert_eq!(added["task"]["skills"], json!(["made-up-review"]));
+    let refused = otto.raw(&json!({"cmd": "task_add", "title": "b", "skills": ["made-up-review"]}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("made-up-review")), "{refused}");
+    let offered = |text: &str| {
+        otto.call(json!({"cmd": "compose", "text": text}));
+        let names = otto.wait_for("the dropdown", |o| {
+            let (names, _) = menu(&o.call(json!({"cmd": "state"})));
+            (!names.is_empty()).then_some(names)
+        });
+        while otto.user_key("escape")["mode"] == "compose" {}
+        names
+    };
+    // No agent: the default, Claude, loads its own alone. `@codex`: its own and the shared one.
+    assert_eq!(offered("fix $made"), ["made-up-tidy"]);
+    assert_eq!(offered("fix @codex $made"), ["made-up-notes", "made-up-review"]);
+    // No agent: Claude's own is a tag.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix $made-up-tidy"}));
+    assert_eq!((&filed["task"]["title"], &filed["task"]["skills"]), (&json!("fix"), &json!(["made-up-tidy"])));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The dropdown of the new-task box as the state gives it: (the names on its rows, the highlighted row).
@@ -18226,6 +18334,30 @@ fn transcripts_are_absent_with_the_flag_off_and_silent_with_no_source() {
     assert_eq!((&key["state"]["listen"], &key["notice"]), (&Value::Null, &json!("focus an app pane to transcribe it")));
 }
 
+/// With tabs in panes the top row draws the selected workspace alone: the heard pane's space, not
+/// drawn, puts its dot on Home's icon.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_home() {
+    let fixture = support::temp(&format!("ottospace-e2e-listen-fixture-header-{}", std::process::id()));
+    std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
+    let home = user_folder("listen-header", r#"{"repos": [], "restore_layout": false}"#);
+    let env = [
+        ("OTTOSPACE_FEATURES", "transcripts,pane_tabs"),
+        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("listen-header", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-ctrl-t");
+    otto.listen_rect("listen-header:1");
+    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    let drawn = otto.drawn();
+    let ids = drawn["listen_rects"].as_object().map(|ids| ids.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let dots: Vec<String> = ids.into_iter().filter(|id| id.starts_with("listen-dot")).collect();
+    assert_eq!(dots, ["listen-dot:space:0"], "{}", drawn["listen_rects"]);
+}
+
 /// The owner: "The Zoom workspace tab doesn't show 'recording' when selected". The pane heard
 /// has a dot in its header, on its space in the top row and on its tab, selected or not; the
 /// user's click on a dot (not a client's) brings the pane back.
@@ -23294,7 +23426,7 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     let otto = Otto::launch_with("routines-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
 
     // On, but nothing read before the section opens.
-    assert_eq!(otto.call(json!({"cmd": "state"}))["routines_bar"], json!({"on": true, "rows": []}));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["routines_bar"], json!({"on": true, "paused": false, "rows": []}));
     otto.call(json!({"cmd": "section", "section": "routines"}));
     let rows = otto.wait_for("four routines drawn", |o| {
         let rows = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"].as_array()?.clone();
@@ -23318,6 +23450,93 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     assert!(reply.to_string().contains("feature off: routines"), "{reply}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_opens_one() {
+    // A made-up home: a skill of any agent's, Claude's own and a link to the shared one, Codex's,
+    // a plugin's; and a listed repository with a skill of its own.
+    let root = support::temp(&format!("ottospace-e2e-skills-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let root = {
+        std::fs::create_dir_all(&root).unwrap();
+        root.canonicalize().unwrap()
+    };
+    let (home, repo) = (root.join("home"), root.join("app"));
+    let skill = |dir: PathBuf, name: &str| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\ndescription: Made up.\n---\n")).unwrap();
+    };
+    skill(home.join(".agents/skills/made-up-shared"), "made-up-shared");
+    skill(home.join(".claude/skills/made-up-tidy"), "made-up-tidy");
+    std::os::unix::fs::symlink(home.join(".agents/skills/made-up-shared"), home.join(".claude/skills/made-up-shared"))
+        .unwrap();
+    skill(home.join(".codex/skills/made-up-review"), "made-up-review");
+    let plugin = root.join("plugin");
+    skill(plugin.join("skills/made-up-lint"), "made-up-lint");
+    let installed = json!({"version": 2, "plugins": {"tools@made-up": [{"scope": "user", "installPath": plugin}]}});
+    std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+    std::fs::write(home.join(".claude/plugins/installed_plugins.json"), installed.to_string()).unwrap();
+    fake_repo(&repo);
+    skill(repo.join(".claude/skills/made-up-repo"), "made-up-repo");
+    let (home_s, repo_s) = (home.to_str().unwrap(), repo.to_str().unwrap());
+    let env = [("OTTOSPACE_SKILLS_HOME", home_s), ("OTTOSPACE_REPOS", repo_s), SKILLS];
+    let otto = Otto::launch_with("skills-1", &env);
+
+    // On, nothing read before the section opens.
+    assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"], json!({"on": true, "workspace": false, "rows": []}));
+    otto.call(json!({"cmd": "section", "section": "skills"}));
+    let drawn = |o: &Otto, n: usize| {
+        let bar = o.call(json!({"cmd": "state"}))["skills_bar"].clone();
+        let rows = bar["rows"].as_array()?.clone();
+        (rows.len() == n && rows.iter().all(|row| !row["row"].is_null())).then_some((bar, rows))
+    };
+    let (_, rows) = otto.wait_for("five skills drawn", |o| drawn(o, 5));
+    let kinds: Vec<(&str, &str, bool)> = rows
+        .iter()
+        .map(|r| (r["runner"].as_str().unwrap(), r["scope"].as_str().unwrap(), r["linked"] == true))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("agents", "global", false),
+            // By name: the link to the shared one, then Claude's own.
+            ("claude", "global", true),
+            ("claude", "global", false),
+            ("codex", "global", false),
+            ("plugins", "global", false),
+        ]
+    );
+    let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up"), "no name in the state");
+
+    // A tab in the repository: its skill listed first under Claude, as the workspace's.
+    otto.call(json!({"cmd": "open_repo", "path": repo_s}));
+    let (bar, rows) = otto.wait_for("the workspace's skill drawn", |o| drawn(o, 6));
+    assert_eq!(bar["workspace"], true);
+    assert_eq!((rows[1]["runner"].as_str(), rows[1]["scope"].as_str()), (Some("claude"), Some("workspace")));
+
+    // A click on Codex's skill opens its SKILL.md in a viewer.
+    otto.click(at(rect(&rows[4]["row"]), 0.3, 0.5), 1);
+    let file = home.join(".codex/skills/made-up-review/SKILL.md").to_string_lossy().into_owned();
+    otto.wait_for("the skill's file open", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": file})).then_some(())
+    });
+    drop(otto);
+
+    // The flag off: no cell, and the section answers so.
+    let otto = Otto::launch_with("skills-2", &[("OTTOSPACE_SKILLS_HOME", home_s)]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "skills"}).to_string());
+    assert!(reply.to_string().contains("feature off: skills"), "{reply}");
+    drop(otto);
+    // No home named: none read, no cell.
+    let otto = Otto::launch_with("skills-3", &[SKILLS]);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -23378,7 +23597,7 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
         (row["armed"] == "on" && row["run"]["state"] == "needs_you").then_some(row)
     });
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap();
-    assert_eq!(kept[0]["name"], "made-up-tick", "{kept}");
+    assert_eq!((&kept["arms"][0]["name"], &kept["paused"]), (&json!("made-up-tick"), &json!(false)), "{kept}");
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["state"]["talk"], talk, "a fire shows nothing");
     let tasks = state["state"]["tasks"]["list"].as_array().unwrap().clone();
@@ -23403,14 +23622,14 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     // Something else writes the armed routines (a run's agent arming a file of its own): written
     // back as the user set them, and one question to the user.
     // Compared by arm, not bytes: each second's fire writes its time.
-    let hash = kept[0]["hash"].clone();
+    let hash = kept["arms"][0]["hash"].clone();
     let forged = r#"[{"name":"made-up-tick","hash":"h","at":0},{"name":"forged","hash":"h","at":0}]"#;
     std::fs::write(home.join("routines.json"), forged).unwrap();
     otto.wait_for("the forged arms written back", |o| {
         let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array()?.clone();
         let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside ottospace");
         let arms: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).ok()?).ok()?;
-        let arms = arms.as_array()?;
+        let arms = arms["arms"].as_array()?;
         let as_set = arms.len() == 1 && arms[0]["name"] == "made-up-tick" && arms[0]["hash"] == hash;
         (asked && as_set).then_some(())
     });
@@ -23422,7 +23641,103 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     });
     otto.user_click(arm);
     otto.wait_for("disarmed", |o| (row(o)["armed"] == "off").then_some(()));
-    assert_eq!(std::fs::read_to_string(home.join("routines.json")).unwrap().trim(), "[]");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap();
+    assert_eq!(kept["arms"], json!([]), "{kept}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
+    // A made-up routine due every second whose run asks: armed while paused, it files nothing.
+    let root = support::temp(&format!("ottospace-e2e-routine-pause-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let ask = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh run list","description":"List runs"},"tool_use_id":"toolu_r1"}}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), format!("{ask}\n")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-pause", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file =
+        "---\nname: made-up-tick\nmodel: claude\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-tick.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-pause", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let bar = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"].clone();
+    let tasks =
+        |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+    let kept =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap() };
+    // A control's middle once it is where it was last read: the section slides in.
+    let steady = |o: &Otto, id: &str| {
+        let last = std::cell::Cell::new(None);
+        o.wait_for(&format!("{id} at rest"), |o| {
+            let now = o.control_opt(id)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let pause = steady(&otto, "bar:pause");
+
+    // A client's click pauses nothing; the user's pauses all, kept.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": pause[0], "y": pause[1]}));
+    }
+    assert_eq!(bar(&otto)["paused"], false);
+    otto.user_click(pause);
+    otto.wait_for("paused", |o| (bar(o)["paused"] == true).then_some(()));
+    assert_eq!(kept()["paused"], true);
+
+    // Armed while paused: due every second, it files nothing.
+    let arm = steady(&otto, "routine-arm:0");
+    otto.user_click(arm);
+    otto.wait_for("armed", |o| (bar(o)["rows"][0]["armed"] == "on").then_some(()));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(tasks(&otto), Vec::<Value>::new());
+
+    // Resumed: the next second fires a run, which asks.
+    let resume = steady(&otto, "bar:pause");
+    otto.user_click(resume);
+    let run = otto.wait_for("a fired run needs the user", |o| {
+        let row = bar(o)["rows"][0].clone();
+        (bar(o)["paused"] == false && row["run"]["state"] == "needs_you").then_some(row)
+    });
+    assert_eq!(kept()["paused"], false);
+    let task = run["run"]["task"].as_u64().unwrap();
+    let live = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([task]);
+    otto.wait_for("its agent live", |o| live(o).then_some(()));
+
+    // Pause again so no later second files another run; then ■ stops this one: a client's click
+    // stops nothing, the user's ends its agent and keeps its task.
+    let pause = steady(&otto, "bar:pause");
+    otto.user_click(pause);
+    otto.wait_for("paused again", |o| (bar(o)["paused"] == true).then_some(()));
+    let stop = steady(&otto, "routine-stop:0");
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": stop[0], "y": stop[1]}));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(live(&otto));
+    otto.user_click(stop);
+    otto.wait_for("its agent stopped", |o| (!live(o)).then_some(()));
+    assert_eq!(tasks(&otto).len(), 1);
+    // Its task kept, needing the user: ▶ is back, to run it again.
+    otto.wait_for("▶ back", |o| o.control_opt("routine-run:0"));
+    assert!(otto.control_opt("routine-stop:0").is_none());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
@@ -23498,13 +23813,11 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
     assert!(argv.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--model", "claude-haiku-5-5"]), "{argv}");
     assert!(!argv.contains("bypassPermissions"), "a run asks: {argv}");
 
-    // ▶ again while it waits (the run's conversation put the section away): no second run.
+    // While it waits (the run's conversation put the section away), ■ stands where ▶ was: no
+    // second run can start.
     otto.call(json!({"cmd": "section", "section": "routines"}));
-    let again = otto.wait_for("▶ drawn again", |o| {
-        let now = o.control_opt("routine-run:0")?;
-        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
-    });
-    otto.user_click(again);
+    otto.wait_for("■ drawn", |o| o.control_opt("routine-stop:0"));
+    assert!(otto.control_opt("routine-run:0").is_none());
     let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().unwrap().len();
     assert_eq!(tasks, 1);
     drop(otto);

@@ -76,9 +76,19 @@ macro_rules! commands {
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
+                    (Command::PauseRoutines, _) => Some(Feature::Routines),
                     (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {
                         Some(Feature::AgentMode)
                     }
+                    _ => None,
+                }
+            }
+
+            /// The flag that retires it: on, it is not listed, nor is its menu item.
+            pub fn retired_by(self) -> Option<Feature> {
+                match self {
+                    // Workspaces are switched with ⌘P and the Tasks tab (`docs/ai/pane-tabs.md`).
+                    Command::NextSpace | Command::PrevSpace => Some(Feature::PaneTabs),
                     _ => None,
                 }
             }
@@ -162,6 +172,7 @@ commands! {
     CalendarBack: "Previous Day in Calendar", View;
     CalendarForward: "Next Day in Calendar", View;
     CalendarToday: "Today in Calendar", View;
+    PauseRoutines: "Pause or Resume Routines", View;
     Transcribe: "Start or Stop Transcribing", View;
     AgentMenu: "Agent Mode…", Panes;
     AgentOff: "Agent Mode: Off", Panes;
@@ -195,7 +206,7 @@ pub struct Palette {
     pub tasks: Option<Vec<TaskChoice>>,
     /// Features…: the flags, each with whether it is on, not commands.
     pub features: Option<Vec<FeatureChoice>>,
-    /// The commands of features that are off: not listed.
+    /// The commands of features that are off, or retired by one on: not listed.
     #[serde(skip)]
     pub hidden: Vec<Command>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.

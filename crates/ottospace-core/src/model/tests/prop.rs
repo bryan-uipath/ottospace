@@ -12,7 +12,7 @@ use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
 use crate::clip::{Amount, Verb};
-use crate::compose::{Known, Names, PathFound};
+use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
@@ -31,6 +31,7 @@ use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
 use crate::routines::{Armed, Broken, MAX_ROUTINES, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
+use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::transcript::{Event as Said, Outcome, Text, View};
 use crate::workbook::{self, History, Workbook, WorkbookId};
@@ -300,6 +301,7 @@ impl Gen<'_> {
             layout,
             panes,
             folder: None,
+            stacks: Vec::new(),
             extra: self.extra(),
         };
         Workbook {
@@ -772,7 +774,13 @@ impl Gen<'_> {
             |words: Vec<String>| PathFound { resolved: format!("/code/app{}", words[0]), typed: words[0].clone() };
         let paths =
             if self.rng.coin() { compose::path_words(line).into_iter().map(found).collect() } else { Vec::new() };
-        let names = Names { agents: self.names(AGENTS, 3), skills: self.names(SKILLS, 3) };
+        let mut skills = Vec::new();
+        for name in self.names(SKILLS, 3) {
+            use crate::skills::Group::{Agents, Claude, Codex, Plugins};
+            let groups = [Agents, Claude, Codex, Plugins];
+            skills.push(SkillName { name, runner: self.rng.pick(&groups) });
+        }
+        let names = Names { agents: self.names(AGENTS, 3), skills };
         Known { names, paths, entries: self.names(&["/src/", "/src/export", "~/My Notes/"], 3) }
     }
 
@@ -1021,6 +1029,7 @@ impl Gen<'_> {
                 folder: None,
                 layout: (!shown.is_empty()).then(|| self.tree(&shown)),
                 panes: listed.into_iter().map(|id| self.record(id)).collect(),
+                stacks: Vec::new(),
                 extra: self.extra(),
             })
         };
@@ -1902,6 +1911,12 @@ const MAKERS: &[Make] = &[
             saved.tab.panes.iter_mut().for_each(|pane| pane.cwd = Some(g.name(DIRS)));
             saved.marks = vec![layout_file::MarkLink { id: g.name(UIDS), pane: g.rng.coin().then(|| g.stray()) }];
         }
+        // Tabs in panes edited by hand: a stack of one, twice a pane, none shown, a pane not listed.
+        if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
+            let tampered =
+                [vec![vec![1]], vec![vec![1, 1]], vec![vec![1, 2], vec![2, 3]], vec![vec![1, 99]], vec![vec![2, 3]]];
+            saved.tab.stacks = g.rng.pick(&tampered);
+        }
         // A Settings mark on a tab, on what may be no pane of it or no terminal.
         if let Some(saved) = layout.tabs.last_mut().filter(|_| g.rng.one_in(3)) {
             saved.settings = Some(g.rng.pick(&[1, 2, 99]));
@@ -2428,6 +2443,21 @@ const MAKERS: &[Make] = &[
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
     },
+    |g| {
+        // A few made-up skills, a file sometimes twice, some linked or broken.
+        let skill = |g: &mut Gen| Skill {
+            name: g.text(),
+            description: g.text(),
+            runner: [Group::Agents, Group::Claude, Group::Codex, Group::Plugins][g.rng.below(4)],
+            scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global },
+            at: format!("/listed/{}", g.rng.below(6)),
+            file: format!("/skills/{}/SKILL.md", g.rng.below(6)),
+            source: g.rng.coin().then(|| "/elsewhere".to_string()),
+            why: g.rng.coin().then(|| g.text()),
+        };
+        let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
+        Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
+    },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
@@ -2439,8 +2469,11 @@ const MAKERS: &[Make] = &[
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
         };
-        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
+        let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
+        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
     },
+    |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
+    |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -3472,6 +3505,14 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(drawn == rows, "routine rows {drawn} of {rows}");
     let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
     ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");
+
+    // Skills is open, or has the rail's keyboard, only while there is a home; a row each skill.
+    let skills_shown =
+        m.sidebar == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
+    ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
+    ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
+    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.runner, s.scope)).collect();
+    ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
@@ -6614,8 +6655,10 @@ impl Run {
                         && subject.task().is_some_and(|id| resume_before.contains(&id));
                     let made = made || back;
                     // And ottospace's clock firing a routine the user armed, its file as armed: a new run.
+                    // Never while all are paused.
                     let fired = origin == Origin::System
                         && matches!(action, Action::Tick { .. })
+                        && !m.routines.paused
                         && !resumes
                         && subject
                             .task()
@@ -6762,13 +6805,14 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
-                Effect::SaveRoutineArms { arms } => {
-                    let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
+                Effect::SaveRoutineArms { kept } => {
+                    let armed = origin == Origin::User
+                        && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
-                    ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
+                    ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -7724,6 +7768,8 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "Skill",
+        "SkillName",
         "ScreenWindow",
         "Arm",
     ];
@@ -7782,6 +7828,8 @@ fn code(sent: &Envelope) -> String {
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
         ("trigger", "Trigger"),
+        ("runner", "Group"),
+        ("scope", "Scope"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {
@@ -7798,6 +7846,10 @@ fn code(sent: &Envelope) -> String {
         let (areas, provenance) =
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
         return format!("focus_propose({week:?}, {areas:?}, {provenance:?}, {now}).sent_by(Origin::{:?})", sent.origin);
+    }
+    if let Action::SetRoutineArms { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("set_routine_arms({kept:?}).sent_by(Origin::{:?})", sent.origin);
     }
     if let Action::RestoreFocus { kept } = &sent.action {
         let kept = serde_json::to_string(kept).unwrap_or_default();
@@ -8122,6 +8174,11 @@ fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action 
     let read = "a proposal is JSON";
     let (areas, provenance) = (serde_json::from_str(areas).expect(read), serde_json::from_str(provenance).expect(read));
     Action::FocusPropose { week: week.into(), areas, provenance, now }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn set_routine_arms(kept: &str) -> Action {
+    Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
@@ -11617,6 +11674,40 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
         Action::Focus { pane: 2 }.sent_by(Origin::User),
         Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Down, beside: Some(3), reuse: true, at: None }
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A restored tab's app pane, waiting for its window, went behind a new tab; then a diff opened
+/// into it. A window is hosted only into an empty pane.
+#[test]
+fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App {
+                window: 7,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Tab(None),
+            name: None,
+            key: Some('c'),
+            uid: "u3".into(),
+            cwds: vec![(1, "/code/app".into())],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CloseTab { index: Some(0) }.sent_by(Origin::User),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
+        Action::PaneTabNew.sent_by(Origin::User),
+        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(5) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

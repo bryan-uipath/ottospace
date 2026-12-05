@@ -643,6 +643,8 @@ pub enum Section {
     Projects,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
+    /// The skills the agents can load, global and the workspace's. Only while there is a home.
+    Skills,
 }
 
 impl Section {
@@ -653,6 +655,7 @@ impl Section {
             Section::Apps => Some(Feature::AppsSection),
             Section::Projects => Some(Feature::Projects),
             Section::Routines => Some(Feature::Routines),
+            Section::Skills => Some(Feature::Skills),
             Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
@@ -2500,6 +2503,13 @@ pub enum Action {
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
     },
+    /// There is a home to read skills in (`on`), the workspace folder read (`dir`), and the skills
+    /// as last read (none until a read). The shell's alone.
+    SetSkills {
+        on: bool,
+        dir: Option<String>,
+        listed: Vec<crate::skills::Skill>,
+    },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
     RoutineRun {
@@ -2515,9 +2525,19 @@ pub enum Action {
         name: String,
         on: bool,
     },
-    /// `routines.json` read at start: the routines armed. The shell's alone.
+    /// `routines.json` read at start: the routines armed, and whether all are paused. The shell's alone.
     SetRoutineArms {
-        arms: Vec<crate::routines::Arm>,
+        kept: crate::routines::Kept,
+    },
+    /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
+    /// time, not the last tick's): times passed while paused are not made up. Only the user's.
+    RoutinesPause {
+        on: bool,
+        now: u64,
+    },
+    /// Stop the routine `name`'s run at work, as its conversation's Stop does. Only the user's.
+    RoutineStop {
+        name: String,
     },
     /// `routines.json` is not what ottospace last wrote: something else wrote it (a run's agent
     /// may, to arm a file of its own). The arms in memory are written back. The shell's alone.
@@ -3438,6 +3458,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetSkills { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -3540,6 +3561,8 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRead { .. }
@@ -3645,7 +3668,10 @@ impl Action {
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
-            | Action::RoutineArm { .. } => Some(Feature::Routines),
+            | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. } => Some(Feature::Routines),
+            Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Apps }
             | Action::AppPin { .. }
             | Action::AppHide { .. }
@@ -4062,6 +4088,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetSkills { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -4398,9 +4425,9 @@ pub enum Effect {
     SaveHiddenSessions {
         hidden: Vec<sessions::Hidden>,
     },
-    /// Write the armed routines to `routines.json`: the whole list, replacing it.
+    /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
-        arms: Vec<crate::routines::Arm>,
+        kept: crate::routines::Kept,
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
@@ -5270,7 +5297,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) glance: Option<(Owner, Subject)>,
     #[serde(skip)]
-    models: agents::Models,
+    pub(crate) models: agents::Models,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -5341,6 +5368,9 @@ pub struct Model {
     /// The Routines section's list. Not in the state: names and files are the user's (`routines_bar`).
     #[serde(skip)]
     pub routines: crate::routines::Routines,
+    /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
+    #[serde(skip)]
+    pub skills: crate::skills::Skills,
     /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
@@ -5629,6 +5659,7 @@ impl Default for Model {
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
+            skills: crate::skills::Skills::default(),
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
@@ -6010,9 +6041,11 @@ impl Model {
             // in the state, which never gives one.
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
-            Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
-                Some(crate::routines::USERS_ALONE)
-            }
+            Action::RoutineRun { .. }
+            | Action::RoutineOpen { .. }
+            | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
             Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
                 Some(crate::routines::SHELLS_ALONE)
             }
@@ -7668,6 +7701,8 @@ impl Model {
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
+            // Nor Skills without a home.
+            Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -8165,6 +8200,12 @@ impl Model {
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine shows its latest run, as a click does.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
+                // ↵ on a skill opens its SKILL.md in a viewer.
+                Some(ListRow::Skill(at)) => {
+                    if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
+                        self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                    }
+                }
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
@@ -8709,7 +8750,8 @@ impl Model {
             Action::ListUndo if self.sidebar == Some(Section::Apps) => self.apps_undo(effects),
             Action::ListUndo if self.sidebar == Some(Section::Workbook) => self.workbook_undo(effects),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
-            Action::ListUndo if matches!(self.sidebar, Some(Section::Projects | Section::Routines)) => {}
+            Action::ListUndo
+                if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
             Action::ListUndo => self.tasks.undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
@@ -9229,17 +9271,38 @@ impl Model {
                     self.section_gone(Section::Routines);
                 }
             }
+            Action::SetSkills { on, dir, listed } => {
+                self.skills.on = on;
+                self.skills.set(dir, listed);
+                if !on {
+                    self.section_gone(Section::Skills);
+                }
+            }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineArm { name, on } => {
                 if self.routines.arm(&name, on, self.now) {
-                    effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+                    effects.push(self.save_routines());
                 }
             }
-            Action::SetRoutineArms { arms } => self.routines.set_arms(arms),
+            Action::SetRoutineArms { kept } => self.routines.restore(kept),
+            // Only the instance that runs routines (it holds their folder) pauses them.
+            Action::RoutinesPause { on, now } => {
+                if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
+                    effects.push(self.save_routines());
+                }
+            }
+            // Every run of it: `TaskStop` ends an agent, or a resume still on its way.
+            Action::RoutineStop { name } => {
+                let runs =
+                    self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| Subject::Task(task.id));
+                for id in runs.collect::<Vec<_>>() {
+                    self.act(Action::TaskStop { id }, effects);
+                }
+            }
             Action::RoutineArmsChanged => {
-                effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+                effects.push(self.save_routines());
                 // One question at a time: the same one still open says it again.
                 let why = Some(crate::routines::CHANGED_WHY);
                 let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
@@ -9418,7 +9481,10 @@ impl Model {
 
     /// The commands of features that are off: the palette does not list them.
     fn hidden_commands(&self) -> Vec<Command> {
-        let off = |command: &Command| command.feature().is_some_and(|feature| !self.features.on(feature));
+        let off = |command: &Command| {
+            command.feature().is_some_and(|feature| !self.features.on(feature))
+                || command.retired_by().is_some_and(|feature| self.features.on(feature))
+        };
         commands::ALL.iter().copied().filter(off).collect()
     }
 
@@ -9703,7 +9769,7 @@ impl Model {
     }
 
     /// The agent a task with no `@agent` starts: the settings', else the default runner.
-    fn default_agent(&self) -> &str {
+    pub(crate) fn default_agent(&self) -> &str {
         self.default_agent.as_deref().unwrap_or(RunnerId::DEFAULT.name())
     }
 
@@ -9983,7 +10049,18 @@ impl Model {
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
         let (repo, pointed) =
             (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
-        compose::read(line, repo, pointed, known)
+        compose::read(line, repo, pointed, &self.loaded(line, known, captures))
+    }
+
+    /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
+    /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
+    fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
+        let (repo, pointed) =
+            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
+        let typed = compose::read(line, repo, pointed, known).agent;
+        let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
+        let names = known.names.loaded(self.agent_runner(agent.as_deref()));
+        compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
     }
 
     /// Where the tags of the line in the new-task box are: what it draws as understood.
@@ -9991,7 +10068,7 @@ impl Model {
         let Some(line) = self.compose_line() else { return Vec::new() };
         let (repo, pointed) =
             (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        compose::read_spans(line, repo, pointed, &self.known)
+        compose::read_spans(line, repo, pointed, &self.loaded(line, &self.known, true))
     }
 
     /// Where the new-task box is drawn: in the right bar while a draft is collected there; else in
@@ -10434,7 +10511,10 @@ impl Model {
                 let agents = self.known.names.agents.iter();
                 agents.map(|name| of("agent", name, crate::agents::kind(name))).collect()
             }
-            '$' => self.known.names.skills.iter().map(|name| of("skill", name, String::new())).collect(),
+            '$' => {
+                let skills = self.known.names.loaded(self.compose_runner()).skills;
+                skills.iter().map(|skill| of("skill", &skill.name, String::new())).collect()
+            }
             '^' => {
                 let kind = |kind| match kind {
                     RefKind::Tab => "tab",
@@ -10709,6 +10789,7 @@ impl Model {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
+            Section::Skills => self.skills.on,
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
@@ -10730,6 +10811,11 @@ impl Model {
         }
         let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
         self.talk_to(Subject::Task(id), true, effects);
+    }
+
+    /// `routines.json` as the model holds it.
+    fn save_routines(&self) -> Effect {
+        Effect::SaveRoutineArms { kept: self.routines.kept() }
     }
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
@@ -10758,7 +10844,7 @@ impl Model {
         }
         // Kept before any start: a crash or a quit after it never fires the time again.
         if !due.is_empty() {
-            effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+            effects.push(self.save_routines());
         }
         for (name, _, _) in due.into_iter().filter(|(_, _, missed)| !missed) {
             if self.routine_at_work(&name) {
@@ -10809,6 +10895,15 @@ impl Model {
             let run = Subject::Task(task.id);
             let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
             self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+        })
+    }
+
+    /// A run of the routine `name` can be stopped: its agent runs, or a resume of it is on its way.
+    /// Its row offers ■ then, ▶ otherwise.
+    pub fn routine_stoppable(&self, name: &str) -> bool {
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
+            let run = Subject::Task(task.id);
+            self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&task.id)
         })
     }
 
@@ -11513,14 +11608,20 @@ impl Model {
         reference
     }
 
-    /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off.
+    /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off, or
+    /// a feature that retires it is on.
     pub fn binding_on(&self, binding: Binding) -> bool {
-        // ⌘⌥1–9 go to marks, and are no command's.
-        let feature = match binding {
-            Binding::MarkNumber => Some(Feature::Marks),
-            _ => binding.commands().iter().find_map(|command| command.feature()),
+        // ⌘⌥1–9 go to marks, and are no command's; ⌘⌃1–9 to workspaces, retired by tabs in panes.
+        let (feature, retired) = match binding {
+            Binding::MarkNumber => (Some(Feature::Marks), None),
+            Binding::SpaceNumber => (None, Command::NextSpace.retired_by()),
+            _ => (
+                binding.commands().iter().find_map(|command| command.feature()),
+                binding.commands().iter().find_map(|command| command.retired_by()),
+            ),
         };
         feature.is_none_or(|feature| self.features.on(feature))
+            && retired.is_none_or(|feature| !self.features.on(feature))
     }
 
     /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, the task's
@@ -12054,6 +12155,7 @@ impl Model {
                 };
                 self.routines.ordered().into_iter().map(row).collect()
             }
+            Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
             // Each workbook, and the tabs of an unfolded one under it.
             Some(Section::Workbook) => {
                 let mut rows = Vec::new();
@@ -13562,11 +13664,14 @@ mod tests {
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
+        Action::SetSkills { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
         Action::RoutineArm { .. },
+        Action::RoutinesPause { .. },
+        Action::RoutineStop { .. },
         Action::SetRoutineArms { .. },
         Action::RoutineArmsChanged,
         Action::SetCalendar { .. },
@@ -14076,10 +14181,13 @@ mod tests {
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
-            Action::SetRoutineArms { arms: Vec::new() },
+            Action::RoutinesPause { on: true, now: 0 },
+            Action::RoutineStop { name: "ci".into() },
+            Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::RoutineArmsChanged,
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
@@ -14814,9 +14922,11 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
-                        Some(crate::routines::USERS_ALONE)
-                    }
+                    Action::RoutineRun { .. }
+                    | Action::RoutineOpen { .. }
+                    | Action::RoutineArm { .. }
+                    | Action::RoutinesPause { .. }
+                    | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -18854,7 +18964,11 @@ mod tests {
         assert_eq!(m.draft(line).title, "review the export @Codex $Code-Review $code-review /src/export ~/gone");
         assert_eq!(m.draft_repo(line).as_deref(), Some("/code/app"));
         let list = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
-        let names = compose::Names { agents: list(&["claude", "codex"]), skills: list(&["code-review", "deploy"]) };
+        // `code-review` Codex's (the line's `@Codex` loads it), `deploy` Claude's.
+        let skill = |name: &str, runner| compose::SkillName { name: name.into(), runner };
+        let skills =
+            vec![skill("code-review", crate::skills::Group::Codex), skill("deploy", crate::skills::Group::Claude)];
+        let names = compose::Names { agents: list(&["claude", "codex"]), skills };
         let found = compose::PathFound { typed: "/src/export".into(), resolved: "/code/app/src/export".into() };
         // What the shell read for a line counts for that line only: an answer that comes after
         // the line has changed is dropped, and a folder's entries while another is typed. The
@@ -22971,9 +23085,11 @@ mod tests {
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
-                    Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
-                        Some(crate::routines::USERS_ALONE)
-                    }
+                    Action::RoutineRun { .. }
+                    | Action::RoutineOpen { .. }
+                    | Action::RoutineArm { .. }
+                    | Action::RoutinesPause { .. }
+                    | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
