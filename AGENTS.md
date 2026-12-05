@@ -561,9 +561,16 @@ Design note: `docs/ai/attention/plan.md`.
   body, with no judgment call waiting, its last push over 15 minutes old. It says so in a comment,
   runs the smoke set on the latest commit (unless the body has that commit's summary), and
   squash-merges that commit while it merges cleanly, its checks are green and main is not red.
-  A stacked pull request lands after its base. On red or a conflict it removes the label and says
-  why in a comment, never fixing. A pull request no lander has taken, or one a lander sent back, is
-  its author's to validate and merge, as above: the author removes the label first.
+  A stacked pull request lands after its base, retargeted to `main`. A conflict it may resolve is
+  trivial: one side adds what the other left alone (keep both), a union that is plain, or a name the
+  base added that the pull request retires; it builds what it touched, pushes the merge (never a
+  force-push) and notes each resolution in the body. On red, or any other conflict, it removes the
+  label and says why in a comment, never fixing code. A pull request no lander has taken, or one a
+  lander sent back, is its author's to validate and merge, as above: the author removes the label
+  first.
+- The lander also removes merged worktrees: a branch whose pull request merged at the worktree's
+  head, clean, not locked, not in use by a process or a live session; `git worktree remove` and
+  `git branch -d`, never forced.
 
 ## Install scripts
 
