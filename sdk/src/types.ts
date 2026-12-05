@@ -199,6 +199,7 @@ export type Feature =
   | "city_kinds"
   | "city_goto"
   | "ax_mode"
+  | "comment_anywhere"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
@@ -622,7 +623,8 @@ export type CaptureSource =
 export interface Material {
   /** Its number in the draft, from 1. */
   n: number;
-  pane: PaneId;
+  /** null: a window ottospace does not host (a comment's block). */
+  pane: PaneId | null;
   source: CaptureSource;
   marks: {
     shapes: Shape[];
@@ -1749,6 +1751,11 @@ export interface Model {
    */
   ax_mode: AxMode;
   /**
+   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * frame in global points and role, never its text) and whether the window's tree is being read.
+   */
+  comment: Comment | null;
+  /**
    * Each slot, by its pane's id, filled or not. Never what it selects or a window's title. A slot
    * is the user's: a client cannot make, fill, clear, close, move or swap one.
    */
@@ -1891,6 +1898,12 @@ export interface AgentMode {
   default: AgentLevel;
   /** The robot's open menu: its pane, the item the keys are on. */
   menu: { pane: PaneId; selected: number | null } | null;
+}
+
+/** Comment mode, while on. */
+export interface Comment {
+  outline: { window: number; frame: Frame; role: string } | null;
+  reading: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
