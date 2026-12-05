@@ -2453,6 +2453,8 @@ pub enum Action {
     SidebarResize {
         width: f32,
     },
+    /// Pin the sidebar beside the panes, or float it over them again.
+    SidebarPin,
     /// Pull the drawer out over the panes, an edge of them left showing, or back.
     TalkWide,
     /// Collapse the shown conversation's dial to its marker, or open it again: kept per task.
@@ -2517,6 +2519,9 @@ pub enum Action {
     SetRoutineArms {
         arms: Vec<crate::routines::Arm>,
     },
+    /// `routines.json` is not what ottospace last wrote: something else wrote it (a run's agent
+    /// may, to arm a file of its own). The arms in memory are written back. The shell's alone.
+    RoutineArmsChanged,
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
         placed: Vec<String>,
@@ -2793,6 +2798,33 @@ pub enum Action {
     AxModeOff {
         pane: PaneId,
     },
+    /// 💬 or its key: comment mode over every display (`model::comment`). `draft`, `word`: made
+    /// up by the shell, for a box with no draft yet; `images`: pictures are kept. The user's alone.
+    CommentStart {
+        draft: String,
+        word: String,
+        images: bool,
+    },
+    /// The user's pointer is at `at` (global points), over `window` (none: no window there).
+    CommentPoint {
+        at: [f64; 2],
+        window: Option<comment::ScreenWindow>,
+    },
+    /// The shell's answer to `Effect::CommentRead`: `window`'s tree, read with the read-only reader.
+    CommentTree {
+        window: u32,
+        /// The read it answers (`Effect::CommentRead`'s): only the last one asked is taken.
+        read: u64,
+        root: crate::ax::Node,
+        truncated: bool,
+    },
+    /// ↑ and ↓: the block round the one outlined, or the one inside it.
+    CommentWiden,
+    CommentNarrow,
+    /// The user's click: the block outlined goes into the new-task box.
+    CommentTake,
+    /// Esc: the mode ends, nothing taken.
+    CommentEnd,
     /// The user's Keep in "Keep this pane as a slot": app pane `pane`, whose window is of process
     /// `pid`, becomes a filled slot. On a slot: its new settings (the dialog's edit).
     SlotMake {
@@ -3390,6 +3422,7 @@ impl Action {
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::SidebarPin
             | Action::TalkWide
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -3401,6 +3434,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineArms { .. }
+            | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
             | Action::SetCalendar { .. }
             | Action::CalendarRead { .. }
@@ -3466,6 +3500,13 @@ impl Action {
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
             | Action::AxModeOff { .. }
+            | Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -3684,6 +3725,13 @@ impl Action {
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
                 Some(Feature::AxMode)
             }
+            Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd => Some(Feature::CommentAnywhere),
             Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -3997,6 +4045,7 @@ impl Action {
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::SidebarPin
             | Action::DialToggle
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -4008,6 +4057,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineArms { .. }
+            | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
             | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
@@ -4573,6 +4623,25 @@ pub enum Effect {
         pane: PaneId,
         history: History,
     },
+    /// Comment mode's overlay over every display: shown, or gone.
+    CommentOverlay {
+        on: bool,
+    },
+    /// Read window `window`'s tree (process `pid`) with the read-only reader; answer with
+    /// `Action::CommentTree`.
+    CommentRead {
+        window: u32,
+        pid: i32,
+        read: u64,
+    },
+    /// Take a picture of window `window` (`size` in points) as capture `material` of `draft`;
+    /// answer with `Action::CaptureTaken`.
+    CommentShot {
+        draft: String,
+        material: u32,
+        window: u32,
+        size: [f64; 2],
+    },
     /// Freeze a picture of `pane` now, as capture `material` of `draft`, and read its text.
     Snapshot {
         draft: String,
@@ -4766,6 +4835,7 @@ pub mod canvas;
 pub mod chat;
 pub mod city;
 mod clone;
+pub mod comment;
 mod dictate;
 pub mod editor;
 mod explorer;
@@ -4861,6 +4931,8 @@ pub struct Model {
     pub sidebar: Option<Section>,
     /// The sidebar's width in points (`sidebar::width`).
     pub sidebar_width: f32,
+    /// The sidebar is pinned beside the panes, which make room for it, and stays open after use.
+    pub sidebar_pinned: bool,
     /// The section open last: where ⌘⇧L opens the bar again.
     #[serde(skip)]
     sidebar_last: Option<Section>,
@@ -5008,7 +5080,7 @@ pub struct Model {
     brief_urls: Vec<(TaskId, u64, Vec<String>)>,
     /// Each brief answered, by task and the reply it read: never in the state.
     #[serde(skip)]
-    briefs: Vec<(TaskId, u64, crate::summary::Summary)>,
+    briefs: Vec<(TaskId, u64, Option<crate::summary::Summary>)>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5128,6 +5200,8 @@ pub struct Model {
     pub mark_input: Option<MarkInput>,
     /// The draft in the right bar, while there is one: `compose` is its title.
     pub capture: Option<Collection>,
+    /// Comment mode, while it is on (`model::comment`).
+    pub comment: Option<comment::Comment>,
     /// The bug report being made, over a frozen picture of the window.
     #[serde(skip)]
     pub bug: Option<crate::bug::Report>,
@@ -5385,6 +5459,7 @@ impl Default for Model {
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
+            sidebar_pinned: false,
             sidebar_last: None,
             overlay_back: false,
             compose: None,
@@ -5483,6 +5558,7 @@ impl Default for Model {
             clone_last: None,
             mark_input: None,
             capture: None,
+            comment: None,
             bug: None,
             bug_repo: None,
             back_to: None,
@@ -5718,6 +5794,9 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
+            // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
+            // its section moves none.
+            _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
             // A timer's draft never opens the drawer the user folded: it waits behind the rail.
             Action::OpenCompose { .. } if origin == Origin::System && self.drawer_collapsed() => {
                 Some(rail::DRAWER_USERS)
@@ -5736,6 +5815,15 @@ impl Model {
                 Some(crate::ax_mode::SHELLS_ALONE)
             }
             Action::AxModeOff { .. } => Some(crate::ax_mode::USERS_ALONE),
+            // What is on the user's screen is theirs: no client points, sees, takes or ends.
+            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
+            Action::CommentTree { .. } => None,
+            Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd => Some(comment::USERS_ALONE),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
@@ -5777,6 +5865,7 @@ impl Model {
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
             Action::TalkToggle => Some(rail::DRAWER_USERS),
             Action::TalkWide => Some(overlay::WIDE_USERS),
+            Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
             Action::TalkKeys { on: true } if self.listen.shown => Some(rail::RAIL_USERS),
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
@@ -5908,7 +5997,9 @@ impl Model {
             Action::RoutineRun { .. } | Action::RoutineOpen { .. } | Action::RoutineArm { .. } => {
                 Some(crate::routines::USERS_ALONE)
             }
-            Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
+            Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                Some(crate::routines::SHELLS_ALONE)
+            }
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -6644,6 +6735,7 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_ax_mode(origin, sneak_was, &mut effects);
+        self.settle_comment(&mut effects);
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
         self.settle_needs(ticked, &mut effects);
@@ -9101,6 +9193,7 @@ impl Model {
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
             Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
+            Action::SidebarPin => self.sidebar_pinned = !self.sidebar_pinned,
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
@@ -9129,6 +9222,16 @@ impl Model {
                 }
             }
             Action::SetRoutineArms { arms } => self.routines.set_arms(arms),
+            Action::RoutineArmsChanged => {
+                effects.push(Effect::SaveRoutineArms { arms: self.routines.arms.clone() });
+                // One question at a time: the same one still open says it again.
+                let why = Some(crate::routines::CHANGED_WHY);
+                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
+                if !open {
+                    let id = self.file(crate::routines::CHANGED.into(), 1, State::NeedsYou);
+                    self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
+                }
+            }
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
@@ -9218,6 +9321,13 @@ impl Model {
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
             | Action::AxModeOff { .. }) => self.ax_mode_act(action, effects),
+            action @ (Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd) => self.comment_act(action, effects),
             action @ (Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -9375,7 +9485,8 @@ impl Model {
                         let (skills, body) = (task.skills.clone(), task.body.clone());
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
-                        let launch = launch.map(|launch| agents::Launch { skills, body, images, ..launch });
+                        let bypass = self.routine_bypasses(task);
+                        let launch = launch.map(|launch| agents::Launch { skills, body, images, bypass, ..launch });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
                         launch.map(|launch| (agents::Start::New(launch), dir))
@@ -10603,7 +10714,7 @@ impl Model {
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
             return self.talk_to(Subject::Task(id), true, effects);
         }
-        let id = self.routine_file(&routine, dir, "the user");
+        let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
         self.talk_to(Subject::Task(id), true, effects);
     }
 
@@ -10614,6 +10725,7 @@ impl Model {
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
         self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.routines.filed.push(id);
         id
     }
 
@@ -10643,7 +10755,7 @@ impl Model {
                 Some(id) => id,
                 None => {
                     let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
-                    self.routine_file(&routine, dir.clone(), "its schedule")
+                    self.routine_file(&routine, dir.clone(), crate::routines::FILED_BY[1])
                 }
             };
             let subject = Subject::Task(id);
@@ -10652,6 +10764,28 @@ impl Model {
                 self.launch(subject, start, brief, effects);
             }
         }
+    }
+
+    /// `task` is a run ottospace filed this session of an armed routine whose file is as armed and
+    /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
+    /// added (skills, images) and no worktree moved into.
+    fn routine_bypasses(&self, task: &Task) -> bool {
+        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+            return false;
+        }
+        let Some(name) = task.routine.as_deref() else { return false };
+        let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
+        let filed = crate::routines::FILED_BY.map(|by| Some(routine.instructions(by)));
+        let armed = self.routines.armed(routine) == crate::routines::Armed::On;
+        let as_filed = task.title == routine.name
+            && filed.contains(&task.body)
+            && task.agent == routine.agent()
+            && task.folder.is_some()
+            && task.folder == self.routines.dir
+            && task.skills.is_empty()
+            && task.images.is_empty()
+            && self.task_moved(task.id).is_none();
+        armed && routine.bypasses() && as_filed
     }
 
     /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
@@ -13401,6 +13535,7 @@ mod tests {
         Action::TalkKeys { .. },
         Action::TalkResize { .. },
         Action::SidebarResize { .. },
+        Action::SidebarPin,
         Action::TalkWide,
         Action::DialToggle,
         Action::TalkDrill { .. },
@@ -13418,6 +13553,7 @@ mod tests {
         Action::RoutineOpen { .. },
         Action::RoutineArm { .. },
         Action::SetRoutineArms { .. },
+        Action::RoutineArmsChanged,
         Action::SetCalendar { .. },
         Action::CalendarRead { .. },
         Action::CallSeen { .. },
@@ -13538,6 +13674,13 @@ mod tests {
         Action::AxModeChecked { .. },
         Action::AxModeFilled { .. },
         Action::AxModeOff { .. },
+        Action::CommentStart { .. },
+        Action::CommentPoint { .. },
+        Action::CommentTree { .. },
+        Action::CommentWiden,
+        Action::CommentNarrow,
+        Action::CommentTake,
+        Action::CommentEnd,
         Action::SlotMake { .. },
         Action::SlotDialogOpen { .. },
         Action::SlotDialogSet { .. },
@@ -13905,6 +14048,7 @@ mod tests {
             Action::TalkKeys { on: true },
             Action::TalkResize { width: 400. },
             Action::SidebarResize { width: 320. },
+            Action::SidebarPin,
             Action::TalkWide,
             Action::DialToggle,
             Action::TalkDrill { id: "a".into() },
@@ -13920,6 +14064,7 @@ mod tests {
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::SetRoutineArms { arms: Vec::new() },
+            Action::RoutineArmsChanged,
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14044,6 +14189,13 @@ mod tests {
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
             Action::AxModeOff { pane: 1 },
+            Action::CommentStart { draft: text(), word: text(), images: true },
+            Action::CommentPoint { at: [0.0, 0.0], window: None },
+            Action::CommentTree { window: 1, read: 1, root: crate::ax::Node::default(), truncated: false },
+            Action::CommentWiden,
+            Action::CommentNarrow,
+            Action::CommentTake,
+            Action::CommentEnd,
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
             Action::SlotDialogOpen { pane: 1, look: crate::slot::Look::default() },
             Action::SlotDialogSet { choice: slots::Choice::By(slots::By::Any) },
@@ -14140,6 +14292,17 @@ mod tests {
                 Some(crate::ax_mode::SHELLS_ALONE)
             }
             Action::AxModeOff { .. } if origin != Origin::User => Some(crate::ax_mode::USERS_ALONE),
+            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
+            Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
+                if origin != Origin::User =>
+            {
+                Some(comment::USERS_ALONE)
+            }
             _ => None,
         }
     }
@@ -14696,7 +14859,9 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
+                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                        Some(crate::routines::SHELLS_ALONE)
+                    }
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -14760,6 +14925,7 @@ mod tests {
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
+                    Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
@@ -20942,6 +21108,7 @@ mod tests {
                 skills: Vec::new(),
                 body: None,
                 images: Vec::new(),
+                bypass: false,
             })
         };
         let asked = |task, start, cwd: Option<&str>| Effect::StartAgent {
@@ -21289,6 +21456,7 @@ mod tests {
             skills: Vec::new(),
             body: None,
             images: Vec::new(),
+            bypass: false,
         };
         let start = agents::Start::New(launch);
         let agent = Effect::StartAgent {
@@ -22847,7 +23015,9 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
+                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                        Some(crate::routines::SHELLS_ALONE)
+                    }
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -22911,6 +23081,7 @@ mod tests {
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
+                    Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),

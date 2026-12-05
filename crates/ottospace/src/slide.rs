@@ -63,6 +63,25 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The sidebar header's pin: beside the panes, which make room for it, or over them again.
+    pub(crate) fn sidebar_pin_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (state, tip) = match self.model.sidebar_pinned {
+            true => (ui::State::Pressed, "Unpin: float over the panes"),
+            false => (ui::State::Rest, "Pin beside the panes"),
+        };
+        ui::button("bar-pin", ui::Button::Ghost(ui::Face::Icon("icons/pin.svg")), state)
+            .child(self.controls.mark("bar:pin"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.sidebar_pin(window, cx)))
+    }
+
+    /// The pin or its command, as whoever acts: a client's is refused.
+    pub(crate) fn sidebar_pin(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SidebarPin, self.input, window, cx);
+        cx.notify();
+    }
+
     /// ⌘⇧L: the bar closes, or opens on the section open last.
     pub(crate) fn sidebar_toggle(&mut self, window: &Window, cx: &mut Context<Self>) {
         let section = self.model.sidebar_toggled();

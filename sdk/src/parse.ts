@@ -14,6 +14,7 @@ import type {
   AgentChip,
   AgentDial,
   ChatSelection,
+  ChatSummary,
   ChatWorking,
   AgentLine,
   Btw,
@@ -72,6 +73,7 @@ import type {
   AgentMode,
   AxMode,
   AxModeApp,
+  Comment,
   AppLookReply,
   WebActReply,
   AppReadReply,
@@ -828,7 +830,7 @@ function material(value: unknown, at: string): Material {
   };
   return {
     n: num(o.n, `${at}.n`),
-    pane: num(o.pane, `${at}.pane`),
+    pane: orNull(num)(o.pane, `${at}.pane`),
     source: captureSource(o.source, `${at}.source`),
     marks: {
       shapes: list(shape)(marks.shapes, `${at}.marks.shapes`),
@@ -1512,6 +1514,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
+    summary: orNull(chatSummary)(o.summary, `${at}.summary`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1532,6 +1535,14 @@ function nativeChat(value: unknown, at: string): NativeChat {
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
   return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+}
+
+function chatSummary(value: unknown, at: string): ChatSummary {
+  const o = fields(value, at);
+  return {
+    state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
+    artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+  };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -1913,7 +1924,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2314,6 +2325,7 @@ function model(value: unknown, at: string): Model {
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
     sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
+    sidebar_pinned: bool(o.sidebar_pinned, `${at}.sidebar_pinned`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
@@ -2323,6 +2335,7 @@ function model(value: unknown, at: string): Model {
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
+    comment: orNull(comment)(o.comment, `${at}.comment`),
     slots: map(slot)(o.slots, `${at}.slots`),
     offers: list(offer)(o.offers, `${at}.offers`),
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
@@ -2436,6 +2449,15 @@ function agentMode(value: unknown, at: string): AgentMode {
   };
   const open = orNull(menu)(o.menu, `${at}.menu`);
   return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
+}
+
+function comment(value: unknown, at: string): Comment {
+  const o = fields(value, at);
+  const outline = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
+  };
+  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
 }
 
 function axMode(value: unknown, at: string): AxMode {

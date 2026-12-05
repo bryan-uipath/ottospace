@@ -1,7 +1,8 @@
 # Task summaries: where we're at, at the foot of the chat
 
 Status: design note; decided by the owner 2026-12-04. The core's parsing and link checks are in
-(`ottospace-core::summary`, #706). Written from two independent designs (Claude Fable, Codex
+(`ottospace-core::summary`, #706); the run, one call a reply with #702's needs line (#727); the
+collapsed row (PR 3). Written from two independent designs (Claude Fable, Codex
 Astra), merged, then cross-reviewed against `main`. Code is cited by symbol, not line.
 
 The owner: "if a task is idle, run a sonnet/haiku agent just to give a quick brief of where we're
