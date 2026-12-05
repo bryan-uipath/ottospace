@@ -26,10 +26,12 @@ Accessibility and Screen Recording once (see [Permissions](reference.md#requirem
 osi install main      # the latest build of main
 osi install main --lite  # the build without web panes: the bare binary as the command
 osi install pr 30     # the build of a pull request. Needs gh, signed in. Without a build it
-                      # adds the label pr-build, which asks for one. Waits for a build that is
-                      # requested, queued or running (--no-wait: say its state and stop)
+                      # adds the label pr-build-web (pr-build with --lite), which asks for
+                      # one. Waits for a build that is requested, queued or running
+                      # (--no-wait: say its state and stop)
 osi list              # builds you can install: main, and each open pull request with its state
-osi install stable    # the latest release; osi install v0.1.0 for one release
+osi install stable    # the latest release; osi install v0.1.0 for one release. Releases
+                      # have no web build yet: add --lite
 osi current           # what is installed: channel, version, commit, date; osi's version
 osi --version         # osi's version, and the build it installed
 osi update            # install the channel's newer build, if there is one (waits like install)

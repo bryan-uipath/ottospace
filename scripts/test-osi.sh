@@ -12,7 +12,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # Nothing from the caller's environment may point osi at a real directory.
-unset OTTOSPACE_HOME OSI_BIN_DIR OSI_APP_DIR OTTOSPACE_CHANNEL OTTOSPACE_VERSION OTTOSPACE_APP
+unset OTTOSPACE_HOME OSI_BIN_DIR OSI_APP_DIR OTTOSPACE_CHANNEL OTTOSPACE_VERSION OTTOSPACE_APP OTTOSPACE_LITE
 export HOME="$work/home"
 export OSI_RELEASES_URL="file://$work/releases"
 export OSI_SELF_URL="file://$osi"
@@ -61,6 +61,12 @@ app_is() { [ "$(cat "$app/Contents/Resources/id")" = "$1" ]; }
 # A 40-character commit made of one letter, e.g. `commit a`.
 commit() { printf "%040d" 0 | tr 0 "$1"; }
 
+# fixture_osi <file> <version>: this osi with that OSI_VERSION and a last line `# fixture osi <version>`.
+fixture_osi() {
+  sed "s/^OSI_VERSION=.*/OSI_VERSION=$2/" "$root/scripts/osi" >"$1"
+  echo "# fixture osi $2" >>"$1"
+}
+
 # make_build <dir> <id> <commit> [<osi version>]: the files scripts/package.sh would publish, with
 # a fake binary that prints its id and an ad hoc signed fake app. With a version, the tarball
 # also carries this osi with that OSI_VERSION and a last line `# fixture osi <version>`.
@@ -71,8 +77,7 @@ make_build() {
   printf '#!/bin/sh\necho "fake ottospace %s"\n' "$id" >"$stage/ottospace"
   chmod 755 "$stage/ottospace"
   if [ -n "$osi_version" ]; then
-    sed "s/^OSI_VERSION=.*/OSI_VERSION=$osi_version/" "$root/scripts/osi" >"$stage/osi"
-    echo "# fixture osi $osi_version" >>"$stage/osi"
+    fixture_osi "$stage/osi" "$osi_version"
     tar -czf "$dir/ottospace-$target.tar.gz" -C "$stage" ottospace osi
   else
     tar -czf "$dir/ottospace-$target.tar.gz" -C "$stage" ottospace
@@ -118,8 +123,6 @@ case "$1 $2" in
   "run list")
     while [ $# -gt 0 ]; do
       if [ "$1" = --commit ]; then sha="$2"; fi
-      # main's push runs (osi install main --web): answered as the commit "main".
-      if [ "$1" = --branch ]; then sha="$2"; fi
       if [ "$1" = --status ]; then only="$2"; fi
       shift
     done
@@ -171,8 +174,7 @@ publish_web_main() {
   cp "$from/BUILD" "$main_dir/BUILD-web"
   rm -f "$main_dir/osi"
   if [ -n "${3:-}" ]; then
-    sed "s/^OSI_VERSION=.*/OSI_VERSION=$3/" "$root/scripts/osi" >"$from/osi"
-    echo "# fixture osi $3" >>"$from/osi"
+    fixture_osi "$from/osi" "$3"
     cp "$from/osi" "$main_dir/osi"
     files+=(osi)
   fi
@@ -549,7 +551,7 @@ echo "# web: the default"
 web_app="$HOME/Applications/ottospace Web.app"
 lite_id="$("$bin/ottospace")"
 run "$osi" install stable
-check "a release without a web build: says so" says "no web build at"
+check "a release without a web build: says so, and to add --lite" says "Releases have no web build yet: add --lite"
 run "$osi" install main
 check "main without a web build: says so" says "no web build at"
 check "and changes nothing" [ "$("$bin/ottospace")" = "$lite_id" ]
@@ -597,6 +599,10 @@ sed -i '' '/^kind=/d' "$state/current"
 run "$osi" update
 check "a record from before kinds: says web is the default" says "Builds with web panes are the default now"
 check "and stays lite" [ "$("$bin/ottospace")" = "$lite_id" ]
+make_build "$main_dir" L2 "$(commit c)"
+run "$osi" update
+check "a newer lite build: installed" installed_is L2
+check "the web app --lite left is not replaced by the lite app" app_is W2
 publish_web_main W3 "$(commit 3)" $((cur + 1))
 run "$osi" install main
 check "back to web" app_is W3
@@ -606,6 +612,19 @@ echo tampered >>"$main_dir/osi"
 run "$osi" install main
 check "a web build's osi that fails its checksum: refused" says "checksum mismatch for osi"
 check "and nothing changed" app_is W3
+rm "$main_dir/osi"
+run "$osi" install main
+check "a listed osi that fails to download: refused" says "download failed"
+check "and nothing changed either" app_is W3
+# The command deleted, then a new build: the record of the build before is stale.
+publish_web_main W4 "$(commit 4)"
+run "$osi" install main
+publish_web_main W5 "$(commit 5)"
+rm "$bin/ottospace"
+run "$osi" install main
+run "$osi" rollback
+check "a web build whose app is gone: no rollback" says "the previous build's app is gone"
+check "and the command still runs this build's app" app_is W5
 make_pr 77 "$(commit 7)" bryan-uipath/ottospace false bryan-uipath
 : >"$FAKE_GH_DIR/edits"
 run "$osi" install pr 77 --no-wait

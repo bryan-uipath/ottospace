@@ -49,10 +49,10 @@ use_kind() {
   kind="$1"
   if [ "$kind" = web ]; then
     workflow="build-web.yml" build_label="pr-build-web" artifact="ottospace-$target-web" need="$webzip"
-    rel_build=BUILD-web rel_sums=SHA256SUMS-web
+    rel_build=BUILD-web rel_sums=SHA256SUMS-web again=""
   else
     workflow="build.yml" build_label="pr-build" artifact="ottospace-$target" need="$tarball"
-    rel_build=BUILD rel_sums=SHA256SUMS
+    rel_build=BUILD rel_sums=SHA256SUMS again=" --lite"
   fi
   # jq: "true" when a pull request carries $build_label.
   has_label='([.labels[].name] | index("'"$build_label"'") != null | tostring)'
@@ -286,12 +286,7 @@ fit() {
 run_query() {
   run_sha="$1"
   shift
-  # No commit: the newest runs of pushes to main.
-  if [ -n "$run_sha" ]; then
-    set -- --commit "$run_sha" --event pull_request "$@"
-  else
-    set -- --branch main --event push "$@"
-  fi
+  set -- --commit "$run_sha" --event pull_request "$@"
   gh_run run list -R "github.com/$repo" --workflow "$workflow" \
     --limit 20 --json databaseId,status,conclusion "$@" \
     --jq '[.[] | select(.conclusion != "skipped")][0] // empty | [(.databaseId | tostring), .status, (if (.conclusion // "") == "" then "none" else .conclusion end)] | @tsv' \
@@ -607,12 +602,17 @@ install_build() {
     release_base "$channel" "$ref"
     # Behind a spinner; what went wrong is said after it.
     (
-      fetch "$base/$bfile" "$dl/$bfile" || die "no $kind build at $base (download failed)"
+      # release.yml publishes no web build yet.
+      hint=""
+      if [ "$kind" = web ] && [ "$channel" != main ]; then hint=". Releases have no web build yet: add --lite"; fi
+      fetch "$base/$bfile" "$dl/$bfile" || die "no $kind build at $base (download failed)$hint"
       fetch "$base/$rel_sums" "$dl/SHA256SUMS" || die "download failed: $base/$rel_sums"
       fetch "$base/$need" "$dl/$need" || die "download failed: $base/$need"
       if [ "$kind" = web ]; then
-        # The osi it carries; a build without one installs all the same.
-        fetch "$base/osi" "$dl/osi" 2>/dev/null || rm -f "$dl/osi"
+        # The osi it carries, when its checksums list one.
+        if awk '$2 == "osi" { found = 1 } END { exit !found }' "$dl/SHA256SUMS"; then
+          fetch "$base/osi" "$dl/osi" || die "download failed: $base/osi"
+        fi
       elif [ "$want_app" = 1 ]; then
         fetch "$base/$appzip" "$dl/$appzip" || die "download failed: $base/$appzip"
       fi
@@ -648,7 +648,8 @@ install_build() {
   fi
   if [ "$want_app" = 1 ]; then
     [ -f "$dl/$zip" ] || die "this build has no $zip"
-    verify "$zip"
+    # The web zip is $need, checked already.
+    if [ "$kind" = lite ]; then verify "$zip"; fi
     ditto -x -k "$dl/$zip" "$tmp/app"
     [ -x "$tmp/app/ottospace.app/Contents/MacOS/ottospace" ] || die "the zip holds no ottospace.app"
     codesign --verify --deep --strict "$tmp/app/ottospace.app" 2>/dev/null || die "the app's signature does not verify"
@@ -715,7 +716,7 @@ install_build() {
       rm -rf "$aside_app"
     fi
     aside_app=""
-    write_state "$state_dir/app" "path=$app" "version=$b_version" "commit=$b_commit"
+    write_state "$state_dir/app" "path=$app" "kind=$kind" "version=$b_version" "commit=$b_commit"
   fi
   # A first install says how to run ottospace; later ones do not.
   first=0
@@ -729,7 +730,9 @@ install_build() {
   # The web build used to be its own app beside this one: ottospace now is.
   web_places
   if [ "$kind" = web ] && web_owned; then
-    rm -rf "$web_app" "$web_cmd" "$state_dir/web"
+    if [ -d "$web_app" ] && [ ! -L "$web_app" ]; then rm -rf "$web_app"; fi
+    if [ -f "$web_cmd" ] || [ -L "$web_cmd" ]; then rm -f "$web_cmd"; fi
+    rm -f "$state_dir/web"
     say "Removed $web_app and $web_cmd: the web build is now ottospace."
   fi
 
@@ -737,13 +740,11 @@ install_build() {
   if [ "$kind" = lite ]; then lite=" (lite)"; fi
   say "Installed ottospace$lite $b_version ($(printf '%.7s' "$b_commit")) from $(describe "$channel" "$ref")"
   if [ "$channel" = main ]; then note_new_commits "$was_commit" "$b_commit"; fi
-  if [ "$kind" = web ]; then
-    :
-  elif [ "$want_app" = 1 ]; then
+  if [ "$kind" = lite ] && [ "$want_app" = 1 ]; then
     if [ "$owned" != 1 ]; then
       say "The app is a new identity to macOS with every build: grant it Accessibility and Screen Recording after each install."
     fi
-  elif [ "$owned" = 1 ] && [ -e "$app" ]; then
+  elif [ "$kind" = lite ] && [ "$owned" = 1 ] && [ -e "$app" ]; then
     say "$app is build $(short "$(get commit "$state_dir/app")") and was left as it is (add --app to update it)."
   fi
   case ":$user_path:" in
@@ -860,7 +861,7 @@ cmd_install() {
   if [ "$channel" = stable ]; then ref=latest; fi
   use_kind "$want_kind"
   # The web build is the app.
-  if [ "$kind" = web ]; then want_app=1; else again=" --lite"; fi
+  if [ "$kind" = web ]; then want_app=1; fi
   setup
   install_build "$channel" "$ref"
 }
@@ -869,8 +870,6 @@ cmd_install() {
 cmd_list() {
   setup
   use_kind "$(installed_kind)"
-  again=""
-  if [ "$kind" = lite ]; then again=" --lite"; fi
   have="$(get commit "$state_dir/current")"
   mark() { if [ -n "$have" ] && [ "$(short "$1")" = "$(short "$have")" ]; then printf '  (installed)'; fi; }
 
@@ -927,7 +926,7 @@ cmd_list() {
     say "          $title"
   done <"$tmp/prs"
   say ""
-  say "Install one: osi install pr <n>. A build that is missing is requested, and waited for."
+  say "Install one: osi install pr <n>$again. A build that is missing is requested, and waited for."
 }
 
 # osi's own version, and the build it installed.
@@ -979,10 +978,10 @@ cmd_update() {
   ref="$(get ref "$state_dir/current")"
   have="$(get commit "$state_dir/current")"
   use_kind "$(installed_kind)"
-  # An app osi installed is kept at the same build as the command; the web build is the app.
+  # An app osi installed is kept at the same build as the command (a lite one by a lite build:
+  # the web app a rollback left is not one the user asked for); the web build is the app.
   want_app=0
-  if app_owned || [ "$kind" = web ]; then want_app=1; fi
-  if [ "$kind" = lite ]; then again=" --lite"; fi
+  if [ "$kind" = web ] || { app_owned && [ "$(get kind "$state_dir/app")" != web ]; }; then want_app=1; fi
   # A record from before kinds: said until the update records lite.
   if [ -z "$(get kind "$state_dir/current")" ]; then
     say "Builds with web panes are the default now; this one stays lite. To switch: osi install main"
@@ -1030,6 +1029,13 @@ cmd_rollback() {
   setup
   [ -f "$state_dir/previous" ] && [ -f "$state_dir/previous.bin" ] || die "there is no previous build to go back to"
   [ -f "$state_dir/current" ] || die "the state file is missing: $state_dir/current"
+  # A web build's command runs the app: without that build's app there is nothing to go back to.
+  target_commit="$(get commit "$state_dir/previous")"
+  if [ "$(get kind "$state_dir/previous")" = web ] &&
+    ! { [ -d "$state_dir/previous.app" ] && [ "$(get commit "$state_dir/previous.app.record")" = "$target_commit" ]; } &&
+    ! { app_owned && [ "$(get commit "$state_dir/app")" = "$target_commit" ]; }; then
+    die "the previous build's app is gone: there is no previous build to go back to"
+  fi
   was_running=0
   if is_running; then was_running=1; fi
   mkdir -p "$bin_dir"
