@@ -250,7 +250,9 @@ fn a_panes_tab_strip_shows_and_closes_its_tabs() {
     assert_eq!((pane_ids(&reply), &reply["state"]["stacks"]), (vec![2], &json!([])));
     assert_eq!(otto.control_opt("pane-tab:2"), None, "no strip");
     // A tab kept behind, dragged by its tab under another pane: a frame between each step, as a
-    // hand gives, and it goes there; its pane shows the tab left.
+    // hand gives, and it goes there; its pane shows the tab left. The lone empty 2 is filled by the
+    // first split (as ⌘D fills a lone empty place), then 3 beside it.
+    otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "focus", "pane": 2}));
     otto.call(json!({"cmd": "pane_tab_new"}));
