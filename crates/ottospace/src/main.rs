@@ -87,6 +87,7 @@ mod clipboard;
 mod clone;
 mod collect;
 mod commands;
+mod comment;
 mod config;
 mod confirm;
 mod control;
@@ -1187,6 +1188,8 @@ struct Workspace {
     bug_shot: Option<bug::Frozen>,
     /// A report's picture is being taken: a second press takes none.
     bug_pending: bool,
+    /// Comment mode's panels and the window under the pointer (`comment.rs`).
+    comments: comment::Comments,
     picker_field: field::Shared,
     apps_field: field::Shared,
     mark_field: field::Shared,
@@ -1823,6 +1826,7 @@ impl Workspace {
                     if window.is_window_active() && std::env::var_os("OTTOSPACE_E2E").is_none() {
                         this.cmd_taps = Default::default();
                     }
+                    this.comment_tick(window, cx);
                     if hotkey::take_capture() {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2074,6 +2078,7 @@ impl Workspace {
             bug_field: field::Shared::default(),
             bug_shot: None,
             bug_pending: false,
+            comments: Default::default(),
             picker_field: field::Shared::default(),
             apps_field: field::Shared::default(),
             mark_field: field::Shared::default(),
@@ -2853,8 +2858,11 @@ impl Workspace {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                 }
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
-                // No overlay or reader yet: nothing starts comment mode (`comment-anywhere.md`, slices 3–4).
-                Effect::CommentOverlay { .. } | Effect::CommentRead { .. } | Effect::CommentShot { .. } => {}
+                Effect::CommentOverlay { on } => self.comment_overlay(*on, cx),
+                Effect::CommentRead { window: id, pid, read } => self.comment_read(*id, *pid, *read, window, cx),
+                Effect::CommentShot { draft, material, window: id, size } => {
+                    self.comment_shot(draft, *material, *id, *size, window, cx)
+                }
                 Effect::CaptureDropped { draft, material } => self.drop_capture(draft, *material),
                 Effect::CaptureKept { draft, dir, brief } => self.keep_capture(draft, dir, brief, cx),
                 Effect::NoteKept { dir, brief } => self.keep_note(dir, brief),
@@ -3106,6 +3114,8 @@ impl Workspace {
             || self.dragging.is_some()
             || cx.has_active_drag()
             || model.sneak.is_some()
+            // Its pointer is polled: no event says it moved over another app.
+            || model.comment.is_some()
             || model.row_menu().is_some()
             || model.agent.menu.is_some()
             || clip.is_some_and(|clip| now.saturating_sub(clip.at) < clip::PULSE_MS + 100)
@@ -3820,6 +3830,14 @@ impl Workspace {
                 Request::SneakAppTree { window: frame, crop, content, tree } => {
                     let read = ottospace_core::sneak_apps::AppRead { window: frame, crop, content, root: tree };
                     failure = self.serve_sneak_app_tree(read, window, cx).err();
+                    None
+                }
+                Request::CommentFixture { windows } => {
+                    self.comments.fixture = Some(windows);
+                    None
+                }
+                Request::CommentInput { input } => {
+                    self.comment_input(input, window, cx);
                     None
                 }
                 Request::Marks => {
@@ -9696,7 +9714,11 @@ impl Workspace {
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
-        let middle = kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12.;
+        let comment = self.comment_button(cx);
+        // 💬's room, and the gap before it.
+        let room = if comment.is_some() { 18. + 12. } else { 0. };
+        let middle =
+            kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12. + room;
         let segments = self.status_segments(middle, window, cx);
         self.status_fit.set(segments.fit);
         div()
@@ -9761,6 +9783,7 @@ impl Workspace {
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .children(comment)
     }
 }
 
@@ -10516,6 +10539,10 @@ impl Workspace {
                     cx.notify();
                 }
                 false => cx.propagate(),
+            }))
+            .on_action(cx.listener(|this, _: &comment::CommentAnywhere, window, cx| {
+                this.error = this.comment_start(this.input, window, cx).err();
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CapturePane, window, cx| {
                 this.error = this.capture_pane(None, this.input, window, cx).err();
@@ -11368,7 +11395,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 28] = [
+        const TESTS_ONLY: [&str; 30] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -11377,6 +11404,8 @@ mod tests {
             "repo_add",
             "inspector_fixture",
             "sneak_app_tree",
+            "comment_fixture",
+            "comment_input",
             "calendar_call",
             "record_start",
             "record_stop",
