@@ -209,6 +209,7 @@ impl Workspace {
         let Command { program: name, args } = command;
         let mut vars: Vec<(&str, String)> = task.map(|id| ("OTTOSPACE_TASK", id.to_string())).into_iter().collect();
         vars.extend(pass.as_ref().map(|pass| (crate::pass::VAR, pass.file().to_string_lossy().into_owned())));
+        vars.extend(self.run_vars(task, matches!(start, Start::New(_))));
         let (script, argv, path) = shell_run(name, &args, command_text)?;
         vars.extend(path);
         // No repository: the home folder, as the core says, not wherever ottospace was started.

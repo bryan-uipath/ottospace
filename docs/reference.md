@@ -1899,6 +1899,14 @@ kept in `routines.json` over a restart. **Resume** fires from the next scheduled
 passed while paused is not made up, also after a restart. While a run's agent runs, ■ replaces
 ▶ and stops it, as its conversation's Stop does; the task stays. Only you pause, resume or
 stop: a client's click does none of them.
+**Verdicts.** A run's agent gets ottobot's `$OTTO_VERDICT`, `$OTTO_REPORT` and `$OTTO_REPORT_MD`,
+files in `~/.ottospace/runs/<task>-<filed>/` (emptied when a new session starts). When its turn
+ends, ottospace reads the verdict (64 KB at most, never through a link): `normal` makes the run
+done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
+`immediate` at P1; a missing or invalid verdict needs you, `no verdict` on its row. The row says
+the level while the run needs you, and its hover starts with the last verdict's level and headline,
+as plain text. Only ottospace reads a verdict: a client's is refused. Reports are written, not yet
+opened by ottospace (`$OTTO_MEMORY` and `$OTTO_LEDGER` are not set).
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden

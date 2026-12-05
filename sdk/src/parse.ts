@@ -207,6 +207,8 @@ import type {
   TaskSection,
   SessionCard,
   TaskState,
+  Verdict,
+  VerdictLevel,
   TasksBar,
   Terminal,
   StyledSpan,
@@ -791,6 +793,23 @@ function task(value: unknown, at: string): Task {
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
+    ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
+  };
+}
+
+const verdictLevel = oneOf(["normal", "critical", "immediate", "unassessed"] as const, "a verdict's level");
+
+function verdict(value: unknown, at: string): Verdict {
+  const o = fields(value, at);
+  const text = (key: "incident_key" | "headline" | "summary" | "action") =>
+    o[key] === undefined ? {} : { [key]: str(o[key], `${at}.${key}`) };
+  return {
+    level: verdictLevel(o.level, `${at}.level`),
+    ...text("incident_key"),
+    ...text("headline"),
+    ...text("summary"),
+    ...(o.evidence === undefined ? {} : { evidence: list(str)(o.evidence, `${at}.evidence`) }),
+    ...text("action"),
   };
 }
 
@@ -1834,9 +1853,10 @@ function skillRow(value: unknown, at: string): SkillRow {
   };
 }
 
-function routineRun(value: unknown, at: string): { task: number; state: TaskState } {
+function routineRun(value: unknown, at: string): { task: number; state: TaskState; level: VerdictLevel | null } {
   const o = fields(value, at);
-  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`) };
+  const level = orNull(verdictLevel)(o.level, `${at}.level`);
+  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`), level };
 }
 
 function projectRow(value: unknown, at: string): ProjectRow {

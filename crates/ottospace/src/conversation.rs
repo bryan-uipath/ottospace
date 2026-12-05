@@ -531,6 +531,7 @@ impl Workspace {
         if let Some(pass) = &pass {
             command.env(crate::pass::VAR, pass.file());
         }
+        command.envs(self.run_vars(subject.task(), matches!(start, Start::New(_))));
         // An empty key is no key: passed on, the CLI could take it for one and fail.
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             command.env_remove("ANTHROPIC_API_KEY");

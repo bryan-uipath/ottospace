@@ -8,8 +8,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Armed, Broken, Entry, Kept, Routine, Trigger};
-use ottospace_core::tasks::State;
+use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Routine, Trigger, Verdict};
+use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
 use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
@@ -143,14 +143,22 @@ impl Workspace {
                         .bypasses()
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
                     let row = row.child(cut_text(routine.name.clone()).flex_1()).children(bypass);
-                    let state = self.model.routine_run_of(&routine.name).map(|run| run.state);
+                    let last = self.model.routine_last(&routine.name);
+                    let state = last.map(|run| run.state);
+                    let verdict = last.and_then(|run| run.verdict.clone());
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
                     let said = |what: &str| if paused { format!("paused · {what}") } else { what.to_string() };
                     let meta = match state {
                         Some(State::Running) => row_meta(said("running")).text_color(rgb(theme::PRIMARY)),
-                        Some(State::NeedsYou) => row_meta(said("needs you")).text_color(rgb(theme::SNEAK)),
+                        // Its verdict says why: immediate, critical, or none valid.
+                        Some(State::NeedsYou) => match verdict.as_ref().map(|v| v.level) {
+                            Some(Level::Immediate) => row_meta(said("immediate")).text_color(rgb(theme::ERROR)),
+                            Some(Level::Critical) => row_meta(said("critical")).text_color(rgb(theme::SNEAK)),
+                            Some(Level::Unassessed) => row_meta(said("no verdict")).text_color(rgb(theme::SNEAK)),
+                            _ => row_meta(said("needs you")).text_color(rgb(theme::SNEAK)),
+                        },
                         _ if paused => row_meta("paused"),
                         _ if self.model.routines.missed(routine) => {
                             row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
@@ -213,7 +221,7 @@ impl Workspace {
                         let open = Action::RoutineOpen { name: open.clone() };
                         this.dispatch(open, this.input, window, cx);
                     }));
-                    (row, tip(routine, armed, paused))
+                    (row, tip(routine, armed, paused, verdict.as_ref()))
                 }
             };
             let row = row
@@ -297,8 +305,44 @@ impl Reader {
     }
 }
 
+/// What a routine run writes, in its folder (`config::run_dir`): its verdict, and its report as HTML
+/// or markdown, each with the variable ottobot names it by.
+const RUN_FILES: [(&str, &str); 3] =
+    [("OTTO_VERDICT", "verdict.json"), ("OTTO_REPORT", "report.html"), ("OTTO_REPORT_MD", "report.md")];
+
+impl Workspace {
+    /// The variables task `id`'s agent gets if it is a routine's run: `RUN_FILES` in its folder,
+    /// made if missing (0700). A new session (`fresh`) first removes what an earlier start left,
+    /// so the verdict read at its turn's end is its own. None: no run, or no folder.
+    pub(crate) fn run_vars(&self, id: Option<TaskId>, fresh: bool) -> Vec<(&'static str, String)> {
+        use std::os::unix::fs::DirBuilderExt;
+        let run = id.and_then(|id| self.model.tasks.get(id)).filter(|task| task.routine.is_some());
+        let Some(dir) = run.and_then(config::run_dir) else { return Vec::new() };
+        if std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).is_err() {
+            return Vec::new();
+        }
+        let files = RUN_FILES.iter().map(|(var, file)| (*var, dir.join(file)));
+        files
+            .map(|(var, path)| {
+                if fresh {
+                    let _ = std::fs::remove_file(&path);
+                }
+                (var, path.to_string_lossy().into_owned())
+            })
+            .collect()
+    }
+}
+
+/// Run `task`'s verdict file's text: at most `MAX_VERDICT` bytes, a plain file, never through a
+/// link. None: no file, or not one to read.
+pub(crate) fn read_verdict(task: &ottospace_core::tasks::Task) -> Option<String> {
+    let path = config::run_dir(task)?.join(RUN_FILES[0].1);
+    let bytes = crate::collect::read_plain(&path, routines::MAX_VERDICT as u64)?;
+    String::from_utf8(bytes).ok()
+}
+
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
-fn tip(routine: &Routine, armed: Armed, paused: bool) -> String {
+fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
         Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
@@ -316,7 +360,16 @@ fn tip(routine: &Routine, armed: Armed, paused: bool) -> String {
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });
     let armed = armed.map(String::from);
-    [armed, Some(trigger), model, Some(mode), Some(routine.file.clone())]
+    // Its last run's verdict, the agent's words as plain text.
+    let last = verdict.map(|v| {
+        let level = serde_json::to_value(v.level).ok().and_then(|l| l.as_str().map(String::from)).unwrap_or_default();
+        if v.headline.is_empty() {
+            format!("last run: {level}")
+        } else {
+            format!("last run: {level} · {}", v.headline)
+        }
+    });
+    [last, armed, Some(trigger), model, Some(mode), Some(routine.file.clone())]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
