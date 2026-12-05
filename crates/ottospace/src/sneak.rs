@@ -373,6 +373,10 @@ impl Workspace {
                 }
                 None
             }
+            ("bar", "pause") => {
+                self.routines_pause(window, cx);
+                None
+            }
             ("bar", "add") => {
                 if let Some(section) = self.model.sidebar {
                     self.bar_add(section, window, cx);
@@ -443,6 +447,11 @@ impl Workspace {
             ("routine-run", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineRun { name })
+            }
+            // Its ■, by its row's place: Stop, the user's own act.
+            ("routine-stop", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineStop { name })
             }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
