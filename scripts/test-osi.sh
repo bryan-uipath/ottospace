@@ -551,7 +551,7 @@ echo "# web: the default"
 web_app="$HOME/Applications/ottospace Web.app"
 lite_id="$("$bin/ottospace")"
 run "$osi" install stable
-check "a release without a web build: says so, and to add --lite" says "Releases have no web build yet: add --lite"
+check "a release without a web build: says so" says "no web build at"
 run "$osi" install main
 check "main without a web build: says so" says "no web build at"
 check "and changes nothing" [ "$("$bin/ottospace")" = "$lite_id" ]

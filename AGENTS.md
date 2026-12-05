@@ -517,7 +517,8 @@ Design note: `docs/ai/attention/plan.md`.
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
-- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh`, GitHub Release.
+- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
+  named as `main-latest`'s: `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
