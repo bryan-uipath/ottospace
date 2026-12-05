@@ -2855,7 +2855,7 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
-        let linked = brief.artifacts.iter().filter_map(|a| a.url.as_ref());
+        let linked = brief.iter().flat_map(|brief| &brief.artifacts).filter_map(|a| a.url.as_ref());
         ensure!(linked.into_iter().all(|url| urls.contains(url)), "task {task}'s brief links what it never read");
     }
     Ok(())

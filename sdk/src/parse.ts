@@ -14,6 +14,7 @@ import type {
   AgentChip,
   AgentDial,
   ChatSelection,
+  ChatSummary,
   ChatWorking,
   AgentLine,
   Btw,
@@ -1512,6 +1513,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
+    summary: orNull(chatSummary)(o.summary, `${at}.summary`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1532,6 +1534,14 @@ function nativeChat(value: unknown, at: string): NativeChat {
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
   return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+}
+
+function chatSummary(value: unknown, at: string): ChatSummary {
+  const o = fields(value, at);
+  return {
+    state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
+    artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+  };
 }
 
 function btw(value: unknown, at: string): Btw {
