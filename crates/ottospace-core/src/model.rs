@@ -91,6 +91,10 @@ pub enum Kind {
     /// Chromium's DevTools of web pane `of`'s page (`web_panes`). Only the user's `WebTools` makes
     /// one; a restart brings it back empty.
     WebTools { of: PaneId },
+    /// A conversation (`pane_tabs`): a task's, or a session's no task owns, drawn as the drawer
+    /// draws it. Never made from an action's kind: the shown conversation's opening makes it
+    /// (`settle_talk_pane`).
+    Conversation { subject: Subject },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -3010,7 +3014,16 @@ impl Action {
             Action::SlotHosted { kind, .. } => kind.as_ref(),
             _ => None,
         };
-        matches!(kind, Some(Kind::Slot { .. } | Kind::Decision | Kind::Web { .. } | Kind::WebTools { .. }))
+        matches!(
+            kind,
+            Some(
+                Kind::Slot { .. }
+                    | Kind::Decision
+                    | Kind::Web { .. }
+                    | Kind::WebTools { .. }
+                    | Kind::Conversation { .. }
+            )
+        )
     }
 
     /// Whether it would put a file in a pane by a path the viewer does not open (`viewer::sound`).
@@ -4858,6 +4871,7 @@ pub mod rail;
 pub mod spaces;
 pub mod stacks;
 mod tab_name;
+pub mod talk_panes;
 pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
@@ -6325,7 +6339,11 @@ impl Model {
             action if self.space_refusal(action, origin).is_some() => self.space_refusal(action, origin),
             action
                 if self.talk.as_ref().is_some_and(|talk| talk.keys)
-                    && (action.takes_keyboard() || matches!(action, Action::TalkToggle | Action::FocusList)) =>
+                    && (action.takes_keyboard()
+                        || matches!(action, Action::TalkToggle | Action::FocusList)
+                        // With tabs in panes the chat is a pane: moving one focuses it.
+                        || self.features.on(Feature::PaneTabs)
+                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })) =>
             {
                 Some(spaces::CHAT_TYPING)
             }
@@ -6769,6 +6787,10 @@ impl Model {
         self.settle_confirm();
         self.settle_left();
         self.follow_space(origin, drawer_keys);
+        // A conversation's pane filled an empty place: the box at its foot sees it (`settle_place_box`).
+        if self.settle_talk_pane(&mut effects) {
+            self.settle_place_box(origin, &mut effects);
+        }
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
@@ -9254,6 +9276,7 @@ impl Model {
             Action::TalkToggle if self.talk.is_none() && self.by_user => {
                 self.rail_select(rail::RailItem::Transcript, effects)
             }
+            Action::TalkToggle if self.talk_pane_collapse(effects) => {}
             Action::TalkToggle => {
                 if let Some(open) = self.talk.as_ref().map(|talk| !talk.open) {
                     self.talk_keys(open, effects);
@@ -9452,6 +9475,7 @@ impl Model {
     fn set_features(&mut self, features: Features) {
         self.features = features;
         if !self.features.on(Feature::PaneTabs) {
+            self.talk_panes_off(effects);
             self.unstack_all();
         }
         let sections = self.sections();
@@ -10214,7 +10238,8 @@ impl Model {
                 | Kind::Review { .. }
                 | Kind::Decision
                 | Kind::Web { .. }
-                | Kind::WebTools { .. } => {}
+                | Kind::WebTools { .. }
+                | Kind::Conversation { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -12438,6 +12463,7 @@ impl Model {
             Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
             Kind::WebTools { .. } => Some("a page's DevTools"),
+            Kind::Conversation { .. } => Some("a conversation"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -12956,7 +12982,7 @@ impl Model {
     }
 
     /// Removes a pane from whichever tab holds it.
-    fn close_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+    pub(crate) fn close_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         let Some(i) = self.panes.iter().position(|p| p.id == id) else { return };
         let closed = self.panes.remove(i);
         self.detach(id);
@@ -12978,6 +13004,7 @@ impl Model {
         }
         self.slots.remove(&id);
         self.edited.retain(|pane| *pane != id);
+        self.talk_pane_closed(&closed.kind);
         if let (true, Kind::App { window, .. }) = (closed.owned, &closed.kind) {
             effects.push(Effect::CloseWindow { pane: id, window: *window });
         }
@@ -13007,6 +13034,7 @@ impl Model {
             self.leave(effects);
         }
         self.focused = Some(id);
+        self.talk_pane_focused(id, effects);
     }
 
     pub(crate) fn leave_visual(&mut self, effects: &mut Vec<Effect>) {
@@ -17494,6 +17522,79 @@ mod tests {
     }
 
     #[test]
+    fn with_tabs_in_panes_a_conversation_is_a_pane_and_closing_it_collapses_it() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Captured);
+        let talks = |m: &Model| -> Vec<PaneId> {
+            m.panes.iter().filter(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id).collect()
+        };
+        let open = |m: &Model| m.talk.as_ref().map(|talk| talk.open);
+        // Its row: its space, made for it, the conversation filling it.
+        m.update(Action::TaskTalk { id: a });
+        let conv = talks(&m);
+        assert_eq!(
+            (m.space(), m.layout.as_ref().map(Node::leaves), open(&m)),
+            (&task_space(a), Some(conv.clone()), Some(true))
+        );
+        assert_eq!(m.pane(conv[0]).map(|p| &p.kind), Some(&Kind::Conversation { subject: Subject::Task(a) }));
+        // A terminal beside it; the conversation's pane closed: collapsed, it stays closed.
+        term(&mut m);
+        m.update(Action::Close { pane: conv.first().copied() });
+        assert_eq!((talks(&m), open(&m)), (vec![], Some(false)));
+        m.update(Action::Focus { pane: m.focused.unwrap_or_default() });
+        assert!(talks(&m).is_empty());
+        // Opened again (⌘⇧R): a tab of the focused pane, the terminal kept behind it.
+        let shell = m.focused;
+        m.update(Action::TalkToggle);
+        let conv = talks(&m);
+        assert_eq!((conv.len(), open(&m)), (1, Some(true)));
+        assert_eq!(
+            m.stacks,
+            [crate::model::stacks::Stack { tabs: vec![shell.unwrap_or_default(), conv[0]], shown: conv[0] }]
+        );
+        // Collapsed (its ↦): the pane closes, the terminal back.
+        m.update(Action::TalkToggle);
+        assert_eq!((talks(&m), open(&m), m.focused), (vec![], Some(false), shell));
+        m.update(Action::TalkToggle);
+        // The flag off: it leaves its pane, open, for the drawer.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        assert_eq!((talks(&m), open(&m), m.drawer_collapsed()), (vec![], Some(true), false));
+    }
+
+    #[test]
+    fn with_tabs_in_panes_a_conversations_pane_on_show_is_open_its_keys_focus_it_a_gone_tasks_empties() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Captured);
+        m.update(Action::TaskTalk { id: a });
+        let conv = m.focused.unwrap_or_default();
+        term(&mut m);
+        let shell = m.focused;
+        // Closed while its pane stays (a space left and back): open again.
+        if let Some(talk) = m.talk.as_mut() {
+            talk.open = false;
+        }
+        m.update(Action::Focus { pane: shell.unwrap_or_default() });
+        assert_eq!(m.talk.as_ref().map(|talk| talk.open), Some(true));
+        // The keyboard in it: its pane focused; the drawer's place is the pane's.
+        if let Some(talk) = m.talk.as_mut() {
+            talk.keys = true;
+        }
+        m.update(Action::Focus { pane: conv });
+        assert_eq!((m.focused, m.focus_target()), (Some(conv), zones::Target::Pane(conv)));
+        // ⌘⌥→ to the terminal beside it: the keyboard goes with it.
+        m.update(Action::FocusDir { dir: Dir::Right });
+        assert_eq!((m.focused, m.talk.as_ref().map(|talk| talk.keys)), (shell, Some(false)));
+        // Its task gone (a kept layout naming one no longer listed): an empty place.
+        m.tasks.list.retain(|task| task.id != a);
+        m.update(Action::Focus { pane: shell.unwrap_or_default() });
+        assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Conversation { .. })));
+    }
+
+    #[test]
     fn the_drawer_is_only_ever_on_the_selected_spaces_agent() {
         let mut m = Model::default();
         term(&mut m);
@@ -19581,7 +19682,7 @@ mod tests {
     fn enter_mid_turn_in_a_session_no_task_owns_steers_it() {
         use crate::transcript::Event;
         let mut m = conversations();
-        let features = Features::all().with(Feature::TerminalTasks, false);
+        let features = Features::all().with(Feature::TerminalTasks, false).with(Feature::PaneTabs, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         let idle = of_session("claude", IDLE);
         started(&mut m, Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
@@ -19640,7 +19741,7 @@ mod tests {
     fn opening_a_session_goes_on_with_it_in_the_drawer_where_it_started() {
         let mut m = conversations();
         // A space of its own: without `terminal_tasks` (with it, it opens in place).
-        let features = Features::all().with(Feature::TerminalTasks, false);
+        let features = Features::all().with(Feature::TerminalTasks, false).with(Feature::PaneTabs, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         let open = |m: &mut Model, runner: &str, id: &str| {
             started(m, Action::SessionOpen { runner: runner.into(), id: id.into() })
@@ -20507,7 +20608,7 @@ mod tests {
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
         // Without `terminal_tasks` a session opens in a tab of its own (with it, in place: below).
-        let features = Features::all().with(Feature::TerminalTasks, false);
+        let features = Features::all().with(Feature::TerminalTasks, false).with(Feature::PaneTabs, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         if m.sidebar != Some(Section::Tasks) {
             m.update(Action::ToggleSection { section: Section::Tasks });

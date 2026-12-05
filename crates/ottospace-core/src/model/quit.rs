@@ -85,7 +85,7 @@ fn words(text: &str) -> bool {
 
 impl Model {
     /// A conversation's name: its task's title, else its session's.
-    fn named(&self, subject: &Subject) -> String {
+    pub fn named(&self, subject: &Subject) -> String {
         match subject {
             Subject::Task(id) => self.tasks.get(*id).map(|task| task.title.clone()).unwrap_or_default(),
             Subject::Session { runner, id } => self.session_title(runner, id),

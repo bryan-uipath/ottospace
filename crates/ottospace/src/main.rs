@@ -7605,6 +7605,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
+            Kind::Conversation { subject } => self.model.named(subject),
         }
     }
 
@@ -8730,6 +8731,12 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::Conversation { subject } = &pane.kind {
+            // The one shown is drawn here; another kept behind waits to be shown.
+            let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+            shown.then(|| self.render_talk(None, cx)).flatten().unwrap_or_else(|| {
+                div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
+            })
         } else if let Kind::WebTools { of } = &pane.kind {
             match self.model.pane(*of) {
                 Some(_) => self.web_body(id, "", cx),
@@ -10023,6 +10030,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
+        Kind::Conversation { .. } => "Conversation".into(),
     }
 }
 

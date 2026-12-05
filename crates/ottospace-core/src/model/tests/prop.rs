@@ -3700,6 +3700,9 @@ fn check(m: &Model) -> Result<(), String> {
         let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
         let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
         ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
+        // And the conversation open has its pane in the tab on show.
+        let open = m.talk.as_ref().filter(|talk| talk.open && !matches!(m.space(), Owner::Home | Owner::Decisions));
+        ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
     }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
     ensure!(unique(&ids), "two panes share an id: {ids:?}");
@@ -4438,6 +4441,22 @@ fn check_viewers(m: &Model) -> Result<(), String> {
 }
 
 /// Each tab that holds a pane, by id, with its panes: where every pane is.
+/// Panes and tabs' panes, as sets, with the conversations of `m` left out (`pane_tabs`): a task's
+/// start shows its conversation in a pane (an empty one it fills, or a tab over the focused one).
+type PanesHeld = (Vec<Pane>, Vec<(u32, Vec<PaneId>)>);
+fn but_talks(m: &Model, (panes, tabs): &PanesHeld) -> PanesHeld {
+    let talk = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Conversation { .. }));
+    let panes = panes.iter().filter(|p| !talk(&p.id)).cloned().collect();
+    // In any order: a pane a conversation is stacked onto goes behind it.
+    let kept = |ids: &Vec<PaneId>| {
+        let mut ids: Vec<PaneId> = ids.iter().copied().filter(|id| !talk(id)).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let tabs = tabs.iter().map(|(tab, ids)| (*tab, kept(ids)));
+    (panes, tabs.filter(|(_, ids)| !ids.is_empty()).collect())
+}
+
 fn tab_panes_by_id(m: &Model) -> Vec<(u32, Vec<PaneId>)> {
     let held = m.tabs.iter().zip(m.tab_panes()).filter(|(_, panes)| !panes.is_empty());
     held.map(|(tab, panes)| (tab.id, panes)).collect()
@@ -5666,7 +5685,10 @@ impl Run {
             );
             if starts {
                 let now = (m.panes.clone(), tab_panes_by_id(m));
-                ensure!(now == panes_before, "{action:?} joined a task to a workspace and moved or closed a pane");
+                ensure!(
+                    but_talks(m, &now) == but_talks(m, &panes_before),
+                    "{action:?} joined a task to a workspace and moved or closed a pane"
+                );
             }
         }
         // Only the user's ↵ on a new task binds a workspace (or an undo of its dismissal, or the
@@ -5705,7 +5727,10 @@ impl Run {
             );
             if starts {
                 let now = (m.panes.clone(), tab_panes_by_id(m));
-                ensure!(now == panes_before, "{action:?} bound a workspace and moved or closed a pane");
+                ensure!(
+                    but_talks(m, &now) == but_talks(m, &panes_before),
+                    "{action:?} bound a workspace and moved or closed a pane"
+                );
             }
         }
         // A workspace's default worktree is set only by the user's act (a Repos click, a worktree
