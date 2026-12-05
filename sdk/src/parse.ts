@@ -188,6 +188,7 @@ import type {
   SneakTarget,
   KeyReference,
   Snapshot,
+  Stack,
   Station,
   SpaceRow,
   RowMenu,
@@ -484,6 +485,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 
@@ -550,6 +552,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
+  if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -693,6 +696,11 @@ function pane(value: unknown, at: string): Pane {
     }
   }
   return pane;
+}
+
+function stack(value: unknown, at: string): Stack {
+  const o = fields(value, at);
+  return { tabs: list(num)(o.tabs, `${at}.tabs`), shown: num(o.shown, `${at}.shown`) };
 }
 
 function tab(value: unknown, at: string): Tab {
@@ -1905,7 +1913,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 function feature(value: unknown, at: string): Feature {
   if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode" || value === "task_names") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
   if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
@@ -2267,6 +2275,7 @@ function model(value: unknown, at: string): Model {
     copy_asks: map(copyAsk)(o.copy_asks, `${at}.copy_asks`),
     copy_always: list(num)(o.copy_always, `${at}.copy_always`),
     tabs: list(tab)(o.tabs, `${at}.tabs`),
+    stacks: list(stack)(o.stacks, `${at}.stacks`),
     active: orNull(num)(o.active, `${at}.active`),
     layout: orNull(layout)(o.layout, `${at}.layout`),
     focused: orNull(num)(o.focused, `${at}.focused`),
@@ -2304,6 +2313,7 @@ function model(value: unknown, at: string): Model {
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
+    sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),

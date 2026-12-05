@@ -305,6 +305,10 @@ export class Client {
   newTab(): Promise<Snapshot> {
     return this.snapshot({ cmd: "new_tab" });
   }
+  /** With `pane_tabs`: a new empty tab in the focused pane; what it showed is kept behind it (`state.stacks`). */
+  paneTabNew(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "pane_tab_new" });
+  }
   /** `index` is the position in `state.tabs`, not the tab's `id`. Its space is selected with it. */
   selectTab(args: { index: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "select_tab", ...args });

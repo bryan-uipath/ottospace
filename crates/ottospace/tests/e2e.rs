@@ -225,6 +225,77 @@ fn splits_are_drawn_where_the_layout_says() {
     assert!(one[3] > two[3] * 1.8, "1 is full height: {one:?} {two:?}");
 }
 
+/// Pane tabs' strip (`pane_tabs`): a pane of several tabs draws them in its header; a click on
+/// one shows it, its × closes it. `pane_tab_new` is a client's ⌘T; with one tab left, no strip.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_panes_tab_strip_shows_and_closes_its_tabs() {
+    let otto = Otto::launch_with("pane-tab-strip", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let reply = otto.call(json!({"cmd": "pane_tab_new"}));
+    assert_eq!(reply["state"]["stacks"], json!([{"tabs": [1, 2], "shown": 2}]));
+    otto.bounds(&[2]);
+    // The strip names both: a click on the terminal's tab shows it in the pane's place.
+    let reply = otto.user_click(at(otto.control("pane-tab:1"), 0.3, 0.5));
+    assert_eq!((&reply["state"]["stacks"][0]["shown"], &reply["state"]["focused"]), (&json!(1), &json!(1)));
+    otto.bounds(&[1]);
+    // Sneak mode labels each tab: the label shows it.
+    let (_, labels) = sneak(&otto);
+    let typed = |label: &str| label.chars().map(String::from).collect::<Vec<_>>().join(" ");
+    let reply = otto.call(json!({"cmd": "key", "keys": typed(&labels["pane-tab:2"])}));
+    assert_eq!(reply["state"]["stacks"][0]["shown"], 2);
+    // Its × closes the other, kept behind: one tab is a plain pane again, its strip gone.
+    let reply = otto.user_click(at(otto.control("pane-tab-close:1"), 0.5, 0.5));
+    assert_eq!((pane_ids(&reply), &reply["state"]["stacks"]), (vec![2], &json!([])));
+    assert_eq!(otto.control_opt("pane-tab:2"), None, "no strip");
+    // A tab kept behind, dragged by its tab under another pane: a frame between each step, as a
+    // hand gives, and it goes there; its pane shows the tab left.
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.call(json!({"cmd": "pane_tab_new"}));
+    otto.bounds(&[4, 3]);
+    let from = at(otto.control("pane-tab:2"), 0.3, 0.5);
+    let to = at(rect(&otto.drawn()["frames"]["3"]), 0.5, 0.9);
+    otto.call(json!({"cmd": "mouse", "action": "down", "x": from[0], "y": from[1]}));
+    for step in 1..=4 {
+        let f = step as f64 / 4.;
+        let p = [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f];
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1]}));
+    }
+    let reply = otto.call(json!({"cmd": "mouse", "action": "up", "x": to[0], "y": to[1]}));
+    assert_eq!(reply["state"]["stacks"], json!([]), "{}", reply["state"]["layout"]);
+    otto.bounds(&[4, 3, 2]);
+}
+
+/// Pane tabs (`pane_tabs`): ⌘T opens a tab in the focused pane, in its place; the one there is
+/// kept behind it, drawn nowhere. ⌘{ and ⌘1–9 show the pane's tabs, ⌘W the next.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_tab_keys_act_on_the_focused_panes_tabs() {
+    let otto = Otto::launch_with("pane-tabs", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    let drawn = |reply: &Value| {
+        let mut ids: Vec<u64> = reply["bounds"].as_object().unwrap().keys().filter_map(|k| k.parse().ok()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    // On Home ⌘T is a workspace, as without the flag: its pane 1, then 2 beside it.
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.bounds(&[1, 2]);
+    let reply = otto.user_key("cmd-t");
+    assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2, 3], &json!(3)));
+    otto.bounds(&[1, 3]);
+    assert_eq!(drawn(&otto.call(json!({"cmd": "state"}))), [1, 3], "2 is kept behind 3");
+    assert_eq!(otto.user_key("cmd-{")["state"]["focused"], 2);
+    otto.bounds(&[1, 2]);
+    assert_eq!(otto.user_key("cmd-2")["state"]["focused"], 3);
+    let reply = otto.user_key("cmd-w");
+    assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2], &json!(2)));
+    otto.bounds(&[1, 2]);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn focus_and_close_follow_the_layout() {
@@ -4488,6 +4559,16 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     assert!(over[0] < closed[0] + closed[2] && over[0] + over[2] > closed[0], "{over:?} over {closed:?}");
     assert_eq!(otto.bounds(&[1])[0], closed);
 
+    // Its right edge drags: 100 pt to the right widens it by 100; the pane still does not move.
+    // At rest first: sliding in, it starts left of the rail's edge (56).
+    let over =
+        otto.wait_for("the bar at rest", |o| Some(rect(&o.drawn()["overlays"]["sidebar"])).filter(|r| r[0] >= 56.));
+    let edge = over[0] + over[2];
+    otto.drag([edge, 300.], [edge + 100., 300.]);
+    let wider = rect(&otto.drawn()["overlays"]["sidebar"]);
+    assert!((wider[2] - over[2] - 100.).abs() < 1.5, "{over:?} → {wider:?}");
+    assert_eq!((otto.drawn()["state"]["sidebar"].as_str(), otto.bounds(&[1])[0]), (Some("tasks"), closed));
+
     // Another section replaces it; the same section closes it.
     assert_eq!(otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}))["state"]["sidebar"], "apps");
     assert_eq!(otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}))["state"]["sidebar"], Value::Null);
@@ -6386,6 +6467,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
         (json!({"cmd": "mark_go", "key": "n"}), "feature off: marks"),
         (json!({"cmd": "section", "section": "marks", "as": "user"}), "feature off: marks"),
         (json!({"cmd": "section", "section": "apps", "as": "user"}), "feature off: apps_section"),
+        (json!({"cmd": "pane_tab_new"}), "feature off: pane_tabs"),
     ] {
         assert_eq!(otto.raw(&request.to_string())["error"], why, "{request}");
     }
@@ -19356,8 +19438,7 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     let opened = |keys: &str| {
         otto.call(json!({"cmd": "focus", "pane": term}));
         otto.user_key(keys);
-        otto.user_key("escape");
-        let reply = otto.call(json!({"cmd": "state"}));
+        let reply = otto.user_key("escape");
         let web = reply["state"]["focused"].as_u64().unwrap();
         let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
         assert_eq!(kind, json!({"type": "web"}), "{keys}");
@@ -19366,6 +19447,34 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     };
     assert_eq!(opened("cmd-b"), (true, false), "right");
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
+}
+
+/// With `web_panes` the user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
+/// the page, and on the page again to the DevTools open, no second. A client's key opens none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_alt_i_opens_a_pages_devtools_once() {
+    let otto = Otto::launch_with("web-tools", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let page = otto.user_key("e x a m p l e . c o m enter")["state"]["focused"].as_u64().unwrap();
+    let tools = |reply: &Value| -> Vec<Value> {
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "web_tools").map(|p| p["id"].clone()).collect()
+    };
+    assert_eq!(tools(&otto.call(json!({"cmd": "key", "keys": "cmd-alt-i"}))), Vec::<Value>::new(), "a client's");
+    let reply = otto.user_key("cmd-alt-shift-i");
+    let open = reply["state"]["focused"].as_u64().unwrap();
+    assert_eq!(tools(&reply), [json!(open)]);
+    let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == open).unwrap()["kind"].clone();
+    assert_eq!(kind, json!({"type": "web_tools", "of": page}));
+    let [at, below] = otto.bounds(&[page, open])[..] else { panic!() };
+    assert!(below[1] > at[1] && below[0] == at[0], "below: {at:?} {below:?}");
+    assert_eq!(otto.drawn()["titles"][open.to_string()], "DevTools");
+    // Back to its page, then to the DevTools open.
+    assert_eq!(otto.user_key("cmd-alt-i")["state"]["focused"].as_u64(), Some(page));
+    let reply = otto.user_key("cmd-alt-i");
+    assert_eq!((reply["state"]["focused"].as_u64(), tools(&reply).len()), (Some(open), 1));
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
@@ -23368,4 +23477,87 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     // One call, for the long title alone, fenced.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent, format!("<title>{long}</title>\n"));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("needs-line", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // The summarizer's stand-in: keeps what it was given; a reply gets a needs line.
+    let (given, summarize) = (root.join("given"), root.join("summarize"));
+    let body = format!(
+        "#!/bin/sh\nin=$(cat); printf '%s' \"$in\" >> '{}'\ncase \"$in\" in '<reply>'*) echo 'Choose: merge #12 or keep the flag' ;; *) echo 'Fix login' ;; esac\n",
+        given.display()
+    );
+    std::fs::write(&summarize, body).unwrap();
+    std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_names".into()));
+    env.push(("OTTOSPACE_SUMMARIZE".into(), summarize.to_str().unwrap().into()));
+    let otto = launch_env("needs-line", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let sections = reply["tasks_bar"]["sections"].clone();
+        let rows =
+            sections.as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().cloned().unwrap_or_default());
+        (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
+    };
+    otto.start_task(1);
+    let (shown, state) = otto.wait_for("the needs line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    assert_eq!(shown["group"], "needs_you", "{shown}");
+    // The line is drawn only: its words are in no reply.
+    assert!(!state.to_string().contains("merge #12 or keep"), "the agent's words in the state");
+    // Asked once, for the reply, fenced.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent.matches("<reply>").count(), 1, "{sent}");
+    assert!(sent.contains(&format!("<reply>{reply}</reply>")), "{sent}");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
+    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // The brief's stand-in: keeps what it was given, answers one line of JSON.
+    let (given, brief) = (root.join("given"), root.join("brief"));
+    let answer = r#"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[]}"#;
+    let body = format!("#!/bin/sh\ncat >> '{}'\necho '{answer}'\n", given.display());
+    std::fs::write(&brief, body).unwrap();
+    std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("brief", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let sections = reply["tasks_bar"]["sections"].clone();
+        let rows =
+            sections.as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().cloned().unwrap_or_default());
+        (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
+    };
+    otto.start_task(1);
+    let (shown, state) = otto.wait_for("the brief's line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    assert_eq!(shown["group"], "needs_you", "{shown}");
+    assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
+    // One call, the task fenced: its title and the reply.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
+    assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
 }

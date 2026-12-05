@@ -1,0 +1,17 @@
+# Pane tabs (flag `pane_tabs`): two terminals side by side, then the user's ⌘T in the right one.
+# With the flag, a new empty tab takes that pane's place and the terminal is kept behind it;
+# without it (the base), ⌘T is a new top-row tab. The flag is on in home/settings.json: a base that
+# does not know it warns and runs on.
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"split","axis":"right"}
+{"cmd":"split","axis":"right"}
+{"cmd":"type","text":"echo left\r","pane":1}
+{"cmd":"type","text":"echo right\r","pane":2}
+{"settle":500}
+{"shot":"two"}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"settle":500}
+{"shot":"new-tab"}
+{"cmd":"key","keys":"cmd-{","as":"user"}
+{"settle":500}
+{"shot":"back"}
