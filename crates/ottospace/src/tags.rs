@@ -6,7 +6,8 @@
 //! when they are there. Nothing here is called on the window's thread but `Reader`'s methods.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 use ottospace_core::agents::{self, Models, Saved};
 use ottospace_core::compose::{self, Names, PathFound, SkillName};
@@ -16,6 +17,10 @@ use crate::config;
 
 /// The most entries of one folder listed: the core narrows them to what is typed.
 const MAX_LISTED: usize = 2000;
+
+/// How often the saved agents are read again while no job waits: an edited `bob.md` starts as
+/// it says now, whatever starts it (the drawer, a routine, a resume).
+const AGENTS_EVERY: Duration = Duration::from_secs(2);
 
 /// What to read.
 pub struct Job {
@@ -40,8 +45,6 @@ pub struct Read {
     /// The folder listed, as typed and where it is.
     pub typing: Option<(String, String)>,
     pub names: Option<Names>,
-    /// The saved agents, read with the names: who an `@name` of one starts.
-    pub saved: Option<Vec<Saved>>,
     pub paths: Vec<PathFound>,
     pub entries: Vec<String>,
     /// The repository it was read in, as asked.
@@ -51,6 +54,9 @@ pub struct Read {
 pub struct Reader {
     jobs: Sender<Job>,
     read: Receiver<Read>,
+    /// The saved agents, each time they read differently: who an `@name` of one starts. Sent
+    /// before the `Read` they were read with.
+    saved: Receiver<Vec<Saved>>,
 }
 
 impl Reader {
@@ -58,17 +64,38 @@ impl Reader {
     pub fn start() -> Option<Self> {
         let (jobs, queue) = channel::<Job>();
         let (send, answers) = channel();
+        let (send_saved, saved) = channel();
         let spawned = std::thread::Builder::new().name("tags".into()).spawn(move || {
             let (agents_dir, globals) = (agents_dir(), config::skills_globals());
             let models = Models::with(config::get().settings.agent_models.as_ref());
+            let read_saved = || agents_dir.as_deref().map(ottospace_routines::agents::read).unwrap_or_default();
+            // The saved agents last sent; sent again only when they read differently.
+            let mut saved = read_saved();
             // At start, the names and saved agents: a task filed earlier starts its saved agent's runner.
             let first = Job { call: 0, line: String::new(), typing: None, repo: None, names: true };
-            if send.send(read(first, &models, agents_dir.as_deref(), globals.as_ref())).is_err() {
+            if send_saved.send(saved.clone()).is_err()
+                || send.send(read(first, &models, &saved, globals.as_ref())).is_err()
+            {
                 return;
             }
             ottospace_mac::wake::post();
             // Ends when the window is gone.
-            while let Ok(first) = queue.recv() {
+            loop {
+                let first = match queue.recv_timeout(AGENTS_EVERY) {
+                    Ok(first) => first,
+                    Err(RecvTimeoutError::Timeout) => {
+                        let now = read_saved();
+                        if now != saved {
+                            saved = now;
+                            if send_saved.send(saved.clone()).is_err() {
+                                return;
+                            }
+                            ottospace_mac::wake::post();
+                        }
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
                 let mut waiting: Vec<Job> = std::iter::once(first).chain(queue.try_iter()).collect();
                 // Of the lines typed since, only the last is still in the box. If one of those
                 // skipped asked for the names, the last one reads them.
@@ -81,14 +108,23 @@ impl Reader {
                 });
                 for mut job in waiting {
                     job.names |= job.call == 0 && names;
-                    if send.send(read(job, &models, agents_dir.as_deref(), globals.as_ref())).is_err() {
+                    if job.names {
+                        let now = read_saved();
+                        if now != saved {
+                            saved = now;
+                            if send_saved.send(saved.clone()).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    if send.send(read(job, &models, &saved, globals.as_ref())).is_err() {
                         return;
                     }
                     ottospace_mac::wake::post();
                 }
             }
         });
-        spawned.ok().map(|_| Self { jobs, read: answers })
+        spawned.ok().map(|_| Self { jobs, read: answers, saved })
     }
 
     pub fn ask(&self, job: Job) {
@@ -99,20 +135,25 @@ impl Reader {
     pub fn take(&self) -> Vec<Read> {
         self.read.try_iter().collect()
     }
+
+    /// The saved agents as last read, if they changed since the last take. Taken before `take`:
+    /// a `Read` comes after the agents read with it.
+    pub fn take_saved(&self) -> Option<Vec<Saved>> {
+        self.saved.try_iter().last()
+    }
 }
 
-fn read(job: Job, models: &Models, agents_dir: Option<&Path>, globals: Option<&Globals>) -> Read {
+fn read(job: Job, models: &Models, saved: &[Saved], globals: Option<&Globals>) -> Read {
     let asked = job.repo.clone();
     let repo = job.repo.as_deref().map(Path::new);
-    let saved = job.names.then(|| agents_dir.map(ottospace_routines::agents::read).unwrap_or_default());
-    let names = saved.as_ref().map(|saved| Names { agents: agents(models, saved), skills: skills(globals, repo) });
+    let names = job.names.then(|| Names { agents: agents(models, saved), skills: skills(globals, repo) });
     let roots = Roots::now();
     let paths = paths(&compose::path_words(&job.line), repo, &roots);
     // The folder, with where it is: a folder taken from it is there, with no second read.
     let place = |folder: String| Some((roots.place(&folder, repo)?.to_string_lossy().into_owned(), folder));
     let typing = job.typing.and_then(place).map(|(place, folder)| (folder, place));
     let entries = typing.as_ref().map(|(folder, _)| entries(folder, repo, &roots)).unwrap_or_default();
-    Read { call: job.call, line: job.line, typing, names, saved, paths, entries, repo: asked }
+    Read { call: job.call, line: job.line, typing, names, paths, entries, repo: asked }
 }
 
 /// What a path word may reach. `home`: the folder `~` stands for. `inside`: a path in none of

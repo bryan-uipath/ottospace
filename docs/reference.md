@@ -750,7 +750,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
   skills; its `@` row says what it starts (`saved agent · codex gpt-6-astra`). The files are read
-  when the app starts and when the new-task box opens. Made-up example:
+  when the app starts and again every 2 seconds: an edit counts from the next start. Made-up example:
 
   ```markdown
   ---

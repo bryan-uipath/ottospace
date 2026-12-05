@@ -2912,12 +2912,12 @@ impl Workspace {
     /// Takes in what the reader has read since: for the box (the core drops an answer for a line
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
+        if let Some(saved) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+            self.dispatch(Action::SetSavedAgents { saved }, Origin::System, window, cx);
+        }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
-        for tags::Read { call, line, typing, names, saved, paths, entries, repo } in read {
-            // Before the line is read: an `@name` of a saved agent starts what its file says now.
-            if let Some(saved) = saved {
-                self.dispatch(Action::SetSavedAgents { saved }, Origin::System, window, cx);
-            }
+        for tags::Read { call, line, typing, names, paths, entries, repo } in read {
             if call == 0 {
                 // Read in a repository the box's picker has since left: another read is on its way.
                 if repo != self.model.compose_repo() {

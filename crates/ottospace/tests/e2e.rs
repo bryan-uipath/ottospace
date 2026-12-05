@@ -4888,7 +4888,11 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
         (&task["title"], &task["agent"], &task["skills"]),
         (&json!("fix it $made-up-tidy"), &json!("bob"), &json!(["made-up-review"]))
     );
-    // Started: its runner and model, told its instructions as Codex takes them.
+    // Edited after filing, with no box opened since: read again within `AGENTS_EVERY` (2 s).
+    let file = file.replace("Bob", "Bobby");
+    std::fs::write(home.join("agents/bob.md"), file).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    // Started: its runner and model, told its file's instructions now, as Codex takes them.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     // Codex in a terminal pane: what it was started with is its argv.
@@ -4897,7 +4901,7 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
         std::fs::read_to_string(record.join("argv")).ok().filter(|argv| !argv.is_empty())
     });
     let argv: Vec<&str> = argv.lines().collect();
-    let told = r#"developer_instructions="Made-up instructions: answer as \"Bob\".""#;
+    let told = r#"developer_instructions="Made-up instructions: answer as \"Bobby\".""#;
     assert!(argv.windows(2).any(|w| w == ["-c", told]), "{argv:?}");
     assert!(argv.windows(2).any(|w| w[1] == "gpt-6-astra" && w[0].starts_with('-')), "{argv:?}");
     assert!(argv.last().is_some_and(|prompt| prompt.contains("made-up-review")), "{argv:?}");
@@ -4958,7 +4962,7 @@ fn an_agent_tag_names_a_runner_and_a_model() {
     }
     let otto = Otto::launch_with("agent-models-set", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let reply = offered(&otto, "@", &["claude", "claude-next-1", "codex", "ana"]);
-    assert_eq!(details(&reply), ["runner", "claude model", "runner", "saved agent"]);
+    assert_eq!(details(&reply), ["runner", "claude model", "runner", "saved agent · no runner"]);
     let notice = reply["notice"].as_str().unwrap_or_default();
     assert!(notice.starts_with(r#"settings.json: agent_models: "--yolo" is not a model name"#), "{notice}");
     let _ = std::fs::remove_dir_all(&home);
