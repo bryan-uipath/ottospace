@@ -29,7 +29,6 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    Transcripts,
     Slots,
     AgentMode,
     Decisions,
@@ -46,8 +45,6 @@ pub enum Feature {
     CityKinds,
     WebPanes,
     CityGoto,
-    Dictation,
-    SystemUsage,
     Routines,
     PlaceBox,
     AxMode,
@@ -59,8 +56,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 27] = [
-    Feature::Transcripts,
+pub const ALL: [Feature; 24] = [
     Feature::Slots,
     Feature::AgentMode,
     Feature::Decisions,
@@ -77,8 +73,6 @@ pub const ALL: [Feature; 27] = [
     Feature::CityKinds,
     Feature::WebPanes,
     Feature::CityGoto,
-    Feature::Dictation,
-    Feature::SystemUsage,
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -90,7 +84,8 @@ pub const ALL: [Feature; 27] = [
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor", "marks", "apps_section"];
+pub const RETIRED: &[&str] =
+    &["overlay_panels", "multi_monitor", "marks", "apps_section", "transcripts", "dictation", "system_usage"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor"];
@@ -99,7 +94,6 @@ impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::Transcripts => "transcripts",
             Feature::Slots => "slots",
             Feature::AgentMode => "agent_mode",
             Feature::Decisions => "decisions",
@@ -116,8 +110,6 @@ impl Feature {
             Feature::CityKinds => "city_kinds",
             Feature::WebPanes => "web_panes",
             Feature::CityGoto => "city_goto",
-            Feature::Dictation => "dictation",
-            Feature::SystemUsage => "system_usage",
             Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
             Feature::AxMode => "ax_mode",
@@ -131,8 +123,7 @@ impl Feature {
 
     pub fn stage(self) -> Stage {
         match self {
-            Feature::Transcripts
-            | Feature::Slots
+            Feature::Slots
             | Feature::AgentMode
             | Feature::Decisions
             | Feature::CodeCity
@@ -148,8 +139,6 @@ impl Feature {
             | Feature::CityKinds
             | Feature::WebPanes
             | Feature::CityGoto
-            | Feature::Dictation
-            | Feature::SystemUsage
             | Feature::Routines
             | Feature::AxMode
             | Feature::TaskNames
@@ -169,7 +158,6 @@ impl Feature {
     /// Its name as the palette shows it, e.g. "Code city" for `code_city`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::Transcripts => "Transcripts",
             Feature::Slots => "Slots",
             Feature::AgentMode => "Agent mode",
             Feature::Decisions => "Decisions",
@@ -186,8 +174,6 @@ impl Feature {
             Feature::CityKinds => "Roofs by kind of file",
             Feature::WebPanes => "Web pages in a pane",
             Feature::CityGoto => "Go-to lights the city",
-            Feature::Dictation => "Dictation",
-            Feature::SystemUsage => "System usage",
             Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
             Feature::AxMode => "Fuller accessibility trees",
@@ -202,11 +188,9 @@ impl Feature {
     /// Its own key, if it has one.
     pub fn key(self) -> Option<&'static str> {
         match self {
-            Feature::Transcripts => Some("⌘⌃T"),
             Feature::AgentMode => Some("⌘⌃V"),
             Feature::Decisions => Some("⌘J"),
             Feature::ZoomOut => Some("⌘⇧\\"),
-            Feature::Dictation => Some("Right ⌥"),
             _ => None,
         }
     }
@@ -214,9 +198,6 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::Transcripts => {
-                "An app pane's audio, transcribed on this Mac (macOS 26), as lines in the drawer and a Markdown file"
-            }
             Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
             Feature::AgentMode => "Let every task see the app panes, each one's level set by the robot in its header",
             Feature::Decisions => "A workspace that shows what waits on you, one question at a time",
@@ -255,12 +236,6 @@ impl Feature {
             Feature::CityGoto => {
                 "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
             }
-            Feature::Dictation => {
-                "Hold Right Option and talk: your words go into the new-task box, a reply or a terminal, heard on this Mac"
-            }
-            Feature::SystemUsage => {
-                "The Mac's CPU, GPU, memory and free disk in the status bar, amber when one runs high"
-            }
             Feature::Routines => {
                 "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself"
             }
@@ -295,7 +270,6 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::Transcripts => "feature off: transcripts",
             Feature::Slots => "feature off: slots",
             Feature::AgentMode => "feature off: agent_mode",
             Feature::Decisions => "feature off: decisions",
@@ -312,8 +286,6 @@ impl Feature {
             Feature::CityKinds => "feature off: city_kinds",
             Feature::WebPanes => "feature off: web_panes",
             Feature::CityGoto => "feature off: city_goto",
-            Feature::Dictation => "feature off: dictation",
-            Feature::SystemUsage => "feature off: system_usage",
             Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
             Feature::AxMode => "feature off: ax_mode",
@@ -452,7 +424,6 @@ mod tests {
         assert_eq!(
             Features::all().with(Feature::Routines, false),
             Features(vec![
-                Feature::Transcripts,
                 Feature::Slots,
                 Feature::AgentMode,
                 Feature::Decisions,
@@ -469,8 +440,6 @@ mod tests {
                 Feature::CityKinds,
                 Feature::WebPanes,
                 Feature::CityGoto,
-                Feature::Dictation,
-                Feature::SystemUsage,
                 Feature::PlaceBox,
                 Feature::AxMode,
                 Feature::CommentAnywhere,
@@ -480,7 +449,7 @@ mod tests {
                 Feature::Skills
             ])
         );
-        let three = Features::default().with(Feature::Transcripts, true).with(Feature::Slots, true);
+        let three = Features::default().with(Feature::Slots, true);
         assert_eq!(
             three
                 .with(Feature::AgentMode, true)
@@ -498,8 +467,6 @@ mod tests {
                 .with(Feature::CityKinds, true)
                 .with(Feature::WebPanes, true)
                 .with(Feature::CityGoto, true)
-                .with(Feature::Dictation, true)
-                .with(Feature::SystemUsage, true)
                 .with(Feature::Routines, true)
                 .with(Feature::PlaceBox, true)
                 .with(Feature::AxMode, true)
@@ -510,10 +477,10 @@ mod tests {
                 .with(Feature::Skills, true),
             Features::all()
         );
-        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines,system_usage,dictation,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots,transcripts ";
+        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("transcripts, slots, agent_mode"));
+        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("slots, agent_mode, decisions"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -547,7 +514,6 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("transcripts", false),
                     ("slots", false),
                     ("agent_mode", false),
                     ("decisions", false),
@@ -564,8 +530,6 @@ mod tests {
                     ("city_kinds", false),
                     ("web_panes", false),
                     ("city_goto", false),
-                    ("dictation", false),
-                    ("system_usage", false),
                     ("routines", false),
                     ("place_box", true),
                     ("ax_mode", false),
@@ -598,7 +562,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are transcripts, slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, dictation, system_usage, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
+            "\"bookmarks\" is not a feature: the features are slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

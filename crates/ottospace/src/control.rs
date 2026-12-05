@@ -1000,7 +1000,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 /// no request of its own; what only reads the state answers with its part empty.
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
-        Request::ListenEnd { .. } => Feature::Transcripts,
         Request::PaneTabNew => Feature::PaneTabs,
         Request::DecisionFile { .. }
         | Request::DecisionWithdraw { .. }

@@ -723,8 +723,8 @@ export class Client {
     return this.snapshot({ cmd: "modifier_flags", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
-   * (the `dictation` flag). Rejects outside a test run.
+   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key.
+   * Rejects outside a test run.
    */
   optionKey(args: { down: boolean; at?: number; shift?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });

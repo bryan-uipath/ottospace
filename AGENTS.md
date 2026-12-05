@@ -164,7 +164,7 @@ Design note: `docs/ai/attention/plan.md`.
   paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
   never reads the user's Dock.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
-  bytes) is the Mac's load the status bar says with `system_usage`, read only under `OTTOSPACE_E2E`; a
+  bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
@@ -345,8 +345,8 @@ Design note: `docs/ai/attention/plan.md`.
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
     double tap returns as the return key, without bringing the window forward. The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
-  - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key
-    (`dictation` flag). Outside a test run only the user opens their microphone; a test run never
+  - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
+    Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change
