@@ -1,10 +1,11 @@
-# The Project view: a task of no #project goes under its repository's name (>canvas, >minter);
+# The Project view: a task of no #project goes under its repository's name (>canvas, >minter), whatever the case (#Minter);
 # one of neither is last. Inside each, a caption a state (Needs you · 1, Later · 1).
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.1"}
 {"cmd":"task_new","line":"Review the zoom fix #canvas p1"}
 {"cmd":"task_new","line":"Minimap spike >canvas"}
+{"cmd":"task_new","line":"Retry budget #Minter"}
 {"cmd":"task_new","line":"Approve the retry plan >minter"}
 {"cmd":"task_new","line":"Ship the release notes"}
 {"cmd":"task_set_state","id":1,"state":"needs_you"}

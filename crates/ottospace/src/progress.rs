@@ -255,7 +255,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The Project view: per project its line (fold mark, `#name`, the bar of states), its open
+    /// The Project view: per project its line (fold mark, its name, the bar of states), its open
     /// tasks under a caption a state, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
     pub(crate) fn render_projects(
         &self,
@@ -266,7 +266,7 @@ impl Workspace {
         let mut rows = Vec::new();
         for group in groups {
             let key = group.project.clone().unwrap_or_default();
-            let name = group.project.as_ref().map_or("no project".to_string(), |p| format!("#{p}"));
+            let name = group.project.clone().unwrap_or_else(|| "no project".to_string());
             let (project, tip) = (group.project.clone(), group.bar.tip());
             let selected = self.model.list == Some(*listed);
             rows.push(

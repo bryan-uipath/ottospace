@@ -185,7 +185,7 @@ pub struct TaskSection {
 }
 
 /// The listed tasks by project, as the Project view groups them: by `project_of` (its `#project`,
-/// else its repository's name), by name (whatever the case of the letters), then the tasks of
+/// else its repository's name; whatever the case of the letters), by name, then the tasks of
 /// none. In each: needs you, running, later, done; within those, most urgent first, then oldest
 /// first. Every task of `inbox` once.
 pub fn by_project<'a>(
@@ -195,7 +195,12 @@ pub fn by_project<'a>(
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
         let project = project_of(task);
-        match groups.iter_mut().find(|(p, _)| *p == project) {
+        // `ottospace` and `#Ottospace` are one group, named as its first task says.
+        let same = |p: &Option<String>| match (p, &project) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (a, b) => a == b,
+        };
+        match groups.iter_mut().find(|(p, _)| same(p)) {
             Some((_, tasks)) => tasks.push((group, task)),
             None => groups.push((project, vec![(group, task)])),
         }
