@@ -63,13 +63,9 @@ macro_rules! commands {
                 match self { $(Command::$variant => Group::$group),* }
             }
 
-            /// The flag it is behind: off, it is not listed, nor is its menu item.
+            /// The flag it is behind: off, it is not listed, nor is its menu item. None today.
             pub fn feature(self) -> Option<Feature> {
-                match (self, self.group()) {
-                    (Command::CitySpin, _) => Some(Feature::CodeCity),
-                    (Command::ReviewChanges, _) => Some(Feature::Review),
-                    _ => None,
-                }
+                None
             }
         }
     };

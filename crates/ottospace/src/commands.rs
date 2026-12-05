@@ -648,7 +648,7 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
+        for menu in menus::app_menus() {
             walk(&menu.items, &mut out);
         }
         out
