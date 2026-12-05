@@ -45,7 +45,8 @@ actions!(
         ResetKeyCounts,
         CalendarBack,
         CalendarForward,
-        CalendarToday
+        CalendarToday,
+        PauseRoutines
     ]
 );
 
@@ -139,6 +140,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::AgentSee => Box::new(crate::agent_mode::AgentSee),
         Command::AgentAct => Box::new(crate::agent_mode::AgentAct),
         Command::PauseTranscript => Box::new(crate::listen::PauseTranscribing),
+        Command::PauseRoutines => Box::new(PauseRoutines),
         Command::OpenSettings => Box::new(OpenSettings),
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
@@ -202,6 +204,10 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
+            .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| match this.on(Feature::Routines) {
+                true => this.routines_pause(window, cx),
+                false => cx.propagate(),
+            }))
             .on_action(
                 cx.listener(|this, _: &TypingTime, window, cx| {
                     this.typing_start(this.input, (false, false), window, cx)
@@ -643,18 +649,22 @@ mod tests {
     use super::*;
 
     /// Every menu item that is no text-field edit, by name and the action it dispatches.
-    fn menu_items() -> Vec<(String, &'static str)> {
-        fn walk(items: &[MenuItem], out: &mut Vec<(String, &'static str)>) {
-            for item in items {
-                match item {
-                    MenuItem::Action { name, action, os_action: None } => out.push((name.to_string(), action.name())),
-                    MenuItem::Submenu(menu) => walk(&menu.items, out),
-                    _ => {}
-                }
+    fn walk(items: &[MenuItem], out: &mut Vec<(String, &'static str)>) {
+        for item in items {
+            match item {
+                MenuItem::Action { name, action, os_action: None } => out.push((name.to_string(), action.name())),
+                MenuItem::Submenu(menu) => walk(&menu.items, out),
+                _ => {}
             }
         }
+    }
+
+    fn menu_items() -> Vec<(String, &'static str)> {
         let mut out = Vec::new();
-        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
+        // Tabs in panes off: the commands it retires are in the menus.
+        let features =
+            ottospace_core::features::Features::all().with(ottospace_core::features::Feature::PaneTabs, false);
+        for menu in menus::app_menus(&features) {
             walk(&menu.items, &mut out);
         }
         out
@@ -677,6 +687,20 @@ mod tests {
         }
         for command in &commands {
             assert!(items.contains(command), "command {command:?} is in no menu");
+        }
+    }
+
+    /// Tabs in panes on: a command it retires is in no menu, the others are.
+    #[test]
+    fn a_retired_command_is_in_no_menu() {
+        let feature = ottospace_core::features::Feature::PaneTabs;
+        let mut out = Vec::new();
+        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
+            walk(&menu.items, &mut out);
+        }
+        for command in ALL.iter().filter(|c| c.feature().is_none() || c.retired_by().is_some()) {
+            let listed = out.contains(&(command.name().to_string(), action(*command).name()));
+            assert_eq!(listed, command.retired_by() != Some(feature), "{command:?}");
         }
     }
 

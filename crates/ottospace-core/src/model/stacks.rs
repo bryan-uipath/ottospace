@@ -2,6 +2,7 @@
 //! place. A layout leaf names the shown one; the others are in no layout, kept until shown again.
 
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+use crate::layout::Node;
 
 /// A pane's tabs, in order; `shown` is the one its layout leaf names. Two or more: a pane of one
 /// content has no stack.
@@ -141,11 +142,40 @@ impl Model {
         for stack in std::mem::take(&mut self.stacks) {
             let trees = std::iter::once(&mut self.layout).chain(self.tabs.iter_mut().map(|tab| &mut tab.layout));
             let Some(tree) = trees.flatten().find(|tree| tree.leaves().contains(&stack.shown)) else { continue };
-            let mut at = stack.shown;
-            for id in stack.tabs.into_iter().filter(|id| *id != stack.shown) {
-                tree.split(at, id, Axis::Right, false);
-                at = id;
+            // The shown first, then the rest in order, halved and halved again: 50 tabs nest 6 deep,
+            // not 49 (a file keeps 48).
+            let ids: Vec<PaneId> =
+                std::iter::once(stack.shown).chain(stack.tabs.into_iter().filter(|id| *id != stack.shown)).collect();
+            graft(tree, stack.shown, &mut Some(balanced(&ids, Axis::Right)));
+        }
+    }
+}
+
+/// `ids` as splits, each half the next axis's: as deep as their count's log.
+fn balanced(ids: &[PaneId], axis: Axis) -> Node {
+    let next = if axis == Axis::Right { Axis::Down } else { Axis::Right };
+    match ids {
+        [] | [_] => Node::Leaf(ids.first().copied().unwrap_or_default()),
+        _ => {
+            let half = ids.len() / 2;
+            let (a, b) = (balanced(&ids[..half], next), balanced(&ids[half..], next));
+            Node::Split { axis, ratio: half as f32 / ids.len() as f32, a: Box::new(a), b: Box::new(b) }
+        }
+    }
+}
+
+/// Puts `with` in leaf `at`'s place.
+fn graft(tree: &mut Node, at: PaneId, with: &mut Option<Node>) {
+    match tree {
+        Node::Leaf(id) if *id == at => {
+            if let Some(node) = with.take() {
+                *tree = node;
             }
+        }
+        Node::Leaf(_) => {}
+        Node::Split { a, b, .. } => {
+            graft(a, at, with);
+            graft(b, at, with);
         }
     }
 }
