@@ -7590,12 +7590,10 @@ impl Workspace {
     }
 
     /// Lists the apps that can be hosted now, and reads the icon of each one not seen before.
-    /// The core is told which bundles run: it lists the pinned and suggested apps that do not.
     fn refresh_apps(&mut self) {
         let before: Vec<String> = self.apps.iter().map(|app| app.name.clone()).collect();
         self.apps = running_apps(self.hosting, self.host_only);
         let running: Vec<String> = self.apps.iter().map(|app| app.name.clone()).collect();
-        self.model.update(Action::SetApps { names: running.clone() }.sent_by(Origin::System));
         self.tell_installed();
         // An app that quit loses its icon: a later app of the same name may have another.
         self.icons.retain(|name, _| running.contains(name) || !before.contains(name));

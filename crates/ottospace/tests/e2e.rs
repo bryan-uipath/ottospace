@@ -11795,9 +11795,8 @@ fn focus_moves_across_the_zones_to_the_rails_and_back() {
     // The user's goes on: the left rail (no section open), its cells by ↓, a section's list by →.
     let rail = otto.user_key(FOCUS_LEFT);
     assert_eq!((focus(&rail), &rail["mode"]), (json!({"rail": "repos"}), &json!("list")));
-    // The rail, top down (`zones::SECTIONS`, those on show): Repos, Tasks, Apps, Workbook, Marks.
+    // The rail, top down (`zones::SECTIONS`, those on show): Repos, Tasks, Workbook, Marks.
     assert_eq!(focus(&otto.user_key("down")), json!({"rail": "tasks"}));
-    assert_eq!(focus(&otto.user_key("down")), json!({"rail": "apps"}));
     assert_eq!(focus(&otto.user_key("down")), json!({"rail": "workbook"}));
     let list = otto.user_key("right");
     assert_eq!((list["focus"].get("list").is_some(), &list["state"]["sidebar"]), (true, &json!("workbook")), "{list}");

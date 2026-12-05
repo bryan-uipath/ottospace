@@ -1638,7 +1638,6 @@ const MAKERS: &[Make] = &[
         Action::SessionClick { runner, id }
     },
     |g| Action::SessionsRange { range: g.rng.pick(&sessions::Range::EVERY) },
-    |g| Action::SetApps { names: g.names(APPS, 4) },
     |_| Action::FocusList,
     |_| Action::LeaveList,
     |g| Action::ListMove { delta: g.delta() },
@@ -4833,7 +4832,7 @@ impl Run {
             m.confirm.as_ref().map(|confirm| confirm.running.iter().map(|r| r.pane).collect());
         let (mark_input, marks, removed) = (m.mark_input.clone(), m.marks.list.clone(), m.marks.removed().cloned());
         let rows = m.picker.iter().flat_map(|picker| picker.matches());
-        let offered: Vec<String> = m.apps.iter().cloned().chain(rows.map(|row| row.label().to_string())).collect();
+        let offered: Vec<String> = rows.map(|row| row.label().to_string()).collect();
         // The second step's windows, by app and id: only one of them is hosted.
         let window_rows: Vec<(String, u32)> = m
             .picker
@@ -7498,7 +7497,6 @@ const MODES: &[(Mode, Setup)] = &[
     (
         Mode::List,
         &[
-            |_| Action::SetApps { names: vec!["Slack".into(), "Safari".into()] },
             |_| Action::Leave,
             // From a closed sidebar: ⌘L on an open one's list would leave it.
             |_| Action::LeaveList,

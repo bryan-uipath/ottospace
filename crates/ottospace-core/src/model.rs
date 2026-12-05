@@ -1413,10 +1413,6 @@ pub enum Action {
     SessionsRange {
         range: sessions::Range,
     },
-    /// Replace the Apps list with the apps the shell can host now.
-    SetApps {
-        names: Vec<String>,
-    },
     /// Give the keyboard to the secondary bar (it opens if it is closed), or take it back.
     FocusList,
     LeaveList,
@@ -3302,7 +3298,6 @@ impl Action {
             | Action::RowDismiss { .. }
             | Action::CloseCompose
             | Action::TaskFromLine { .. }
-            | Action::SetApps { .. }
             | Action::FocusList
             | Action::LeaveList
             | Action::ListMove { .. }
@@ -3717,8 +3712,7 @@ impl Action {
             | Action::MarksChecked { .. }
             | Action::Titles { .. }
             | Action::Fill { .. }
-            | Action::Unfilled { .. }
-            | Action::SetApps { .. } => None,
+            | Action::Unfilled { .. } => None,
             Action::ToggleSection {
                 section:
                     Section::Marks | Section::Workbook | Section::Tasks | Section::Repos | Section::Calendar,
@@ -4913,9 +4907,6 @@ pub struct Model {
     /// The row a section's list was left on.
     #[serde(skip)]
     list_kept: zones::KeptRow,
-    /// The running apps: names of the apps the shell can host.
-    #[serde(skip)]
-    pub apps: Vec<String>,
     /// The Repos section's list, as last read from disk.
     pub repos: Vec<Repo>,
     /// The directories it is read from.
@@ -5437,7 +5428,6 @@ impl Default for Model {
             list: None,
             rail_focus: None,
             list_kept: zones::KeptRow::default(),
-            apps: Vec::new(),
             repos: Vec::new(),
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
@@ -8055,7 +8045,6 @@ impl Model {
                     progress::record(&mut task.work, work);
                 }
             }
-            Action::SetApps { names } => self.apps = names,
             Action::FocusList if self.list.is_some() => self.list = None,
             Action::FocusList => {
                 self.leave(effects);
@@ -13057,7 +13046,6 @@ mod tests {
         sneak(&mut m, 3);
         for news in [
             Action::Tick { now: 1 },
-            Action::SetApps { names: vec!["Notes".into()] },
             Action::SetRepos { repos: Vec::new() },
             Action::Adopt { kind: app(7), beside: None, seen: None },
             Action::Close { pane: Some(2) },
@@ -13373,7 +13361,6 @@ mod tests {
         Action::TerminalAgentGo,
         Action::SessionOpen { .. },
         Action::SessionsRange { .. },
-        Action::SetApps { .. },
         Action::FocusList,
         Action::LeaveList,
         Action::ListMove { .. },
@@ -13862,7 +13849,6 @@ mod tests {
             Action::RowHold { id: 1 },
             Action::RowDismiss { id: 1 },
             Action::TaskFromLine { line: text(), known: Default::default(), open: false },
-            Action::SetApps { names: Vec::new() },
             Action::FocusList,
             Action::LeaveList,
             Action::ListMove { delta: 1 },
