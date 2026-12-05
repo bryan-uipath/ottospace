@@ -577,6 +577,9 @@ impl Workspace {
                     ("tab", Some(tab)) => self.select_tab(tab, window, cx),
                     ("tab-close", Some(tab)) => self.close_tab(tab, window, cx),
                     ("close", Some(pane)) => self.close_pane(pane, window, cx),
+                    // A pane's tab (`pane_tabs`): shown, or closed.
+                    ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
+                    ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
                     ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),
