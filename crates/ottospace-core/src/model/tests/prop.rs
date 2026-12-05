@@ -2373,6 +2373,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
+    |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -6948,6 +6949,11 @@ impl Run {
                         && !deleting_before.iter().any(|d| d.path == *path)
                         && m.removing(path).is_none();
                     ensure!(yes && linked && free && repo != path, "{origin:?}'s {action:?} deleted {path}");
+                }
+                // Only the user locks or unlocks, a listed linked worktree not so already.
+                Effect::LockWorktree { repo, path, lock } => {
+                    let linked = m.linked_worktree(path).is_some_and(|(of, w)| of.path == *repo && w.locked != *lock);
+                    ensure!(user && linked, "{origin:?}'s {action:?} locked {path}: {lock}");
                 }
                 Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());

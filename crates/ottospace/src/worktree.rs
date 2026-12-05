@@ -123,6 +123,15 @@ fn git_remove(repo: &Path, path: &Path, force: Option<&str>) -> Result<(), (Stri
     })
 }
 
+/// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of `path`. Quick
+/// (git writes or removes one file), so on the caller's thread. Why not, for the status bar.
+pub fn lock(repo: &str, path: &str, lock: bool) -> Result<(), String> {
+    let verb = if lock { "lock" } else { "unlock" };
+    let (ok, said) =
+        git(Path::new(repo), &[OsStr::new("worktree"), OsStr::new(verb), OsStr::new("--"), OsStr::new(path)])?;
+    if ok { Ok(()) } else { Err(format!("Not {verb}ed: {}", git_said(&said))) }
+}
+
 /// What a fresh worktree's refusal says: a ref has `branch`.
 fn taken_said(branch: &str) -> String {
     format!("A branch {branch} is there already: no worktree made")

@@ -1985,7 +1985,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 }
 
 /// The user's right click on a linked worktree's row: its menu, Delete worktree…, the question
-/// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said; a locked one is never asked about.
+/// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said; a locked one is never asked about, and its menu unlocks or locks it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_one() {
@@ -2121,10 +2121,18 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
     otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
     let state = otto.call(json!({"cmd": "state"}));
     assert!(state["state"]["confirm"].is_null() && locked.exists(), "{}", state["state"]["confirm"]);
-    // Unlocked: offered again.
-    git(&app, &["worktree", "unlock", locked.to_str().unwrap()]);
+    // Unlock worktree: git unlocks it, Delete offered again; Lock worktree locks it again.
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    let item = &state["row_menu"]["items"][1];
+    assert_eq!(item["item"], "unlock_worktree", "{}", state["row_menu"]);
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
     let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
     assert_eq!(state["row_menu"]["items"][0]["why"], Value::Null, "{}", state["row_menu"]);
+    let item = &state["row_menu"]["items"][1];
+    assert_eq!(item["item"], "lock_worktree", "{}", state["row_menu"]);
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    assert_eq!(state["row_menu"]["items"][0]["why"], why, "{}", state["row_menu"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

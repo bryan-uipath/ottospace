@@ -2756,6 +2756,12 @@ impl Workspace {
                         self.removals.0.clone(),
                     );
                 }
+                Effect::LockWorktree { repo, path, lock } => {
+                    if let Err(why) = worktree::lock(repo, path, *lock) {
+                        self.error = Some(why);
+                    }
+                    self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+                }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
                 Effect::ListenWrite { .. }

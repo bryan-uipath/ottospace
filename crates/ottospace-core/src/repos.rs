@@ -164,6 +164,8 @@ impl Repo {
 pub const USERS_ALONE: &str = "only the user adds a worktree";
 /// Why a client's request deletes none: a removed directory cannot be brought back.
 pub const DELETE_USERS: &str = "only the user deletes a worktree";
+/// Why a client's request locks or unlocks none: an unlocked one may be deleted.
+pub const LOCK_USERS: &str = "only the user locks or unlocks a worktree";
 /// Why a worktree is not deleted now.
 pub const TERMINAL_IN: &str = "A terminal is in it: close its panes first";
 pub const TASK_IN: &str = "A task works in it: mark it done or dismiss it first";

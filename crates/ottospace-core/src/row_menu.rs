@@ -4,7 +4,7 @@
 //! No item has a letter: a key meant for what is behind the menu must never delete.
 //! Today a workspace's row and its tabs' rows have one, a temporary workspace's item on the top
 //! row (Keep), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
-//! row of the Repos section (a right click: Delete worktree…), and the Repos section's + (Local
+//! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
 //! runner's models, `Model::talk_models`); another row gets one by naming its
@@ -36,6 +36,9 @@ pub enum Item {
     Resume,
     /// A linked worktree's directory, after a question (`Confirm::delete`). Its branch stays.
     DeleteWorktree,
+    /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
+    LockWorktree,
+    UnlockWorktree,
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
     LocalFolder,
     FromGitHub,
@@ -90,6 +93,8 @@ impl Item {
             Item::Pause => "pause",
             Item::Resume => "resume",
             Item::DeleteWorktree => "delete_worktree",
+            Item::LockWorktree => "lock_worktree",
+            Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
             Item::SlotKeep => "slot_keep",
@@ -124,6 +129,8 @@ impl Item {
             Item::Pause => "Pause",
             Item::Resume => "Resume",
             Item::DeleteWorktree => "Delete worktree…",
+            Item::LockWorktree => "Lock worktree",
+            Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
             Item::SlotKeep => "Create slot…",
@@ -223,10 +230,13 @@ impl Model {
                 &[Item::Rename, Item::Keep, Item::Delete]
             }
             // Any checkout: its explorer, and its change (`review`); a linked worktree, never a
-            // repository's own folder: delete it.
+            // repository's own folder: delete it, and lock or unlock it.
             MenuOf::Row(ListRow::Repo(path)) => {
                 let mut items = Vec::new();
-                items.extend(self.linked_worktree(path).map(|_| Item::DeleteWorktree));
+                if let Some((_, worktree)) = self.linked_worktree(path) {
+                    let lock = if worktree.locked { Item::UnlockWorktree } else { Item::LockWorktree };
+                    items.extend([Item::DeleteWorktree, lock]);
+                }
                 items.push(Item::ExplorerHere);
                 items.push(Item::Review);
                 return items;
@@ -411,6 +421,9 @@ impl Model {
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
+            (MenuOf::Row(ListRow::Repo(path)), Item::LockWorktree | Item::UnlockWorktree) => {
+                return Some(Action::WorktreeLock { path: path.clone(), lock: *item == Item::LockWorktree });
+            }
             // Keep and Edit stand for the dialog: the shell reads the app's windows for its look.
             (MenuOf::Pane(pane), Item::SlotKeep | Item::SlotEdit) => {
                 return Some(Action::SlotDialogOpen { pane: *pane, look: crate::slot::Look::default() });
@@ -481,6 +494,7 @@ impl Model {
             Action::WorkbookKeep { workbook } => self.workbook_keep(workbook),
             action @ (Action::ListenPause { .. } | Action::ListenResume { .. }) => self.listen_act(action, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
+            Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),

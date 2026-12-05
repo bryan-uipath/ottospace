@@ -2397,6 +2397,11 @@ pub enum Action {
     WorktreeDelete {
         path: String,
     },
+    /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
+    WorktreeLock {
+        path: String,
+        lock: bool,
+    },
     /// ⌘⇧R: collapse the drawer into its rail, or open it again (the conversation, else the transcript).
     TalkToggle,
     /// The user's click outside the side overlays and their rails: each closes.
@@ -3250,6 +3255,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoFold { .. }
@@ -3899,6 +3905,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoFold { .. }
@@ -4423,6 +4430,13 @@ pub enum Effect {
         repo: String,
         path: String,
         force: Option<String>,
+    },
+    /// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of the linked
+    /// worktree at `path`, of the repository at `repo`; then the list read again.
+    LockWorktree {
+        repo: String,
+        path: String,
+        lock: bool,
     },
     /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
     Seal {
@@ -6260,6 +6274,7 @@ impl Model {
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } => Some(repos::DELETE_USERS),
+            Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(Confirm::destroys) => {
                 Some(repos::DELETE_USERS)
             }
@@ -7265,6 +7280,7 @@ impl Model {
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
+            Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -13604,6 +13620,7 @@ mod tests {
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
         Action::WorktreeDelete { .. },
+        Action::WorktreeLock { .. },
         Action::LocalDay { .. },
         Action::TalkToggle,
         Action::OverlayDismiss,
@@ -14111,6 +14128,7 @@ mod tests {
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
+            Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
             Action::TalkToggle,
             Action::OverlayDismiss,
@@ -15015,6 +15033,7 @@ mod tests {
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -23389,6 +23408,7 @@ mod tests {
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

@@ -578,6 +578,14 @@ impl Model {
         self.confirm = Some(super::Confirm { delete: Some(path), ..super::Confirm::default() });
     }
 
+    /// Lock worktree or Unlock worktree: git locks or unlocks a listed linked one, if not so already.
+    pub(crate) fn worktree_lock(&mut self, path: String, lock: bool, effects: &mut Vec<Effect>) {
+        let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
+        if worktree.locked != lock {
+            effects.push(Effect::LockWorktree { repo: repo.path.clone(), path, lock });
+        }
+    }
+
     /// Yes to "Delete this worktree?": git removes it, without `--force`; its branch stays.
     pub(crate) fn worktree_delete(&mut self, path: String, effects: &mut Vec<Effect>) {
         if !self.deletable(&path) {
