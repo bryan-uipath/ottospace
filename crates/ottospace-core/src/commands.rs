@@ -83,6 +83,15 @@ macro_rules! commands {
                     _ => None,
                 }
             }
+
+            /// The flag that retires it: on, it is not listed, nor is its menu item.
+            pub fn retired_by(self) -> Option<Feature> {
+                match self {
+                    // Workspaces are switched with ⌘P and the Tasks tab (`docs/ai/pane-tabs.md`).
+                    Command::NextSpace | Command::PrevSpace => Some(Feature::PaneTabs),
+                    _ => None,
+                }
+            }
         }
     };
 }
@@ -197,7 +206,7 @@ pub struct Palette {
     pub tasks: Option<Vec<TaskChoice>>,
     /// Features…: the flags, each with whether it is on, not commands.
     pub features: Option<Vec<FeatureChoice>>,
-    /// The commands of features that are off: not listed.
+    /// The commands of features that are off, or retired by one on: not listed.
     #[serde(skip)]
     pub hidden: Vec<Command>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.

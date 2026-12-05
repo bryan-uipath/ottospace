@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins' | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`) |
 
 Rules:
@@ -124,14 +124,15 @@ Design note: `docs/ai/attention/plan.md`.
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
   (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
   so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
-  (the full suite there), `--ci-size` at CI's window. It builds first, then takes the machine's one
-  e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
+  (the full suite there), `--smoke` the smoke set alone, `--ci-size` at CI's window. It builds
+  first, then takes the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
   a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
   smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
   of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
   `scripts/e2e-for --check` fails on a source file the table does not know.
-- **A pull request merged on local evidence** first runs `scripts/e2e-for --run --wait --ci-size`
-  and pastes its summary in the pull request.
+- A pull request merges on the smoke set alone, `scripts/e2e-for --smoke --run --wait --ci-size`
+  (five tests; docs alone run none): main's run and the nightly one catch the rest (see "CI"), and
+  a red main is fixed before more lands.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with
   `support::temp`, removed when it ends; a unit test holds a guard that removes its folder on
   drop. `a_test_leaves_nothing_in_the_temp_dir` checks it.
@@ -166,6 +167,8 @@ Design note: `docs/ai/attention/plan.md`.
   bytes) is the Mac's load the status bar says with `system_usage`, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
+- `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
+  section reads, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
@@ -531,15 +534,11 @@ Design note: `docs/ai/attention/plan.md`.
   `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
-  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is the summary of a local `scripts/e2e-for --run --wait --ci-size` run pasted in the body, or a green `pr-e2e` run (`pr-e2e-apps` for hosting, parking or adopting windows).
+  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is a local smoke run's summary (`scripts/e2e-for --smoke --run --wait --ci-size`). More is optional: `scripts/e2e-for --run --wait --ci-size`, or `pr-e2e` (`pr-e2e-apps` for hosting, parking or adopting windows).
 - **An agent merges its own pull request once it is validated**, without asking: it marks the draft
-  ready and squash-merges when all four hold, on its latest commit:
-  1. Its local `scripts/e2e-for --run --wait --ci-size` summary is green and pasted in the body. After
-     `main` is merged in, a judgment call: it runs again when `main` brought changes to the files the
-     change touches or to their tests (`e2e.rs`'s helpers too), or a conflict took more than keeping
-     each side's lines. Otherwise only the smoke set: `scripts/e2e-for HEAD --run --wait --ci-size`
-     on the merged, clean tree (an empty diff picks just `smoke:`), its summary pasted beside the
-     earlier one, which stays; none for a change whose own run picked none.
+  ready and squash-merges when all four hold, on its latest commit, and main is not red:
+  1. Its smoke run (`scripts/e2e-for --smoke --run --wait --ci-size`) is green, its summary in the
+     body. Not run again after `main` is merged in.
   2. Its evidence (before and after pictures, or the command's output) is in the body.
   3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
      body pastes that job's own test run locally instead.
@@ -549,15 +548,18 @@ Design note: `docs/ai/attention/plan.md`.
   Only a pull request the agent opened for the user; never another author's, never a force-push or
   a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
-- **`ready-to-land`** (a label) says the author's part is done on the latest commit: its evidence
-  is in the body, its checks are green and its xreview is done (2, 3 and 4 above), no judgment call
-  waits for the person, and the e2e tests the change adds or changes pass. The author adds it
-  (xreview does, at its end) and removes it before pushing again. A lander, while one runs, takes
-  the labelled pull requests the user's agents opened, oldest first, and says so in a comment: it
-  merges `main` in and pushes that, runs 1 on that tree, and squash-merges that commit once its
-  checks are green. On red or a conflict it removes the label and says why in a comment, never
-  fixing. A pull request no lander has taken, or one a lander sent back, is its author's to validate
-  and merge, as above: the author removes the label first.
+- **`ready-to-land`** (a label) says the author's part is done on the latest commit: 2 to 4 above
+  hold, no judgment call waits for the person, and the e2e tests the change adds or changes pass.
+  The author adds it when its xreview is done and those hold (`gh pr edit <n> --add-label
+  ready-to-land`), and removes it before pushing again.
+- **A lander** (the `land` skill, one per machine) merges the user's agents' pull requests to `main`,
+  oldest first: each labelled `ready-to-land`, and each unlabelled one whose xreview is done in its
+  body, with no judgment call waiting, its last push over 15 minutes old. It says so in a comment,
+  runs the smoke set on the latest commit (unless the body has that commit's summary), and
+  squash-merges that commit while it merges cleanly, its checks are green and main is not red.
+  A stacked pull request lands after its base. On red or a conflict it removes the label and says
+  why in a comment, never fixing. A pull request no lander has taken, or one a lander sent back, is
+  its author's to validate and merge, as above: the author removes the label first.
 
 ## Install scripts
 

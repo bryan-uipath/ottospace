@@ -21,6 +21,7 @@ const APPS_SECTION: (&str, &str) = ("OTTOSPACE_FEATURES", "apps_section");
 const BOTH: (&str, &str) = ("OTTOSPACE_FEATURES", "marks,apps_section");
 const PROJECTS: (&str, &str) = ("OTTOSPACE_FEATURES", "projects");
 const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
+const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const DECISION_SOURCES: (&str, &str) = ("OTTOSPACE_FEATURES", "decision_sources");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
@@ -74,6 +75,8 @@ impl Otto {
             .env_remove("OTTOSPACE_HOME")
             // Every feature as by default, unless the test names its flags.
             .env_remove("OTTOSPACE_FEATURES")
+            // Never read skills unless the test names a home of its own.
+            .env_remove("OTTOSPACE_SKILLS_HOME")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
@@ -250,7 +253,9 @@ fn a_panes_tab_strip_shows_and_closes_its_tabs() {
     assert_eq!((pane_ids(&reply), &reply["state"]["stacks"]), (vec![2], &json!([])));
     assert_eq!(otto.control_opt("pane-tab:2"), None, "no strip");
     // A tab kept behind, dragged by its tab under another pane: a frame between each step, as a
-    // hand gives, and it goes there; its pane shows the tab left.
+    // hand gives, and it goes there; its pane shows the tab left. The lone empty 2 is filled by the
+    // first split (as ⌘D fills a lone empty place), then 3 beside it.
+    otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "focus", "pane": 2}));
     otto.call(json!({"cmd": "pane_tab_new"}));
@@ -294,6 +299,32 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
     let reply = otto.user_key("cmd-w");
     assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2], &json!(2)));
     otto.bounds(&[1, 2]);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
+    let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    for _ in 0..3 {
+        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    }
+    // Drawn: Home's icon and the selected workspace; the others are reached with ⌘P and Tasks.
+    let drawn = |reply: &Value| -> Vec<usize> {
+        let rects = reply["space_rects"].as_array().cloned().unwrap_or_default();
+        rects.iter().enumerate().filter(|(_, r)| !r.is_null()).map(|(place, _)| place).collect()
+    };
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let before = otto.drawn();
+    let at = selected(&before).expect("a workspace selected");
+    assert_eq!((before["spaces"].as_array().map(Vec::len), drawn(&before)), (Some(4), vec![0, at]));
+    // The space keys are retired: they select nothing.
+    for key in ["cmd-ctrl-]", "cmd-ctrl-[", "cmd-ctrl-1"] {
+        assert_eq!(selected(&otto.user_key(key)), Some(at), "{key}");
+    }
+    let other = if at == 1 { 2 } else { 1 };
+    otto.call(json!({"cmd": "select_space", "index": other}));
+    assert_eq!(drawn(&otto.drawn()), [0, other]);
 }
 
 #[test]
@@ -18226,6 +18257,30 @@ fn transcripts_are_absent_with_the_flag_off_and_silent_with_no_source() {
     assert_eq!((&key["state"]["listen"], &key["notice"]), (&Value::Null, &json!("focus an app pane to transcribe it")));
 }
 
+/// With tabs in panes the top row draws the selected workspace alone: the heard pane's space, not
+/// drawn, puts its dot on Home's icon.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_home() {
+    let fixture = support::temp(&format!("ottospace-e2e-listen-fixture-header-{}", std::process::id()));
+    std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
+    let home = user_folder("listen-header", r#"{"repos": [], "restore_layout": false}"#);
+    let env = [
+        ("OTTOSPACE_FEATURES", "transcripts,pane_tabs"),
+        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("listen-header", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-ctrl-t");
+    otto.listen_rect("listen-header:1");
+    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    let drawn = otto.drawn();
+    let ids = drawn["listen_rects"].as_object().map(|ids| ids.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let dots: Vec<String> = ids.into_iter().filter(|id| id.starts_with("listen-dot")).collect();
+    assert_eq!(dots, ["listen-dot:space:0"], "{}", drawn["listen_rects"]);
+}
+
 /// The owner: "The Zoom workspace tab doesn't show 'recording' when selected". The pane heard
 /// has a dot in its header, on its space in the top row and on its tab, selected or not; the
 /// user's click on a dot (not a client's) brings the pane back.
@@ -23318,6 +23373,93 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     assert!(reply.to_string().contains("feature off: routines"), "{reply}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_opens_one() {
+    // A made-up home: a skill of any agent's, Claude's own and a link to the shared one, Codex's,
+    // a plugin's; and a listed repository with a skill of its own.
+    let root = support::temp(&format!("ottospace-e2e-skills-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let root = {
+        std::fs::create_dir_all(&root).unwrap();
+        root.canonicalize().unwrap()
+    };
+    let (home, repo) = (root.join("home"), root.join("app"));
+    let skill = |dir: PathBuf, name: &str| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\ndescription: Made up.\n---\n")).unwrap();
+    };
+    skill(home.join(".agents/skills/made-up-shared"), "made-up-shared");
+    skill(home.join(".claude/skills/made-up-tidy"), "made-up-tidy");
+    std::os::unix::fs::symlink(home.join(".agents/skills/made-up-shared"), home.join(".claude/skills/made-up-shared"))
+        .unwrap();
+    skill(home.join(".codex/skills/made-up-review"), "made-up-review");
+    let plugin = root.join("plugin");
+    skill(plugin.join("skills/made-up-lint"), "made-up-lint");
+    let installed = json!({"version": 2, "plugins": {"tools@made-up": [{"scope": "user", "installPath": plugin}]}});
+    std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+    std::fs::write(home.join(".claude/plugins/installed_plugins.json"), installed.to_string()).unwrap();
+    fake_repo(&repo);
+    skill(repo.join(".claude/skills/made-up-repo"), "made-up-repo");
+    let (home_s, repo_s) = (home.to_str().unwrap(), repo.to_str().unwrap());
+    let env = [("OTTOSPACE_SKILLS_HOME", home_s), ("OTTOSPACE_REPOS", repo_s), SKILLS];
+    let otto = Otto::launch_with("skills-1", &env);
+
+    // On, nothing read before the section opens.
+    assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"], json!({"on": true, "workspace": false, "rows": []}));
+    otto.call(json!({"cmd": "section", "section": "skills"}));
+    let drawn = |o: &Otto, n: usize| {
+        let bar = o.call(json!({"cmd": "state"}))["skills_bar"].clone();
+        let rows = bar["rows"].as_array()?.clone();
+        (rows.len() == n && rows.iter().all(|row| !row["row"].is_null())).then_some((bar, rows))
+    };
+    let (_, rows) = otto.wait_for("five skills drawn", |o| drawn(o, 5));
+    let kinds: Vec<(&str, &str, bool)> = rows
+        .iter()
+        .map(|r| (r["runner"].as_str().unwrap(), r["scope"].as_str().unwrap(), r["linked"] == true))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("agents", "global", false),
+            // By name: the link to the shared one, then Claude's own.
+            ("claude", "global", true),
+            ("claude", "global", false),
+            ("codex", "global", false),
+            ("plugins", "global", false),
+        ]
+    );
+    let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up"), "no name in the state");
+
+    // A tab in the repository: its skill listed first under Claude, as the workspace's.
+    otto.call(json!({"cmd": "open_repo", "path": repo_s}));
+    let (bar, rows) = otto.wait_for("the workspace's skill drawn", |o| drawn(o, 6));
+    assert_eq!(bar["workspace"], true);
+    assert_eq!((rows[1]["runner"].as_str(), rows[1]["scope"].as_str()), (Some("claude"), Some("workspace")));
+
+    // A click on Codex's skill opens its SKILL.md in a viewer.
+    otto.click(at(rect(&rows[4]["row"]), 0.3, 0.5), 1);
+    let file = home.join(".codex/skills/made-up-review/SKILL.md").to_string_lossy().into_owned();
+    otto.wait_for("the skill's file open", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": file})).then_some(())
+    });
+    drop(otto);
+
+    // The flag off: no cell, and the section answers so.
+    let otto = Otto::launch_with("skills-2", &[("OTTOSPACE_SKILLS_HOME", home_s)]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "skills"}).to_string());
+    assert!(reply.to_string().contains("feature off: skills"), "{reply}");
+    drop(otto);
+    // No home named: none read, no cell.
+    let otto = Otto::launch_with("skills-3", &[SKILLS]);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

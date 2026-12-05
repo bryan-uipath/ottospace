@@ -1734,6 +1734,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Experimental | off | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. Sends the task's text to that model |
+| `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 
 - `marks` off: no Marks cell or section, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,
@@ -1904,6 +1905,22 @@ names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 rout
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
 `bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
 [routines.md](ai/routines.md)).
+
+### Skills
+
+With `skills` on, Skills on the rail, under Repos, lists the skills your agents can load: each
+folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
+Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
+workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
+you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
+per runner (Agents, Claude, Codex, Claude plugins); in each, the workspace's first (`workspace` on
+the row), then the global ones, by name. A skill listed through a link (`~/.codex/skills/x` →
+`~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
+the description and file. A click or ↵ opens its `SKILL.md` in a viewer. Read only while the section
+is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 600
+skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a folder) and each row's
+`runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
+`OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
 ### Code city
 

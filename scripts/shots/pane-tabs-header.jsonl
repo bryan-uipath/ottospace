@@ -1,0 +1,8 @@
+# Pane tabs (flag `pane_tabs`), the top row: three workspaces made with the top row's +. With the
+# flag it draws Home's icon and the selected workspace alone; without it (the base), every pill.
+# The flag is on in home/settings.json: a base that does not know it warns and runs on.
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"settle":500}
+{"shot":"top-row"}

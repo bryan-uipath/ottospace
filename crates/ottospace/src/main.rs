@@ -149,6 +149,7 @@ mod scrollbar;
 mod seal;
 mod sessions;
 mod signal_pipe;
+mod skills;
 mod slide;
 mod slot_icon;
 mod slot_panes;
@@ -613,6 +614,7 @@ impl AssetSource for Assets {
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
+            "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -761,8 +763,9 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 8] = [
+const SECTIONS: [(Section, &str, &str); 9] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
+    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
@@ -818,6 +821,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Skills section, by its place in the list.
+    Skill(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -1367,6 +1372,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads the skills folders while the Skills section is open.
+    skills: skills::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1924,6 +1931,7 @@ impl Workspace {
                         this.tick_prs(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_skills(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -2149,6 +2157,7 @@ impl Workspace {
             prs: prs::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            skills: skills::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -4996,6 +5005,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Skills section (`skills`): `on` while there is a home, `workspace` while the
+            // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
+            "skills_bar": self.skills_bar(),
             // Decisions filed from any source (`decision_sources`), null with the flag off: `open`,
             // `to_sort`, and each one's id, source, `via`, triage, status, revision, times and counts
             // of options and evidence. Never its words: `decision` gives those, labelled untrusted.
@@ -5994,10 +6006,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // ⌘⌃1..⌘⌃9 select a space of the top row.
+        // ⌘⌃1..⌘⌃9 select a space of the top row; retired by tabs in panes, they do nothing.
         if let Some(digit) = digit.filter(|_| m.platform && m.control && !m.alt && !m.shift) {
-            self.key_used(Binding::SpaceNumber);
-            self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            if self.model.binding_on(Binding::SpaceNumber) {
+                self.key_used(Binding::SpaceNumber);
+                self.dispatch(Action::SpaceSelect { index: digit - 1 }, self.input, window, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -6667,6 +6681,13 @@ impl Workspace {
             Some(Section::Apps) => return Some(self.apps_child(at)),
             // The offer to put a mark back, if it shows, is above the rows.
             Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
+            // A heading over each runner's skills, drawn among the rows.
+            Some(Section::Skills) => {
+                let listed = &self.model.skills.listed;
+                let headings = listed.iter().take(at + 1).enumerate();
+                let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
+                return Some(at + headings);
+            }
             _ => return Some(at),
         }
         // The offer to undo, if it shows; how to add a task, if none is listed; then the headings
@@ -7508,6 +7529,7 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         let width = self.slides.sidebar;
@@ -8975,7 +8997,9 @@ impl Workspace {
         // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
+        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        let header = self.on(Feature::PaneTabs);
+        let others = shown.iter().filter(|space| !header && space.of != selected && space.of != Owner::Home).count();
         let titled = usize::from(selected != Owner::Home);
         let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
         let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
@@ -9033,8 +9057,9 @@ impl Workspace {
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
-            let heard = dots
-                .contains(&ottospace_core::listen::Dot::Space(of.clone()))
+            // As the header, Home's icon carries the dot of a space not drawn.
+            let heard = (dots.contains(&ottospace_core::listen::Dot::Space(of.clone()))
+                || (header && dot_in_more && of == Owner::Home))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
@@ -9184,8 +9209,8 @@ impl Workspace {
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed.
-                .when(of != Owner::Home && !renaming, |d| {
+                // Home's is not carried: nothing goes before it. Nor one whose name is typed, nor the header's.
+                .when(of != Owner::Home && !renaming && !header, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -9245,7 +9270,8 @@ impl Workspace {
                 .child(
                     self.controls.mark_key(
                         format!("space:{place}"),
-                        number_key(Binding::SpaceNumber, place + 1).filter(|_| !on),
+                        number_key(Binding::SpaceNumber, place + 1)
+                            .filter(|_| !on && self.model.binding_on(Binding::SpaceNumber)),
                     ),
                 )
                 .children(bar)
@@ -10578,9 +10604,15 @@ impl Workspace {
                 this.dispatch(Action::PaletteTasks, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevSpace, window, cx| {
+                if !this.model.binding_on(Binding::NextSpace) {
+                    return;
+                }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {

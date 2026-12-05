@@ -861,6 +861,25 @@ mod tests {
         assert_eq!(m.key_use.score(Binding::MarkNumber, T0), 1.0);
     }
 
+    /// Tabs in panes retire the workspace keys: not counted, listed or in the palette.
+    #[test]
+    fn tabs_in_panes_retire_the_workspace_keys() {
+        use crate::features::{Feature, Features};
+        use crate::model::{Action, Model, Origin};
+        let mut m = Model::default();
+        for on in [true, false] {
+            let features = Features::all().with(Feature::PaneTabs, on);
+            m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+            for binding in [Binding::NextSpace, Binding::SpaceNumber] {
+                assert_eq!(m.binding_on(binding), !on, "{binding:?}");
+            }
+            m.update(Action::PaletteOpen.sent_by(Origin::User));
+            let hidden = m.palette.as_ref().map(|p| p.hidden.clone()).unwrap_or_default();
+            assert_eq!(hidden.contains(&Command::NextSpace), on);
+            m.update(Action::ClosePalette.sent_by(Origin::User));
+        }
+    }
+
     /// Ids are the command's own where a binding is one command's: one source for names.
     #[test]
     fn a_command_counts_for_one_binding_and_ids_follow_the_commands() {
