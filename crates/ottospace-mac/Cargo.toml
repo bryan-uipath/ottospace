@@ -14,7 +14,7 @@ ottospace-core = { path = "../ottospace-core" }
 objc2-core-foundation = { version = "0.3", features = ["CFString", "CFLocale", "CFDictionary", "CFNumber", "CFArray", "CFCGTypes"] }
 objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIElement", "AXError", "AXValue", "AXValueConstants"] }
 # macos_14_0: one-off screenshots (corner radius measurement).
-screencapturekit = { version = "11", features = ["macos_14_0"] }
+screencapturekit = { version = "12", features = ["macos_14_0"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSRunningApplication", "NSResponder", "NSEvent", "NSScreen", "NSView", "NSWindow", "NSApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "NSWorkspace", "NSAccessibility", "NSPasteboard", "NSPasteboardItem", "objc2-core-graphics", "NSBezierPath", "NSColor", "NSFont", "NSStringDrawing", "NSAttributedString", "NSControl", "NSButton", "NSAlert", "NSTextField", "NSText", "NSCell", "NSSound", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "objc2-core-foundation", "objc2-quartz-core"] }
 # ⌘⌘'s event monitor takes a block.
 block2 = "0.6"

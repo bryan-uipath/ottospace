@@ -8,8 +8,8 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
     MenuItem::action(name, action)
 }
 
-/// The menu bar.
-pub fn app_menus() -> Vec<Menu> {
+/// The menu bar. A feature that is off has no item.
+pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let transcribe = [
         MenuItem::separator(),
         item("Start or Stop Transcribing", listen::Transcribe),
@@ -23,6 +23,7 @@ pub fn app_menus() -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
+    let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -77,6 +78,7 @@ pub fn app_menus() -> Vec<Menu> {
             name: "View".into(),
             items: [
                 item("Open or Collapse the Sidebar", SidebarToggle),
+                item("Pin or Float the Sidebar", SidebarPin),
                 item("Drive the Bar with the Keyboard", ListMode),
                 item("Label the Controls", SneakMode),
                 item("Fill the Whole Display", FillDisplay),
@@ -99,11 +101,11 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Previous Tab", PrevTab),
                 item("Zoom Out or In", zoom::ZoomToggle),
             ])
+            .chain([MenuItem::separator(), item("Go to Home", GoHome)])
+            // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
+            .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
+            .chain((!pane_tabs).then(|| item("Previous Tab Group", PrevSpace)))
             .chain([
-                MenuItem::separator(),
-                item("Go to Home", GoHome),
-                item("Next Tab Group", NextSpace),
-                item("Previous Tab Group", PrevSpace),
                 item("Next in the Drawer's Rail", NextChat),
                 item("Previous in the Drawer's Rail", PrevChat),
                 item("Hide", HideSpace),
@@ -122,6 +124,8 @@ pub fn app_menus() -> Vec<Menu> {
             .chain([
                 item("New Web Page", crate::commands::NewWebPage),
                 item("New Web Page Below", crate::commands::NewWebPageBelow),
+                item("Inspect Page", crate::commands::WebTools),
+                item("Inspect Page Below", crate::commands::WebToolsBelow),
                 item("Mark Pane", MarkPane),
             ])
             .chain([
