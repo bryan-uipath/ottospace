@@ -4729,7 +4729,8 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
-    let otto = Otto::launch("pin");
+    // No slide: the pin is read where it comes to rest.
+    let otto = Otto::launch_with("pin", &OVERLAYS);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     let closed = otto.bounds(&[1])[0];
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -4742,12 +4743,13 @@ fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
     assert_eq!((&reply["state"]["sidebar_pinned"], &reply["state"]["sidebar"]), (&json!(true), &json!("tasks")));
     // A click in it is on the rails: its list keeps the keyboard.
     assert_eq!(reply["mode"], "list");
-    // Beside the panes: pane 1 starts at the bar's edge, where the bar ends.
+    // Beside the panes: pane 1 is as far from the bar's end as it was from the rail, where the bar starts.
     let width = otto.drawn()["state"]["sidebar_width"].as_f64().unwrap_or_default();
     let docked = otto.bounds(&[1])[0];
     let bar = rect(&otto.drawn()["overlays"]["sidebar"]);
     assert!((docked[0] - closed[0] - width).abs() < 1.5, "{closed:?} → {docked:?}, {width} wide");
-    assert!((bar[0] + bar[2] - docked[0]).abs() < 1.5, "the bar {bar:?} ends where pane 1 {docked:?} starts");
+    let gap = (docked[0] - bar[0] - bar[2], closed[0] - bar[0]);
+    assert!((gap.0 - gap.1).abs() < 1.5, "the bar {bar:?}, pane 1 {closed:?} → {docked:?}: gaps {gap:?}");
     // A client's ⌘⇧L would move the panes: refused.
     otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}));
     assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
