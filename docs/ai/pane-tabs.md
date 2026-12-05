@@ -186,6 +186,10 @@ never an origin of its own.
 3. Shell: the stack's tab strip, its clicks and drags; state `panes[n].stack`, `stacks`; the
    requests in `control.rs`, `skill/guide.md`, `sdk/` (`client.ts`, `types.ts`, `parse.ts`,
    `requests.jsonl`); e2e.
+   As built (`crates/ottospace/src/pane_tabs.rs`): the strip takes the title's place in the
+   header; a tab's press shows and focuses it (`Focus`), its × closes it as the header's does, a
+   drag carries it as a header drag carries its pane. State: `stacks` alone (no `panes[n].stack`:
+   a pane's stack is the one listing it). Request: `pane_tab_new`.
 4. Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
    version 1 migration.

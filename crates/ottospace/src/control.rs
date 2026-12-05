@@ -107,6 +107,8 @@ pub enum Request {
     },
     /// A new tab of Workspace, selected.
     NewTab,
+    /// With `pane_tabs`: a new, empty tab in the focused pane, shown; what it showed is kept behind it.
+    PaneTabNew,
     /// Selects a tab by its index in `state.tabs`, and with it its space (a hidden one comes back).
     SelectTab {
         index: usize,
@@ -989,6 +991,7 @@ pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'stati
         | Request::MarkRemove { .. }
         | Request::MarkRename { .. } => Feature::Marks,
         Request::ListenEnd { .. } => Feature::Transcripts,
+        Request::PaneTabNew => Feature::PaneTabs,
         Request::DecisionFile { .. }
         | Request::DecisionWithdraw { .. }
         | Request::Decision { .. }

@@ -37,6 +37,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.section({ section: "tasks" }),
   (c) => c.picker({ axis: "down", new_tab: true }),
   (c) => c.newTab(),
+  (c) => c.paneTabNew(),
   (c) => c.selectTab({ index: 0 }),
   (c) => c.cycleTab({ delta: 1 }),
   (c) => c.selectSpace({ index: 1 }),
