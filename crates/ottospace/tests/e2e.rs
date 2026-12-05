@@ -360,6 +360,39 @@ fn a_tab_kept_behind_is_kept_behind_after_a_restart() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The tabs of workbooks (not Home's) in a reply's state.
+fn workbook_tabs(reply: &Value) -> usize {
+    let tabs = reply["state"]["tabs"].as_array().cloned().unwrap_or_default();
+    tabs.iter().filter(|tab| tab["space"]["kind"] == "workbook").count()
+}
+
+/// Tabs in panes (`pane_tabs`): a workspace kept with two top-row tabs comes back, the flag on,
+/// as one layout: the first tab's terminal kept behind the focused pane of the second, on show.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_workspaces_second_tab_folds_into_its_pane() {
+    let home = user_folder("pane-tabs-fold", r#"{"repos": [], "workbook_scrollback_lines": 0}"#);
+    let home_env = ("OTTOSPACE_HOME", home.to_str().unwrap());
+    {
+        let mut otto = Otto::launch_with("pane-tabs-fold-1", &[home_env, ("OTTOSPACE_FEATURES", "")]);
+        otto.user_key("cmd-t");
+        otto.call(json!({"cmd": "split", "axis": "right"}));
+        otto.user_key("cmd-t");
+        let reply = otto.call(json!({"cmd": "split", "axis": "right"}));
+        assert_eq!((pane_ids(&reply).len(), workbook_tabs(&reply)), (2, 2), "{reply}");
+        otto.call(json!({"cmd": "quit"}));
+        exits(&mut otto);
+    }
+    let otto = Otto::launch_with("pane-tabs-fold-2", &[home_env, ("OTTOSPACE_FEATURES", "pane_tabs")]);
+    let again = otto.call(json!({"cmd": "state"}));
+    let stacks = again["state"]["stacks"].as_array().cloned().unwrap_or_default();
+    assert_eq!((pane_ids(&again).len(), workbook_tabs(&again), stacks.len()), (2, 1, 1), "{again}");
+    // The tab on show at the quit (the second, terminal 2) kept; the first's terminal behind it.
+    assert_eq!((&stacks[0]["shown"], &stacks[0]["tabs"]), (&json!(2), &json!([2, 1])), "{again}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn focus_and_close_follow_the_layout() {
