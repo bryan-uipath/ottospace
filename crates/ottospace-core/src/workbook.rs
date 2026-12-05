@@ -1004,7 +1004,7 @@ impl Model {
 
     /// Saves the tab on show: updates its tab of the workbook it came from (the old one is
     /// offered back), or adds it to the workbook whose space it is in, else adds a workbook of
-    /// that tab, named for it, and starts typing its name. `uid`: a new one's file name.
+    /// that tab, named for it. `uid`: a new one's file name.
     pub(crate) fn workbook_save(&mut self, uid: String, read: Read, effects: &mut Vec<Effect>) {
         let Ok(record) = self.workbook_record(self.active, read.0, read.1) else { return };
         let Some((tab, title)) = self.tabs.get(self.active).map(|tab| (tab.id, tab.title.clone())) else { return };

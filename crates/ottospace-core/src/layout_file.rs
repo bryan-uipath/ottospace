@@ -247,9 +247,12 @@ fn empty_unknown_kinds(value: &mut serde_json::Value) {
     }
 }
 
-/// The open section, if this build has it: one it does not (`workbook`, since removed) is none.
+/// The open section: `workbook` (the Workspaces section, since removed) is none; anything else unknown fails.
 fn known_section<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<Section>, D::Error> {
-    Ok(serde_json::from_value(serde_json::Value::deserialize(read)?).ok().flatten())
+    match serde_json::Value::deserialize(read)? {
+        serde_json::Value::String(name) if name == "workbook" => Ok(None),
+        value => serde_json::from_value(value).map_err(serde::de::Error::custom),
+    }
 }
 
 /// The text of `layout.json`.
@@ -1512,6 +1515,8 @@ mod tests {
         assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(None));
         file["section"] = "tasks".into();
         assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(Some(Section::Tasks)));
+        file["section"] = 42.into();
+        assert!(parse(&file.to_string()).is_err());
     }
 
     #[test]

@@ -129,7 +129,7 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 | Save the tab on show | ⌘⇧S. In a workspace: into that one. Elsewhere: as a new one |
 | Save every tab on the bar as one | File ▸ Save All Tabs as Workspace |
 | Update a tab of it after changing it | ⌘⇧S again on that tab. Undo on a toast (six seconds) |
-| Open it | Go-to (⌘P), its name, ↵. Its saved tabs open in order; one already open is kept. None saved: one empty tab |
+| Open it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵. Its saved tabs open in order; one already open is kept. None saved: one empty tab |
 | Rename it | Right click its item on the top row ▸ Rename |
 
 A saved tab keeps the splits, each app, and each terminal's directory, last 500 lines and the command

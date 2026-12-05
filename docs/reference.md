@@ -928,7 +928,7 @@ workspace.
   name (`DRI`, `DRI 2`).
 - **Save again** on a tab that came from a workspace, or was saved into one, updates that tab of
   it. A toast says what it kept, with Undo, for six seconds.
-- **Open**: go-to (⌘P), its name, ↵. Its space comes back on the top row, selected. Each of
+- **Open**: go-to (⌘P, then ⌫ in a checkout: its files come first), its name, ↵. Its space comes back on the top row, selected. Each of
   its saved tabs that is not open opens in a new tab, in order, and the
   first is selected; a tab of it that is open already is kept, not opened twice. With none saved
   and none open it gets one empty tab. A workspace of
