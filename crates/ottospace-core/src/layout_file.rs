@@ -1008,18 +1008,20 @@ mod tests {
         assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 2, "both terminals");
         // Written again: the same file.
         assert_eq!(write(&r.layout_file(&[(1, "/code/a".into()), (3, "/code/b".into())], &[], 0)), written);
-        // An app kept behind asks for its window once it shows, not before.
+        // An app kept behind asks for its window at once: parked, as a tab's not on show.
         let mut app = file.clone();
         if let Some(pane) = app.tabs[0].tab.panes.iter_mut().find(|pane| pane.id == 3) {
             let name = "Slack".to_string();
             pane.kind = RecordKind::App { bundle: None, name, title: String::new(), extra: Extra::new() };
         }
         let hosts = |effects: &[Effect]| effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).count();
-        let (mut r, effects) = restored(&m, app, &[], false);
+        let (r, effects) = restored(&m, app, &[], false);
         let behind = r.stacks.first().and_then(|stack| stack.tabs.iter().find(|id| **id != stack.shown).copied());
-        assert_eq!(hosts(&effects), 0);
-        let effects = r.update(Action::Focus { pane: behind.unwrap_or_default() });
-        assert_eq!(hosts(&effects), 1);
+        let into = effects.iter().find_map(|e| match e {
+            Effect::HostWindow { into, .. } => *into,
+            _ => None,
+        });
+        assert_eq!((hosts(&effects), into), (1, behind));
         // An older build's reading: no stacks, so the tab on show alone.
         let mut older = file.clone();
         older.tabs[0].tab.stacks.clear();

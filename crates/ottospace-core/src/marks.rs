@@ -1247,15 +1247,10 @@ impl Model {
     /// if its directory is there; the shell is asked for each app's window, terminals first.
     pub(crate) fn retry_unfilled(&mut self, effects: &mut Vec<Effect>) {
         let shown = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
-        // A tab kept behind starts too (its terminal, its file); an app's window waits until it shows.
-        let behind = |empty: &Unfilled| {
-            !matches!(empty.record.kind, RecordKind::App { .. })
-                && self.with_stacked(shown.clone()).contains(&empty.pane)
-        };
+        // Tabs kept behind too: an app's window is parked there, as a tab's not on show.
+        let shown = self.with_stacked(shown);
         let mut hosts = Vec::new();
-        let fill: Vec<Unfilled> =
-            self.marks.unfilled.clone().into_iter().filter(|e| shown.contains(&e.pane) || behind(e)).collect();
-        for empty in fill {
+        for empty in self.marks.unfilled.clone().into_iter().filter(|empty| shown.contains(&empty.pane)) {
             let (pane, gone) = (empty.pane, self.marks.gone(&empty.record));
             match (&empty.record.kind, gone) {
                 (_, Some(why)) => self.unfilled(pane, why),

@@ -11423,3 +11423,37 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
     ])
     .unwrap();
 }
+
+/// A restored tab's app pane, waiting for its window, went behind a new tab; then a diff opened
+/// into it. A window is hosted only into an empty pane.
+#[test]
+fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App {
+                window: 7,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Tab(None),
+            name: None,
+            key: Some('c'),
+            uid: "u3".into(),
+            cwds: vec![(1, "/code/app".into())],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CloseTab { index: Some(0) }.sent_by(Origin::User),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
+        Action::PaneTabNew.sent_by(Origin::User),
+        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(5) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}

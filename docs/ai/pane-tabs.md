@@ -198,7 +198,8 @@ never an origin of its own.
      `stacks`, each pane's tabs by id, and those kept behind in `panes`, in no tree. No version
      2: an older build reads `panes` by the tree, so it opens the shown tabs alone. A stack that
      does not hold together (a file edited by hand) is left out (`TabRecord::stacked`). Restored,
-     a terminal behind starts at once; an app asks for its window when it shows. The flag off
+     a tab behind starts at once: its terminal runs, its app's window is parked, as a tab's
+     not on show. The flag off
      at the restore: splits, as when it is turned off. A tab's mark keeps the shown tabs only,
      until marks move to stacks (4c).
    - 4c: one layout per space; version 1's extra tabs become stacks.
