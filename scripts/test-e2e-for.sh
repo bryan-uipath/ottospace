@@ -153,6 +153,15 @@ check "exits 0" [ "$status" = 0 ]
 check "says it reaches every test" says "(Otto, not a test) reaches every test"
 check "prints the full suite" says "cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e"
 check "lists no test" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 0 ]
+run "$for_" main --smoke
+check "--smoke: the smoke set, not the full suite" picks splits_are_drawn_where_the_layout_says
+check "--smoke: no full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'full suite'" _ "$out"
+git -C "$repo" checkout -q case-docs-and-area
+run "$for_" main --smoke
+check "--smoke: not the area's" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
+git -C "$repo" checkout -q case-docs
+run "$for_" main --smoke
+check "--smoke, docs alone: no test" says "no e2e test is affected"
 git -C "$repo" checkout -q main
 change harness-helper edit "$e2e" 'fn rect(value: &Value) -> [f64; 4] {' $'fn rect(value: &Value) -> [f64; 4] {\n    let _ = 1;'
 run "$for_" main

@@ -124,14 +124,15 @@ Design note: `docs/ai/attention/plan.md`.
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
   (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
   so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
-  (the full suite there), `--ci-size` at CI's window. It builds first, then takes the machine's one
+  (the full suite there), `--smoke` the smoke set alone, `--ci-size` at CI's window. It builds first, then takes the machine's one
   e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
   a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
   smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
   of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
   `scripts/e2e-for --check` fails on a source file the table does not know.
-- A pull request needs no e2e run of the suite to merge: main's run and the nightly one catch a
-  regression (see "CI"), and a red main is fixed before more lands.
+- A pull request merges on the smoke set alone, `scripts/e2e-for --smoke --run --wait --ci-size`
+  (five tests; docs alone run none): main's run and the nightly one catch the rest (see "CI"), and
+  a red main is fixed before more lands.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with
   `support::temp`, removed when it ends; a unit test holds a guard that removes its folder on
   drop. `a_test_leaves_nothing_in_the_temp_dir` checks it.
@@ -531,25 +532,27 @@ Design note: `docs/ai/attention/plan.md`.
   `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
-  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and e2e before merging is optional: a local `scripts/e2e-for --run --wait --ci-size`, or `pr-e2e` (`pr-e2e-apps` for hosting, parking or adopting windows).
+  shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is a local smoke run's summary (`scripts/e2e-for --smoke --run --wait --ci-size`). More is optional: `scripts/e2e-for --run --wait --ci-size`, or `pr-e2e` (`pr-e2e-apps` for hosting, parking or adopting windows).
 - **An agent merges its own pull request once it is validated**, without asking: it marks the draft
-  ready and squash-merges when all three hold, on its latest commit, and main is not red:
-  1. Its evidence (before and after pictures, or the command's output) is in the body.
-  2. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
+  ready and squash-merges when all four hold, on its latest commit, and main is not red:
+  1. Its smoke run (`scripts/e2e-for --smoke --run --wait --ci-size`) is green, its summary in the
+     body. Not run again after `main` is merged in.
+  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
      body pastes that job's own test run locally instead.
-  3. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
+  4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
      calls) listed in the body.
 
   Only a pull request the agent opened for the user; never another author's, never a force-push or
   a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
 - **`ready-to-land`** (a label) says the author's part is done on the latest commit: its evidence
-  is in the body, its checks are green and its xreview is done (1, 2 and 3 above), no judgment call
+  is in the body, its checks are green and its xreview is done (1 to 4 above), no judgment call
   waits for the person, and the e2e tests the change adds or changes pass. The author adds it
   (xreview does, at its end) and removes it before pushing again. A lander, while one runs, takes
   the labelled pull requests the user's agents opened, oldest first, and says so in a comment: it
   squash-merges its latest commit while it merges cleanly, its checks are green and main is not
-  red. On red or a conflict it removes the label and says why in a comment, never fixing. A pull request no lander has taken, or one a lander sent back, is its author's to validate
+  red; a smoke summary missing from the body, it runs one on that commit first. On red or a conflict it removes the label and says why in a comment, never fixing. A pull request no lander has taken, or one a lander sent back, is its author's to validate
   and merge, as above: the author removes the label first.
 
 ## Install scripts
