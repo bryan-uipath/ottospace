@@ -214,8 +214,17 @@ never an origin of its own.
    Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
    version 1 migration.
-5. Conversations as contents; the drawer and its rail removed under the flag, the transcript at
-   the left rail's foot; auto-close by `from_task`.
+5. Split in three:
+   - 5a, as built: auto-close. A space made for a task (`Space::from_task`: true for a space
+     made as a task's, a new worktree's too; a workspace a task binds stays false) closes once
+     the user's step closed a pane of it and left it none, as its last tab's close does
+     (`close_emptied_task_spaces`); a pane moved out closes none. The task stays listed, its row
+     opens it again. A client's close, a shell's exit or a timer's leaves it on show, empty, as
+     does any step emptying another space. No Undo: what it held is closed already.
+     `layout.json` keeps `from_task` per task space; an older file's: no workspace bound.
+   - 5b: conversations as contents (`Kind::Conversation`); a new task's fills its space; the
+     drawer unused under the flag.
+   - 5c: the right rail removed under the flag, the transcript at the left rail's foot.
 6. The new task's animation.
 7. Flag on by default; the old top-row tabs and drawer deleted.
 
