@@ -178,11 +178,11 @@ Known gaps, none blocking:
 | Rule | As built |
 |---|---|
 | Files | A routine run's agent (both launches: native and terminal) gets `$OTTO_VERDICT`, `$OTTO_REPORT`, `$OTTO_REPORT_MD` in `<home>/runs/<routines::run_folder>` (task number and filing time; 0700). A new session removes what an earlier start left; a resume keeps them. The preamble (`Routine::instructions`) asks for them in ottobot's words |
-| Read | `Model::settle_verdicts`: a routine run that went from running to needing the user in a step, with no card of its native agent's waiting, gets `Effect::RoutineVerdictRead`; the shell reads at most 64 KB, plain, no link, and answers `Action::RoutineVerdict { task, text }` (the shell's alone) |
+| Read | `Model::settle_verdicts`: a routine run that went from running to needing the user in a step, where its turn's end is known (its native agent idle, no card or sub-agent waiting; or no agent of it running), gets `Effect::RoutineVerdictRead`; the shell reads at most 64 KB, plain, no link (its folder and `runs` not links either), removes the file (each turn's end reads its own), and answers `Action::RoutineVerdict { task, text }` (the shell's alone) |
 | Parse | `routines::Verdict::read`, ottobot's `Verdict::parse`: `level` (or `severity`, `verdict`), nulls as missing, the summary's first sentence for a missing headline (79 characters, then …), `immediate` with no evidence is `critical`. Kept on the task (`Task::verdict`) |
-| What it does | `normal`: done (`verdict_done`: its agent stopped, off the rail, no Undo; a conversation on show stays open). `critical`: P2, `immediate`: P1, still needing the user. None valid: `Level::Unassessed`, needing the user. Only while it still needs the user and was not put away |
+| What it does | `normal`: done (`verdict_done`: its agent stopped, off the rail, no Undo; a conversation on show stays open, the run on the rail as done until the user moves on). `critical`: P2, `immediate`: P1, still needing the user. None valid: `Level::Unassessed`, needing the user. Only while it still needs the user and was not put away |
 | Shown | The row says `immediate`, `critical` or `no verdict` in place of `needs you`; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
-| Not yet | A terminal run's permission prompt also counts as a turn's end (the session file cannot tell them apart): its read finds no verdict until the run writes one, and the turn's real end reads again |
+| Terminal view | A terminal agent's quiet cannot be told from a permission prompt: its verdict is read when it exits, not at each turn's end |
 
 ### Next: slice 4b, reports and alerts
 

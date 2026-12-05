@@ -23838,8 +23838,11 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     assert_eq!((&row["run"]["state"], &row["run"]["level"]), (&json!("done"), &json!("normal")), "{row}");
     let given = std::fs::read_to_string(record.join("otto_verdict")).unwrap_or_default();
     let runs = home.join("runs").canonicalize().unwrap();
-    let given = Path::new(given.trim()).canonicalize().unwrap();
-    assert!(given.starts_with(&runs), "{given:?}");
+    let given = Path::new(given.trim()).to_path_buf();
+    let folder = given.parent().and_then(|dir| dir.canonicalize().ok());
+    assert!(folder.is_some_and(|dir| dir.starts_with(&runs)), "{given:?}");
+    // Read once: a later turn's end reads its own, never this one's.
+    assert!(!given.exists(), "{given:?} kept");
     let task = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
     assert_eq!(task["verdict"]["headline"], "made-up all green", "{task}");
     otto.wait_for("its agent stopped", |o| {
@@ -23853,7 +23856,7 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let task = list.as_array().and_then(|l| l.iter().find(|t| t["id"] == row["run"]["task"]).cloned());
     let task = task.unwrap_or_default();
-    assert_eq!((&task["priority"], &task["verdict"]["headline"]), (&json!(2), &json!("Made-up red.")), "{task}");
+    assert_eq!((&task["priority"], &task["verdict"]["headline"]), (&json!(2), &json!("Made-up red")), "{task}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

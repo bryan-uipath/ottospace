@@ -9340,6 +9340,8 @@ impl Model {
                     self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
                 }
             }
+            // The shell's read alone: a key or click of the user's is none.
+            Action::RoutineVerdict { .. } if self.by_user => {}
             Action::RoutineVerdict { task, text } => self.routine_verdict(task, text.as_deref(), effects),
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
@@ -10843,17 +10845,26 @@ impl Model {
         self.talk_to(Subject::Task(id), true, effects);
     }
 
-    /// A routine run whose turn just ended (running before this step, needing the user now, no
-    /// card of its agent's waiting): its verdict file is read (`RoutineVerdict`).
+    /// A routine run whose turn just ended (running before this step, needing the user now): its
+    /// verdict file is read (`RoutineVerdict`). Ended only where that is known: its native agent
+    /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
+    /// permission prompt: its verdict is read when it exits.
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
         if !self.features.on(Feature::Routines) {
             return;
         }
         let ran = |id: TaskId| before.contains(&(id, State::Running));
-        let asks = |id: TaskId| self.chat(&Subject::Task(id)).is_some_and(|chat| !chat.transcript.cards.is_empty());
-        let ended = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
+        let ended = |id: TaskId| {
+            let run = Subject::Task(id);
+            let idle = |chat: &chat::Chat| {
+                let t = &chat.transcript;
+                t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
+            };
+            !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
+        };
+        let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
         let reads: Vec<Effect> =
-            ended.filter(|t| !asks(t.id)).map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
+            runs.filter(|t| ended(t.id)).map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
         effects.extend(reads);
     }
 

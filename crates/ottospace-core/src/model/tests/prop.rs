@@ -6756,7 +6756,13 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    ensure!(user && m.agent_runs(task), "{origin:?} stops the agent of {task:?}, or none runs");
+                    // Or a run's own `normal` verdict, read by ottospace: it is done.
+                    let done = origin == Origin::System
+                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task);
+                    ensure!(
+                        (user || done) && m.agent_runs(task),
+                        "{origin:?} stops the agent of {task:?}, or none runs"
+                    );
                 }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }

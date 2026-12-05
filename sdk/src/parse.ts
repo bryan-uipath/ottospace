@@ -1855,7 +1855,8 @@ function skillRow(value: unknown, at: string): SkillRow {
 
 function routineRun(value: unknown, at: string): { task: number; state: TaskState; level: VerdictLevel | null } {
   const o = fields(value, at);
-  const level = orNull(verdictLevel)(o.level, `${at}.level`);
+  // Absent from a build before verdicts: none.
+  const level = o.level === undefined ? null : orNull(verdictLevel)(o.level, `${at}.level`);
   return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`), level };
 }
 

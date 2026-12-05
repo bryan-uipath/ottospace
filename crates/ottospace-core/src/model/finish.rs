@@ -307,15 +307,13 @@ impl Model {
     }
 
     /// A routine run whose verdict is `normal`: done, its agent stopped, off the rail, with no
-    /// Undo offered. Its conversation on show stays so: nothing closes under the user.
+    /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
+    /// away, its space would move the drawer on (`follow_space`) under the user.
     pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
         self.tasks.set_state(id, State::Done);
-        let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id));
-        match shown {
-            true if !self.finish.away.contains(&id) => self.finish.away.push(id),
-            true => {}
-            false => self.set_aside(id, effects),
+        if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
+            self.set_aside(id, effects);
         }
     }
 

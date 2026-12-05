@@ -318,7 +318,9 @@ impl Workspace {
         use std::os::unix::fs::DirBuilderExt;
         let run = id.and_then(|id| self.model.tasks.get(id)).filter(|task| task.routine.is_some());
         let Some(dir) = run.and_then(config::run_dir) else { return Vec::new() };
-        if std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).is_err() {
+        // Its folder itself, never a link to another one (whose files a fresh start would remove).
+        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).is_ok();
+        if !made || !plain_dir(&dir) {
             return Vec::new();
         }
         let files = RUN_FILES.iter().map(|(var, file)| (*var, dir.join(file)));
@@ -333,12 +335,21 @@ impl Workspace {
     }
 }
 
-/// Run `task`'s verdict file's text: at most `MAX_VERDICT` bytes, a plain file, never through a
-/// link. None: no file, or not one to read.
+/// Run `task`'s verdict file's text, then the file removed: each turn's end reads its own, never
+/// an earlier turn's. At most `MAX_VERDICT` bytes, a plain file, never through a link. None: no
+/// file, or not one to read.
 pub(crate) fn read_verdict(task: &ottospace_core::tasks::Task) -> Option<String> {
-    let path = config::run_dir(task)?.join(RUN_FILES[0].1);
-    let bytes = crate::collect::read_plain(&path, routines::MAX_VERDICT as u64)?;
-    String::from_utf8(bytes).ok()
+    let dir = config::run_dir(task).filter(|dir| plain_dir(dir))?;
+    let path = dir.join(RUN_FILES[0].1);
+    let bytes = crate::collect::read_plain(&path, routines::MAX_VERDICT as u64);
+    let _ = std::fs::remove_file(&path);
+    String::from_utf8(bytes?).ok()
+}
+
+/// `dir` and the `runs` folder above it are folders themselves, not links.
+fn plain_dir(dir: &std::path::Path) -> bool {
+    let real = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    real(dir) && dir.parent().is_some_and(real)
 }
 
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
@@ -361,13 +372,9 @@ fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>)
     });
     let armed = armed.map(String::from);
     // Its last run's verdict, the agent's words as plain text.
-    let last = verdict.map(|v| {
-        let level = serde_json::to_value(v.level).ok().and_then(|l| l.as_str().map(String::from)).unwrap_or_default();
-        if v.headline.is_empty() {
-            format!("last run: {level}")
-        } else {
-            format!("last run: {level} · {}", v.headline)
-        }
+    let last = verdict.map(|v| match v.headline.is_empty() {
+        true => format!("last run: {}", v.level.name()),
+        false => format!("last run: {} · {}", v.level.name(), v.headline),
     });
     [last, armed, Some(trigger), model, Some(mode), Some(routine.file.clone())]
         .into_iter()

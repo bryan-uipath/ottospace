@@ -192,6 +192,27 @@ pub struct Verdict {
     pub action: String,
 }
 
+/// ottobot's `first_sentence`: the first line, up to a `.`, `!` or `?` followed by a space.
+fn first_sentence(text: &str) -> &str {
+    let line = text.trim().lines().next().unwrap_or_default();
+    let end = line
+        .char_indices()
+        .find(|&(i, c)| matches!(c, '.' | '!' | '?') && line[i + 1..].starts_with(char::is_whitespace));
+    end.map_or(line, |(i, _)| &line[..i])
+}
+
+impl Level {
+    /// As written: `normal`, `critical`, `immediate`, `unassessed`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Normal => "normal",
+            Level::Critical => "critical",
+            Level::Immediate => "immediate",
+            Level::Unassessed => "unassessed",
+        }
+    }
+}
+
 /// A run's folder in `<home>/runs`, where its agent writes `$OTTO_VERDICT` and its report: by
 /// its task's number and filing time, as numbers start again in another tasks folder.
 pub fn run_folder(task: &crate::tasks::Task) -> String {
@@ -228,7 +249,6 @@ impl Verdict {
         }
         #[derive(Deserialize)]
         struct Wire {
-            #[serde(alias = "severity", alias = "verdict")]
             level: Said,
             incident_key: Option<String>,
             headline: Option<String>,
@@ -237,19 +257,18 @@ impl Verdict {
             action: Option<String>,
         }
         let mut json: serde_json::Value = serde_json::from_str(text).ok()?;
-        // `level` wins over the words agents copy from a skill's prose.
+        // `level`, else the words agents copy from a skill's prose: `severity`, then `verdict`.
         let object = json.as_object_mut()?;
-        if object.contains_key("level") {
-            object.remove("severity");
-            object.remove("verdict");
-        }
+        let said = ["level", "severity", "verdict"].into_iter().find_map(|key| object.get(key).cloned())?;
+        object.insert("level".into(), said);
         let wire: Wire = serde_json::from_value(json).ok()?;
         let line = |text: Option<String>| clean(&text.unwrap_or_default());
-        let summary = clip(&wire.summary.unwrap_or_default(), MAX_SUMMARY);
+        let said = wire.summary.unwrap_or_default();
         let headline = match line(wire.headline) {
-            head if head.is_empty() => summary.split_inclusive(". ").next().unwrap_or_default().trim().to_string(),
+            head if head.is_empty() => clean(first_sentence(&said)),
             head => head,
         };
+        let summary = clip(&said, MAX_SUMMARY);
         let evidence: Vec<String> = wire
             .evidence
             .unwrap_or_default()
@@ -937,7 +956,11 @@ mod tests {
     fn a_verdict_reads_as_ottobots_and_anything_else_is_none() {
         let read = |text: &str| Verdict::read(text).map(|v| (v.level, v.headline));
         let said = r#"{"level":"critical","incident_key":"ci#5","headline":null,"summary":"Tests red. Since 9:00."}"#;
-        assert_eq!(read(said), Some((Level::Critical, "Tests red.".into())));
+        assert_eq!(read(said), Some((Level::Critical, "Tests red".into())));
+        // ottobot's order: `severity` before `verdict`; a headline from the summary's first line.
+        assert_eq!(read(r#"{"severity":"normal","verdict":"critical"}"#).map(|v| v.0), Some(Level::Normal));
+        let lines = read(r#"{"level":"normal","summary":"CI failed!\nRollback started"}"#);
+        assert_eq!(lines.map(|v| v.1), Some("CI failed!".into()));
         // The word a skill's prose used, when `level` is missing; `level` wins when both are.
         assert_eq!(read(r#"{"severity":"normal"}"#).map(|v| v.0), Some(Level::Normal));
         assert_eq!(read(r#"{"level":"normal","verdict":"immediate"}"#).map(|v| v.0), Some(Level::Normal));
@@ -986,6 +1009,8 @@ mod tests {
         assert!(effects.contains(&Effect::StopAgent { task: Subject::Task(id) }), "{effects:?}");
         assert_eq!(task(&m, id), Some((State::Done, 3, Some(Level::Normal))));
         assert_eq!(m.routine_run_of("ci").and_then(|run| run.level), Some(Level::Normal));
+        // Its conversation, on show, stays so: nothing moves under the user.
+        assert_eq!(m.talk.as_ref().filter(|t| t.open).map(|t| t.task.clone()), Some(Subject::Task(id)));
         // Read again once done: nothing moves.
         assert_eq!(m.update(verdict(id, Some(r#"{"level":"immediate","evidence":["e"]}"#))), []);
         assert_eq!(task(&m, id), Some((State::Done, 3, Some(Level::Normal))));
