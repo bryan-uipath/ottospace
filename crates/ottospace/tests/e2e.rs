@@ -4772,7 +4772,8 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
-    let otto = Otto::launch("pin");
+    // No slide: the pin is read where it comes to rest.
+    let otto = Otto::launch_with("pin", &OVERLAYS);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     let closed = otto.bounds(&[1])[0];
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -4785,12 +4786,13 @@ fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
     assert_eq!((&reply["state"]["sidebar_pinned"], &reply["state"]["sidebar"]), (&json!(true), &json!("tasks")));
     // A click in it is on the rails: its list keeps the keyboard.
     assert_eq!(reply["mode"], "list");
-    // Beside the panes: pane 1 starts at the bar's edge, where the bar ends.
+    // Beside the panes: pane 1 is as far from the bar's end as it was from the rail, where the bar starts.
     let width = otto.drawn()["state"]["sidebar_width"].as_f64().unwrap_or_default();
     let docked = otto.bounds(&[1])[0];
     let bar = rect(&otto.drawn()["overlays"]["sidebar"]);
     assert!((docked[0] - closed[0] - width).abs() < 1.5, "{closed:?} → {docked:?}, {width} wide");
-    assert!((bar[0] + bar[2] - docked[0]).abs() < 1.5, "the bar {bar:?} ends where pane 1 {docked:?} starts");
+    let gap = (docked[0] - bar[0] - bar[2], closed[0] - bar[0]);
+    assert!((gap.0 - gap.1).abs() < 1.5, "the bar {bar:?}, pane 1 {closed:?} → {docked:?}: gaps {gap:?}");
     // A client's ⌘⇧L would move the panes: refused.
     otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}));
     assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
@@ -7596,6 +7598,69 @@ fn the_boxs_pen_captures_a_pane_and_comes_back_to_the_box() {
     let tasks = filed["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
     let task = tasks.iter().find(|task| task["title"] == "fix it").cloned().expect("filed");
     assert_eq!(task["materials"].as_array().map(Vec::len), Some(1), "{task}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// 💬 (comment anywhere): the user's click starts it; the pointer over a window of another app
+/// outlines the block under it, ↑ widens it, ↓ narrows it back; a click takes it as the box's
+/// pill, a window's whose title never reaches the state. ↵ files the task, the block's text
+/// fenced in its brief. A client's click on 💬 or its pointer does nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
+    let home = user_folder("comment", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere")];
+    let otto = Otto::launch_with("comment", &env);
+    // A made-up mail window: a list of two messages, each a group of text.
+    let message = |y: f64, text: &str| {
+        json!({"role": "AXGroup", "frame": {"x": 100, "y": y, "w": 800, "h": 60}, "children": [
+            {"role": "AXStaticText", "value": text, "frame": {"x": 110, "y": y + 10.0, "w": 300, "h": 20}}]})
+    };
+    let tree = json!({"role": "AXWindow", "title": "Private inbox", "frame": {"x": 100, "y": 100, "w": 800, "h": 600},
+        "children": [{"role": "AXScrollArea", "frame": {"x": 100, "y": 140, "w": 800, "h": 560}, "children": [
+            {"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400},
+             "children": [message(140.0, "made-up message one"), message(200.0, "made-up message two")]}]}]});
+    let window = json!({"id": 4242, "frame": {"x": 100, "y": 100, "w": 800, "h": 600}, "app": "Made-up Mail",
+        "title": "Private inbox", "tree": tree});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    let button = at(otto.control("status:comment"), 0.5, 0.5);
+    let theirs = otto.click(button, 1);
+    assert_eq!(theirs["state"]["comment"], Value::Null, "a client's click starts none");
+    let on = otto.user_click(button);
+    assert_eq!(on["state"]["comment"]["outline"], Value::Null, "{}", on["state"]["comment"]);
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    input(json!({"at": [150, 210]}));
+    let outline = otto.wait_for("the block under the pointer", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let outline = state["state"]["comment"]["outline"].clone();
+        outline.is_object().then_some(outline)
+    });
+    assert_eq!((&outline["role"], &outline["window"]), (&json!("AXGroup"), &json!(4242)), "{outline}");
+    assert_eq!(outline["frame"]["y"], 200.0);
+    let wide = input(json!({"key": "up"}));
+    assert_eq!(wide["state"]["comment"]["outline"]["role"], "AXList");
+    let narrow = input(json!({"key": "down"}));
+    assert_eq!(narrow["state"]["comment"]["outline"]["role"], "AXGroup");
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("made-up message") && !state.contains("Private inbox"), "another app's text: {state}");
+
+    let taken = input(json!({"click": "left"}));
+    assert_eq!((&taken["mode"], &taken["state"]["comment"]), (&json!("compose"), &Value::Null), "{}", taken["state"]);
+    let material = &taken["state"]["capture"]["materials"][0];
+    assert_eq!((&material["pane"], &material["source"]["title"]), (&Value::Null, &json!("")), "{material}");
+    otto.user_key("f i x space i t");
+    let filed = otto.user_key("enter");
+    let task = &filed["state"]["tasks"]["list"][0];
+    assert_eq!((&task["title"], task["materials"].as_array().map(Vec::len)), (&json!("fix it"), Some(1)), "{task}");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"].clone())
+    });
+    let fence = brief["fence"].as_str().expect("the fence word");
+    let text = brief["materials"][0]["captured"].to_string();
+    assert!(text.contains("made-up message two") && !text.contains("made-up message one"), "{text}");
+    assert!(brief.to_string().contains(fence));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
