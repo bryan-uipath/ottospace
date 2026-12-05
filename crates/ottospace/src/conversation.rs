@@ -492,7 +492,7 @@ impl Workspace {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
-                let mut added = agents::run_args(launch.runner, self.see_apps(), server.as_ref());
+                let mut added = agents::run_args(launch.runner, server.as_ref());
                 added.extend(launch.mode_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -502,7 +502,7 @@ impl Workspace {
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(subject.task(), dir)?;
                 }
-                let added = crate::talk::resumed(subject.task().is_some(), *runner, self.see_apps(), server.as_ref());
+                let added = crate::talk::resumed(subject.task().is_some(), *runner, server.as_ref());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -837,7 +837,7 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// A click on a link: a web page in the default browser (with `web_panes`, a pane; ⌘: the browser), a file of
+    /// A click on a link: a web page in a pane (⌘: the default browser), a file of
     /// the repository (or of the viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text
     /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
     /// click, and only what `links::target` gave; a file is checked again with its links
@@ -849,7 +849,7 @@ impl Workspace {
         }
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         match target {
-            // The core decides, as for a terminal's link: with `web_panes` a pane beside, else (or ⌘) the browser.
+            // The core decides, as for a terminal's link: a pane beside, or with ⌘ the browser.
             Target::Web(url) => {
                 self.drawer.opened.push("web");
                 let pane = match of {

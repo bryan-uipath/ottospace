@@ -974,17 +974,6 @@ mod tests {
         assert_eq!(profiles, [Some("work".to_string())], "its profile comes back with it");
         let state = serde_json::to_string(&back.panes).unwrap_or_default();
         assert!(!state.contains("example.com"), "{state}");
-        // Web panes off: the pane is empty.
-        let mut off = Model::default();
-        let features = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
-        off.update(Action::SetFeatures { features });
-        off.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
-        off.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
-        let layout = Box::new(parse(&written).unwrap());
-        off.update(
-            Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
-        );
-        assert!(webs(&shown(off)).is_empty());
         // Not a web address on disk (edited by hand): not read as one.
         let odd = written.replace("https://example.com/b?token=x", "javascript:alert(1)");
         let back = parse(&odd).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();

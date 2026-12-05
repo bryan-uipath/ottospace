@@ -3,14 +3,13 @@
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
-use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
 impl Model {
     /// After every step: every app pane has a grant, for every task. Its level is the one the
     /// user picked for it (on the robot, or kept from a run before once the same app's window
-    /// fills it), else the default; Off while the flag is off. A closed or emptied pane forgets it.
+    /// fills it), else the default. A closed or emptied pane forgets it.
     pub(super) fn settle_agent(&mut self) {
         let apps: Vec<PaneId> = self
             .tab_panes()
@@ -37,14 +36,7 @@ impl Model {
         self.agent.restored = restored.into_iter().filter(|(pane, _)| self.waits_for_window(*pane)).collect();
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
-        // The flag off hides the robot and grants nothing; the picks are kept.
-        let on = self.features.on(Feature::AgentMode);
-        if !on {
-            self.agent.menu = None;
-        }
-        let level = |pane: &PaneId| {
-            if on { self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default) } else { Level::Off }
-        };
+        let level = |pane: &PaneId| self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
         self.agent.panes = apps.iter().map(|pane| (*pane, Grant { level: level(pane) })).collect();
         if self.agent.menu.is_some_and(|menu| !self.agent.panes.contains_key(&menu.pane)) {
             self.agent.menu = None;
@@ -120,9 +112,6 @@ impl Model {
     /// pane at See or more; at most one read (or look) a second. The shell asks before it reads
     /// and again before it delivers (Off since: dropped).
     pub fn app_access(&self, pane: PaneId, caller: Caller, what: AppUse, now: u64) -> Result<TaskId, String> {
-        if !self.features.on(Feature::AgentMode) {
-            return Err(Feature::AgentMode.off().into());
-        }
         let task = match caller {
             Caller::Anyone => return Err(agent_mode::NO_PASS.into()),
             Caller::Unknown => return Err(STALE_PASS.into()),
@@ -195,7 +184,7 @@ impl Model {
         let others = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space != space);
         let apps = others.flat_map(|(_, panes)| panes).filter(|id| self.agent.panes.contains_key(id));
         let elsewhere = apps.filter_map(view).collect();
-        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: self.features.on(Feature::AgentMode) })
+        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true })
     }
 
     /// The pane the menu, a level or the key is for: the one named, else the focused one.
