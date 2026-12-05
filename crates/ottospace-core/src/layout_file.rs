@@ -1035,6 +1035,53 @@ mod tests {
         assert_eq!((off.layout.as_ref().map(|l| l.leaves().len()), off.stacks.len()), (Some(3), 0));
     }
 
+    /// A file edited by hand: a focus on a tab kept behind focuses the one on show; an id in two
+    /// stacks is in neither. Fifty tabs in a pane, the flag off: splits a file can keep.
+    #[test]
+    fn stacks_a_file_gets_wrong_are_left_out_and_fifty_tabs_unstack_into_a_tree_kept() {
+        let pane = |id| crate::marks::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
+        let split = Node::Split { axis: Right, ratio: 0.5, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) };
+        let mut file = Model::default().layout_file(&[], &[], 0);
+        let tab = |stacks: Vec<Vec<u32>>, focused, n: u32| SavedTab {
+            tab: TabRecord {
+                title: "t".into(),
+                task: None,
+                focused: Some(focused),
+                folder: None,
+                layout: Some(split.clone()),
+                panes: (1..=n).map(pane).collect(),
+                stacks,
+                extra: Extra::new(),
+            },
+            workbook: None,
+            marks: Vec::new(),
+            settings: None,
+            space: None,
+            placed: None,
+            auto: None,
+        };
+        file.selected = Some(0);
+        file.tabs = vec![tab(vec![vec![2, 3]], 3, 3)];
+        let (r, _) = restored(&Model::default(), file.clone(), &[], false);
+        // Its tab, on show or not.
+        let at = r.tab_panes().iter().position(|panes| panes.len() == 3).unwrap_or(r.active);
+        let (layout, focused) =
+            if at == r.active { (&r.layout, r.focused) } else { (&r.tabs[at].layout, r.tabs[at].focused) };
+        let leaves = layout.as_ref().map(Node::leaves).unwrap_or_default();
+        assert!(focused.is_some_and(|id| leaves.contains(&id)), "{focused:?} in {leaves:?}");
+        file.tabs = vec![tab(vec![vec![1, 3], vec![2, 3]], 1, 3)];
+        let (r, _) = restored(&Model::default(), file.clone(), &[], false);
+        assert_eq!((r.stacks.len(), r.panes.len()), (0, 2));
+        // Fifty: 2 shown and 49 behind it, the flag off.
+        file.tabs = vec![tab(vec![(2..=51).collect()], 1, 51)];
+        let mut off = Model::default();
+        let features = crate::features::Features::all().with(crate::features::Feature::PaneTabs, false);
+        off.update(Action::SetFeatures { features });
+        off.update(restore(file).sent_by(Origin::System));
+        let again = parse(&write(&off.layout_file(&[], &[], 0))).unwrap();
+        assert_eq!(again.tabs.first().map(|saved| saved.tab.shown().len()), Some(51));
+    }
+
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.
     fn restored(m: &Model, file: Layout, gone: &[&str], launch: bool) -> (Model, Vec<Effect>) {
         let mut fresh = Model::default();

@@ -470,7 +470,8 @@ impl TabRecord {
     pub fn stacked(&self) -> Vec<(Vec<u32>, u32)> {
         let leaves = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
         let listed = |id: &u32| self.panes.iter().filter(|pane| pane.id == *id).count() == 1;
-        let mut seen: Vec<u32> = Vec::new();
+        // An id in two stacks: neither is its.
+        let shared = |id: &u32| self.stacks.iter().filter(|tabs| tabs.contains(id)).count() > 1;
         let mut stacks = Vec::new();
         for tabs in &self.stacks {
             let shown: Vec<u32> = tabs.iter().copied().filter(|id| leaves.contains(id)).collect();
@@ -478,8 +479,7 @@ impl TabRecord {
             unique.sort_unstable();
             unique.dedup();
             let fits = tabs.len() >= 2 && unique.len() == tabs.len() && tabs.iter().all(listed);
-            if fits && shown.len() == 1 && !tabs.iter().any(|id| seen.contains(id)) {
-                seen.extend(tabs);
+            if fits && shown.len() == 1 && !tabs.iter().any(shared) {
                 stacks.push((tabs.clone(), shown[0]));
             }
         }
@@ -498,9 +498,6 @@ impl TabRecord {
 
     /// What is wrong with a record read from disk, if anything.
     pub(crate) fn unsound(&self) -> Option<&'static str> {
-        if self.stacks.len() > 64 || self.stacks.iter().map(Vec::len).sum::<usize>() > 256 {
-            return Some("it keeps too many tabs in its panes");
-        }
         let leaves = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
         let mut seen = leaves.clone();
         seen.sort_unstable();
@@ -1226,8 +1223,9 @@ impl Model {
         }
         let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
         self.layout = record.layout.as_ref().and_then(|tree| renumber(tree, &ids));
-        let first = self.layout.as_ref().and_then(|tree| tree.leaves().first().copied());
-        self.focused = record.focused.and_then(new_id).or(first);
+        let leaves = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        // A pane on show: a tab kept behind (a file edited by hand) is not focused.
+        self.focused = record.focused.and_then(new_id).filter(|id| leaves.contains(id)).or(leaves.first().copied());
         for (tabs, shown) in record.stacked() {
             let (Some(tabs), Some(shown)) = (tabs.into_iter().map(new_id).collect(), new_id(shown)) else { continue };
             self.stacks.push(crate::model::stacks::Stack { tabs, shown });

@@ -343,9 +343,9 @@ impl Workbook {
         }
     }
 
-    /// The panes its tabs show, tab by tab, in reading order.
+    /// The panes its tabs hold, tab by tab: on show, then kept behind.
     fn panes(&self) -> Vec<&PaneRecord> {
-        self.tabs.iter().flat_map(TabRecord::shown).collect()
+        self.tabs.iter().flat_map(TabRecord::held).collect()
     }
 
     /// Everything it is opened with: each terminal's directory, each app.
@@ -749,7 +749,7 @@ impl Model {
         let open = |tab: Option<u32>| self.tabs.iter().find(|open| Some(open.id) == tab).map(|open| open.id);
         let row = |book: &Workbook| {
             let tab = |(at, record): (usize, &TabRecord)| {
-                let panes: Vec<RowPane> = record.shown().into_iter().map(row_pane).collect();
+                let panes: Vec<RowPane> = record.held().into_iter().map(row_pane).collect();
                 let (summary, tab) = (summary(&panes), open(book.live(at)));
                 RowTab { title: book.title(at), panes, summary, open: tab.is_some(), tab }
             };
