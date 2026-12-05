@@ -364,7 +364,7 @@ fn workbook_tabs(reply: &Value) -> usize {
 }
 
 /// Tabs in panes (`pane_tabs`): a workspace kept with two top-row tabs comes back, the flag on,
-/// as one layout: the second tab's terminal kept behind the first's focused pane.
+/// as one layout: the first tab's terminal kept behind the focused pane of the second, on show.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_workspaces_second_tab_folds_into_its_pane() {
@@ -384,6 +384,8 @@ fn with_tabs_in_panes_a_workspaces_second_tab_folds_into_its_pane() {
     let again = otto.call(json!({"cmd": "state"}));
     let stacks = again["state"]["stacks"].as_array().cloned().unwrap_or_default();
     assert_eq!((pane_ids(&again).len(), workbook_tabs(&again), stacks.len()), (2, 1, 1), "{again}");
+    // The tab on show at the quit (the second, terminal 2) kept; the first's terminal behind it.
+    assert_eq!((&stacks[0]["shown"], &stacks[0]["tabs"]), (&json!(2), &json!([2, 1])), "{again}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

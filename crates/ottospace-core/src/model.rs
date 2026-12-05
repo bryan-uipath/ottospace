@@ -7483,10 +7483,10 @@ impl Model {
                     None => {}
                 }
             }
-            // Tabs in panes: the user's new tab in a workspace is one in its focused pane (a space
-            // has one layout, `settle_one_layout`).
+            // Tabs in panes: a new tab in a workspace is one in its focused pane (a space has one
+            // layout, `settle_one_layout`).
             Action::NewTab | Action::NewEmptyTab
-                if self.by_user && self.features.on(Feature::PaneTabs) && *self.space() != Owner::Home =>
+                if self.features.on(Feature::PaneTabs) && *self.space() != Owner::Home =>
             {
                 self.pane_tab_new(effects)
             }
@@ -12461,12 +12461,13 @@ impl Model {
 
     /// Pane ids each tab draws, in reading order: no tab kept behind another.
     pub(crate) fn tab_leaves(&self) -> Vec<Vec<PaneId>> {
-        let leaves = |layout: &Option<Node>| layout.as_ref().map(Node::leaves).unwrap_or_default();
-        self.tabs
-            .iter()
-            .enumerate()
-            .map(|(i, tab)| if i == self.active { leaves(&self.layout) } else { leaves(&tab.layout) })
-            .collect()
+        (0..self.tabs.len()).map(|at| self.leaves_of(at)).collect()
+    }
+
+    /// Pane ids tab `at` draws: the one on show's live layout, another's kept one.
+    pub(crate) fn leaves_of(&self, at: usize) -> Vec<PaneId> {
+        let layout = if at == self.active { &self.layout } else { &self.tabs[at].layout };
+        layout.as_ref().map(Node::leaves).unwrap_or_default()
     }
 
     /// The name of the listed repository or worktree at `path`.

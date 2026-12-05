@@ -138,11 +138,10 @@ impl Model {
         self.stack_of(id).map_or(id, |stack| stack.shown)
     }
 
-    /// The flag off: every tab kept behind is a pane of its own beside the one shown, as a split.
     /// Tabs in panes: a space has one layout. After every step, a space's other top-row tabs (an
     /// older file's, a workspace's, a tab's mark) fold behind its focused pane, in order; their
-    /// splits go. The tab kept: the one on show, else the space's last, else the first that
-    /// holds a pane.
+    /// splits go; their marks stand for the kept tab. The tab kept: the one on
+    /// show, else the space's last, else the first that holds a pane.
     pub(crate) fn settle_one_layout(&mut self, effects: &mut Vec<Effect>) {
         if !self.features.on(Feature::PaneTabs) {
             return;
@@ -155,31 +154,33 @@ impl Model {
             if tabs.len() < 2 {
                 continue;
             }
-            let leaves = |m: &Model, at: usize| {
-                let layout = if at == m.active { &m.layout } else { &m.tabs[at].layout };
-                layout.as_ref().map(Node::leaves).unwrap_or_default()
-            };
+            let leaves = Model::leaves_of;
             let last = self.spaces.iter().find(|space| space.of == of).and_then(|space| space.last);
             let holds = |m: &Model, at: &usize| !leaves(m, *at).is_empty();
             let on_show = tabs.iter().copied().find(|at| *at == self.active && holds(self, at));
-            let mut kept = (on_show)
+            let kept = (on_show)
                 .or_else(|| tabs.iter().copied().find(|at| Some(self.tabs[*at].id) == last && holds(self, at)))
                 .or_else(|| tabs.iter().copied().find(|at| holds(self, at)))
                 .unwrap_or(tabs[0]);
             // The tab on show empty (a new tab): the one kept is shown in its place.
             if tabs.contains(&self.active) && kept != self.active {
-                let id = self.tabs[kept].id;
                 self.select_tab(kept, effects);
-                kept = self.tabs.iter().position(|tab| tab.id == id).unwrap_or(kept);
             }
+            let kept_id = self.tabs[kept].id;
             let shown = leaves(self, kept);
             let focused = if kept == self.active { self.focused } else { self.tabs[kept].focused };
             let target = focused.filter(|id| shown.contains(id)).or(shown.first().copied());
             let ids: Vec<u32> = tabs.iter().filter(|at| **at != kept).map(|at| self.tabs[*at].id).collect();
             for id in ids {
                 let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else { continue };
-                let held = self.with_stacked(leaves(self, at));
-                self.stacks.retain(|stack| !held.contains(&stack.shown));
+                // Each leaf, then the tabs kept behind it, in their stack's order: [3 behind 5, 4] is 5, 3, 4.
+                let mut held = Vec::new();
+                for leaf in leaves(self, at) {
+                    match self.stacks.iter().position(|stack| stack.shown == leaf) {
+                        Some(i) => held.extend(self.stacks.remove(i).tabs),
+                        None => held.push(leaf),
+                    }
+                }
                 // `target` is there whenever a tab holds a pane: the kept one holds one then.
                 if let Some(target) = target {
                     held.into_iter().for_each(|pane| self.stack_behind(target, pane));
@@ -187,7 +188,7 @@ impl Model {
                 self.tabs.remove(at);
                 self.active -= usize::from(at < self.active);
                 self.unlinked.iter_mut().for_each(|(_, tabs, _)| tabs.retain(|tab| *tab != id));
-                self.marks.forget_tab(id);
+                self.marks.retarget_tab(id, kept_id);
                 self.workbooks.forget_tab(id);
                 folded = true;
             }
@@ -206,6 +207,7 @@ impl Model {
         }
     }
 
+    /// The flag off: every tab kept behind is a pane of its own beside the one shown, as a split.
     pub(crate) fn unstack_all(&mut self) {
         for stack in std::mem::take(&mut self.stacks) {
             let trees = std::iter::once(&mut self.layout).chain(self.tabs.iter_mut().map(|tab| &mut tab.layout));
@@ -280,6 +282,31 @@ mod tests {
         assert_eq!(m.stacks, [Stack { tabs: vec![1, 3, 4], shown: 1 }]);
         m.update(Action::NewTab);
         assert_eq!((m.space_tabs(m.space()).len(), m.stacks[0].shown), (1, 5));
+        // A client's too: a tab its next request finds, not one folded away.
+        m.update(Action::NewTab.sent_by(crate::model::Origin::Socket));
+        assert_eq!((m.space_tabs(m.space()).len(), m.stacks[0].shown), (1, 6));
+    }
+
+    #[test]
+    fn a_folded_tab_keeps_its_order_and_its_mark_selects_the_kept_tab() {
+        let mut m = Model::default();
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let first = m.tabs[m.active].id;
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        // Tab 2: 2 and 3 side by side, 4 behind 3 and 5 behind 2, 2 shown first: [2, 5], [3, 4].
+        m.stacks = vec![Stack { tabs: vec![5, 2], shown: 2 }, Stack { tabs: vec![3, 4], shown: 3 }];
+        m.panes.extend([4, 5].map(|id| Pane { id, kind: Kind::Terminal, cwd: None, fit: None, owned: false }));
+        m.next_id = 5;
+        let second = m.tabs[m.active].id;
+        let (name, key, cwds) = (None, None, Vec::new());
+        m.update(Action::MarkAdd { of: crate::marks::MarkOf::Tab(Some(second)), name, key, uid: "u900".into(), cwds });
+        m.update(Action::SelectTab { index: m.tabs.iter().position(|tab| tab.id == first).unwrap_or_default() });
+        m.update(Action::SetFeatures { features: Features::all() });
+        assert_eq!(m.stacks, [Stack { tabs: vec![1, 5, 2, 3, 4], shown: 1 }]);
+        assert_eq!(m.marks.list.iter().map(|mark| mark.live).collect::<Vec<_>>(), [Some(first)]);
     }
 
     /// A workspace of two terminals, 1 and 2, 2 focused.

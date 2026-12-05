@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "selected": 1,
+  "selected": 0,
   "section": null,
   "drawer": {
     "task": null,
@@ -69,7 +69,7 @@
       "kind": "workbook",
       "workbook": "01a24492f2a10000",
       "name": "Workspace 2",
-      "tab": 1
+      "tab": 0
     }
   ]
 }
