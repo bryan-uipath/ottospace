@@ -154,7 +154,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     sessions_bar: { count: 0, total: 0, range: "today", collapsed: true, rows: [], enabled: false, reads: 0, slow_reads: 0 },
     repos_bar: [],
     projects_bar: { on: false, rows: [] },
-    routines_bar: { on: false, rows: [] },
+    routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
     filed: null,
     week_focus: null,
@@ -391,9 +391,9 @@ test("the field of each owner parses: the Apps section's filter too", () => {
 test("a web pane parses, and its flag: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "dictation"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["web_panes", "dictation"]);
+  assert.deepEqual(parsed.state.features, ["web_panes", "routines"]);
 });
 
 test("task_names parses as a flag, and a task's name as its row's words", () => {

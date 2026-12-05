@@ -86,6 +86,10 @@ export interface ChatWorking {
 export interface ChatSummary {
   state: "pending" | "ready" | "failed";
   artifacts: ("pr" | "issue" | "ticket" | "url")[];
+  /** The user opened it over the transcript. */
+  open: boolean;
+  /** How many of its links are checked, on the hosts the settings allow now: drawn as links. */
+  links: number;
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
@@ -185,9 +189,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "marks"
-  | "apps_section"
-  | "transcripts"
   | "slots"
   | "agent_mode"
   | "decisions"
@@ -209,7 +210,6 @@ export type Feature =
   | "zoom_out"
   | "decision_sources"
   | "web_panes"
-  | "dictation"
   | "routines"
   | "place_box"
   | "skills";
@@ -1048,6 +1048,8 @@ export interface ProjectsBar {
 export interface RoutinesBar {
   /** There is a routines folder and the flag is on. */
   on: boolean;
+  /** Pause all: no routine fires; runs at work go on. */
+  paused: boolean;
   /** In the section's order: files that did not read first, then the soonest to fire. */
   rows: RoutineRow[];
 }
@@ -1755,7 +1757,7 @@ export interface Model {
   features: Feature[];
   /** The transcript on, or null. Times only: never what was heard. Only the user starts or stops one. */
   listen: Listen | null;
-  /** The dictation on (the `dictation` flag), or null. Never its words: they are the user's once
+  /** The dictation on, or null. Never its words: they are the user's once
    * inserted, as typed. Only the user starts or stops one. */
   dictation: Dictation | null;
   /** The command card over a terminal after words kept at its shell prompt: its pane and stage
@@ -2737,7 +2739,7 @@ export interface Snapshot {
     /**
      * The drawer's rail, top to bottom: this workspace's tasks, the most urgent first (`section`
      * `workspace`), then below a divider the transcript, idle or on (`section` `everywhere`), while
-     * the `transcripts` flag is on and something could be heard. `selected`: what the drawer shows
+     * something could be heard. `selected`: what the drawer shows
      * (only the user changes it); `rect`: where it was drawn, or null. Never what was heard.
      */
     rail: {
@@ -2774,7 +2776,7 @@ export interface Snapshot {
   /**
    * The status bar's segments: the focused pane's folder and branch, or its app (`place`, null on
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
-   * title); the agents of every workspace; with `system_usage`, the Mac's load (`usage`: its text,
+   * title); the agents of every workspace; the Mac's load (`usage`: its text,
    * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); how many
    * steps a narrow window shortened them (0 to 4).
    */

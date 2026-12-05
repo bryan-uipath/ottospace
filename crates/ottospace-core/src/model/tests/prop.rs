@@ -2482,8 +2482,11 @@ const MAKERS: &[Make] = &[
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
         };
-        Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
+        let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
+        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
     },
+    |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
+    |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -2632,8 +2635,18 @@ const MAKERS: &[Make] = &[
             "not a brief",
         ];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
-        let hosts = if g.rng.coin() { vec!["uipath.atlassian.net".to_string()] } else { Vec::new() };
-        Action::TaskSummarized { id: g.task(), item: g.rng.below(40) as u64, answer, hosts }
+        // Mostly a brief asked and not answered, so its row reads.
+        let asked = g.m.brief_urls.iter().map(|(id, item, _)| (*id, *item)).collect::<Vec<_>>();
+        let (id, item) = match asked.is_empty() || g.rng.below(4) == 0 {
+            true => (g.task(), g.rng.below(40) as u64),
+            false => g.rng.pick(&asked),
+        };
+        Action::TaskSummarized { id, item, answer }
+    },
+    |g| {
+        use crate::summary::Act;
+        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3)]);
+        Action::Brief { id: g.task(), does }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -3314,9 +3327,8 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
-    // A dictation on has its flag on; one that keeps its words, its box open.
+    // A dictation that keeps its words has its box open.
     if let Some(on) = &m.dictation {
-        ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
         ensure!(!on.keep || m.dictate_open(&on.target), "dictation {:?} into {:?}, closed", on.id, on.target);
     }
     check_cards(m)?;
@@ -3400,23 +3412,6 @@ fn check(m: &Model) -> Result<(), String> {
     let scored =
         |used: &crate::key_use::Use| used.score.is_finite() && (0.0..=crate::key_use::MOST).contains(&used.score);
     ensure!(m.key_use.uses().all(|(_, used)| scored(&used)), "key counts out of range: {:?}", m.key_use);
-    // A feature that is off is absent: no section, rail cell, wait, filter or command of it.
-    let shown = |section| m.sidebar == Some(section) || m.rail_focus == Some(zones::RailFocus::Left(section));
-    if !m.features.on(Feature::Marks) {
-        ensure!(!shown(Section::Marks), "the Marks section with marks off");
-        let waits = !matches!(
-            m.mark_input,
-            None | Some(
-                MarkInput::Workbook { .. }
-                    | MarkInput::Tab { .. }
-                    | MarkInput::Worktree { .. }
-                    | MarkInput::Address { .. }
-            )
-        );
-        ensure!(!waits, "a mark waits with marks off: {:?}", m.mark_input);
-        let listed = m.palette.iter().flat_map(Palette::matches).any(|c| c.feature() == Some(Feature::Marks));
-        ensure!(!listed, "the palette lists a mark command with marks off");
-    }
     // Agent mode: every app pane has a grant, and only it, the flag on or off. One above Off is to
     // a task that works in the pane's workspace; a pane in no task's is Off. Off, no menu is open.
     ensure!(m.features.on(Feature::AgentMode) || m.agent.menu.is_none(), "the agent menu open with its flag off");
@@ -3470,10 +3465,6 @@ fn check(m: &Model) -> Result<(), String> {
         let waits =
             |pane: &PaneId| m.pane(*pane).is_some_and(|pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. }));
         ensure!(m.agent.restored.keys().all(waits), "a kept level waits on a pane that is not empty or a slot");
-    }
-    if !m.features.on(Feature::AppsSection) {
-        ensure!(!shown(Section::Apps), "the Apps section with it off");
-        ensure!(!m.app_lists.filtering, "the Apps filter has the keyboard with the section off");
     }
     ensure!(m.sections().iter().all(|s| s.feature().is_none_or(|f| m.features.on(f))), "a rail cell of a feature off");
     // The key reference lists every binding that is on once: in its group, or known.
@@ -3555,10 +3546,9 @@ fn check(m: &Model) -> Result<(), String> {
     }
     let chats: Vec<String> = m.chats.iter().map(|chat| format!("{:?}", chat.subject)).collect();
     ensure!(unique(&chats), "two transcripts for one conversation: {chats:?}");
-    // A transcript on is of the flag on and a pane that is there; its rows are bounded; it is
+    // A transcript on is of a pane that is there; its rows are bounded; it is
     // paused with the time it paused. The drawer shows one only while it is on.
     if let Some(on) = &m.listen.on {
-        ensure!(m.features.on(Feature::Transcripts), "a transcript on with the flag off");
         let source = match on.source {
             crate::listen::Source::Pane(pane) => m.pane(pane).is_some(),
             crate::listen::Source::App { pid } => m.listen.apps.iter().any(|app| app.pid == pid),
@@ -3614,10 +3604,9 @@ fn check(m: &Model) -> Result<(), String> {
             || matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. }))),
         "marked {marked:?}, not of {source:?}"
     );
-    // A grey mark of a lost stream is of a pane that is there, with none on, the flag on.
+    // A grey mark of a lost stream is of a pane that is there, with none on.
     if let Some(lost) = m.listen.lost {
         ensure!(m.pane(lost).is_some() && m.listen.on.is_none(), "a lost mark on {lost} with {:?}", m.listen.on);
-        ensure!(m.features.on(Feature::Transcripts), "a lost mark with the flag off");
     }
     ensure!(!m.listen.shown || !m.listen_hidden(), "the transcript over what has the keyboard in the drawer");
     // Tabs, their trees and the panes.
@@ -3718,6 +3707,12 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(!held.contains(id), "pane {id}, kept behind in stack {stack:?}, is in a tree");
             held.push(*id);
         }
+    }
+    // Tabs in panes: a space has one layout, one top-row tab.
+    if m.features.on(crate::features::Feature::PaneTabs) {
+        let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
+        let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
+        ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
     }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
     ensure!(unique(&ids), "two panes share an id: {ids:?}");
@@ -5099,12 +5094,10 @@ impl Run {
             m.compose_to.clone().filter(|_| m.compose.is_some() && m.capture.is_none() && origin != Origin::User);
         let agents_before = (m.agents.clone(), m.starting.clone());
         let spaces_before: Vec<Owner> = m.spaces.iter().map(|space| space.of.clone()).collect();
+        let task_held_before = m.task_spaces_held(origin);
 
         // An action of a feature that is off changes nothing at all, whoever sent it.
         let gated = m.disabled(&action).map(|_| format!("{m:?}"));
-        let off_before = |feature| !m.features.on(feature);
-        let (marks_off, apps_off) = (off_before(Feature::Marks), off_before(Feature::AppsSection));
-        let stored = serde_json::to_string(&m.marks.list).unwrap_or_default();
         let listed_flags: Vec<(Feature, bool)> =
             m.palette.iter().flat_map(|p| p.feature_matches()).map(|c| (c.feature, c.on)).collect();
         let key_use = m.key_use.clone();
@@ -5504,19 +5497,6 @@ impl Run {
                 "{action:?} of a feature that is off did something"
             );
         }
-        // Of a feature that stays off nothing changes and nothing is asked for: marks are kept as
-        // stored (a restore reads them), and no pin is written.
-        if marks_off && !m.features.on(Feature::Marks) {
-            let restores = matches!(action, Action::RestoreMarks { .. });
-            let kept = serde_json::to_string(&m.marks.list).unwrap_or_default() == stored;
-            ensure!(restores || kept, "{action:?} changed the marks while they are off");
-            let for_mark = effects.iter().any(|e| matches!(e, Effect::HostWindow { mark: Some(_), .. }));
-            ensure!(!for_mark, "{action:?} hosted a window for a mark while marks are off");
-        }
-        if apps_off && !m.features.on(Feature::AppsSection) {
-            let pins = effects.iter().any(|e| matches!(e, Effect::SaveApps { .. }));
-            ensure!(!pins, "{action:?} wrote a pin with the Apps section off");
-        }
         let acts = |e: &Effect| {
             matches!(
                 e,
@@ -5870,6 +5850,12 @@ impl Run {
                 ensure!(was.is_none(), "{origin:?}'s {action:?} made a workspace beside {:?}", was.map(|s| &s.of));
             }
         }
+        // Tabs in panes: a task's own space the user's step emptied, closing a pane of it, is closed.
+        let emptied = |(of, panes): &&(Owner, Vec<PaneId>)| {
+            !m.space_tabs(of).is_empty() && !m.space_holds(of) && panes.iter().any(|id| m.pane(*id).is_none())
+        };
+        let left = task_held_before.iter().find(emptied).map(|(of, _)| of);
+        ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");
         check_zones(m)?;
         if !self.sparse || self.steps.len().is_multiple_of(8) {
             check_state(m)?;
@@ -6204,8 +6190,7 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
-            // Marks turned off take a mark's wait with them; an action of a feature off ends none.
-            let gone = gone || (!m.features.on(Feature::Marks) && matches!(action, Action::SetFeatures { .. }));
+            // An action of a feature off ends none.
             let kept =
                 if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };
             ensure!(kept, "a mark's wait: {mark_input:?} before, {:?} after", m.mark_input);
@@ -6655,8 +6640,10 @@ impl Run {
                         && subject.task().is_some_and(|id| resume_before.contains(&id));
                     let made = made || back;
                     // And ottospace's clock firing a routine the user armed, its file as armed: a new run.
+                    // Never while all are paused.
                     let fired = origin == Origin::System
                         && matches!(action, Action::Tick { .. })
+                        && !m.routines.paused
                         && !resumes
                         && subject
                             .task()
@@ -6803,13 +6790,14 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
-                Effect::SaveRoutineArms { arms } => {
-                    let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
+                Effect::SaveRoutineArms { kept } => {
+                    let armed = origin == Origin::User
+                        && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
-                    ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
+                    ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -7151,7 +7139,10 @@ impl Run {
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
-                    ensure!(link || popped, "{origin:?}'s {action:?} opened {url}");
+                    // A brief's link: the user's click on one it kept, checked.
+                    let briefed = user
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -7166,7 +7157,11 @@ impl Run {
                     // An explorer row's Copy path: the user's menu.
                     let answered = user && matches!(action, Action::CopyAnswer { .. } | Action::RowMenuChoose { .. });
                     let always = matches!(action, Action::CopyAsked { pane, .. } if m.copy_always.contains(&pane));
-                    ensure!(answered || always, "{origin:?}'s {action:?} copied");
+                    // A brief: the user's Copy, its links only those it keeps checked.
+                    let briefed = user
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                    ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the
@@ -7800,6 +7795,7 @@ fn code(sent: &Envelope) -> String {
         ("id", "Subject"),
         ("shows", "View"),
         ("act", "crate::ask::Act"),
+        ("does", "crate::summary::Act"),
         ("binding", "Binding"),
         ("notice", "crate::notice::Kind"),
         ("space", "Owner"),
@@ -7836,6 +7832,10 @@ fn code(sent: &Envelope) -> String {
         let (areas, provenance) =
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
         return format!("focus_propose({week:?}, {areas:?}, {provenance:?}, {now}).sent_by(Origin::{:?})", sent.origin);
+    }
+    if let Action::SetRoutineArms { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("set_routine_arms({kept:?}).sent_by(Origin::{:?})", sent.origin);
     }
     if let Action::RestoreFocus { kept } = &sent.action {
         let kept = serde_json::to_string(kept).unwrap_or_default();
@@ -8163,6 +8163,11 @@ fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action 
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn set_routine_arms(kept: &str) -> Action {
+    Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn restore_focus(kept: &str) -> Action {
     Action::RestoreFocus { kept: serde_json::from_str(kept).expect("focus.json is JSON") }
 }
@@ -8334,6 +8339,11 @@ fn every_action_can_be_written_as_code() {
             assert!(!written.contains("UNKNOWN::"), "{written}");
         }
     }
+    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open(2) };
+    assert_eq!(
+        code(&brief.sent_by(Origin::User)),
+        "Action::Brief { id: 1, does: crate::summary::Act::Open(2) }.sent_by(Origin::User)"
+    );
     let wants =
         Action::PaneWants { pane: 1, content: [f32::NAN, 600.], outer: [406., f32::NEG_INFINITY], window: [1e9, 0.] };
     assert_eq!(
@@ -8409,6 +8419,41 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
+/// from the chat typed in.
+#[test]
+fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
+    let task = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    replay(&[
+        task("a", 2).sent_by(Origin::User),
+        task("b", 1).sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
+#[test]
+fn seed_1663_a_pages_devtools_are_not_marked() {
+    replay(&[
+        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
+        Action::WebTools { axis: Axis::Right }.sent_by(Origin::User),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('c'), uid: "u1".into(), cwds: vec![] }
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Filing with `place_box` on and no agent to start arrives at the task's empty tab: its box opens there.
 #[test]
@@ -8539,7 +8584,6 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
         .sent_by(Origin::System),
         Action::NewEmptyTab.sent_by(Origin::User),
         set_features(&[
-            "marks",
             "decisions",
             "code_city",
             "projects",
@@ -8549,8 +8593,6 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
             "city_wall_names",
             "web_panes",
             "city_goto",
-            "dictation",
-            "system_usage",
             "place_box",
         ])
         .sent_by(Origin::User),
@@ -8821,7 +8863,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["marks", "transcripts", "decisions", "code_city"]).sent_by(Origin::System),
+        set_features(&["decisions", "code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8833,7 +8875,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
+        set_features(&["agent_mode", "decisions"]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -9163,7 +9205,7 @@ fn a_clients_flags_are_refused() {
         Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
         by(Origin::System, Action::ListenFixture),
         Action::ListenToggle { id: "t1".into(), at: 0 }.into(),
-        set_features(&["marks"]).sent_by(Origin::Socket),
+        set_features(&["routines"]).sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -9862,7 +9904,7 @@ fn a_restored_drawer_task_is_on_the_rail_once() {
     .unwrap();
 }
 
-/// Seed 1209: marks turned off under the open palette took rows from under its highlight.
+/// Seed 1209: a feature turned off under the open palette took rows from under its highlight.
 #[test]
 fn the_palettes_highlight_stays_on_a_row_when_a_feature_goes() {
     replay(&[
@@ -9871,12 +9913,6 @@ fn the_palettes_highlight_stays_on_a_row_when_a_feature_goes() {
         by(Origin::System, set_features(&[])),
     ])
     .unwrap();
-}
-
-/// Seed 603: marks turned off while the jump prefix waited for a letter.
-#[test]
-fn marks_turned_off_take_the_jumps_wait_with_them() {
-    replay(&[Action::MarkPrefix.into(), by(Origin::System, set_features(&[]))]).unwrap();
 }
 
 /// Seed 29399: a dismissal taken back put the task's tab back in its space, and the drawer's
@@ -10527,30 +10563,6 @@ fn seed_158804_a_clients_dismissal_leaves_the_new_task_box() {
     .unwrap();
 }
 
-/// The user's level for an app pane was written into its tab's mark while marks were off: they
-/// stay as stored (seed 7205).
-#[test]
-fn seed_7205_a_level_leaves_the_marks_while_they_are_off() {
-    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
-    let slides =
-        Kind::App { window: 0, title: "deck".into(), bundle: Some("com.safari".into()), name: "Slides".into() };
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: none() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: none() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
-        Action::SpaceOpen { space: Owner::Task { id: 3 } }.into(),
-        split(Axis::Down, Kind::Terminal),
-        split(Axis::Right, Kind::Terminal),
-        by(Origin::Socket, Action::Split { axis: Axis::Down, kind: Kind::Terminal }),
-        Action::Adopt { kind: slides, beside: None, seen: None }.into(),
-        Action::MarkToggle { of: MarkOf::Tab(None), uid: "u4".into(), cwds: vec![(4, "/tmp".into())] }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
-        Action::AgentLevel { pane: Some(4), level: Level::Act }.into(),
-    ])
-    .unwrap();
-}
-
 /// A failed worktree's answer carries the repositories read again, as `SetRepos` does: a task
 /// follows its agent to where its session said. The check let only `SetRepos` and `WorktreeAdded`
 /// move one (seeds 53188 and 146342).
@@ -10670,7 +10682,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
+        set_features(&["slots", "agent_mode"]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10688,7 +10700,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
 #[test]
 fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
     replay(&[
-        set_features(&["apps_section", "slots", "agent_mode"]).into(),
+        set_features(&["slots", "agent_mode"]).into(),
         Action::FocusList.into(),
         Action::AppsFilter { on: true }.into(),
         Action::OpenRepo { path: "relative".into(), axis: Axis::Right }.into(),
@@ -10701,7 +10713,7 @@ fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
 #[test]
 fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard() {
     replay(&[
-        set_features(&["marks", "transcripts"]).into(),
+        set_features(&[]).into(),
         by(
             Origin::Socket,
             Action::OpenFile {
@@ -11415,8 +11427,6 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
         set_features(&[
-            "apps_section",
-            "transcripts",
             "session_waits",
             "projects",
             "terminal_tasks",
@@ -11479,8 +11489,6 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         set_features(&[
-            "apps_section",
-            "transcripts",
             "slots",
             "agent_mode",
             "decisions",
@@ -11489,8 +11497,6 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
             "zoom_out",
             "city_wall_names",
             "city_kinds",
-            "dictation",
-            "system_usage",
             "routines",
             "place_box",
         ])
@@ -11564,9 +11570,6 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
         set_features(&[
-            "marks",
-            "apps_section",
-            "transcripts",
             "slots",
             "agent_mode",
             "decisions",
@@ -11579,7 +11582,6 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             "city_wall_names",
             "city_kinds",
             "web_panes",
-            "system_usage",
             "place_box",
         ])
         .sent_by(Origin::System),
@@ -11684,6 +11686,22 @@ fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
         Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
         Action::PaneTabNew.sent_by(Origin::User),
         Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(5) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes turned on folds a client's new tab away: the slot's tab is on show again, and
+/// the slot offers its window the same step (`settle_one_layout` settles slots once more).
+#[test]
+fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::Socket),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        set_features(&["slots", "decisions", "session_waits", "projects", "review", "city_behind", "city_kinds", "web_panes", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }

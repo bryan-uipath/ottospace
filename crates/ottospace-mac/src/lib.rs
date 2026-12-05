@@ -19,6 +19,7 @@ pub mod magnify;
 pub mod meeting;
 pub mod mic;
 pub mod modifiers;
+pub mod on_screen;
 pub mod oslog;
 pub mod pasteboard;
 pub mod process;

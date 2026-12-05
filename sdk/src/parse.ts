@@ -1545,6 +1545,8 @@ function chatSummary(value: unknown, at: string): ChatSummary {
   return {
     state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
     artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+    open: bool(o.open, `${at}.open`),
+    links: num(o.links, `${at}.links`),
   };
 }
 
@@ -1792,7 +1794,11 @@ function projectsBar(value: unknown, at: string): ProjectsBar {
 
 function routinesBar(value: unknown, at: string): RoutinesBar {
   const o = fields(value, at);
-  return { on: bool(o.on, `${at}.on`), rows: list(routineRow)(o.rows, `${at}.rows`) };
+  return {
+    on: bool(o.on, `${at}.on`),
+    paused: bool(o.paused, `${at}.paused`),
+    rows: list(routineRow)(o.rows, `${at}.rows`),
+  };
 }
 
 function routineRow(value: unknown, at: string): RoutineRow {
@@ -1945,11 +1951,11 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
+  if (value === "slots" || value === "agent_mode") return value;
   if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
   if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
+  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
 

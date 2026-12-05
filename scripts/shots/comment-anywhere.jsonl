@@ -1,0 +1,17 @@
+# Comment anywhere (flag `comment_anywhere`): 💬 at the status bar's right end; the user's click
+# starts the mode (💬 lit); a click takes the block under the pointer as the new-task box's pill.
+# A test run opens no overlay and reads no window: `comment_fixture` stands for a made-up mail
+# window, `comment_input` for the user's pointer and click.
+{"env":{"OTTOSPACE_FEATURES":"comment_anywhere"}}
+{"cmd":"comment_fixture","windows":[{"id":4242,"frame":{"x":100,"y":100,"w":800,"h":600},"app":"Made-up Mail","title":"Inbox","tree":{"role":"AXWindow","frame":{"x":100,"y":100,"w":800,"h":600},"children":[{"role":"AXList","frame":{"x":100,"y":140,"w":800,"h":400},"children":[{"role":"AXGroup","frame":{"x":100,"y":140,"w":800,"h":60},"children":[{"role":"AXStaticText","value":"made-up message one","frame":{"x":110,"y":150,"w":300,"h":20}}]},{"role":"AXGroup","frame":{"x":100,"y":200,"w":800,"h":60},"children":[{"role":"AXStaticText","value":"made-up message two","frame":{"x":110,"y":210,"w":300,"h":20}}]}]}]}}]}
+{"settle":300}
+{"shot":"button"}
+{"click":"status:comment"}
+{"cmd":"comment_input","input":{"at":[150,210]}}
+{"until":"state.comment.outline.role","is":"AXGroup"}
+{"settle":300}
+{"shot":"on"}
+{"cmd":"comment_input","input":{"click":"left"}}
+{"until":"mode","is":"compose"}
+{"settle":500}
+{"shot":"taken"}

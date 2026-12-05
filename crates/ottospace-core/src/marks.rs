@@ -789,6 +789,13 @@ impl Marks {
         self.forget(tab, false);
     }
 
+    /// Tab `from` folded into `to` (`pane_tabs`): its marks go to `to`, never rebuilding it.
+    pub(crate) fn retarget_tab(&mut self, from: u32, to: u32) {
+        let marks = self.list.iter_mut().chain(self.removed.as_mut().map(|(_, mark)| mark));
+        let marks = marks.filter(|mark| matches!(mark.target, Target::Tab(_)) && mark.live == Some(from));
+        marks.for_each(|mark| mark.live = Some(to));
+    }
+
     /// Nor is a closed pane: a mark stands for a pane that is there, or for none.
     pub(crate) fn forget_pane(&mut self, pane: PaneId) {
         self.forget(pane, true);
@@ -984,6 +991,9 @@ impl Model {
                 }
                 if let Kind::Web { .. } = pane.kind {
                     return Err("a web pane is not marked: its page is kept with its tab".into());
+                }
+                if let Kind::WebTools { .. } = pane.kind {
+                    return Err("a page's DevTools end with its page: nothing to mark".into());
                 }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a

@@ -164,7 +164,7 @@ Design note: `docs/ai/attention/plan.md`.
   paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
   never reads the user's Dock.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
-  bytes) is the Mac's load the status bar says with `system_usage`, read only under `OTTOSPACE_E2E`; a
+  bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
@@ -180,8 +180,8 @@ Design note: `docs/ai/attention/plan.md`.
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
-  of a feature behind one names it: `OTTOSPACE_FEATURES=marks,apps_section` (read only under
-  `OTTOSPACE_E2E`; it wins over `settings.json`), `MARKS`, `APPS_SECTION` or `BOTH` in `e2e.rs`. In
+  of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
+  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` or `PROJECTS` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
@@ -228,6 +228,11 @@ Design note: `docs/ai/attention/plan.md`.
     drawn on its live layer under it, the pane's background at `opacity` over it (the
     `city-under` shot: text over the city); `"pane": null` ends it. Outside a test run the city
     behind panes is not built.
+  - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
+    windows on screen comment mode (`comment_anywhere`) finds, as if listed and read (a test run reads
+    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
+    user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
+    the user points at a window.
   - `sneak_app_tree`: a fixture tree as if read from the focused pane's window while sneak mode
     is on (a test run hosts no window), so its elements get labels. The state's `app_presses`
     (null outside a test run) lists each press a label asked for.
@@ -340,8 +345,8 @@ Design note: `docs/ai/attention/plan.md`.
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
     double tap returns as the return key, without bringing the window forward. The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
-  - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key
-    (`dictation` flag). Outside a test run only the user opens their microphone; a test run never
+  - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
+    Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change

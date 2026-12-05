@@ -27,6 +27,22 @@ pub enum Kind {
     Url,
 }
 
+/// What the user's click or key on a summary row does (`Action::Brief`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    /// Open it, or fold it.
+    Toggle,
+    /// Ask again for the reply it read (a failed one too); none while one is on its way.
+    Refresh,
+    /// As Markdown to the clipboard (`Summary::markdown`).
+    Copy,
+    /// Its artifact `n`'s link, in the browser: only a checked one.
+    Open(usize),
+}
+
+pub(crate) const USERS_ALONE: &str = "only the user opens, copies or asks again for a task's summary";
+
 /// A task's summary row, as drawn: asked or about to be, read, or none coming (a failed answer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row<'a> {
@@ -139,12 +155,18 @@ impl Summary {
 /// GitHub or a host in `hosts`; a pull request's also `prs::openable`.
 /// No `&` or `\`: Markdown reads `&amp;` and `\_` in a link, and would open another address.
 fn link(url: &str, kind: Kind, seen: &[String], hosts: &[String]) -> bool {
-    let Some(host) = crate::calendar::host(url).map(str::to_ascii_lowercase) else { return false };
     seen.iter().any(|known| known == url)
         && !url.contains(['&', '\\'])
         && matches!(links::target(url, None), Some(Target::Web(_)))
-        && (host == GITHUB || hosts.contains(&host))
+        && on_hosts(url, hosts)
         && (kind != Kind::Pr || crate::prs::openable(url))
+}
+
+/// Whether `url`'s host is GitHub or one in `hosts`: checked again on each use, with the settings
+/// of the moment (a host taken out takes its links with it).
+pub(crate) fn on_hosts(url: &str, hosts: &[String]) -> bool {
+    let host = crate::calendar::host(url).map(str::to_ascii_lowercase);
+    host.is_some_and(|host| host == GITHUB || hosts.contains(&host))
 }
 
 /// The `https` URLs in `text`, as written, trailing punctuation taken off: what a summary may link.

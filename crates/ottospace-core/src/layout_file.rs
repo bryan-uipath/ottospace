@@ -117,6 +117,10 @@ pub struct SavedSpace {
     /// How many tiles it was kept over (none in an older file: fitted again).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_tiles: Option<usize>,
+    /// A task's space made for it (`Space::from_task`). None in an older file: one with no
+    /// workspace bound to its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task: Option<bool>,
 }
 
 /// The right drawer. Its conversation is shown, to go on with; agents that ran are in `running`.
@@ -368,6 +372,7 @@ impl Model {
                 front,
                 canvas,
                 canvas_tiles,
+                from_task: space.of.task().map(|_| space.from_task),
             };
             Some((space.of.clone(), space.last, saved))
         };
@@ -671,12 +676,14 @@ impl Model {
                 let tabs = if saved.canvas_tiles == Some(tabs.len()) { tabs } else { Vec::new() };
                 self.canvases.insert(of.clone(), (camera, tabs));
             }
+            let unbound = of.task().is_some_and(|task| self.workbooks.bound_to(task).is_none());
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of && *of != Owner::Home) {
                 space.hidden = saved.hidden;
                 // A task's space only; what is unsound of it (a task twice, one with a space
                 // of its own) goes at the step's end (`settle_joined`).
                 if of.task().is_some() {
                     (space.joined, space.front) = (joined, saved.front);
+                    space.from_task = saved.from_task.unwrap_or(unbound);
                 }
             }
             let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
@@ -999,6 +1006,7 @@ mod tests {
     #[test]
     fn a_tab_kept_behind_comes_back_behind_its_panes_shown_one() {
         let mut m = Model::default();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
         m.update(Action::NewTab);
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
@@ -1048,6 +1056,8 @@ mod tests {
     fn stacks_a_file_gets_wrong_are_left_out_and_fifty_tabs_unstack_into_a_tree_kept() {
         let pane = |id| crate::marks::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
         let split = Node::Split { axis: Right, ratio: 0.5, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) };
+        let mut on = Model::default();
+        on.update(Action::SetFeatures { features: crate::features::Features::all() });
         let mut file = Model::default().layout_file(&[], &[], 0);
         let tab = |stacks: Vec<Vec<u32>>, focused, n: u32| SavedTab {
             tab: TabRecord {
@@ -1069,7 +1079,7 @@ mod tests {
         };
         file.selected = Some(0);
         file.tabs = vec![tab(vec![vec![2, 3]], 3, 3)];
-        let (r, _) = restored(&Model::default(), file.clone(), &[], false);
+        let (r, _) = restored(&on, file.clone(), &[], false);
         // Its tab, on show or not.
         let at = r.tab_panes().iter().position(|panes| panes.len() == 3).unwrap_or(r.active);
         let (layout, focused) =
@@ -1077,7 +1087,7 @@ mod tests {
         let leaves = layout.as_ref().map(Node::leaves).unwrap_or_default();
         assert!(focused.is_some_and(|id| leaves.contains(&id)), "{focused:?} in {leaves:?}");
         file.tabs = vec![tab(vec![vec![1, 3], vec![2, 3]], 1, 3)];
-        let (r, _) = restored(&Model::default(), file.clone(), &[], false);
+        let (r, _) = restored(&on, file.clone(), &[], false);
         assert_eq!((r.stacks.len(), r.panes.len()), (0, 2));
         // Fifty: 2 shown and 49 behind it, the flag off.
         file.tabs = vec![tab(vec![(2..=51).collect()], 1, 51)];
@@ -1090,8 +1100,25 @@ mod tests {
     }
 
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.
+    #[test]
+    fn a_space_made_for_its_task_is_kept_so_and_an_older_files_is_one_of_no_workspace() {
+        let mut m = Model::default();
+        m.update(Action::TaskFromLine { line: "fix it".into(), known: Default::default(), open: false });
+        let of = Owner::Task { id: 1 };
+        m.update(Action::SpaceOpen { space: of.clone() });
+        let mut file = m.layout_file(&[], &[], 0);
+        let saved = file.spaces.iter().find(|space| space.kind == "task").map(|space| space.from_task);
+        assert_eq!(saved, Some(Some(true)));
+        let made = |m: &Model| m.spaces.iter().find(|space| space.of == of).map(|space| space.from_task);
+        file.spaces.iter_mut().for_each(|space| space.from_task = space.from_task.map(|_| false));
+        assert_eq!(made(&restored(&m, file.clone(), &[], false).0), Some(false));
+        file.spaces.iter_mut().for_each(|space| space.from_task = None);
+        assert_eq!(made(&restored(&m, file, &[], false).0), Some(true));
+    }
+
     fn restored(m: &Model, file: Layout, gone: &[&str], launch: bool) -> (Model, Vec<Effect>) {
         let mut fresh = Model::default();
+        fresh.update(Action::SetFeatures { features: m.features.clone() });
         fresh.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
         fresh.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let gone = gone.iter().map(|dir| dir.to_string()).collect();
