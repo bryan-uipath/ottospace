@@ -124,8 +124,8 @@ Design note: `docs/ai/attention/plan.md`.
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
   (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
   so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
-  (the full suite there), `--smoke` the smoke set alone, `--ci-size` at CI's window. It builds first, then takes the machine's one
-  e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
+  (the full suite there), `--smoke` the smoke set alone, `--ci-size` at CI's window. It builds
+  first, then takes the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
   a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
   smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
   of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
@@ -546,14 +546,15 @@ Design note: `docs/ai/attention/plan.md`.
   Only a pull request the agent opened for the user; never another author's, never a force-push or
   a push to `main`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
-- **`ready-to-land`** (a label) says the author's part is done on the latest commit: its evidence
-  is in the body, its checks are green and its xreview is done (1 to 4 above), no judgment call
-  waits for the person, and the e2e tests the change adds or changes pass. The author adds it
-  (xreview does, at its end) and removes it before pushing again. A lander, while one runs, takes
-  the labelled pull requests the user's agents opened, oldest first, and says so in a comment: it
-  squash-merges its latest commit while it merges cleanly, its checks are green and main is not
-  red; a smoke summary missing from the body, it runs one on that commit first. On red or a conflict it removes the label and says why in a comment, never fixing. A pull request no lander has taken, or one a lander sent back, is its author's to validate
-  and merge, as above: the author removes the label first.
+- **`ready-to-land`** (a label) says the author's part is done on the latest commit: 1 to 4 above
+  hold, no judgment call waits for the person, and the e2e tests the change adds or changes pass.
+  The author adds it (xreview does, at its end) and removes it before pushing again. A lander,
+  while one runs, takes the labelled pull requests the user's agents opened, oldest first, and says
+  so in a comment: it squash-merges the latest commit while it merges cleanly, its checks are green
+  and main is not red; with no smoke summary in the body, it runs one on that commit first. On red
+  or a conflict it removes the label and says why in a comment, never fixing. A pull request no
+  lander has taken, or one a lander sent back, is its author's to validate and merge, as above: the
+  author removes the label first.
 
 ## Install scripts
 

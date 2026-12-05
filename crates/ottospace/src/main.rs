@@ -2844,6 +2844,8 @@ impl Workspace {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                 }
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
+                // No overlay or reader yet: nothing starts comment mode (`comment-anywhere.md`, slices 3–4).
+                Effect::CommentOverlay { .. } | Effect::CommentRead { .. } | Effect::CommentShot { .. } => {}
                 Effect::CaptureDropped { draft, material } => self.drop_capture(draft, *material),
                 Effect::CaptureKept { draft, dir, brief } => self.keep_capture(draft, dir, brief, cx),
                 Effect::NoteKept { dir, brief } => self.keep_note(dir, brief),
@@ -7143,7 +7145,7 @@ impl Workspace {
     /// What a click on an app pane does is the core's `hosted::click` (`hosting` here).
     fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated, a click on another pane is a capture of that one.
-        if self.model.annotated().is_some_and(|material| material.pane != id) {
+        if self.model.annotated().is_some_and(|material| material.pane != Some(id)) {
             self.error = self.capture_pane(Some(id), self.input, window, cx).err();
             return cx.notify();
         }
@@ -8504,7 +8506,7 @@ impl Workspace {
         let tint = clip.is_some_and(|clip| clip.verb == Verb::Pasted);
         let clip = clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip.text.clone()));
         // The pane being annotated has its tools in its header.
-        let drawn_on = self.model.annotated().filter(|m| m.pane == id && self.shots.contains_key(&m.n));
+        let drawn_on = self.model.annotated().filter(|m| m.pane == Some(id) && self.shots.contains_key(&m.n));
         let strip = drawn_on.map(|material| self.annotate_strip(material, cx));
         // flex_none: a short pane must not squeeze the header, or a raised bar would overlap the pane above.
         let label = label_of(&pane.kind, title.clone());
@@ -8621,7 +8623,7 @@ impl Workspace {
             .children(line);
         // Once its picture is taken. Until then the pane draws as ever, beside the bar.
         let taken = |material: &&ottospace_core::capture::Material| self.shots.contains_key(&material.n);
-        let annotated = self.model.annotated().filter(|material| material.pane == id).filter(taken);
+        let annotated = self.model.annotated().filter(|material| material.pane == Some(id)).filter(taken);
         let content = if let Some(material) = annotated {
             self.render_annotate(material, cx)
         } else if let Some(hosted) = self.hosted.get(&id) {

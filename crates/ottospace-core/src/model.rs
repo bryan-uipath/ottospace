@@ -2798,6 +2798,33 @@ pub enum Action {
     AxModeOff {
         pane: PaneId,
     },
+    /// 💬 or its key: comment mode over every display (`model::comment`). `draft`, `word`: made
+    /// up by the shell, for a box with no draft yet; `images`: pictures are kept. The user's alone.
+    CommentStart {
+        draft: String,
+        word: String,
+        images: bool,
+    },
+    /// The user's pointer is at `at` (global points), over `window` (none: no window there).
+    CommentPoint {
+        at: [f64; 2],
+        window: Option<comment::ScreenWindow>,
+    },
+    /// The shell's answer to `Effect::CommentRead`: `window`'s tree, read with the read-only reader.
+    CommentTree {
+        window: u32,
+        /// The read it answers (`Effect::CommentRead`'s): only the last one asked is taken.
+        read: u64,
+        root: crate::ax::Node,
+        truncated: bool,
+    },
+    /// ↑ and ↓: the block round the one outlined, or the one inside it.
+    CommentWiden,
+    CommentNarrow,
+    /// The user's click: the block outlined goes into the new-task box.
+    CommentTake,
+    /// Esc: the mode ends, nothing taken.
+    CommentEnd,
     /// The user's Keep in "Keep this pane as a slot": app pane `pane`, whose window is of process
     /// `pid`, becomes a filled slot. On a slot: its new settings (the dialog's edit).
     SlotMake {
@@ -3473,6 +3500,13 @@ impl Action {
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
             | Action::AxModeOff { .. }
+            | Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -3691,6 +3725,13 @@ impl Action {
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
                 Some(Feature::AxMode)
             }
+            Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd => Some(Feature::CommentAnywhere),
             Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -4582,6 +4623,25 @@ pub enum Effect {
         pane: PaneId,
         history: History,
     },
+    /// Comment mode's overlay over every display: shown, or gone.
+    CommentOverlay {
+        on: bool,
+    },
+    /// Read window `window`'s tree (process `pid`) with the read-only reader; answer with
+    /// `Action::CommentTree`.
+    CommentRead {
+        window: u32,
+        pid: i32,
+        read: u64,
+    },
+    /// Take a picture of window `window` (`size` in points) as capture `material` of `draft`;
+    /// answer with `Action::CaptureTaken`.
+    CommentShot {
+        draft: String,
+        material: u32,
+        window: u32,
+        size: [f64; 2],
+    },
     /// Freeze a picture of `pane` now, as capture `material` of `draft`, and read its text.
     Snapshot {
         draft: String,
@@ -4775,6 +4835,7 @@ pub mod canvas;
 pub mod chat;
 pub mod city;
 mod clone;
+pub mod comment;
 mod dictate;
 pub mod editor;
 mod explorer;
@@ -5019,7 +5080,7 @@ pub struct Model {
     brief_urls: Vec<(TaskId, u64, Vec<String>)>,
     /// Each brief answered, by task and the reply it read: never in the state.
     #[serde(skip)]
-    briefs: Vec<(TaskId, u64, crate::summary::Summary)>,
+    briefs: Vec<(TaskId, u64, Option<crate::summary::Summary>)>,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5139,6 +5200,8 @@ pub struct Model {
     pub mark_input: Option<MarkInput>,
     /// The draft in the right bar, while there is one: `compose` is its title.
     pub capture: Option<Collection>,
+    /// Comment mode, while it is on (`model::comment`).
+    pub comment: Option<comment::Comment>,
     /// The bug report being made, over a frozen picture of the window.
     #[serde(skip)]
     pub bug: Option<crate::bug::Report>,
@@ -5495,6 +5558,7 @@ impl Default for Model {
             clone_last: None,
             mark_input: None,
             capture: None,
+            comment: None,
             bug: None,
             bug_repo: None,
             back_to: None,
@@ -5751,6 +5815,15 @@ impl Model {
                 Some(crate::ax_mode::SHELLS_ALONE)
             }
             Action::AxModeOff { .. } => Some(crate::ax_mode::USERS_ALONE),
+            // What is on the user's screen is theirs: no client points, sees, takes or ends.
+            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
+            Action::CommentTree { .. } => None,
+            Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd => Some(comment::USERS_ALONE),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
@@ -6662,6 +6735,7 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_ax_mode(origin, sneak_was, &mut effects);
+        self.settle_comment(&mut effects);
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
         self.settle_needs(ticked, &mut effects);
@@ -9247,6 +9321,13 @@ impl Model {
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
             | Action::AxModeOff { .. }) => self.ax_mode_act(action, effects),
+            action @ (Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd) => self.comment_act(action, effects),
             action @ (Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -13584,6 +13665,13 @@ mod tests {
         Action::AxModeChecked { .. },
         Action::AxModeFilled { .. },
         Action::AxModeOff { .. },
+        Action::CommentStart { .. },
+        Action::CommentPoint { .. },
+        Action::CommentTree { .. },
+        Action::CommentWiden,
+        Action::CommentNarrow,
+        Action::CommentTake,
+        Action::CommentEnd,
         Action::SlotMake { .. },
         Action::SlotDialogOpen { .. },
         Action::SlotDialogSet { .. },
@@ -14092,6 +14180,13 @@ mod tests {
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
             Action::AxModeOff { pane: 1 },
+            Action::CommentStart { draft: text(), word: text(), images: true },
+            Action::CommentPoint { at: [0.0, 0.0], window: None },
+            Action::CommentTree { window: 1, read: 1, root: crate::ax::Node::default(), truncated: false },
+            Action::CommentWiden,
+            Action::CommentNarrow,
+            Action::CommentTake,
+            Action::CommentEnd,
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
             Action::SlotDialogOpen { pane: 1, look: crate::slot::Look::default() },
             Action::SlotDialogSet { choice: slots::Choice::By(slots::By::Any) },
@@ -14188,6 +14283,17 @@ mod tests {
                 Some(crate::ax_mode::SHELLS_ALONE)
             }
             Action::AxModeOff { .. } if origin != Origin::User => Some(crate::ax_mode::USERS_ALONE),
+            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
+            Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
+                if origin != Origin::User =>
+            {
+                Some(comment::USERS_ALONE)
+            }
             _ => None,
         }
     }

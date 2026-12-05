@@ -2625,6 +2625,26 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AxModeFilled { pid: g.ax_pid(), filled: g.rng.coin() },
     |g| Action::AxModeOff { pane: g.app_pane() },
+    |g| Action::CommentStart {
+        draft: g.rng.pick(&["d1", "d2"]).into(),
+        word: "k3f9a2c41b7d".into(),
+        images: g.rng.coin(),
+    },
+    |g| {
+        let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
+        let window = g.rng.coin().then(|| screen_window(g.rng.pick(&[11, 12]), g.rng.pick(&[false, false, true])));
+        Action::CommentPoint { at, window }
+    },
+    |g| {
+        let window = g.m.comment.as_ref().and_then(|c| c.under.as_ref()).map(|u| u.id).filter(|_| g.rng.coin());
+        let asked = g.m.comment.as_ref().map_or(0, |c| c.read);
+        let read = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
+        Action::CommentTree { window: window.unwrap_or(13), read, root: screen_tree(), truncated: g.rng.coin() }
+    },
+    |_| Action::CommentWiden,
+    |_| Action::CommentNarrow,
+    |_| Action::CommentTake,
+    |_| Action::CommentEnd,
     SLOT_MAKERS[0],
     SLOT_MAKERS[1],
     SLOT_MAKERS[2],
@@ -2831,6 +2851,44 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
+/// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
+/// under the pointer, and only once that window's tree is read.
+fn check_comment(m: &Model) -> Result<(), String> {
+    let Some(comment) = &m.comment else { return Ok(()) };
+    ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
+    ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
+    let under = comment.under.as_ref();
+    if let Some(outline) = &comment.outline {
+        ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
+        ensure!(comment.tree.is_some(), "{outline:?} with no tree");
+    }
+    ensure!(!comment.reading || comment.tree.is_none(), "reading a tree it holds");
+    Ok(())
+}
+
+/// A made-up window of another app, at (0, 0), 800x600.
+fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow {
+    let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
+    crate::model::comment::ScreenWindow { id, pid: 501, frame: Frame::new(0.0, 0.0, 800.0, 600.0), source, ignored }
+}
+
+/// Its tree: a list of two messages and a button.
+fn screen_tree() -> crate::ax::Node {
+    fn node(role: &str, f: [f64; 4], children: Vec<crate::ax::Node>) -> crate::ax::Node {
+        crate::ax::Node {
+            role: role.into(),
+            title: Some("made-up".into()),
+            frame: Some(Frame::new(f[0], f[1], f[2], f[3])),
+            children,
+            ..crate::ax::Node::default()
+        }
+    }
+    let message =
+        |y: f64| node("AXGroup", [10.0, y, 400.0, 40.0], vec![node("AXStaticText", [10.0, y, 200.0, 14.0], vec![])]);
+    let list = node("AXList", [0.0, 0.0, 600.0, 200.0], vec![message(10.0), message(50.0)]);
+    node("AXWindow", [0.0, 0.0, 800.0, 600.0], vec![list, node("AXButton", [680.0, 480.0, 80.0, 30.0], vec![])])
+}
+
 /// An app's accessibility mode has an entry only while a reason holds: the user's own sneak mode,
 /// on, on one of that app's panes, with the flag on; one entry a process.
 fn check_ax_mode(m: &Model) -> Result<(), String> {
@@ -2855,7 +2913,7 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
-        let linked = brief.artifacts.iter().filter_map(|a| a.url.as_ref());
+        let linked = brief.iter().flat_map(|brief| &brief.artifacts).filter_map(|a| a.url.as_ref());
         ensure!(linked.into_iter().all(|url| urls.contains(url)), "task {task}'s brief links what it never read");
     }
     Ok(())
@@ -3200,6 +3258,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_ax_mode(m)?;
+    check_comment(m)?;
     check_briefs(m)?;
     check_decisions(m)?;
     check_focus(m)?;
@@ -3976,7 +4035,8 @@ fn check(m: &Model) -> Result<(), String> {
         );
         if let Some(material) = m.annotated() {
             let pane = material.pane;
-            ensure!(shown.contains(&pane) && m.live != Some(pane), "pane {pane} is annotated: not on show, or live");
+            let drawn = pane.is_some_and(|pane| shown.contains(&pane)) && m.live != pane;
+            ensure!(drawn, "pane {pane:?} is annotated: not on show, or live");
         }
         for material in &draft.materials {
             let marks = &material.marks;
@@ -7082,6 +7142,28 @@ impl Run {
                         "a quit by {action:?}"
                     )
                 }
+                // Comment mode: only the user's own steps show it, read a window or take a picture.
+                Effect::CommentOverlay { on } => {
+                    ensure!(*on == m.comment.is_some(), "{action:?} said the overlay is {on}, the mode says otherwise");
+                    ensure!(!on || origin == Origin::User, "{origin:?}'s {action:?} showed the overlay");
+                }
+                Effect::CommentRead { window, .. } => {
+                    let under = m.comment.as_ref().and_then(|c| c.under.as_ref());
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} read window {window}");
+                    ensure!(
+                        under.is_some_and(|u| u.id == *window && !u.ignored),
+                        "{action:?} read {window}, not under"
+                    );
+                }
+                Effect::CommentShot { draft, material, window, .. } => {
+                    ensure!(
+                        origin == Origin::User && action == Action::CommentTake,
+                        "{origin:?}'s {action:?} pictured {window}"
+                    );
+                    let fresh = !self.shell.kept.contains(&(draft.clone(), *material));
+                    ensure!(fresh, "capture {material} of {draft:?} is taken twice");
+                    self.shell.kept.push((draft.clone(), *material));
+                }
                 Effect::Snapshot { draft, material, pane } => {
                     let empty = m.pane(*pane).is_none_or(|p| p.kind == Kind::Empty);
                     ensure!(!empty && m.live != Some(*pane), "a picture of pane {pane}: empty, gone or live");
@@ -7625,6 +7707,7 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "ScreenWindow",
         "Arm",
     ];
     const ENUM_OF: &[(&str, &str)] = &[

@@ -27,6 +27,14 @@ pub enum Kind {
     Url,
 }
 
+/// A task's summary row, as drawn: asked or about to be, read, or none coming (a failed answer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row<'a> {
+    Pending,
+    Ready(&'a Summary),
+    Failed,
+}
+
 /// A pull request, issue or ticket the task touched. `url`: `None` is drawn as text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
