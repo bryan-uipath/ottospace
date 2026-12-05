@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
+use crate::features::Feature;
 use crate::talk::{Subject, Talk};
 use crate::tasks::{Task, TaskId};
 use crate::workbook::WorkbookId;
@@ -195,6 +196,40 @@ impl Model {
             Owner::Workbook { id } => self.workbooks.is_kept(*id),
             Owner::Decisions => false,
             _ => true,
+        }
+    }
+
+    /// Made for a task: its own space, no workspace bound to it (a task started in one is that one's).
+    pub(crate) fn from_task(&self, of: &Owner) -> bool {
+        matches!(of, Owner::Task { id } if self.workbooks.bound_to(*id).is_none())
+    }
+
+    /// Tabs in panes: the spaces made for a task that hold a pane, before a step.
+    pub(crate) fn task_spaces_held(&self) -> Vec<Owner> {
+        if !self.features.on(Feature::PaneTabs) {
+            return Vec::new();
+        }
+        let panes = self.tab_panes();
+        let held = |of: &Owner| self.space_tabs(of).iter().any(|at| !panes[*at].is_empty());
+        self.spaces.iter().map(|space| space.of.clone()).filter(|of| self.from_task(of) && held(of)).collect()
+    }
+
+    /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
+    /// (`held`: those holding one before it). The task stays, its row opens it again. Any other
+    /// space, or one a client or a shell's exit emptied, stays on show, empty.
+    pub(crate) fn close_emptied_task_spaces(&mut self, held: &[Owner], effects: &mut Vec<Effect>) {
+        let panes = self.tab_panes();
+        for of in held {
+            let tabs = self.space_tabs(of);
+            if tabs.is_empty() || tabs.iter().any(|at| !panes[*at].is_empty()) {
+                continue;
+            }
+            let ids: Vec<u32> = tabs.iter().map(|at| self.tabs[*at].id).collect();
+            for id in ids {
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                    self.act(Action::CloseTab { index: Some(index) }, effects);
+                }
+            }
         }
     }
 
