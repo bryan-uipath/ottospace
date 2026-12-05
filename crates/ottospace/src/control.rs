@@ -531,6 +531,18 @@ pub enum Request {
         content: Frame,
         tree: Node,
     },
+    /// For tests (`test_refusal`): the windows on screen comment mode finds, frontmost first,
+    /// each with its tree, in place of the real ones (a test run reads none). Never for an
+    /// agent: no client chooses what is under the user's pointer.
+    CommentFixture {
+        windows: Vec<crate::comment::FixtureWindow>,
+    },
+    /// For tests (`test_refusal`): the user's hand in comment mode: `{"at": [x, y]}` (global
+    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends).
+    /// Outside a test run only the user points, sizes and takes a block.
+    CommentInput {
+        input: crate::comment::Input,
+    },
     /// For tests (`test_refusal`): whether the user is in a call, as if seen (null: not known).
     /// A test run never looks at the microphones.
     CalendarCall {
@@ -933,6 +945,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::SneakAppTree { .. } => {
             Some("sneak_app_tree is for tests (OTTOSPACE_E2E): sneak mode reads the app's window itself")
+        }
+        Request::CommentFixture { .. } | Request::CommentInput { .. } => {
+            Some("comment_fixture and comment_input are for tests (OTTOSPACE_E2E): only the user points at a window")
         }
         Request::CalendarCall { .. } => {
             Some("calendar_call is for tests (OTTOSPACE_E2E): ottospace looks whether a call is on itself")

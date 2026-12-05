@@ -76,6 +76,7 @@ macro_rules! commands {
                     (Command::WeekFocus, _) => Some(Feature::DecisionSources),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
+                    (Command::CommentAnywhere, _) => Some(Feature::CommentAnywhere),
                     (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {
                         Some(Feature::AgentMode)
                     }
@@ -135,6 +136,7 @@ commands! {
     HideSpace: "Hide", Tabs;
     GoHome: "Go to Home", Tabs;
     CapturePane: "Capture the Pane", Tasks;
+    CommentAnywhere: "Comment on Any Window", Tasks;
     TalkFocus: "Type in the Conversation", Tasks;
     EditMessage: "Edit Message in Editor", Tasks;
     DrawerToggle: "Open or Collapse the Drawer", Tasks;
