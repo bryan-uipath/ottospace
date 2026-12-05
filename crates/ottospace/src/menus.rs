@@ -27,6 +27,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let sources = features.on(ottospace_core::features::Feature::DecisionSources);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
+    let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
+    let routines = features.on(ottospace_core::features::Feature::Routines);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     vec![
         Menu {
@@ -100,6 +102,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             ])
             .chain(mark_tab)
             .chain(transcribe)
+            .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
             .chain(agent)
             .chain([
                 MenuItem::separator(),
@@ -164,8 +167,9 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 .chain([item("Quick Note", QuickNote)])
                 .chain(decisions.then(|| item("Decisions", OpenDecisions)))
                 .chain(sources.then(|| item("This Week's Focus…", crate::week_focus::WeekFocus)))
+                .chain([item("Capture the Pane", CapturePane)])
+                .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
                 .chain([
-                    item("Capture the Pane", CapturePane),
                     MenuItem::separator(),
                     // The conversation in the drawer.
                     item("Type in the Conversation", TalkFocus),
