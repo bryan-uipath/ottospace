@@ -9,7 +9,7 @@ use gpui::{
 use ottospace_core::model::{Card, ProjectGroup, TasksView};
 use ottospace_core::progress::count;
 use ottospace_core::sessions::Row;
-use ottospace_core::tasks::{Group, Segments};
+use ottospace_core::tasks::{Group, Heading, Segments};
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace, home};
@@ -256,7 +256,7 @@ impl Workspace {
     }
 
     /// The Project view: per project its line (fold mark, `#name`, the bar of states), its open
-    /// tasks, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
+    /// tasks under a caption a state, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
     pub(crate) fn render_projects(
         &self,
         groups: &[ProjectGroup],
@@ -302,7 +302,27 @@ impl Workspace {
                 continue;
             }
             let mut group_rows = Vec::new();
+            let mut state = None;
             for row in &group.rows {
+                // A caption where the state changes: `Running · 2` over the running tasks. Not a list row.
+                let heading = Heading::from(row.group);
+                if state != Some(heading) {
+                    state = Some(heading);
+                    let count = match heading {
+                        Heading::NeedsYou => group.bar.needs_you,
+                        Heading::Running => group.bar.running,
+                        _ => group.bar.later,
+                    };
+                    group_rows.push(
+                        div()
+                            .pl(px(22.))
+                            .pt_1()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .child(format!("{} · {count}", heading.title()))
+                            .into_any_element(),
+                    );
+                }
                 if let Some(task) = self.model.tasks.get(row.id) {
                     group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
                 }

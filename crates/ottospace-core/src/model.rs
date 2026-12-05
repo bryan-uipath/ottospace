@@ -18663,18 +18663,46 @@ mod tests {
         use State::*;
         filed(
             &mut m,
-            &[("a", None, Running), ("b", None, Running), ("c", Some("app"), Captured), ("d", None, Captured)],
+            &[
+                ("a", None, Running),
+                ("b", None, Running),
+                ("c", Some("app"), Captured),
+                ("d", None, Captured),
+                ("e", None, Done),
+            ],
         );
-        // a in the repository, b in its worktree, d in neither.
+        // a in the repository, b in its worktree, d in neither; e's own worktree, made of app, Done removed.
         m.tasks.list[0].repo = Some("/code/app".into());
         m.tasks.list[1].folder = Some("/code/app-2".into());
+        m.tasks.list[4].repo = Some("/wt/app/fix".into());
+        m.tasks.list[4].made = Some(tasks::Made {
+            repo: "/code/app".into(),
+            branch: "fix".into(),
+            path: "/wt/app/fix".into(),
+            asked: String::new(),
+            root: String::new(),
+            removed: true,
+        });
         let groups = m.project_groups(0);
         let names: Vec<_> =
             groups.iter().map(|g| (g.project.as_deref(), g.rows.iter().map(|r| r.id).collect())).collect();
         assert_eq!(names, [(Some("app"), vec![1, 2, 3]), (None, vec![4])], "with the #app it shares a name with");
+        assert_eq!(groups[0].done, 1, "e stays under app");
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::TasksView { view: TasksView::Project });
-        assert_eq!(m.list_rows()[0], ListRow::Project(Some("app".into())));
+        let app = || Some("app".to_string());
+        assert_eq!(
+            m.list_rows()[..7],
+            [
+                ListRow::Project(app()),
+                ListRow::Task(1),
+                ListRow::Task(2),
+                ListRow::Task(3),
+                ListRow::ProjectDone(app()),
+                ListRow::Project(None),
+                ListRow::Task(4)
+            ]
+        );
     }
 
     #[test]

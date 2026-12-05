@@ -1,5 +1,5 @@
 # The Project view: a task of no #project goes under its repository's name (>canvas, >minter);
-# one of neither is last.
+# one of neither is last. Inside each, a caption a state (Needs you · 1, Later · 1).
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.1"}
