@@ -107,7 +107,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?dial(\.rs|/)                                                      dial
 /src/(.*/)?(capture|capture_model|collect|picture|gist|secrets)(\.rs|/)      capture
 /src/(.*/)?record(\.rs|/)                                                    records_its_own_window
-/src/(.*/)?(pick|apps|new_window|slot|slots|slot_panes|slot_icon|pop_ups|offers|rules|hosted|dialog|app_wheel|same_title)(\.rs|/)   picker|apps_section|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
+/src/(.*/)?(pick|apps|new_window|slot|slots|slot_panes|slot_icon|pop_ups|offers|rules|hosted|dialog|app_wheel|same_title)(\.rs|/)   picker|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
 /src/(.*/)?(agent_mode|ax|ax_web|ax_debug|ax_mode|inspect|inspector)(\.rs|/) agent_mode|inspector|sneak_labels_an_apps|accessibility_mode
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
 /src/(.*/)?(viewer|viewer_picture|markdown|highlight|syntax|text_runs)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff
@@ -129,8 +129,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-mac/src/lib\.rs$                                           BROAD
 # Only terminal.rs and clipboard.rs call them: as a change to those.
 ^crates/ottospace-mac/src/(thread|locale|pasteboard)\.rs$                    terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
-^crates/ottospace-mac/src/(dock|wheel|input|image)\.rs$                      picker|apps_section|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
-^crates/ottospace-mac/src/dock\.rs$                                          dock_suggestions
+^crates/ottospace-mac/src/(wheel|input|image)\.rs$                           picker|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
 ^crates/ottospace-mac/src/image\.rs$                                         capture|^bug_|records_its_own_window
 ^crates/ottospace-mac/src/(ax_mode|ax_tree|ax_press)\.rs$                    agent_mode|inspector|sneak_labels_an_apps|accessibility_mode
 ^crates/ottospace-mac/src/ax_press\.rs$                                      sneak

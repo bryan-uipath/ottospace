@@ -1634,12 +1634,12 @@ mod tests {
     fn an_empty_tab_comes_back_and_the_open_section_does_not() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
-        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::ToggleSection { section: Section::Workbook });
         let (r, _) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Apps), None));
+        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Workbook), None));
     }
 
     #[test]

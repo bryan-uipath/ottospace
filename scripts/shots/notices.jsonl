@@ -6,7 +6,7 @@
 {"cmd":"wait","pattern":"^notices 60$"}
 {"record":"start"}
 {"sleep_ms":500}
-{"write":"home/settings.json","text":"{\"repos\": [], \"suggest_dock_apps\": false}\n"}
+{"write":"home/settings.json","text":"{\"repos\": [], \"sessions\": false}\n"}
 {"until":"notice_level","is":"info"}
 {"sleep_ms":700}
 {"shot":"info"}
