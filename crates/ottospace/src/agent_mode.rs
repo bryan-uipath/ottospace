@@ -175,7 +175,8 @@ impl Workspace {
         let robot = div()
             .id(("agent", pane as usize))
             .relative()
-            .flex_none()
+            // Never less than its glyph and padding.
+            .min_w(px(13. + 8.))
             .flex()
             .items_center()
             .gap_1()
@@ -185,9 +186,14 @@ impl Workspace {
             .text_color(rgb(colour))
             .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(svg().path("icons/robot.svg").size(px(13.)).text_color(rgb(colour)))
-            .child(shown.word())
-            .child("▾")
+            .child(svg().path("icons/robot.svg").size(px(13.)).flex_none().text_color(rgb(colour)))
+            // The word and ▾ give way first, cut where the header is short and gone where it is narrow:
+            // the glyph, its colour, the tooltip and the click stay.
+            .when(!self.header_narrow(pane), |d| {
+                d.child(
+                    div().flex().gap_1().min_w_0().overflow_hidden().whitespace_nowrap().child(shown.word()).child("▾"),
+                )
+            })
             .child(self.controls.mark(robot_control(pane)))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             // The press must not reach the header: an unsteady click would start a drag.

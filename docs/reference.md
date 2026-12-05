@@ -214,6 +214,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
+| 💬 (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
@@ -693,7 +694,7 @@ read out of the line; the rest is the title.
 | `>repo` | The repository the task works in | The Repos list (repositories and worktrees) |
 | `@agent` | Who works it: a runner (`@claude`, `@codex`: its default model), a runner and a model (`@claude-opus-5-5`, `@codex-gpt-6-astra`), or a saved agent | `claude`, its models, `codex`, its models, then each `~/.ottospace/agents/<name>.md` if that folder exists |
 | `/path` | A path the task is about: a word that starts with `/`, `~/` (or is `~`), `./` or `../`. It stays in the title. A folder taken from the dropdown is where the agent runs | The directories, then the files, of the folder typed |
-| `$skill` | A skill to load for the task | Skill folders (those with a `SKILL.md`) in `~/.claude/skills`, `$CLAUDE_CONFIG_DIR/skills`, `~/.codex/skills` (or `$CODEX_HOME/skills` if that is set), and the `.claude/skills` of the task's `>repo` |
+| `$skill` | A skill to load for the task | The skills the line's runner loads (its `@agent`, else the default's), from the Skills section's folders: Claude Code's `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), its plugins' skills and the `>repo`'s `.claude/skills`; Codex's `~/.codex/skills` (or `$CODEX_HOME/skills`), `~/.agents/skills` and the `>repo`'s `.codex/skills` and `.agents/skills`. A skill its runner does not load stays in the title. A saved agent: any |
 | `^reference` | Something open that the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), each [mark](#marks), and the installed apps that are not running. Two of one name: the later one is `name-2` |
 | `p1` to `p9` | The priority. 1 is most urgent; 3 when none is given | |
 
@@ -753,7 +754,8 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **Reading is off the window's thread.** Names and paths are looked up on another thread, so a
   slow disk does not stop typing. A tag's chip shows a moment after the word is typed; ↵ files
   the line with the tags that have shown.
-- `OTTOSPACE_SKILLS` (directories, `:` between them) replaces the runners' skill folders.
+- In a test run, `OTTOSPACE_SKILLS_HOME` stands for the home whose skill folders `$skill` reads (as the
+  Skills section); none named, only the `>repo`'s.
 - `OTTOSPACE_PATH_HOME` is the folder `~` stands for in a `/path`. A test run (`OTTOSPACE_E2E`)
   that names none has no `~`, and looks at no path outside the temp folder.
 - `@name` named a repository before. It does not now. Titles of tasks already filed are not read
@@ -1736,7 +1738,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Experimental | off | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
-| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. Sends the task's text to that model |
+| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
@@ -1849,6 +1851,12 @@ each write, and at quit (then written back and logged, with no task). It guards 
 (also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
 minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.
+**Pause** in the section's header (or Pause or Resume Routines, in the View menu and the palette)
+stops every fire: armed rows say `paused`, the rail's cell shows ⏸, and runs at work go on. It is
+kept in `routines.json` over a restart. **Resume** fires from the next scheduled time: a time
+passed while paused is not made up, also after a restart. While a run's agent runs, ■ replaces
+▶ and stops it, as its conversation's Stop does; the task stays. Only you pause, resume or
+stop: a client's click does none of them.
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden

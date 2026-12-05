@@ -414,6 +414,22 @@ impl Workspace {
             }
             return true;
         }
+        // The summary row's, as their clicks.
+        let brief = |does| task.map(|id| Action::Brief { id, does });
+        let briefed = match (kind, name) {
+            ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
+            ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
+            ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
+            ("talk", link) => link
+                .strip_prefix("brief-link:")
+                .and_then(|n| n.parse().ok())
+                .and_then(|n| brief(ottospace_core::summary::Act::Open(n))),
+            _ => None,
+        };
+        if let Some(action) = briefed {
+            self.dispatch(action, self.input, window, cx);
+            return true;
+        }
         let action = match (kind, name, task) {
             ("drawer", "new_task", _) => {
                 self.new_task(window, cx);

@@ -194,14 +194,37 @@ never an origin of its own.
    - 4a, as built: the top row draws Home's icon and the selected workspace alone (its title,
      badges, ×), no "+N"; ⌘⌃] / ⌘⌃[ / ⌘⌃1–9 do nothing and are not listed, in the palette or the
      menus (`Command::retired_by`, `Model::binding_on`). Top-row tabs stay until 4c.
-   - 4b: stacks kept in `layout.json` (version 2).
-   - 4c: one layout per space; version 1's extra tabs become stacks.
+   - 4b, as built: a tab record (`TabRecord`, `layout.json`'s and a workbook's alike) keeps
+     `stacks`, each pane's tabs by id, and those kept behind in `panes`, in no tree. No version
+     2: an older build reads `panes` by the tree, so it opens the shown tabs alone. A stack that
+     does not hold together (a file edited by hand) is left out (`TabRecord::stacked`). Restored,
+     a tab behind starts at once: its terminal runs, its app's window is parked, as a tab's
+     not on show. The flag off
+     at the restore: splits, as when it is turned off. A tab's mark keeps the shown tabs only,
+     until marks move to stacks (4c).
+   - 4c, as built: one top-row tab per workspace under the flag (`settle_one_layout`, after
+     every step). A workspace's other tabs (a file of before, or the flag just turned on) fold
+     behind the kept tab's focused pane, in order, each pane a tab there; their splits go, their
+     marks stand for the kept tab. Kept: the tab on show, else the workspace's last that holds
+     panes. ⌘T, New Tab or a client's `new_tab` in a workspace makes a tab in the focused pane
+     (`pane_tab_new`); at Home it starts a workspace, as before. Reopening a workspace that is
+     open builds none of its tabs. The core's unit tests run with `pane_tabs` off (as
+     `place_box`): its tests turn it on.
    The whole:
    Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
    version 1 migration.
-5. Conversations as contents; the drawer and its rail removed under the flag, the transcript at
-   the left rail's foot; auto-close by `from_task`.
+5. Split in three:
+   - 5a, as built: auto-close. A space made for a task (`Space::from_task`: true for a space
+     made as a task's, a new worktree's too; a workspace a task binds stays false) closes once
+     the user's step closed a pane of it and left it none, as its last tab's close does
+     (`close_emptied_task_spaces`); a pane moved out closes none. The task stays listed, its row
+     opens it again. A client's close, a shell's exit or a timer's leaves it on show, empty, as
+     does any step emptying another space. No Undo: what it held is closed already.
+     `layout.json` keeps `from_task` per task space; an older file's: no workspace bound.
+   - 5b: conversations as contents (`Kind::Conversation`); a new task's fills its space; the
+     drawer unused under the flag.
+   - 5c: the right rail removed under the flag, the transcript at the left rail's foot.
 6. The new task's animation.
 7. Flag on by default; the old top-row tabs and drawer deleted.
 

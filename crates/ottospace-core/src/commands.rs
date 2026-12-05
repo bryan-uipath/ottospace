@@ -63,9 +63,13 @@ macro_rules! commands {
                 match self { $(Command::$variant => Group::$group),* }
             }
 
-            /// The flag it is behind: off, it is not listed, nor is its menu item. None today.
+            /// The flag it is behind: off, it is not listed, nor is its menu item.
             pub fn feature(self) -> Option<Feature> {
-                None
+                match self {
+                    Command::CommentAnywhere => Some(Feature::CommentAnywhere),
+                    Command::PauseRoutines => Some(Feature::Routines),
+                    _ => None,
+                }
             }
 
             /// The flag that retires it: on, it is not listed, nor is its menu item.
@@ -129,6 +133,7 @@ commands! {
     HideSpace: "Hide", Tabs;
     GoHome: "Go to Home", Tabs;
     CapturePane: "Capture the Pane", Tasks;
+    CommentAnywhere: "Comment on Any Window", Tasks;
     TalkFocus: "Type in the Conversation", Tasks;
     EditMessage: "Edit Message in Editor", Tasks;
     DrawerToggle: "Open or Collapse the Drawer", Tasks;
@@ -156,6 +161,7 @@ commands! {
     CalendarBack: "Previous Day in Calendar", View;
     CalendarForward: "Next Day in Calendar", View;
     CalendarToday: "Today in Calendar", View;
+    PauseRoutines: "Pause or Resume Routines", View;
     Transcribe: "Start or Stop Transcribing", View;
     AgentMenu: "Agent Mode…", Panes;
     AgentOff: "Agent Mode: Off", Panes;
