@@ -3676,6 +3676,12 @@ fn check(m: &Model) -> Result<(), String> {
             held.push(*id);
         }
     }
+    // Tabs in panes: a space has one layout, one top-row tab.
+    if m.features.on(crate::features::Feature::PaneTabs) {
+        let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
+        let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
+        ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
+    }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
     ensure!(unique(&ids), "two panes share an id: {ids:?}");
     ensure!(ids.iter().all(|id| (1..=m.next_id).contains(id)), "a pane's id is past the last one given: {ids:?}");
@@ -11636,6 +11642,22 @@ fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
         Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
         Action::PaneTabNew.sent_by(Origin::User),
         Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(5) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes turned on folds a client's new tab away: the slot's tab is on show again, and
+/// the slot offers its window the same step (`settle_one_layout` settles slots once more).
+#[test]
+fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::Socket),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        set_features(&["marks", "apps_section", "slots", "decisions", "session_waits", "projects", "review", "city_behind", "city_kinds", "web_panes", "dictation", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }

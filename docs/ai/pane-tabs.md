@@ -202,7 +202,13 @@ never an origin of its own.
      not on show. The flag off
      at the restore: splits, as when it is turned off. A tab's mark keeps the shown tabs only,
      until marks move to stacks (4c).
-   - 4c: one layout per space; version 1's extra tabs become stacks.
+   - 4c, as built: one top-row tab per workspace under the flag (`settle_one_layout`, after
+     every step). A workspace's other tabs (a file of before, or the flag just turned on) fold
+     behind the kept tab's focused pane, in order, each pane a tab there; their splits go, and
+     so do their marks. Kept: the tab on show, else the workspace's last that holds panes. ⌘T
+     in a workspace makes a tab in the focused pane (`pane_tab_new`); at Home it starts a
+     workspace, as before. The core's unit tests run with `pane_tabs` off (as `place_box`):
+     its tests turn it on.
    The whole:
    Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the

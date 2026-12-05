@@ -2,6 +2,7 @@
 //! place. A layout leaf names the shown one; the others are in no layout, kept until shown again.
 
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+use crate::features::Feature;
 use crate::layout::Node;
 
 /// A pane's tabs, in order; `shown` is the one its layout leaf names. Two or more: a pane of one
@@ -138,6 +139,73 @@ impl Model {
     }
 
     /// The flag off: every tab kept behind is a pane of its own beside the one shown, as a split.
+    /// Tabs in panes: a space has one layout. After every step, a space's other top-row tabs (an
+    /// older file's, a workspace's, a tab's mark) fold behind its focused pane, in order; their
+    /// splits go. The tab kept: the one on show, else the space's last, else the first that
+    /// holds a pane.
+    pub(crate) fn settle_one_layout(&mut self, effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::PaneTabs) {
+            return;
+        }
+        let mut folded = false;
+        let spaces: Vec<Owner> =
+            self.spaces.iter().map(|space| space.of.clone()).filter(|of| *of != Owner::Home).collect();
+        for of in spaces {
+            let tabs = self.space_tabs(&of);
+            if tabs.len() < 2 {
+                continue;
+            }
+            let leaves = |m: &Model, at: usize| {
+                let layout = if at == m.active { &m.layout } else { &m.tabs[at].layout };
+                layout.as_ref().map(Node::leaves).unwrap_or_default()
+            };
+            let last = self.spaces.iter().find(|space| space.of == of).and_then(|space| space.last);
+            let holds = |m: &Model, at: &usize| !leaves(m, *at).is_empty();
+            let on_show = tabs.iter().copied().find(|at| *at == self.active && holds(self, at));
+            let mut kept = (on_show)
+                .or_else(|| tabs.iter().copied().find(|at| Some(self.tabs[*at].id) == last && holds(self, at)))
+                .or_else(|| tabs.iter().copied().find(|at| holds(self, at)))
+                .unwrap_or(tabs[0]);
+            // The tab on show empty (a new tab): the one kept is shown in its place.
+            if tabs.contains(&self.active) && kept != self.active {
+                let id = self.tabs[kept].id;
+                self.select_tab(kept, effects);
+                kept = self.tabs.iter().position(|tab| tab.id == id).unwrap_or(kept);
+            }
+            let shown = leaves(self, kept);
+            let focused = if kept == self.active { self.focused } else { self.tabs[kept].focused };
+            let target = focused.filter(|id| shown.contains(id)).or(shown.first().copied());
+            let ids: Vec<u32> = tabs.iter().filter(|at| **at != kept).map(|at| self.tabs[*at].id).collect();
+            for id in ids {
+                let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else { continue };
+                let held = self.with_stacked(leaves(self, at));
+                self.stacks.retain(|stack| !held.contains(&stack.shown));
+                // `target` is there whenever a tab holds a pane: the kept one holds one then.
+                if let Some(target) = target {
+                    held.into_iter().for_each(|pane| self.stack_behind(target, pane));
+                }
+                self.tabs.remove(at);
+                self.active -= usize::from(at < self.active);
+                self.unlinked.iter_mut().for_each(|(_, tabs, _)| tabs.retain(|tab| *tab != id));
+                self.marks.forget_tab(id);
+                self.workbooks.forget_tab(id);
+                folded = true;
+            }
+        }
+        // What is on show changed after the step's slots were settled: once more.
+        if folded {
+            self.settle_slots(effects);
+        }
+    }
+
+    /// Keeps `id` behind `at`, which stays on show: the last of its stack's tabs.
+    fn stack_behind(&mut self, at: PaneId, id: PaneId) {
+        match self.stacks.iter_mut().find(|stack| stack.shown == at) {
+            Some(stack) => stack.tabs.push(id),
+            None => self.stacks.push(Stack { tabs: vec![at, id], shown: at }),
+        }
+    }
+
     pub(crate) fn unstack_all(&mut self) {
         for stack in std::mem::take(&mut self.stacks) {
             let trees = std::iter::once(&mut self.layout).chain(self.tabs.iter_mut().map(|tab| &mut tab.layout));
@@ -183,12 +251,40 @@ fn graft(tree: &mut Node, at: PaneId, with: &mut Option<Node>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::{Feature, Features};
+    use crate::features::Features;
     use crate::layout::{Node, Zone};
+
+    /// A fresh model, tabs in panes on.
+    fn on() -> Model {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        m
+    }
+
+    /// Turned on, a workspace's second top-row tab folds behind the focused pane of the one on
+    /// show: its panes in order, its split gone. The user's new tab is then one in a pane.
+    #[test]
+    fn a_spaces_other_tabs_fold_behind_its_focused_pane() {
+        let mut m = Model::default();
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::NewTab);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::SelectTab { index: m.tabs.iter().position(|tab| tab.layout.is_some()).unwrap_or_default() });
+        m.update(Action::Focus { pane: 1 });
+        assert_eq!(m.space_tabs(m.space()).len(), 2);
+        m.update(Action::SetFeatures { features: Features::all() });
+        assert_eq!((m.space_tabs(m.space()).len(), leaves(&m)), (1, vec![1, 2]));
+        assert_eq!(m.stacks, [Stack { tabs: vec![1, 3, 4], shown: 1 }]);
+        m.update(Action::NewTab);
+        assert_eq!((m.space_tabs(m.space()).len(), m.stacks[0].shown), (1, 5));
+    }
 
     /// A workspace of two terminals, 1 and 2, 2 focused.
     fn two() -> Model {
-        let mut m = Model::default();
+        let mut m = on();
         m.update(Action::NewTab);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -284,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_new_tab_alone_on_show_is_a_lone_empty_place_d_fills() {
-        let mut m = Model::default();
+        let mut m = on();
         m.update(Action::NewTab);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::PaneTabNew);
@@ -297,15 +393,17 @@ mod tests {
     fn a_window_beside_a_tab_kept_behind_joins_its_stacks_place_in_its_tab() {
         let mut m = two();
         m.update(Action::PaneTabNew);
-        m.update(Action::NewTab);
+        // Home on show: the workspace's tab is in the background.
+        m.update(Action::SpaceSelect { index: 0 });
         let app = Kind::App { window: 9, title: "w".into(), bundle: None, name: "app".into() };
         m.update(Action::Adopt { kind: app, beside: Some(2), seen: None });
-        assert_eq!((leaves(&m), m.tab_leaves()[0].clone()), (vec![], vec![1, 3, 4]));
+        let at = m.tabs.iter().position(|tab| Some(tab.id) == m.tab_of(1)).unwrap_or_default();
+        assert_eq!((leaves(&m), m.tab_leaves()[at].clone()), (vec![], vec![1, 3, 4]));
     }
 
     #[test]
     fn on_home_a_new_tab_is_a_workspace_and_with_the_flag_off_none_is_made() {
-        let mut m = Model::default();
+        let mut m = on();
         m.update(Action::PaneTabNew);
         assert_eq!((m.tabs.len(), leaves(&m)), (2, vec![1]));
         // Turned off, each tab kept behind is a split beside the one shown, focus where it was.

@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "selected": 1,
+  "section": null,
+  "drawer": {
+    "task": null,
+    "open": false,
+    "width": 480.0,
+    "wide": false
+  },
+  "sidebar_width": 260.0,
+  "tabs": [
+    {
+      "title": "Tab 1",
+      "focused": 2,
+      "layout": {
+        "split": {
+          "axis": "right",
+          "ratio": 0.5,
+          "a": {
+            "leaf": 1
+          },
+          "b": {
+            "leaf": 2
+          }
+        }
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        },
+        {
+          "id": 2,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 1
+    },
+    {
+      "title": "Tab 2",
+      "focused": 1,
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 1
+    }
+  ],
+  "spaces": [
+    {
+      "kind": "workspace"
+    },
+    {
+      "kind": "workbook",
+      "workbook": "01a24492f2a10000",
+      "name": "Workspace 2",
+      "tab": 1
+    }
+  ]
+}

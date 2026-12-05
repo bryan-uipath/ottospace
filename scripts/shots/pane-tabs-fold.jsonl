@@ -1,0 +1,6 @@
+# Pane tabs (flag `pane_tabs`), one layout a workspace: home/layout.json keeps a workspace of two
+# top-row tabs, as a build of before saved it. With the flag the second's terminal is a tab behind
+# the first's focused pane; without it (the base), two top-row tabs. The flag is on in
+# home/settings.json.
+{"settle":800}
+{"shot":"folded"}
