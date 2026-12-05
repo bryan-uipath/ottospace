@@ -231,8 +231,6 @@ impl Workspace {
             Some(at) => Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. },
             None => dots,
         };
-        // An item that does nothing now is dimmed, why in its tooltip.
-        let whys: Vec<Option<&str>> = (0..items.len()).map(|index| self.model.row_menu_why(index)).collect();
         let view = window.viewport_size();
         // Each label on one line (a window's title may hold a line break): a wrapped one reads as
         // two items. The menu as wide as the longest (`Swap with “Meeting chat”`), cut only where
@@ -246,7 +244,9 @@ impl Workspace {
         let height = items.len() as f32 * ITEM + 10.;
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
-        let rows = labels.into_iter().zip(whys).enumerate().map(|(index, (label, why))| {
+        let rows = labels.into_iter().enumerate().map(|(index, label)| {
+            // An item that does nothing now is dimmed, why in its tooltip.
+            let why = self.model.row_menu_why(index);
             div()
                 .id(("row-menu", index))
                 .relative()

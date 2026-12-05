@@ -2126,11 +2126,19 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
     let item = &state["row_menu"]["items"][1];
     assert_eq!(item["item"], "unlock_worktree", "{}", state["row_menu"]);
     otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    // git runs off the main thread: the list says when it is done.
+    let locked_is = |o: &Otto, want: bool| {
+        let repos = o.call(json!({"cmd": "repos"}))["state"]["repos"].clone();
+        let tree = repos[0]["worktrees"].as_array()?.iter().find(|w| w["path"].as_str() == locked.to_str())?.clone();
+        (tree["locked"] == want).then_some(repos)
+    };
+    otto.wait_for("unlocked", |o| locked_is(o, false));
     let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
     assert_eq!(state["row_menu"]["items"][0]["why"], Value::Null, "{}", state["row_menu"]);
     let item = &state["row_menu"]["items"][1];
     assert_eq!(item["item"], "lock_worktree", "{}", state["row_menu"]);
     otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("locked", |o| locked_is(o, true));
     let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
     assert_eq!(state["row_menu"]["items"][0]["why"], why, "{}", state["row_menu"]);
     drop(otto);
