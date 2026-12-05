@@ -225,6 +225,34 @@ fn splits_are_drawn_where_the_layout_says() {
     assert!(one[3] > two[3] * 1.8, "1 is full height: {one:?} {two:?}");
 }
 
+/// Pane tabs (`pane_tabs`): ⌘T opens a tab in the focused pane, in its place; the one there is
+/// kept behind it, drawn nowhere. ⌘{ and ⌘1–9 show the pane's tabs, ⌘W the next.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_tab_keys_act_on_the_focused_panes_tabs() {
+    let otto = Otto::launch_with("pane-tabs", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    let drawn = |reply: &Value| {
+        let mut ids: Vec<u64> = reply["bounds"].as_object().unwrap().keys().filter_map(|k| k.parse().ok()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    // On Home ⌘T is a workspace, as without the flag: its pane 1, then 2 beside it.
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.bounds(&[1, 2]);
+    let reply = otto.user_key("cmd-t");
+    assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2, 3], &json!(3)));
+    otto.bounds(&[1, 3]);
+    assert_eq!(drawn(&otto.call(json!({"cmd": "state"}))), [1, 3], "2 is kept behind 3");
+    assert_eq!(otto.user_key("cmd-{")["state"]["focused"], 2);
+    otto.bounds(&[1, 2]);
+    assert_eq!(otto.user_key("cmd-2")["state"]["focused"], 3);
+    let reply = otto.user_key("cmd-w");
+    assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2], &json!(2)));
+    otto.bounds(&[1, 2]);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn focus_and_close_follow_the_layout() {
@@ -2706,8 +2734,10 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
         o.call(json!({"cmd": "state"}))["tasks_bar"]["undo"].is_null().then_some(())
     });
     let reply = otto.call(json!({"cmd": "state"}));
-    assert_eq!(bar(&reply)[1], section("later", &[3, 4, 5]), "Running is gone");
-    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Later, 3, ...
+    // Under Snoozed, saying when it is back; Running is gone.
+    assert_eq!(bar(&reply)[1..3], [section("snoozed", &[2]), section("later", &[3, 4, 5])]);
+    assert_eq!(reply["tasks_bar"]["sections"][1]["rows"][0]["fact"], "in 1h");
+    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Snoozed, 2, ...
     let up = reply["state"]["list"].as_u64().unwrap() - 1;
     key(&vec!["k"; up as usize].join(" "));
     assert!(drawn("task-snooze:1") && drawn("task-dismiss:1") && !drawn("task-hold:1"));
@@ -4485,6 +4515,16 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     });
     assert!(over[0] < closed[0] + closed[2] && over[0] + over[2] > closed[0], "{over:?} over {closed:?}");
     assert_eq!(otto.bounds(&[1])[0], closed);
+
+    // Its right edge drags: 100 pt to the right widens it by 100; the pane still does not move.
+    // At rest first: sliding in, it starts left of the rail's edge (56).
+    let over =
+        otto.wait_for("the bar at rest", |o| Some(rect(&o.drawn()["overlays"]["sidebar"])).filter(|r| r[0] >= 56.));
+    let edge = over[0] + over[2];
+    otto.drag([edge, 300.], [edge + 100., 300.]);
+    let wider = rect(&otto.drawn()["overlays"]["sidebar"]);
+    assert!((wider[2] - over[2] - 100.).abs() < 1.5, "{over:?} → {wider:?}");
+    assert_eq!((otto.drawn()["state"]["sidebar"].as_str(), otto.bounds(&[1])[0]), (Some("tasks"), closed));
 
     // Another section replaces it; the same section closes it.
     assert_eq!(otto.call(json!({"cmd": "section", "section": "apps", "as": "user"}))["state"]["sidebar"], "apps");
@@ -6459,7 +6499,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
         assert_eq!((&row["group_rect"], &row["stage"]), (&Value::Null, &json!(flag.stage().label())), "{row}");
         assert!(!row["name"].as_str().unwrap_or("").contains('_'), "{row}");
     }
-    assert_eq!((&rows[7]["name"], &rows[7]["on"]), (&json!("Code city"), &json!(false)));
+    assert_eq!((&rows[6]["name"], &rows[6]["on"]), (&json!("Code city"), &json!(false)));
     // A filter typed and cleared: the first row whole again.
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
@@ -6523,9 +6563,9 @@ fn marks_are_a_way_back_to_a_pane_and_a_tab_and_are_kept_between_runs() {
         // By request, with a letter. The reply is the mark.
         let added = otto.call(json!({"cmd": "mark_add", "pane": 1, "key": "n"}));
         assert_eq!((&added["mark"]["name"], &added["mark"]["key"]), (&json!("notes"), &json!("n")));
-        // ⌘⇧B marks the tab on show, with both its panes.
+        // Mark Tab (the palette's; ⌘⇧B is New Web Page Below's) marks the tab on show, with both its panes.
         otto.call(json!({"cmd": "split", "axis": "down"}));
-        let both = key("cmd-shift-b");
+        let both = otto.user_key("cmd-shift-p m a r k space t a b enter");
         assert_eq!(mark_names(&both), ["notes", "Tab 1"]);
         let tab = mark_named(&both, "Tab 1");
         assert_eq!((&tab["kind"], &tab["open"], &tab["tab"]), (&json!("tab"), &json!(true), &json!(1)));
@@ -6700,7 +6740,7 @@ fn a_marks_wait_for_a_letter_is_the_users_and_a_mark_taken_off_by_mistake_comes_
     let on = mark_pane();
     let back = mark_named(&on, "build");
     assert_eq!((&back["key"], &back["pane"], &on["mark_removed"]), (&json!("b"), &json!(1), &Value::Null));
-    key("cmd-shift-b");
+    otto.user_key("cmd-shift-p m a r k space t a b enter");
     assert_eq!(mark_names(&otto.drawn()), ["build", "Tab 1"]);
 
     // While the prefix waits, a client's request runs underneath, but none takes the keyboard,
@@ -7993,11 +8033,10 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     // The markdown sends the reader to the picture first, by its whole path.
     let annotated = kept.join("1.annotated.png");
     assert!(text.contains(&format!("Look at the picture first: `{}`.", annotated.display())), "{text}");
-    // No id: the task on show, else the drawer's, where ↵ started it. Opening the task shows
-    // its brief in the bar; a terminal opened there names the task, so an agent in it can ask.
+    // No id: the task on show, else the drawer's, where ↵ started it. A terminal opened in the
+    // task names it, so an agent in it can ask.
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
     let reply = otto.call(json!({"cmd": "task_open", "id": 1}));
-    assert_eq!((&reply["state"]["brief"], &reply["capture"]["brief"]["task"]), (&json!(1), &json!(1)));
     assert_eq!(otto.call(json!({"cmd": "task_brief"}))["task"], 1);
     let pane = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
     otto.call(json!({"cmd": "type", "pane": pane, "text": "echo task-$OTTOSPACE_TASK\r"}));
@@ -16012,7 +16051,7 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another
-/// workspace is not read; with no pass, no app pane is read.
+/// workspace is not read; `tasks` lists the inbox; with no pass, no app pane is read.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
@@ -16072,6 +16111,7 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
             ("app_read", json!({"pane": mail})),
             ("type", json!({"pane": 1, "text": "ls\r"})),
             ("capture", json!({"pane": theirs})),
+            ("tasks", json!({})),
         ],
     );
     assert!(replies[0]["result"]["instructions"].as_str().is_some_and(|i| i.contains("`workspace`")));
@@ -16089,6 +16129,10 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     assert!(text(&replies[3]).contains("no window"), "granted, read, and no window: {}", text(&replies[3]));
     assert_eq!(replies[4]["error"]["message"], "no tool type", "no tool types into a terminal");
     assert!(text(&replies[5]).contains("not in task 1's workspace"), "{}", text(&replies[5]));
+    // The inbox, as `task_list`: the task with its group.
+    let inbox: Value = serde_json::from_str(&text(&replies[6])).expect("the inbox");
+    assert_eq!((&inbox["inbox"][0]["id"], &inbox["inbox"][0]["title"]), (&json!(1), &json!("first")), "{inbox}");
+    assert!(inbox["inbox"][0]["group"].is_string(), "{inbox}");
     // No pass: nothing read, and `workspace` only of a pane named.
     let anyone = talk(None, &[("app_read", json!({"pane": mail})), ("workspace", json!({"pane": mail}))]);
     assert!(text(&anyone[1]).contains("only a task's agent"), "{}", text(&anyone[1]));
@@ -16387,7 +16431,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 9, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 10, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.
@@ -16575,6 +16619,53 @@ fn a_message_right_after_stop_resumes_once_and_nothing_says_it_cannot() {
     assert!(argv.lines().any(|a| a == "--resume"), "{argv}");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!((starts(), sent()), (2, 1), "once each");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A turn the account's limit refused (SYNTHETIC: the headless docs' `rate_limit`, no recording):
+/// "Hit a usage limit · Try another account" under it. The user's click ends the process and goes on with the
+/// session in a new one, `account_switch` run again (`ja` would pick another account); then
+/// the offer is gone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let limited = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"You've hit your 5-hour limit · resets 10:40pm"}}]}},"error":"rate_limit"}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit"}"#.into(),
+    ];
+    let (root, record, mut env) = native_setup("limit-restart", &[("turn1.jsonl", limited.join("\n"))], &[]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    // The user's switch, as `ja` is: each run of it is counted.
+    let settings = root.join("home/settings.json");
+    let mut written: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    written["account_switch"] = json!({ "claude": r#"echo picked >> "$FAKE_DIR/picks";"# });
+    std::fs::write(&settings, written.to_string()).unwrap();
+    let otto = launch_env("limit-restart", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let read = |file: &str| std::fs::read_to_string(record.join(file)).unwrap_or_default();
+    let finish = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone();
+    otto.start_task(1);
+    otto.wait_for("the offer to restart", |o| (finish(o)["restart"] == true).then_some(()));
+    assert_eq!(read("picks").lines().count(), 1);
+    let first = read("argv");
+    let session = first.lines().skip_while(|a| *a != "--session-id").nth(1).expect("a session id").to_string();
+    otto.user_click(at(otto.control("talk:offer-restart"), 0.5, 0.5));
+    otto.wait_for("the session in a new process", |o| {
+        let live = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["live"] == true;
+        (read("starts").lines().count() == 2 && live).then_some(())
+    });
+    let argv = read("argv");
+    let resumed = argv.lines().skip_while(|a| *a != "--resume").nth(1);
+    assert_eq!(resumed, Some(session.as_str()), "{argv}");
+    assert_eq!(read("picks").lines().count(), 2, "the switch ran again");
+    assert_eq!(finish(&otto)["restart"], false, "a new process has not failed");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -18711,7 +18802,7 @@ fn a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen() {
     let window = rect(&otto.call(json!({"cmd": "state"}))["window"]);
     assert_eq!((window[2], window[3]), (1024., 674.), "{window:?}");
     drop(otto);
-    let env = [("OTTOSPACE_E2E_WINDOW", "8000x8000"), ("OTTOSPACE_FEATURES", "multi_monitor")];
+    let env = [("OTTOSPACE_E2E_WINDOW", "8000x8000")];
     let otto = Otto::launch_with("window-huge", &env);
     let displays = otto.wait_for("the real displays", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -18729,7 +18820,7 @@ fn a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_state_lists_the_displays_and_a_test_makes_them_up() {
-    let otto = Otto::launch_with("displays", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
+    let otto = Otto::launch("displays");
     let real = otto.wait_for("the real displays", |o| {
         let state = o.call(json!({"cmd": "state"}));
         Some(state["displays"].clone()).filter(|d| d.as_array().is_some_and(|d| !d.is_empty()))
@@ -18743,187 +18834,10 @@ fn the_state_lists_the_displays_and_a_test_makes_them_up() {
         {"id": 0, "frame": [-1920.0, 0.0, 1920.0, 1080.0], "scale": 1.0, "main": false},
         {"id": 1, "frame": [0.0, 0.0, 1728.0, 1117.0], "scale": 2.0, "main": true},
     ]);
-    assert_eq!((&state["displays"], &state["out"]), (&expected, &json!([])), "{state}");
+    assert_eq!(state["displays"], expected, "{state}");
     assert!(!state.to_string().contains("built-in"), "no uid in the state");
     let state = otto.call(json!({"cmd": "displays_set", "displays": [built_in]}));
     assert_eq!(state["displays"].as_array().map(Vec::len), Some(1));
-}
-
-/// ⌘⇧O folds the tab on show out to the other display, in a window of its own that draws its
-/// panes, the keyboard with it; ⌘T there acts on the main window. Its tab in the main window's row
-/// folds it back in; so does unplugging the display, and plugging it in again takes it back.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_tab_folds_out_to_another_display_and_back_in() {
-    let otto = Otto::launch_with("tab-out", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
-    // The real screens: macOS keeps a window no wider than the one it is on (CI's is 1024 wide).
-    let real = otto.wait_for("the real displays", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        Some(state["displays"].clone()).filter(|d| d.as_array().is_some_and(|d| !d.is_empty()))
-    });
-    let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
-    let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
-    otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
-    // A workspace of two tabs, a terminal in each; the second on show.
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "new_tab"}));
-    let state = otto.call(json!({"cmd": "split"}));
-    let tabs = &state["state"]["tabs"];
-    let (first, second) = (tabs[0]["id"].as_u64().unwrap(), tabs[1]["id"].as_u64().unwrap());
-    // A client's ⌘⇧O is refused: only the user folds a tab out.
-    let refused = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o"}));
-    assert_eq!(refused["out"], json!([]), "{refused}");
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    assert_eq!(state["out"], json!([{"tab": second, "display": 1}]), "{state}");
-    // The main window shows the workspace's other tab; the keyboard went with the tab.
-    let windows = &state["windows"];
-    assert_eq!((&windows[0]["tab"], &windows[0]["key"]), (&json!(first), &json!(false)), "{windows}");
-    assert_eq!((&windows[1]["tab"], &windows[1]["key"]), (&json!(second), &json!(true)), "{windows}");
-    // Its window opens and draws, the made-up display's width, or the real screen's it sits on if
-    // narrower (macOS keeps it no larger than the screen).
-    let frame = otto.wait_for("the tab out's window", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        let window = &state["windows"][1];
-        window["frames"].as_u64().is_some_and(|n| n > 0).then(|| window["frame"].clone())
-    });
-    let x = frame[0].as_f64().expect("x");
-    let screen = real.as_array().into_iter().flatten().find(|d| {
-        let (left, w) = (d["frame"][0].as_f64().unwrap_or(0.), d["frame"][2].as_f64().unwrap_or(0.));
-        (left..left + w).contains(&x)
-    });
-    let screen_w = screen.and_then(|d| d["frame"][2].as_f64()).expect("the window on a real screen");
-    assert_eq!(frame[2].as_f64(), Some(screen_w.min(1920.)), "{frame} {real}");
-    // Typed keys reach its terminal.
-    otto.call(json!({"cmd": "type", "text": "echo out-$((6*7))\r"}));
-    let pane = state["state"]["focused"].as_u64().unwrap();
-    otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^out-42$"}));
-    // Its tab in the main window's row is marked out, with Fold back in.
-    otto.control(&format!("tab-in:{second}"));
-    // ⌘T there opens a tab in the main window's workspace, the keyboard with it.
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
-    assert_eq!(state["out"], json!([{"tab": second, "display": 1}]));
-    assert_eq!(state["windows"][0]["key"], json!(true), "{state}");
-    let made = state["windows"][0]["tab"].clone();
-    assert!(made != json!(first) && made != json!(second), "{state}");
-    // Fold back in, from the main window's row: a client's click is refused; the user's closes the
-    // window, and the main window keeps its tab.
-    let [x, y, w, h] = otto.control(&format!("tab-in:{second}"));
-    let state = otto.click([x + w / 2., y + h / 2.], 1);
-    assert_eq!(state["out"], json!([{"tab": second, "display": 1}]), "{state}");
-    let state = otto.user_click([x + w / 2., y + h / 2.]);
-    assert_eq!(state["out"], json!([]), "{state}");
-    assert_eq!(state["windows"].as_array().map(Vec::len), Some(1), "{state}");
-    assert_eq!(state["windows"][0]["tab"], made);
-    // Out again, then the display unplugged: folded in. Plugged in again: back out.
-    otto.call(json!({"cmd": "select_tab", "index": 1}));
-    otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    let state = otto.call(json!({"cmd": "displays_set", "displays": [main], "main": "main"}));
-    assert_eq!((&state["out"], &state["windows"][0]["key"]), (&json!([]), &json!(true)), "{state}");
-    let state = otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
-    assert_eq!(state["out"], json!([{"tab": second, "display": 1}]), "{state}");
-    otto.wait_for("the window back", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        state["windows"][1]["frames"].as_u64().filter(|n| *n > 0)
-    });
-}
-
-/// Each window's green button fills its own display: a tab out's never the main window's, the
-/// main window's never the tab out's. A test run moves no window.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_tab_outs_green_button_fills_its_own_window_and_the_main_ones_its_own() {
-    let otto = Otto::launch_with("tab-out-fill", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
-    let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
-    let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
-    otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "new_tab"}));
-    otto.call(json!({"cmd": "split"}));
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    let out = state["out"][0]["tab"].as_u64().expect("a tab out");
-    otto.wait_for("the tab out's window", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        state["windows"][1]["frames"].as_u64().filter(|n| *n > 0)
-    });
-    let window = otto.call(json!({"cmd": "state"}))["window"].clone();
-    // (main window's, tab out's), and the main window where it was.
-    let filled = |o: &Otto, main: bool, out: bool| {
-        o.wait_for("the windows' fill", |o| {
-            let state = o.call(json!({"cmd": "state"}));
-            let now = (&state["windows"][0]["fill"], &state["windows"][1]["fill"], &state["state"]["fill_display"]);
-            (now == (&json!(main), &json!(out), &json!(main))).then_some(state)
-        })
-    };
-    // The tab out's green button: its window alone.
-    otto.call(json!({"cmd": "zoom_press", "tab": out}));
-    assert_eq!(filled(&otto, false, true)["window"], window);
-    // The main window's: the main one alone.
-    otto.call(json!({"cmd": "zoom_press"}));
-    filled(&otto, true, true);
-    otto.call(json!({"cmd": "zoom_press", "tab": out}));
-    filled(&otto, true, false);
-    otto.call(json!({"cmd": "zoom_press"}));
-    assert_eq!(filled(&otto, false, false)["window"], window);
-    // Both on, then the tab folded back in: its window goes, its fill with it; the main one's stays.
-    otto.call(json!({"cmd": "zoom_press", "tab": out}));
-    filled(&otto, false, true);
-    otto.call(json!({"cmd": "zoom_press"}));
-    filled(&otto, true, true);
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    assert_eq!((&state["out"], &state["state"]["fill_display"]), (&json!([]), &json!(true)), "{state}");
-    assert_eq!(state["windows"].as_array().map(Vec::len), Some(1), "{state}");
-}
-
-/// The only tab of a workspace folded out: an empty tab of the workspace stands in for it in the
-/// main window (its empty state, not Home). Folded back in, the tab takes its place again.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn the_only_tab_folded_out_leaves_an_empty_tab_until_it_folds_back_in() {
-    let otto = Otto::launch_with("tab-out-alone", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
-    let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
-    let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
-    otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
-    let state = otto.call(json!({"cmd": "split"}));
-    let only = state["state"]["tabs"][0]["id"].as_u64().expect("the workspace's tab");
-    let count = state["state"]["tabs"].as_array().map(Vec::len).expect("tabs");
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    assert_eq!(state["out"], json!([{"tab": only, "display": 1}]), "{state}");
-    let stand_in = state["windows"][0]["tab"].as_u64().expect("the main window's tab");
-    assert_ne!(stand_in, only, "{state}");
-    assert_eq!(state["state"]["tabs"].as_array().map(Vec::len), Some(count + 1), "{state}");
-    assert!(state["home"].is_null(), "the workspace's empty tab, not Home: {state}");
-    otto.drawn();
-    assert!(otto.control_opt("home:terminal").is_some(), "its empty state's rows");
-    // Fold back in from the main window's row: the stand-in, still empty, goes.
-    let [x, y, w, h] = otto.control(&format!("tab-in:{only}"));
-    let state = otto.user_click([x + w / 2., y + h / 2.]);
-    assert_eq!((&state["out"], &state["windows"][0]["tab"]), (&json!([]), &json!(only)), "{state}");
-    assert_eq!(state["state"]["tabs"].as_array().map(Vec::len), Some(count), "{state}");
-}
-
-/// A tab with an app pane folds out like any other: its window out draws the pane, and the
-/// keyboard goes with it.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_tab_with_an_app_pane_folds_out() {
-    let otto = Otto::launch_with("tab-out-app", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
-    let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
-    let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
-    otto.call(json!({"cmd": "displays_set", "displays": [main, other], "main": "main"}));
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "new_tab"}));
-    let state = otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
-    let tab = state["state"]["tabs"][1]["id"].as_u64().expect("the app's tab");
-    let pane = state["state"]["focused"].as_u64().expect("the app pane");
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    assert_eq!(state["out"], json!([{"tab": tab, "display": 1}]), "{state}");
-    assert_eq!(state["windows"][1]["key"], json!(true), "{state}");
-    // Its window out lays the app pane out.
-    otto.wait_for("the app pane drawn in the window out", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        let drawn = state["windows"][1]["frames"].as_u64().is_some_and(|n| n > 0);
-        state["bounds"][pane.to_string()][2].as_f64().filter(|w| drawn && *w > 1.0)
-    });
 }
 
 /// At rest the tick sleeps: each frame only for a moment after something happened, then about
@@ -19369,67 +19283,6 @@ fn with_web_panes_a_cmd_click_on_a_viewers_link_opens_the_browser() {
     assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (1, Some(1)), "a click: a pane");
 }
 
-/// A link's menu in a tab out's window: drawn there, at the pointer, and its items taken there,
-/// while another tab out's window draws.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_links_menu_opens_in_a_tab_outs_window() {
-    let dir = support::temp(&format!("ottospace-e2e-link-menu-out-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = std::fs::canonicalize(&dir).unwrap().join("links.md");
-    let url = "https://example.com/docs";
-    std::fs::write(&file, format!("[made-up words of a link across the first line]({url})\n\nMore text.\n")).unwrap();
-    let otto = Otto::launch_with("link-menu-out", &[("OTTOSPACE_FEATURES", "multi_monitor")]);
-    let main = json!({"uid": "main", "frame": [0, 0, 1728, 1117]});
-    let other = json!({"uid": "other", "frame": [1728, 0, 1920, 1080], "scale": 1});
-    let third = json!({"uid": "third", "frame": [3648, 0, 1920, 1080], "scale": 1});
-    otto.call(json!({"cmd": "displays_set", "displays": [main, other, third], "main": "main"}));
-    otto.call(json!({"cmd": "open_file", "path": file}));
-    viewer_read(&otto, 1, 3);
-    // The viewer's tab out; then (⌘T, in the main window) a terminal's tab out too.
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    let tab = state["out"][0]["tab"].as_u64().expect("a tab out");
-    otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
-    let terminal = pane_ids(&otto.call(json!({"cmd": "split"}))).into_iter().max().expect("a terminal");
-    let state = otto.call(json!({"cmd": "key", "keys": "cmd-shift-o", "as": "user"}));
-    assert_eq!(state["out"].as_array().map(Vec::len), Some(2), "{}", state["out"]);
-    otto.wait_for("both windows", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        let drawn = |n: usize| state["windows"][n]["frames"].as_u64().is_some_and(|f| f > 0);
-        (drawn(1) && drawn(2)).then_some(())
-    });
-    let event = |action: &str, button: &str, p: [f64; 2]| json!({"cmd": "mouse", "action": action, "button": button, "x": p[0], "y": p[1], "as": "user", "tab": tab});
-    let right = |p: [f64; 2]| {
-        otto.call(event("down", "right", p));
-        otto.call(event("up", "right", p));
-        otto.drawn()
-    };
-    // Its panes under the "From" strip, from its left edge: down them until a right click finds the link.
-    let p = (0..80)
-        .map(|n| [80., 40. + f64::from(n) * 4.])
-        .find(|p| {
-            let menu = right(*p)["row_menu"].clone();
-            assert!(menu.is_null() || menu["items"][0]["item"] == "open_link", "another menu: {menu}");
-            !menu.is_null()
-        })
-        .expect("the link's menu");
-    // The other tab out's window draws meanwhile: the menu's items stay its own window's.
-    otto.call(json!({"cmd": "type", "pane": terminal, "text": "echo drawn-$((6*7))\r"}));
-    otto.call(json!({"cmd": "wait", "pane": terminal, "pattern": "^drawn-42$"}));
-    // Drawn in the tab out's window, at the pointer there.
-    let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
-    assert!((item[0] - p[0]).abs() < 8.0 && (item[1] - p[1]).abs() < 60.0, "not at the pointer: {item:?} {p:?}");
-    let copy = at(item, 0.5, 0.5);
-    otto.call(event("down", "left", copy));
-    let copied = otto.call(event("up", "left", copy));
-    assert_eq!((&copied["copied"], &copied["row_menu"]), (&json!(url), &Value::Null));
-    // A press in the tab out's window outside the menu closes it, and opens nothing.
-    assert!(!right(p)["row_menu"].is_null(), "open again");
-    otto.call(event("down", "left", [600., 500.]));
-    let closed = otto.call(event("up", "left", [600., 500.]));
-    assert_eq!((&closed["row_menu"], &closed["counts"]["link_opens"]), (&Value::Null, &json!(0)));
-}
-
 /// The fixture's structure as drawn: callouts, footnotes at the foot, task boxes; a code line
 /// and a table wider than the pane scroll across, their right edge fading as the cue.
 #[test]
@@ -19592,6 +19445,55 @@ fn with_web_panes_a_cmd_shift_click_on_a_terminal_link_opens_a_web_pane() {
     otto.call(json!({"cmd": "focus", "pane": 1}));
     let reply = click_with(&otto, on, &["cmd", "shift"], true);
     assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
+}
+
+/// With `web_panes` the user's ⌘B opens a web page right of the focused pane, ⌘⇧B below it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
+    let otto = Otto::launch_with("web-new", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    // A terminal: ⌘B on an empty pane fills it.
+    let term = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].as_u64().unwrap();
+    let opened = |keys: &str| {
+        otto.call(json!({"cmd": "focus", "pane": term}));
+        otto.user_key(keys);
+        let reply = otto.user_key("escape");
+        let web = reply["state"]["focused"].as_u64().unwrap();
+        let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
+        assert_eq!(kind, json!({"type": "web"}), "{keys}");
+        let [at, page] = otto.bounds(&[term, web])[..] else { panic!("{keys}") };
+        (page[0] > at[0], page[1] > at[1])
+    };
+    assert_eq!(opened("cmd-b"), (true, false), "right");
+    assert_eq!(opened("cmd-shift-b"), (false, true), "below");
+}
+
+/// With `web_panes` the user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
+/// the page, and on the page again to the DevTools open, no second. A client's key opens none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_alt_i_opens_a_pages_devtools_once() {
+    let otto = Otto::launch_with("web-tools", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let page = otto.user_key("e x a m p l e . c o m enter")["state"]["focused"].as_u64().unwrap();
+    let tools = |reply: &Value| -> Vec<Value> {
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "web_tools").map(|p| p["id"].clone()).collect()
+    };
+    assert_eq!(tools(&otto.call(json!({"cmd": "key", "keys": "cmd-alt-i"}))), Vec::<Value>::new(), "a client's");
+    let reply = otto.user_key("cmd-alt-shift-i");
+    let open = reply["state"]["focused"].as_u64().unwrap();
+    assert_eq!(tools(&reply), [json!(open)]);
+    let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == open).unwrap()["kind"].clone();
+    assert_eq!(kind, json!({"type": "web_tools", "of": page}));
+    let [at, below] = otto.bounds(&[page, open])[..] else { panic!() };
+    assert!(below[1] > at[1] && below[0] == at[0], "below: {at:?} {below:?}");
+    assert_eq!(otto.drawn()["titles"][open.to_string()], "DevTools");
+    // Back to its page, then to the DevTools open.
+    assert_eq!(otto.user_key("cmd-alt-i")["state"]["focused"].as_u64(), Some(page));
+    let reply = otto.user_key("cmd-alt-i");
+    assert_eq!((reply["state"]["focused"].as_u64(), tools(&reply).len()), (Some(open), 1));
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
@@ -20220,11 +20122,8 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
         assert!(std::fs::read(dir.join("report.png")).unwrap().starts_with(b"\x89PNG"));
     }
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
-    // Brief in its conversation's header shows the report; `task_brief` names its file.
+    // `task_brief` names its file.
     let id = task["id"].clone();
-    otto.user_click(at(otto.control("talk:talk-brief"), 0.5, 0.5));
-    let shown = otto.call(json!({"cmd": "state"}));
-    assert_eq!((&shown["state"]["brief"], &shown["capture"]["brief"]["task"]), (&id, &id), "{}", shown["capture"]);
     let reply = otto.raw(&json!({"cmd": "task_brief", "id": id}).to_string());
     let said = reply["error"].as_str().unwrap_or_default();
     assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
@@ -23406,6 +23305,90 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
+    // A made-up routine due every second, run by the agents crate's stand-in `claude`, whose
+    // first turn asks: the run waits on the user, so later seconds pass over it.
+    let root = support::temp(&format!("ottospace-e2e-routine-arm-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let ask = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh run list","description":"List runs"},"tool_use_id":"toolu_r1"}}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), format!("{ask}\n")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-arm", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file =
+        "---\nname: made-up-tick\nmodel: claude\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-tick.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-arm", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let last = std::cell::Cell::new(None);
+    let arm = otto.wait_for("the arm control at rest", |o| {
+        let now = o.control_opt("routine-arm:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    let row = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0].clone();
+    assert_eq!(row(&otto)["armed"], "off");
+
+    // A client's click arms nothing, and nothing fires.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": arm[0], "y": arm[1]}));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(
+        (&state["routines_bar"]["rows"][0]["armed"], &state["state"]["tasks"]["list"]),
+        (&json!("off"), &json!([]))
+    );
+    assert!(!home.join("routines.json").exists());
+
+    // The user's: armed, kept, and within a second or two a run is filed and started where it is.
+    let talk = otto.call(json!({"cmd": "state"}))["state"]["talk"].clone();
+    otto.user_click(arm);
+    let run = otto.wait_for("a fired run needs the user", |o| {
+        let row = row(o);
+        (row["armed"] == "on" && row["run"]["state"] == "needs_you").then_some(row)
+    });
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).unwrap()).unwrap();
+    assert_eq!(kept[0]["name"], "made-up-tick", "{kept}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["talk"], talk, "a fire shows nothing");
+    let tasks = state["state"]["tasks"]["list"].as_array().unwrap().clone();
+    assert_eq!((tasks.len(), &tasks[0]["id"], &tasks[0]["routine"]), (1, &run["run"]["task"], &json!("made-up-tick")));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains("started by its schedule") && stdin.contains("Made-up instructions."), "{stdin}");
+
+    // While it waits, later seconds file no second run.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1));
+
+    // The user disarms it: off, and the file says so. Its row's text moved the control.
+    let arm = otto.wait_for("the arm control at rest again", |o| {
+        let now = o.control_opt("routine-arm:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(arm);
+    otto.wait_for("disarmed", |o| (row(o)["armed"] == "off").then_some(()));
+    assert_eq!(std::fs::read_to_string(home.join("routines.json")).unwrap().trim(), "[]");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
     // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
     // a command: the run asks by default, so it needs the user.
@@ -23486,4 +23469,114 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = support::temp(&format!("ottospace-e2e-task-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The summarizer's stand-in: keeps each title it was given, answers one made-up name.
+    let given = dir.join("given");
+    let summarize = dir.join("summarize");
+    let body = format!("#!/bin/sh\ncat >> '{}'\necho '\"Snooze loses focus.\"'\n", given.display());
+    std::fs::write(&summarize, body).unwrap();
+    std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "task_names"), ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap())];
+    let otto = Otto::launch_with("task-names", &env);
+    let long = "hi, can you help me investigate why the made-up snooze button loses focus";
+    otto.call(json!({"cmd": "task_add", "title": long, "state": "needs_you"}));
+    otto.call(json!({"cmd": "task_add", "title": "Fix login", "state": "running"}));
+    let list = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let named = otto.wait_for("the name", |o| list(o)[0]["name"].as_str().map(String::from));
+    // Cleaned of its quotes and period; the title stays as typed.
+    assert_eq!((named.as_str(), list(&otto)[0]["title"].as_str()), ("Snooze loses focus", Some(long)));
+    assert!(list(&otto)[1]["name"].is_null());
+    // One call, for the long title alone, fenced.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent, format!("<title>{long}</title>\n"));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("needs-line", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // The summarizer's stand-in: keeps what it was given; a reply gets a needs line.
+    let (given, summarize) = (root.join("given"), root.join("summarize"));
+    let body = format!(
+        "#!/bin/sh\nin=$(cat); printf '%s' \"$in\" >> '{}'\ncase \"$in\" in '<reply>'*) echo 'Choose: merge #12 or keep the flag' ;; *) echo 'Fix login' ;; esac\n",
+        given.display()
+    );
+    std::fs::write(&summarize, body).unwrap();
+    std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_names".into()));
+    env.push(("OTTOSPACE_SUMMARIZE".into(), summarize.to_str().unwrap().into()));
+    let otto = launch_env("needs-line", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let sections = reply["tasks_bar"]["sections"].clone();
+        let rows =
+            sections.as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().cloned().unwrap_or_default());
+        (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
+    };
+    otto.start_task(1);
+    let (shown, state) = otto.wait_for("the needs line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    assert_eq!(shown["group"], "needs_you", "{shown}");
+    // The line is drawn only: its words are in no reply.
+    assert!(!state.to_string().contains("merge #12 or keep"), "the agent's words in the state");
+    // Asked once, for the reply, fenced.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent.matches("<reply>").count(), 1, "{sent}");
+    assert!(sent.contains(&format!("<reply>{reply}</reply>")), "{sent}");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
+    let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // The brief's stand-in: keeps what it was given, answers one line of JSON.
+    let (given, brief) = (root.join("given"), root.join("brief"));
+    let answer = r#"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[]}"#;
+    let body = format!("#!/bin/sh\ncat >> '{}'\necho '{answer}'\n", given.display());
+    std::fs::write(&brief, body).unwrap();
+    std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("brief", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let sections = reply["tasks_bar"]["sections"].clone();
+        let rows =
+            sections.as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().cloned().unwrap_or_default());
+        (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
+    };
+    otto.start_task(1);
+    let (shown, state) = otto.wait_for("the brief's line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    assert_eq!(shown["group"], "needs_you", "{shown}");
+    assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
+    // One call, the task fenced: its title and the reply.
+    let sent = std::fs::read_to_string(&given).unwrap();
+    assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
+    assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
 }

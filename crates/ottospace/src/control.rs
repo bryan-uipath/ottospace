@@ -207,11 +207,8 @@ pub enum Request {
     /// the user's event, not a client's, as on `key`. `"button":"right"`: a `down` or `up` of
     /// the right button (a right click), never a drag. `"button":"middle"`: a `down` or `up` of the
     /// middle button (a mouse's wheel, pressed), and every `move` between them its drag.
-    /// `"tab"`: the window of that tab out instead, `x`, `y` from its top-left.
     Mouse {
         action: MouseAction,
-        #[serde(default)]
-        tab: Option<u32>,
         #[serde(default)]
         button: Button,
         x: f32,
@@ -316,8 +313,8 @@ pub enum Request {
         #[serde(default)]
         open: bool,
     },
-    /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `later`,
-    /// `done`, `sessions`.
+    /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
+    /// `later`, `done`, `sessions`.
     TaskGroup {
         heading: Heading,
     },
@@ -631,12 +628,8 @@ pub enum Request {
         width: f64,
     },
     /// For tests (`test_refusal`): the window's green button, pressed as the user would: a zoom,
-    /// which fills the display instead. `tab`: tab out `tab`'s window's; else the main one's.
-    /// Refused outside a test run: only the user's hand fills it.
-    ZoomPress {
-        #[serde(default)]
-        tab: Option<u32>,
-    },
+    /// which fills the display instead. Refused outside a test run: only the user's hand fills it.
+    ZoomPress {},
     /// For tests (`test_refusal`): a trackpad pinch at `x`, `y` (window points), `magnification`
     /// nearer (0.1: 10%; negative: farther), as the native hook (`ottospace_mac::magnify`) hands
     /// it over: the zoomed-out canvas or a code city zooms about it. `"as":"user"`: the user's.
@@ -679,7 +672,7 @@ pub enum Request {
     /// top-left origin, `scale`) in place of the real ones from now on, as the watcher would
     /// report them, and the one the main window is on (`main`, a uid; default the first).
     /// Leaving one out unplugs it; putting it back plugs it in again. Never for an agent: it
-    /// would move tabs between the user's displays.
+    /// would make up the user's displays.
     DisplaysSet {
         displays: Vec<MadeUpDisplay>,
         #[serde(default)]
@@ -914,7 +907,7 @@ fn two() -> f32 {
 /// `pinch`: it would zoom the user's canvas or city as their trackpad does.
 /// `modifier_flags`: it would take the keyboard from the user's app and bring ottospace forward.
 /// `display_change`: no client needs it, and it makes the window draw by GPUI's own paths.
-/// `displays_set`: it would fold the user's tabs in and out by displays that are not there.
+/// `displays_set`: it would make up displays that are not there.
 pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     match request {
         _ if e2e => None,
@@ -982,7 +975,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::WindowWidth { .. } => {
             Some("window_width is for tests (OTTOSPACE_E2E): only the user sizes their window")
         }
-        Request::ZoomPress { .. } => {
+        Request::ZoomPress {} => {
             Some("zoom_press is for tests (OTTOSPACE_E2E): only the user's green button fills the display")
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
@@ -1288,10 +1281,11 @@ mod tests {
         assert!(test_refusal(&typing, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&typing, true), None);
         // Nor the green button: it fills the display as the user.
-        for zoom in [r#"{"cmd":"zoom_press"}"#, r#"{"cmd":"zoom_press","tab":2}"#].map(parse) {
-            assert!(test_refusal(&zoom, false).expect("refused").contains("only the user"));
-            assert_eq!(test_refusal(&zoom, true), None);
-        }
+        let zoom = parse(r#"{"cmd":"zoom_press"}"#);
+        assert!(test_refusal(&zoom, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&zoom, true), None);
+        // A tab out's window is gone: its `tab` is refused, not taken as the main window.
+        assert!(serde_json::from_str::<Request>(r#"{"cmd":"zoom_press","tab":2}"#).is_err());
         // Nor a pinch: it would zoom as the user's trackpad.
         let pinch = parse(r#"{"cmd":"pinch","x":10,"y":10,"magnification":0.1,"as":"user"}"#);
         assert!(test_refusal(&pinch, false).expect("refused").contains("only the user"));
