@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Armed, Broken, Entry, Routine, Trigger};
+use ottospace_core::routines::{Armed, Broken, Entry, Kept, Routine, Trigger};
 use ottospace_core::tasks::State;
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
@@ -80,10 +80,9 @@ impl Workspace {
         if !self.routines.arms_told {
             self.routines.arms_told = true;
             self.routines.written = config::routine_arms_bytes();
-            let arms = self.routines.written.as_deref().and_then(|bytes| serde_json::from_slice(bytes).ok());
-            let arms: Vec<ottospace_core::routines::Arm> = arms.unwrap_or_default();
-            if !arms.is_empty() {
-                self.dispatch(Action::SetRoutineArms { arms }, Origin::System, window, cx);
+            let kept = self.routines.written.as_deref().map(Kept::read).unwrap_or_default();
+            if kept != Kept::default() {
+                self.dispatch(Action::SetRoutineArms { kept }, Origin::System, window, cx);
             }
         }
         let dir = config::routines_dir();
@@ -144,15 +143,20 @@ impl Workspace {
                         .bypasses()
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
                     let row = row.child(cut_text(routine.name.clone()).flex_1()).children(bypass);
-                    let meta = match self.model.routine_run_of(&routine.name).map(|run| run.state) {
-                        Some(State::Running) => row_meta("running").text_color(rgb(theme::PRIMARY)),
-                        Some(State::NeedsYou) => row_meta("needs you").text_color(rgb(theme::SNEAK)),
+                    let state = self.model.routine_run_of(&routine.name).map(|run| run.state);
+                    let armed = self.model.routines.armed(routine);
+                    // Paused and armed: said first, also over its run's state.
+                    let paused = self.model.routines.paused && armed == Armed::On;
+                    let said = |what: &str| if paused { format!("paused · {what}") } else { what.to_string() };
+                    let meta = match state {
+                        Some(State::Running) => row_meta(said("running")).text_color(rgb(theme::PRIMARY)),
+                        Some(State::NeedsYou) => row_meta(said("needs you")).text_color(rgb(theme::SNEAK)),
+                        _ if paused => row_meta("paused"),
                         _ if self.model.routines.missed(routine) => {
                             row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
                         }
                         _ => row_meta(routine.when(now)),
                     };
-                    let armed = self.model.routines.armed(routine);
                     let cron = matches!(routine.trigger, Trigger::Cron { .. });
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
@@ -182,8 +186,14 @@ impl Workspace {
                     });
                     let row = row.children(arm);
                     let (open, run) = (routine.name.clone(), routine.name.clone());
+                    // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
+                    let at_work = self.model.routine_stoppable(&routine.name);
+                    let (glyph, id, control) = match at_work {
+                        true => ("■", "routine-stop", format!("routine-stop:{at}")),
+                        false => ("▶", "routine-run", format!("routine-run:{at}")),
+                    };
                     let play = div()
-                        .id(("routine-run", at))
+                        .id((id, at))
                         .relative()
                         .flex_none()
                         .px_1()
@@ -191,18 +201,19 @@ impl Workspace {
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
                         .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
-                        .child("▶")
-                        .child(self.controls.mark(format!("routine-run:{at}")))
+                        .child(glyph)
+                        .child(self.controls.mark(control))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            let run = Action::RoutineRun { name: run.clone() };
-                            this.dispatch(run, this.input, window, cx);
+                            let name = run.clone();
+                            let act = if at_work { Action::RoutineStop { name } } else { Action::RoutineRun { name } };
+                            this.dispatch(act, this.input, window, cx);
                         }));
                     let row = row.child(meta).child(play).on_click(cx.listener(move |this, _, window, cx| {
                         let open = Action::RoutineOpen { name: open.clone() };
                         this.dispatch(open, this.input, window, cx);
                     }));
-                    (row, tip(routine, armed))
+                    (row, tip(routine, armed, paused))
                 }
             };
             let row = row
@@ -227,7 +238,35 @@ impl Workspace {
         let on = self.on(Feature::Routines) && self.model.routines.on();
         let rows = self.model.routines.rows(|name| self.model.routine_run_of(name)).into_iter().enumerate();
         let rows: Vec<serde_json::Value> = rows.filter(|_| on).map(row).collect();
-        serde_json::json!({ "on": on, "rows": rows })
+        serde_json::json!({ "on": on, "paused": on && self.model.routines.paused, "rows": rows })
+    }
+
+    /// The Routines header's Pause or Resume, as one button.
+    pub(crate) fn routines_pause_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (label, tip) = match self.model.routines.paused {
+            true => ("Resume", "Resume routines: times passed while paused are not made up"),
+            false => ("Pause", "Pause all routines: none fires; runs at work go on"),
+        };
+        crate::ui::button(
+            "bar-pause",
+            crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+            crate::ui::State::Rest,
+        )
+        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+        .child(self.controls.mark("bar:pause"))
+        .on_click(cx.listener(|this, _, window, cx| this.routines_pause(window, cx)))
+    }
+
+    /// Pause, or resume, as the model is now: the header's button, its sneak label, the command.
+    pub(crate) fn routines_pause(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let pause = Action::RoutinesPause { on: !self.model.routines.paused, now: now_ms() };
+        self.dispatch(pause, self.input, window, cx);
+    }
+
+    /// The Routines rail cell's mark while all are paused: ⏸ at the icon's corner.
+    pub(crate) fn routines_rail_mark(&self) -> Option<gpui::Div> {
+        let mark = div().absolute().bottom(px(6.)).right(px(8.)).text_xs().text_color(rgb(theme::SNEAK)).child("⏸");
+        self.model.routines.paused.then_some(mark)
     }
 }
 
@@ -243,23 +282,23 @@ impl Reader {
         elsewhere
     }
 
-    /// Writes `arms`, first noting a file something else wrote since (`changed`).
-    pub(crate) fn save(&mut self, arms: &[ottospace_core::routines::Arm]) -> std::io::Result<()> {
+    /// Writes `kept`, first noting a file something else wrote since (`changed`).
+    pub(crate) fn save(&mut self, kept: &Kept) -> std::io::Result<()> {
         self.changed |= self.written_elsewhere();
-        self.written = config::save_routine_arms(arms)?;
+        self.written = config::save_routine_arms(kept)?;
         Ok(())
     }
 
     /// At quit: a file something else wrote since is written back, or the next start would read it.
-    pub(crate) fn quit(&mut self, arms: &[ottospace_core::routines::Arm]) {
-        if self.written_elsewhere() && config::save_routine_arms(arms).is_ok() {
+    pub(crate) fn quit(&mut self, kept: &Kept) {
+        if self.written_elsewhere() && config::save_routine_arms(kept).is_ok() {
             crate::event_log::event("routine_arms_written_back", serde_json::json!({}));
         }
     }
 }
 
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
-fn tip(routine: &Routine, armed: Armed) -> String {
+fn tip(routine: &Routine, armed: Armed, paused: bool) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
         Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
@@ -271,6 +310,7 @@ fn tip(routine: &Routine, armed: Armed) -> String {
         false => format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks")),
     };
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
+        Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
         Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
         Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",

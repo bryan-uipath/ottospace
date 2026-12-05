@@ -198,14 +198,16 @@ fn routines_locked(home: &Path) -> bool {
     HELD.get_or_init(take).is_some()
 }
 
-/// The home whose skills folders the Skills section reads: the user's; in a test run
+/// Where the global skills are, for the Skills section and `$skill`: the user's home and the
+/// runners' config folders (`$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`). In a test run the folders of
 /// `$OTTOSPACE_SKILLS_HOME`, else none (a test never reads the user's skills).
-pub fn skills_home() -> Option<PathBuf> {
-    let home = match std::env::var_os("OTTOSPACE_E2E") {
-        Some(_) => std::env::var_os("OTTOSPACE_SKILLS_HOME").map(PathBuf::from),
-        None => Some(PathBuf::from(user_home())),
-    };
-    home.filter(|home| !home.as_os_str().is_empty())
+pub fn skills_globals() -> Option<ottospace_routines::skills::Globals> {
+    let named = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        return named("OTTOSPACE_SKILLS_HOME").map(|home| ottospace_routines::skills::Globals::of_home(&home));
+    }
+    let runners = ottospace_sessions::config_dirs();
+    Some(ottospace_routines::skills::Globals { home: named("HOME"), claude: runners.claude, codex: runners.codex })
 }
 
 /// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
@@ -558,9 +560,9 @@ pub fn routine_arms_bytes() -> Option<Vec<u8>> {
 
 /// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test
 /// run that named no folder.
-pub fn save_routine_arms(arms: &[ottospace_core::routines::Arm]) -> io::Result<Option<Vec<u8>>> {
+pub fn save_routine_arms(kept: &ottospace_core::routines::Kept) -> io::Result<Option<Vec<u8>>> {
     let Some(home) = get().home.as_ref() else { return Ok(None) };
-    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+    let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
     Ok(Some(text.into_bytes()))
 }

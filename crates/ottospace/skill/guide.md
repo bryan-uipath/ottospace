@@ -400,7 +400,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   | `>repo` | the repository it works in, from `state.repos` by name | the repository (or worktree) is listed |
   | `@agent` | who works it | `claude`, `codex`, a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`: any `claude-<name>` or `codex-<name>`, listed or not), or a file `agents/<name>.md` in the user's folder |
   | `/path` | a path it is about: a word starting with `/` (from the root), `~/` (the home folder), or `./` or `../` (in the `>repo`); it stays in the title too | the file or directory exists there |
-  | `$skill` | a skill to load for it | a skill folder of that name exists (the runners' `skills/`, the repository's `.claude/skills`) |
+  | `$skill` | a skill to load for it | a skill of that name that the line's runner loads exists (Claude Code: `.claude/skills` and its plugins'; Codex: `.codex/skills` and `.agents/skills`; global and the repository's) |
   | `^reference` | something open it points at (a space in the name has a backslash: `^Tab\ 1`) | a tab has that title, a pane that name (a terminal's directory, an app pane's app), a mark that name, or an installed app that is not running has it |
   | `p1` to `p9` | the priority | always |
 
