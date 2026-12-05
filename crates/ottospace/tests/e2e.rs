@@ -16251,6 +16251,36 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A narrow app pane's header, in CI's window: the robot keeps its glyph (its level word goes) and
+/// ⋯ and × stay inside the pane; wide, the robot has its word.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_narrow_app_panes_header_keeps_its_robot_dots_and_close_inside_the_pane() {
+    let otto = Otto::launch_with("narrow-header", &[("OTTOSPACE_E2E_WINDOW", "1024x674")]);
+    let reply = otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
+    let pane = reply["state"]["focused"].as_u64().expect("the app pane");
+    let wide = otto.control(&format!("agent:{pane}"));
+    // Halved twice, then narrower, as narrow as CI's fit test's (164 pt; the header is narrow under 240).
+    let frame = |o: &Otto| rect(&o.drawn()["frames"][pane.to_string()]);
+    for _ in 0..2 {
+        otto.call(json!({"cmd": "focus", "pane": pane}));
+        otto.call(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
+    }
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    for _ in 0..3 {
+        otto.call(json!({"cmd": "resize", "dir": "left"}));
+    }
+    let bounds = frame(&otto);
+    assert!(bounds[2] < 200., "pane {pane} narrow: {bounds:?}");
+    let robot = otto.control(&format!("agent:{pane}"));
+    assert!(robot[2] >= 13. && robot[2] < wide[2] - 10., "the robot is its glyph: {robot:?}, wide {wide:?}");
+    let close = rect(&otto.drawn()["closes"][pane.to_string()]);
+    for (what, r) in [("robot", robot), ("⋯", otto.control(&format!("slot-dots:{pane}"))), ("×", close)] {
+        let inside = r[2] > 1. && r[0] >= bounds[0] && r[0] + r[2] <= bounds[0] + bounds[2];
+        assert!(inside, "{what} {r:?} in pane {bounds:?}");
+    }
+}
+
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another

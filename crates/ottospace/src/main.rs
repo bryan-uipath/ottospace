@@ -737,6 +737,10 @@ struct DraggedSidebarEdge;
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
 const HEADER_TITLE_MIN: f32 = 72.;
+/// A pane narrower than this has a narrow header: its title keeps `HEADER_NARROW_TITLE_MIN` (icon
+/// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
+const HEADER_NARROW: f32 = 240.;
+const HEADER_NARROW_TITLE_MIN: f32 = 40.;
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -8486,6 +8490,12 @@ impl Workspace {
             }))
     }
 
+    /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
+    pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
+        width > 1. && width < HEADER_NARROW
+    }
+
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> impl IntoElement {
         let id = pane.id;
         let cell = self.cells.get(&id).cloned().unwrap_or_default();
@@ -8586,7 +8596,7 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_1()
-                    .min_w(px(HEADER_TITLE_MIN))
+                    .min_w(px(if self.header_narrow(id) { HEADER_NARROW_TITLE_MIN } else { HEADER_TITLE_MIN }))
                     .gap_2()
                     .overflow_hidden()
                     .items_center()
@@ -8614,7 +8624,7 @@ impl Workspace {
             .child(self.controls.mark(format!("header:{id}")))
             // A transcript's indicator never shrinks: it shows while one is on.
             .children(self.listen_header(id, cx))
-            // Agent mode's robot: what the workspace's task may do here. Never shrinks.
+            // Agent mode's robot: what the workspace's task may do here. Shrinks to its glyph.
             .children(self.agent_header(id, cx))
             // The app's fuller accessibility tree, while ottospace (or someone) has it on.
             .children(self.ax_header(id, cx))
