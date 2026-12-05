@@ -1,8 +1,9 @@
 name: Build web
 
-# The build with web panes (Chromium inside, `scripts/package.sh --web`): a workflow artifact,
-# never published. Its own workflow: its result never holds up or fails `build.yml`'s, which osi
-# reads. On pushes to main and on pull requests with the label pr-build-web.
+# The build with web panes (Chromium inside, `scripts/package.sh --web`): a workflow artifact; a
+# push to main also adds it to the `main-latest` prerelease, beside build.yml's files. Its own
+# workflow: its result never holds up or fails `build.yml`'s. On pushes to main and on pull
+# requests with the label pr-build-web.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -76,3 +77,51 @@ jobs:
           retention-days: 5
           # The zip is compressed already.
           compression-level: 0
+
+  publish-main:
+    # The only job with a write token; it runs no code from the repository. Adds the web files to
+    # main-latest, which build.yml's publish-main creates and tags. BUILD and SHA256SUMS would
+    # clobber build.yml's: published as BUILD-web and SHA256SUMS-web.
+    needs: web
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # Not build.yml's group: a web run waiting there would cancel a pending build.yml publish.
+    concurrency:
+      group: publish-main-web
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ottospace-aarch64-apple-darwin-web
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: main-latest
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "No $TAG release yet (build.yml makes it): not publishing."
+            exit 0
+          fi
+          # As build.yml: a run that finishes late must not replace a newer web build.
+          was="$(gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p BUILD-web -O - 2>/dev/null | sed -n 's/^commit=//p' || true)"
+          if [ -n "$was" ]; then
+            rel="$(gh api "repos/$GITHUB_REPOSITORY/compare/$was...$GITHUB_SHA" --jq .status || echo unknown)"
+            if [ "$rel" != ahead ] && [ "$rel" != identical ]; then
+              tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+              if [ "$rel" = behind ] || [ "$tip" != "$GITHUB_SHA" ]; then
+                echo "$GITHUB_SHA is $rel the published web build $was, main is at $tip: not publishing."
+                exit 0
+              fi
+            fi
+          fi
+          mv dist/BUILD dist/BUILD-web
+          mv dist/SHA256SUMS dist/SHA256SUMS-web
+          # osi checks every file against SHA256SUMS-web: an install during the upload fails and
+          # changes nothing.
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          cat dist/BUILD-web
