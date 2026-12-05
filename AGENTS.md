@@ -481,8 +481,9 @@ Design note: `docs/ai/attention/plan.md`.
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
   `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
-  `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days, never
-  published. A workflow of its own, so its result never touches `build.yml`'s, which osi reads.
+  `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. On
+  `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:
+  not build.yml's). A workflow of its own, so its result never touches `build.yml`'s.
   CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;
