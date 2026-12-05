@@ -4640,7 +4640,7 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     // `task_add`'s skills are its `agent`'s runner's.
     let added = otto.call(json!({"cmd": "task_add", "title": "a", "agent": "codex", "skills": ["made-up-review"]}));
     assert_eq!(added["task"]["skills"], json!(["made-up-review"]));
-    let refused = otto.call(json!({"cmd": "task_add", "title": "b", "skills": ["made-up-review"]}));
+    let refused = otto.raw(&json!({"cmd": "task_add", "title": "b", "skills": ["made-up-review"]}).to_string());
     assert!(refused["error"].as_str().is_some_and(|e| e.contains("made-up-review")), "{refused}");
     let offered = |text: &str| {
         otto.call(json!({"cmd": "compose", "text": text}));
