@@ -3,7 +3,7 @@
 # agent works (its badge's border, breathing; held still in a test run), an empty workspace (a quiet
 # dot); Home on show, the sidebar collapsed. Then four more tasks opened, till the items not
 # selected are their marks alone (icon-only). Made-up lines and turns.
-{"env":{"OTTOSPACE_FEATURES":"transcripts","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-dots/fixture.jsonl","FAKE_FIXTURES":"{REPO}/scripts/shots/repo-dots/fixtures"}}
+{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-dots/fixture.jsonl","FAKE_FIXTURES":"{REPO}/scripts/shots/repo-dots/fixtures"}}
 {"click":"top:new_workspace"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"click":"listen-start:1"}

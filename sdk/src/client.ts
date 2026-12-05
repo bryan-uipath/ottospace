@@ -591,6 +591,24 @@ export class Client {
     return this.snapshot({ cmd: "sneak_app_tree", ...args });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): the windows comment mode finds on screen, frontmost first, each
+   * with its tree. Rejects outside a test run: only ottospace reads the screen.
+   */
+  commentFixture(args: {
+    windows: { id: number; frame: Frame; app: string; title?: string; tree: AxNode }[];
+  }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "comment_fixture", ...args });
+  }
+  /**
+   * For tests (`OTTOSPACE_E2E`): the user's hand in comment mode: the pointer at a global point,
+   * a key, a click. Rejects outside a test run: only the user points at a window.
+   */
+  commentInput(args: {
+    input: { at: [number, number] } | { key: "escape" | "up" | "down" } | { click: "left" | "right" };
+  }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "comment_input", ...args });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): whether the user is in a call, as if seen. Rejects outside a test
    * run: only ottospace looks whether a call is on.
    */
@@ -705,8 +723,8 @@ export class Client {
     return this.snapshot({ cmd: "modifier_flags", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
-   * (the `dictation` flag). Rejects outside a test run.
+   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key.
+   * Rejects outside a test run.
    */
   optionKey(args: { down: boolean; at?: number; shift?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });

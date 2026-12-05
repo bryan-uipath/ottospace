@@ -85,7 +85,8 @@ impl Model {
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
     /// conversation, the new-task box, a capture's draft nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.open);
+        // A conversation in its pane (`pane_tabs`) is not in the drawer.
+        let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
         let boxed = self.compose.is_some() || self.welcome_shown();
         let elsewhere = self.inspector.is_some() || self.bar_draft().is_some();
         !(self.listen.shown || talk || boxed || elsewhere)
@@ -220,9 +221,6 @@ mod tests {
         assert_eq!((m.rail(), m.rail_selected()), (vec![task(1), RailItem::Transcript], Some(RailItem::Transcript)));
         m.update(Action::ListenStop { at: 2_000 });
         assert_eq!((m.rail(), m.rail_selected()), (vec![task(1), RailItem::Transcript], Some(RailItem::Transcript)));
-        // The flag off: the transcript goes, and the drawer leaves it.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Transcripts, false) });
-        assert_eq!((m.rail(), m.listen.shown), (vec![task(1)], false));
         // Tasks by urgency: needs you, running, then the rest; done ones go, but the one in front.
         let mut m = three();
         set(&mut m, 1, State::Captured);
@@ -466,9 +464,10 @@ mod tests {
         m.update(Action::CloseSidebar);
         assert_eq!(m.sidebar_toggled(), Section::Tasks);
         // A section no longer on the rail: its first.
-        m.update(Action::ToggleSection { section: Section::Marks });
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() });
+        m.update(Action::ToggleSection { section: Section::Routines });
         m.update(Action::CloseSidebar);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Marks, false) });
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::Routines, false) });
         assert_eq!(m.sidebar_toggled(), Section::Repos);
     }
 
@@ -548,13 +547,6 @@ mod tests {
         assert_eq!(m.focus_target(), Target::Inspector);
         m.update(Action::FocusDir { dir: Dir::Right });
         assert!(matches!(m.focus_target(), Target::DrawerRail(_)), "{:?}", m.focus_target());
-        m.update(Action::InspectorClose);
-        m.update(Action::Focus { pane: 1 });
-        // Its item gone (the flag off, the transcript with it): the keys leave it.
-        m.update(Action::RailSelect { item: RailItem::Transcript });
-        m.update(Action::FocusDir { dir: Dir::Right });
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Transcripts, false) });
-        assert_ne!(m.focus_target(), Target::DrawerRail(RailItem::Transcript));
     }
 
     /// Review: a conversation whose agent does not run takes no keys, so → past the panes went

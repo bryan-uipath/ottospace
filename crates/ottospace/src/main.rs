@@ -87,6 +87,7 @@ mod clipboard;
 mod clone;
 mod collect;
 mod commands;
+mod comment;
 mod config;
 mod confirm;
 mod control;
@@ -1187,6 +1188,8 @@ struct Workspace {
     bug_shot: Option<bug::Frozen>,
     /// A report's picture is being taken: a second press takes none.
     bug_pending: bool,
+    /// Comment mode's panels and the window under the pointer (`comment.rs`).
+    comments: comment::Comments,
     picker_field: field::Shared,
     apps_field: field::Shared,
     mark_field: field::Shared,
@@ -1384,7 +1387,7 @@ struct Workspace {
     /// The status bar: the focused folder's checkout, read off the main thread; how its segments
     /// were last shortened; the meeting it last said (`id`, minutes to go, Join), to draw again on a change.
     status_git: status_bar::Reader,
-    /// The Mac's load as last sampled (`system_usage`), and its sampler while the flag is on.
+    /// The Mac's load as last sampled (`system_usage`), and its sampler (none in a test run).
     status_usage: ottospace_core::status_bar::Usage,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
@@ -1823,6 +1826,7 @@ impl Workspace {
                     if window.is_window_active() && std::env::var_os("OTTOSPACE_E2E").is_none() {
                         this.cmd_taps = Default::default();
                     }
+                    this.comment_tick(window, cx);
                     if hotkey::take_capture() {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2074,6 +2078,7 @@ impl Workspace {
             bug_field: field::Shared::default(),
             bug_shot: None,
             bug_pending: false,
+            comments: Default::default(),
             picker_field: field::Shared::default(),
             apps_field: field::Shared::default(),
             mark_field: field::Shared::default(),
@@ -2378,7 +2383,6 @@ impl Workspace {
         // Opening the Apps section too: apps start and quit, and the Dock changes.
         if self.model.sidebar != Some(Section::Apps)
             && matches!(action, Action::ToggleSection { section: Section::Apps })
-            && self.on(Feature::AppsSection)
         {
             self.refresh_apps();
             self.offer_installed(cx);
@@ -2857,8 +2861,11 @@ impl Workspace {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                 }
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
-                // No overlay or reader yet: nothing starts comment mode (`comment-anywhere.md`, slices 3–4).
-                Effect::CommentOverlay { .. } | Effect::CommentRead { .. } | Effect::CommentShot { .. } => {}
+                Effect::CommentOverlay { on } => self.comment_overlay(*on, cx),
+                Effect::CommentRead { window: id, pid, read } => self.comment_read(*id, *pid, *read, window, cx),
+                Effect::CommentShot { draft, material, window: id, size } => {
+                    self.comment_shot(draft, *material, *id, *size, window, cx)
+                }
                 Effect::CaptureDropped { draft, material } => self.drop_capture(draft, *material),
                 Effect::CaptureKept { draft, dir, brief } => self.keep_capture(draft, dir, brief, cx),
                 Effect::NoteKept { dir, brief } => self.keep_note(dir, brief),
@@ -3110,6 +3117,8 @@ impl Workspace {
             || self.dragging.is_some()
             || cx.has_active_drag()
             || model.sneak.is_some()
+            // Its pointer is polled: no event says it moved over another app.
+            || model.comment.is_some()
             || model.row_menu().is_some()
             || model.agent.menu.is_some()
             || clip.is_some_and(|clip| now.saturating_sub(clip.at) < clip::PULSE_MS + 100)
@@ -3824,6 +3833,14 @@ impl Workspace {
                 Request::SneakAppTree { window: frame, crop, content, tree } => {
                     let read = ottospace_core::sneak_apps::AppRead { window: frame, crop, content, root: tree };
                     failure = self.serve_sneak_app_tree(read, window, cx).err();
+                    None
+                }
+                Request::CommentFixture { windows } => {
+                    self.comments.fixture = Some(windows);
+                    None
+                }
+                Request::CommentInput { input } => {
+                    self.comment_input(input, window, cx);
                     None
                 }
                 Request::Marks => {
@@ -5039,8 +5056,7 @@ impl Workspace {
             // The Apps section below the running apps: `not_running` (each with `name`, `path`,
             // `pinned`, `suggested`), `more` behind "and N more", `all` (every other installed
             // app, while `all_open`; `all_count` of them) narrowed by `filter`, and `undo`.
-            // Empty with the section off (`apps_section`).
-            "apps_bar": if self.on(Feature::AppsSection) { self.model.apps_bar() } else { Default::default() },
+            "apps_bar": self.model.apps_bar(),
             // The Apps list: what can be hosted now. `icon`: its icon was read.
             "apps": self.apps.iter().map(|app| serde_json::json!({
                 "name": app.name, "windows": app.windows, "icon": self.icons.contains_key(&app.name),
@@ -6003,8 +6019,7 @@ impl Workspace {
         }
         // ⌘⌥1..9 go to one of the first nine marks.
         let digit = key.key.parse::<usize>().ok().filter(|d| (1..=9).contains(d));
-        if let Some(digit) = digit.filter(|_| m.platform && m.alt && !m.shift && !m.control && self.on(Feature::Marks))
-        {
+        if let Some(digit) = digit.filter(|_| m.platform && m.alt && !m.shift && !m.control) {
             self.key_used(Binding::MarkNumber);
             let _ = self.go_to_mark(MarkRef::Place(digit - 1), Axis::Right, window, cx);
             cx.stop_propagation();
@@ -7594,6 +7609,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
+            Kind::Conversation { subject } => self.model.named(subject),
         }
     }
 
@@ -8539,7 +8555,7 @@ impl Workspace {
         // flex_none: a short pane must not squeeze the header, or a raised bar would overlap the pane above.
         let label = label_of(&pane.kind, title.clone());
         // A marked pane says so, with its letter: Mark Pane gives no other sign while the Marks list is shut.
-        let marked = self.model.mark_of(MarkOf::Pane(Some(id))).filter(|_| self.on(Feature::Marks));
+        let marked = self.model.mark_of(MarkOf::Pane(Some(id)));
         let marked = marked.and_then(|mark| self.model.marks.get(mark));
         let marked = marked.map(|mark| mark.key.map_or("◆".to_string(), |key| format!("◆ {}", key.to_uppercase())));
         // Focus: a line in the mode's accent over the header's foot and its 1pt border, taking no room.
@@ -8719,6 +8735,12 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::Conversation { subject } = &pane.kind {
+            // The one shown is drawn here; another kept behind waits to be shown.
+            let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+            shown.then(|| self.render_talk(None, cx)).flatten().unwrap_or_else(|| {
+                div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
+            })
         } else if let Kind::WebTools { of } = &pane.kind {
             match self.model.pane(*of) {
                 Some(_) => self.web_body(id, "", cx),
@@ -9562,7 +9584,6 @@ impl Workspace {
                     .children(
                         self.model
                             .mark_of(MarkOf::Tab(Some(id)))
-                            .filter(|_| self.on(Feature::Marks))
                             .map(|_| div().text_color(rgb(theme::MARK)).child("◆")),
                     )
                     // A tab of a workbook: its icon, and the workbook's name on hover.
@@ -9700,7 +9721,11 @@ impl Workspace {
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
-        let middle = kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12.;
+        let comment = self.comment_button(cx);
+        // 💬's room, and the gap before it.
+        let room = if comment.is_some() { 18. + 12. } else { 0. };
+        let middle =
+            kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12. + room;
         let segments = self.status_segments(middle, window, cx);
         self.status_fit.set(segments.fit);
         div()
@@ -9765,6 +9790,7 @@ impl Workspace {
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .children(comment)
     }
 }
 
@@ -10008,6 +10034,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
+        Kind::Conversation { .. } => "Conversation".into(),
     }
 }
 
@@ -10503,16 +10530,8 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &agent_mode::AgentAct, window, cx| {
                 this.agent_level(ottospace_core::agent_mode::Level::Act, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &listen::Transcribe, window, cx| match this.on(Feature::Transcripts) {
-                true => this.transcribe_key(window, cx),
-                false => cx.propagate(),
-            }))
-            .on_action(cx.listener(
-                |this, _: &listen::PauseTranscribing, window, cx| match this.on(Feature::Transcripts) {
-                    true => this.pause_key(window, cx),
-                    false => cx.propagate(),
-                },
-            ))
+            .on_action(cx.listener(|this, _: &listen::Transcribe, window, cx| this.transcribe_key(window, cx)))
+            .on_action(cx.listener(|this, _: &listen::PauseTranscribing, window, cx| this.pause_key(window, cx)))
             // With no bug button its key is no key of ottospace's: it goes on as unbound.
             .on_action(cx.listener(|this, _: &ReportBug, window, cx| match this.model.bug_icon() {
                 true => {
@@ -10521,19 +10540,16 @@ impl Workspace {
                 }
                 false => cx.propagate(),
             }))
+            .on_action(cx.listener(|this, _: &comment::CommentAnywhere, window, cx| {
+                this.error = this.comment_start(this.input, window, cx).err();
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &CapturePane, window, cx| {
                 this.error = this.capture_pane(None, this.input, window, cx).err();
                 cx.notify();
             }))
-            // With marks off their keys are no keys of ottospace's: they go on as unbound.
-            .on_action(cx.listener(|this, _: &MarkPane, window, cx| match this.on(Feature::Marks) {
-                true => this.toggle_mark(MarkOf::Pane(None), window, cx),
-                false => cx.propagate(),
-            }))
-            .on_action(cx.listener(|this, _: &MarkTab, window, cx| match this.on(Feature::Marks) {
-                true => this.toggle_mark(MarkOf::Tab(None), window, cx),
-                false => cx.propagate(),
-            }))
+            .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
+            .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkbook, window, cx| this.save_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &AddTabToWorkbook, window, cx| this.pick_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAllWorkbook, window, cx| this.save_all_workbook(window, cx)))
@@ -10542,9 +10558,8 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &StartFresh, window, cx| {
                 drop(this.dispatch(Action::StartFresh, this.input, window, cx))
             }))
-            .on_action(cx.listener(|this, _: &MarkJump, window, cx| match this.on(Feature::Marks) {
-                true => drop(this.dispatch(Action::MarkPrefix, this.input, window, cx)),
-                false => cx.propagate(),
+            .on_action(cx.listener(|this, _: &MarkJump, window, cx| {
+                drop(this.dispatch(Action::MarkPrefix, this.input, window, cx))
             }))
             .on_action(cx.listener(|this, _: &NextTask, window, cx| this.next_task(window, cx)))
             // ⌘⇧N: the quick note box, its pills what is there now; its folder's word made here.
@@ -11372,7 +11387,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 28] = [
+        const TESTS_ONLY: [&str; 30] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -11381,6 +11396,8 @@ mod tests {
             "repo_add",
             "inspector_fixture",
             "sneak_app_tree",
+            "comment_fixture",
+            "comment_input",
             "calendar_call",
             "record_start",
             "record_stop",

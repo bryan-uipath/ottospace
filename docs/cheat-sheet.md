@@ -10,7 +10,7 @@ ottospace            # opens on the Repos list
 
 - First run: grant your terminal Accessibility (ottospace will not start without it) and Screen Recording (for app panes), in System Settings ▸ Privacy & Security.
 - Repos lists each repository's name over its checkouts, one line each: a dot (lit while an agent works there, amber while a task there needs you, one pulse per commit), the branch, `default` on the repository's own folder. The chevron (or a click on the name) folds a repository; a count shows while folded, and a dot after it while something there works (amber: needs you). → at a name's end, always shown, goes to its own folder's workspace, as a click on its `default` row, folded or not. Point at a name: + makes a worktree (an existing branch, or a new one from HEAD), the trash stops listing it. Click a row: the workspace of that checkout (its default worktree, else one with a task there), else a new workspace for it, named for its branch, with a terminal there. A workspace's new terminals and tasks start in its default worktree; tasks of one workspace in different worktrees name theirs on their rows. A task whose agent makes a worktree and works there follows it (its workspace too, when it is its one task). A row a task works in carries the task's badge until it is done (Terminal, on hover, opens a terminal anyway). A worktree the new-task box made says `done`, its dot an ×, once its tasks are done and its pull request merged (or it never had one): click × to delete it (asked first). A done task shows only in Tasks' Done: not on a row, nor on the top row, where its workspace stays under its name.
-- The status bar's far left names the mode only where nothing else shows where keys go: `APP`, `LIST`, `SELECT` (⌘⇧C), `GO TO` (⌘' waits), `LETTER` (a mark waits for its letter). Else a dimmed `NORMAL`: a palette, a question or a field shows itself. After it, where you are (the folder, `~/code/app · main ●`, a dot for changes in a checkout listed in Repos; a click copies the path), its right end the Mac's load with `system_usage` on (`CPU 23% · GPU 8% · Mem 61% · 412 GB free`, amber or red when high), the next meeting (`Team sync in 12 min`, `now · Join`) and the agents (`● 2 working · ● 1 needs you`, `● 3 working · 1 in a terminal` with an agent at work in a terminal; a click goes to the next that needs you, one on `in a terminal` to that agent); the version is under About ottospace (⌘⇧P, or the app menu) and the hover of the bar's empty middle.
+- The status bar's far left names the mode only where nothing else shows where keys go: `APP`, `LIST`, `SELECT` (⌘⇧C), `GO TO` (⌘' waits), `LETTER` (a mark waits for its letter). Else a dimmed `NORMAL`: a palette, a question or a field shows itself. After it, where you are (the folder, `~/code/app · main ●`, a dot for changes in a checkout listed in Repos; a click copies the path), its right end the Mac's load (`CPU 23% · GPU 8% · Mem 61% · 412 GB free`, amber or red when high), the next meeting (`Team sync in 12 min`, `now · Join`) and the agents (`● 2 working · ● 1 needs you`, `● 3 working · 1 in a terminal` with an agent at work in a terminal; a click goes to the next that needs you, one on `in a terminal` to that agent); the version is under About ottospace (⌘⇧P, or the app menu) and the hover of the bar's empty middle.
 - A card at the window's bottom right, over the status bar (a toast), is a notice: red an error, amber a warning, blue information, indigo a meeting that started. Up to three stack, the most pressing at the foot, the others upward, then `+N more`; nothing moves for them. × dismisses a card, Esc the lowest one; a settings problem offers Open settings, a meeting Join.
 - Stuck in an app? Tap ⌘ twice. Or click ottospace's rail or top bar, or press F18 (see [the return key](reference.md#the-return-key)); `"return_caps_lock": true` makes Caps Lock the return key while ottospace runs (no capitals lock meanwhile). The status bar names the keys in use.
 
@@ -67,7 +67,7 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces; Apps, Marks, Projects, Routines and Skills behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces, Apps, Marks; Projects, Routines and Skills behind flags)
 
 | I want to | Do |
 |---|---|
@@ -92,9 +92,6 @@ ottospace            # opens on the Repos list
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
 
 ## Apps
-
-The Apps section is behind the `apps_section` flag, off by default: turn it on in ⌘⇧P ▸ Features….
-Without it, ⌘E puts an app in a pane.
 
 | I want to | Do |
 |---|---|
@@ -143,8 +140,7 @@ folder. Kept in `~/.ottospace/workbooks`.
 
 ## Marks
 
-A mark is a named way back to a pane or a whole tab. It is kept between runs. Marks are behind
-the `marks` flag, off by default: turn it on in ⌘⇧P ▸ Features….
+A mark is a named way back to a pane or a whole tab. It is kept between runs.
 
 | I want to | Do |
 |---|---|
@@ -188,7 +184,8 @@ Key Counts forgets it.
 | Switch between running agents | Click its task on the top row, or ⌘⌃1 … ⌘⌃9 |
 | See a task's tabs | Click its row, or ⌘J for the next that needs you: its space |
 | Let tasks see an app pane (the `agent_mode` flag) | Every app pane is at See and act for every task by default (`agent_mode` setting). The robot in the pane's header, or ⌘⌃V, changes one pane: Off, See, See and act (presses come later). Every read is a row in the reading task's chat |
-| Transcribe an app pane's audio (the `transcripts` flag; macOS 26) | ⌘⌃T starts on the focused app pane, and stops it from anywhere. Any app, in a pane or not: the transcript on the drawer's rail, Transcribe a window… (the app playing sound first). Today's finished ones (a minute or more, a line heard) are listed there, under Earlier today, each a click from read-only. While on: a red dot and Stop in the header of the pane heard (each pane of an app picked), on its workspace and tab, selected or not, and on the drawer's rail (click any for the drawer's lines and the time). The drawer's header shows the level and says Hearing speech, Listening or No sound for 30 s, with Stop, and ⋯ for Pause or Resume (also the palette and the menu bar's dot). Kept as Markdown in `transcripts_dir` (its header names the calendar's meetings on at the start): its path under the header opens it read-only |
+| Transcribe an app pane's audio (macOS 26) | ⌘⌃T starts on the focused app pane, and stops it from anywhere. Any app, in a pane or not: the transcript on the drawer's rail, Transcribe a window… (the app playing sound first). Today's finished ones (a minute or more, a line heard) are listed there, under Earlier today, each a click from read-only. While on: a red dot and Stop in the header of the pane heard (each pane of an app picked), on its workspace and tab, selected or not, and on the drawer's rail (click any for the drawer's lines and the time). The drawer's header shows the level and says Hearing speech, Listening or No sound for 30 s, with Stop, and ⋯ for Pause or Resume (also the palette and the menu bar's dot). Kept as Markdown in `transcripts_dir` (its header names the calendar's meetings on at the start): its path under the header opens it read-only |
+| Dictate | Hold Right ⌥ and talk: the words go into the new-task box, a reply or a terminal, heard on this Mac |
 | Point at something for a task ("this message", "this error") | ⌃⌥⌘Space, from any app: the pane in use freezes as a picture and a draft opens on the right. Drag to circle, ⇧-drag a box, ⌥-drag a line, click to type a note. ↵, type what you want, ↵ starts it (⌘⇧↵ for later). Esc leaves the picture; Esc in the title cancels the draft. The task keeps the pictures and the text under what you circled as its brief: [Capture](reference.md#capture) |
 | Report a bug in ottospace (`developer.ottospace_repo` set) | ⌃⌘B or the bug at the top right: drag a box round it, type a comment; Whole app; ⌘↵ sends it to an agent in a new worktree; Esc cancels |
 | Capture a second pane into the same draft | While drawing, click the other pane. Or press ⌃⌥⌘Space again |
@@ -278,7 +275,7 @@ restart, and the rest applies at once:
   "apps_hidden": ["Music"],
   "suggest_dock_apps": true,
   "windows": [{ "app": "us.zoom.xos", "title": "Zoom Meeting", "do": "ignore" }],
-  "features": { "marks": false, "apps_section": false }
+  "features": { "routines": false, "ax_mode": false }
 }
 ```
 

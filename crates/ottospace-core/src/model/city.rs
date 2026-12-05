@@ -2065,7 +2065,9 @@ src/main.rs:9:loop
         m.update(Action::ReviewKey { key: "down".into() });
         assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("src/a.rs".into()));
         let mut off = with_change();
-        off.update(Action::SetFeatures { features: Features::all().with(Feature::Review, false) });
+        off.update(Action::SetFeatures {
+            features: Features::all().with(Feature::Review, false).with(Feature::PaneTabs, false),
+        });
         assert!(off.city_at(at).is_some_and(|c| c.changes.is_empty() && c.cursor.is_none()));
         assert!(off.changes.is_empty(), "nothing read with the flag off");
     }
