@@ -2386,6 +2386,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
     |g| Action::SidebarResize { width: g.rng.pick(&[0., 320., 9e9, f32::NAN]) },
+    |_| Action::SidebarPin,
     |_| Action::TalkWide,
     |_| Action::DialToggle,
     |g| Action::TalkDrill { id: g.rng.pick(&["a", "b", "x"]).to_string() },
@@ -2440,6 +2441,7 @@ const MAKERS: &[Make] = &[
         };
         Action::SetRoutineArms { arms: (0..g.rng.below(4)).map(|_| arm(g)).collect() }
     },
+    |_| Action::RoutineArmsChanged,
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -2911,7 +2913,7 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
-        let linked = brief.artifacts.iter().filter_map(|a| a.url.as_ref());
+        let linked = brief.iter().flat_map(|brief| &brief.artifacts).filter_map(|a| a.url.as_ref());
         ensure!(linked.into_iter().all(|url| urls.contains(url)), "task {task}'s brief links what it never read");
     }
     Ok(())
@@ -5123,7 +5125,8 @@ impl Run {
         // Not while something over the workspace waits for the click (the palette, a question, a bug report).
         let over = m.confirm.is_some() || m.bug.is_some();
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
-        let (sidebar_was, collapsed_was) = (m.sidebar.is_some(), m.drawer_collapsed());
+        let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
+        let section_was = m.sidebar;
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5175,8 +5178,21 @@ impl Run {
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
         // No client or timer opens an overlay over the user's work by the way: only by asking for one.
         if origin != Origin::User && !Model::opens_overlay(&action, origin) {
-            ensure!(sidebar_was || m.sidebar.is_none(), "{action:?} from {origin:?} opened the sidebar overlay");
+            let restored = m.restores_pinned(&action);
+            ensure!(
+                sidebar_was || restored || m.sidebar.is_none(),
+                "{action:?} from {origin:?} opened the sidebar overlay"
+            );
             ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+        }
+        // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
+        // and a section gone (its flag off, no feed) closes it.
+        let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
+            ensure!(
+                sidebar_was == m.sidebar.is_some(),
+                "{action:?} from {origin:?} opened or closed the pinned sidebar"
+            );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
@@ -6598,6 +6614,14 @@ impl Run {
                             .is_some_and(|name| {
                                 m.routines.listed.iter().any(|r| r.name == name && m.routines.armed(r) == Armed::On)
                             });
+                    // A run that asks nothing: only an armed routine's, its file as armed and asking for it.
+                    if let agents::Start::New(launch) = start {
+                        let task = subject.task().and_then(|id| m.tasks.get(id));
+                        let name = task.and_then(|task| task.routine.as_deref());
+                        let routine = name.and_then(|name| m.routines.listed.iter().find(|r| r.name == name));
+                        let honoured = routine.is_some_and(|r| m.routines.armed(r) == Armed::On && r.bypasses());
+                        ensure!(!launch.bypass || honoured, "{action:?} started {subject:?} asking nothing");
+                    }
                     ensure!(
                         user || made || fired || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
@@ -6731,7 +6755,9 @@ impl Run {
                 Effect::SaveRoutineArms { arms } => {
                     let armed = origin == Origin::User && matches!(action, Action::RoutineArm { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
-                    ensure!(armed || fired, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or written back over a file something else wrote.
+                    let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
+                    ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*arms == m.routines.arms, "{action:?} wrote arms the model does not hold");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.

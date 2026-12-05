@@ -14,6 +14,7 @@ import type {
   AgentChip,
   AgentDial,
   ChatSelection,
+  ChatSummary,
   ChatWorking,
   AgentLine,
   Btw,
@@ -189,6 +190,7 @@ import type {
   SneakTarget,
   KeyReference,
   Snapshot,
+  Stack,
   Station,
   SpaceRow,
   RowMenu,
@@ -696,6 +698,11 @@ function pane(value: unknown, at: string): Pane {
     }
   }
   return pane;
+}
+
+function stack(value: unknown, at: string): Stack {
+  const o = fields(value, at);
+  return { tabs: list(num)(o.tabs, `${at}.tabs`), shown: num(o.shown, `${at}.shown`) };
 }
 
 function tab(value: unknown, at: string): Tab {
@@ -1507,6 +1514,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
+    summary: orNull(chatSummary)(o.summary, `${at}.summary`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1527,6 +1535,14 @@ function nativeChat(value: unknown, at: string): NativeChat {
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
   return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+}
+
+function chatSummary(value: unknown, at: string): ChatSummary {
+  const o = fields(value, at);
+  return {
+    state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
+    artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+  };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -2270,6 +2286,7 @@ function model(value: unknown, at: string): Model {
     copy_asks: map(copyAsk)(o.copy_asks, `${at}.copy_asks`),
     copy_always: list(num)(o.copy_always, `${at}.copy_always`),
     tabs: list(tab)(o.tabs, `${at}.tabs`),
+    stacks: list(stack)(o.stacks, `${at}.stacks`),
     active: orNull(num)(o.active, `${at}.active`),
     layout: orNull(layout)(o.layout, `${at}.layout`),
     focused: orNull(num)(o.focused, `${at}.focused`),
@@ -2308,6 +2325,7 @@ function model(value: unknown, at: string): Model {
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
     sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
+    sidebar_pinned: bool(o.sidebar_pinned, `${at}.sidebar_pinned`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),

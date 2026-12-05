@@ -225,6 +225,49 @@ fn splits_are_drawn_where_the_layout_says() {
     assert!(one[3] > two[3] * 1.8, "1 is full height: {one:?} {two:?}");
 }
 
+/// Pane tabs' strip (`pane_tabs`): a pane of several tabs draws them in its header; a click on
+/// one shows it, its × closes it. `pane_tab_new` is a client's ⌘T; with one tab left, no strip.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_panes_tab_strip_shows_and_closes_its_tabs() {
+    let otto = Otto::launch_with("pane-tab-strip", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let reply = otto.call(json!({"cmd": "pane_tab_new"}));
+    assert_eq!(reply["state"]["stacks"], json!([{"tabs": [1, 2], "shown": 2}]));
+    otto.bounds(&[2]);
+    // The strip names both: a click on the terminal's tab shows it in the pane's place.
+    let reply = otto.user_click(at(otto.control("pane-tab:1"), 0.3, 0.5));
+    assert_eq!((&reply["state"]["stacks"][0]["shown"], &reply["state"]["focused"]), (&json!(1), &json!(1)));
+    otto.bounds(&[1]);
+    // Sneak mode labels each tab: the label shows it.
+    let (_, labels) = sneak(&otto);
+    let typed = |label: &str| label.chars().map(String::from).collect::<Vec<_>>().join(" ");
+    let reply = otto.call(json!({"cmd": "key", "keys": typed(&labels["pane-tab:2"])}));
+    assert_eq!(reply["state"]["stacks"][0]["shown"], 2);
+    // Its × closes the other, kept behind: one tab is a plain pane again, its strip gone.
+    let reply = otto.user_click(at(otto.control("pane-tab-close:1"), 0.5, 0.5));
+    assert_eq!((pane_ids(&reply), &reply["state"]["stacks"]), (vec![2], &json!([])));
+    assert_eq!(otto.control_opt("pane-tab:2"), None, "no strip");
+    // A tab kept behind, dragged by its tab under another pane: a frame between each step, as a
+    // hand gives, and it goes there; its pane shows the tab left.
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.call(json!({"cmd": "pane_tab_new"}));
+    otto.bounds(&[4, 3]);
+    let from = at(otto.control("pane-tab:2"), 0.3, 0.5);
+    let to = at(rect(&otto.drawn()["frames"]["3"]), 0.5, 0.9);
+    otto.call(json!({"cmd": "mouse", "action": "down", "x": from[0], "y": from[1]}));
+    for step in 1..=4 {
+        let f = step as f64 / 4.;
+        let p = [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f];
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1]}));
+    }
+    let reply = otto.call(json!({"cmd": "mouse", "action": "up", "x": to[0], "y": to[1]}));
+    assert_eq!(reply["state"]["stacks"], json!([]), "{}", reply["state"]["layout"]);
+    otto.bounds(&[4, 3, 2]);
+}
+
 /// Pane tabs (`pane_tabs`): ⌘T opens a tab in the focused pane, in its place; the one there is
 /// kept behind it, drawn nowhere. ⌘{ and ⌘1–9 show the pane's tabs, ⌘W the next.
 #[test]
@@ -4532,6 +4575,42 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     assert_eq!(otto.bounds(&[1])[0], closed);
 }
 
+/// Pinned, the sidebar sits beside the panes, which make room for it, and stays open after a click
+/// on a pane; only the user's click pins it. Unpinned, the panes are back where they were.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
+    let otto = Otto::launch("pin");
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let closed = otto.bounds(&[1])[0];
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    // A client's click on the pin is refused.
+    let pin = middle(otto.control("bar:pin"));
+    otto.click(pin, 1);
+    assert_eq!(otto.drawn()["state"]["sidebar_pinned"], false);
+    let reply = otto.user_click(pin);
+    assert_eq!((&reply["state"]["sidebar_pinned"], &reply["state"]["sidebar"]), (&json!(true), &json!("tasks")));
+    // A click in it is on the rails: its list keeps the keyboard.
+    assert_eq!(reply["mode"], "list");
+    // Beside the panes: pane 1 starts at the bar's edge, where the bar ends.
+    let width = otto.drawn()["state"]["sidebar_width"].as_f64().unwrap_or_default();
+    let docked = otto.bounds(&[1])[0];
+    let bar = rect(&otto.drawn()["overlays"]["sidebar"]);
+    assert!((docked[0] - closed[0] - width).abs() < 1.5, "{closed:?} → {docked:?}, {width} wide");
+    assert!((bar[0] + bar[2] - docked[0]).abs() < 1.5, "the bar {bar:?} ends where pane 1 {docked:?} starts");
+    // A client's ⌘⇧L would move the panes: refused.
+    otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}));
+    assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
+    // A click on the pane leaves it open.
+    let reply = otto.user_click(middle(docked));
+    assert_eq!(reply["state"]["sidebar"], "tasks");
+    // Unpinned: it floats again, and the pane is back.
+    otto.user_click(middle(otto.control("bar:pin")));
+    assert_eq!(otto.drawn()["state"]["sidebar_pinned"], false);
+    assert_eq!(otto.bounds(&[1])[0], closed);
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
@@ -6424,6 +6503,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
         (json!({"cmd": "mark_go", "key": "n"}), "feature off: marks"),
         (json!({"cmd": "section", "section": "marks", "as": "user"}), "feature off: marks"),
         (json!({"cmd": "section", "section": "apps", "as": "user"}), "feature off: apps_section"),
+        (json!({"cmd": "pane_tab_new"}), "feature off: pane_tabs"),
     ] {
         assert_eq!(otto.raw(&request.to_string())["error"], why, "{request}");
     }
@@ -23321,8 +23401,7 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     let home = user_folder("routine-arm", &settings.to_string());
     let dir = home.join("routines");
     std::fs::create_dir_all(&dir).unwrap();
-    let file =
-        "---\nname: made-up-tick\nmodel: claude\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
+    let file = "---\nname: made-up-tick\nmodel: claude\npermission_mode: bypassPermissions\ntrigger:\n  cron: \"* * * * * *\"\n---\n\nMade-up instructions.\n";
     std::fs::write(dir.join("made-up-tick.md"), file).unwrap();
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
@@ -23369,10 +23448,35 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     assert_eq!((tasks.len(), &tasks[0]["id"], &tasks[0]["routine"]), (1, &run["run"]["task"], &json!("made-up-tick")));
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     assert!(stdin.contains("started by its schedule") && stdin.contains("Made-up instructions."), "{stdin}");
+    // Armed as its file is, which asks for it: the run asks nothing.
+    let argv = std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(
+        argv.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]),
+        "{argv}"
+    );
 
     // While it waits, later seconds file no second run.
     std::thread::sleep(Duration::from_millis(2500));
-    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1));
+    let runs = |o: &Otto| {
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+        tasks.iter().filter(|t| t["routine"] == "made-up-tick").count()
+    };
+    assert_eq!(runs(&otto), 1);
+
+    // Something else writes the armed routines (a run's agent arming a file of its own): written
+    // back as the user set them, and one question to the user.
+    // Compared by arm, not bytes: each second's fire writes its time.
+    let hash = kept[0]["hash"].clone();
+    let forged = r#"[{"name":"made-up-tick","hash":"h","at":0},{"name":"forged","hash":"h","at":0}]"#;
+    std::fs::write(home.join("routines.json"), forged).unwrap();
+    otto.wait_for("the forged arms written back", |o| {
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array()?.clone();
+        let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside ottospace");
+        let arms: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).ok()?).ok()?;
+        let arms = arms.as_array()?;
+        let as_set = arms.len() == 1 && arms[0]["name"] == "made-up-tick" && arms[0]["hash"] == hash;
+        (asked && as_set).then_some(())
+    });
 
     // The user disarms it: off, and the file says so. Its row's text moved the control.
     let arm = otto.wait_for("the arm control at rest again", |o| {
@@ -23543,7 +23647,7 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
+fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130004""#;
     let reply = "Done with the made-up fix. Shall I merge #12, or keep the flag?";
@@ -23552,10 +23656,14 @@ fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
     );
     let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
     let (root, _, mut env) = native_setup("brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
-    // The brief's stand-in: keeps what it was given, answers one line of JSON.
-    let (given, brief) = (root.join("given"), root.join("brief"));
-    let answer = r#"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[]}"#;
-    let body = format!("#!/bin/sh\ncat >> '{}'\necho '{answer}'\n", given.display());
+    // The brief's stand-in: keeps what it was given, answers one line of JSON once `go` is there (30 s at most).
+    let (given, brief, go) = (root.join("given"), root.join("brief"), root.join("go"));
+    let answer = r##"{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or keep the flag","artifacts":[{"kind":"pr","ref":"#12","url":null}]}"##;
+    let body = format!(
+        "#!/bin/sh\ncat >> '{}'\ni=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\necho '{answer}'\n",
+        given.display(),
+        go.display()
+    );
     std::fs::write(&brief, body).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
@@ -23572,9 +23680,20 @@ fn a_task_that_needs_you_is_briefed_once_and_its_needs_is_its_line() {
         (rows.into_iter().find(|row| row["id"] == 1).unwrap_or_default(), reply)
     };
     otto.start_task(1);
+    // The row at the chat's foot: on its way, then the brief; its links' kinds, never its words.
+    let summary = |reply: &Value| reply["drawer"]["native"]["chats"]["1"]["summary"].clone();
+    let texts = |reply: &Value| reply["drawer"]["native"]["chats"]["1"]["selection"]["texts"].clone();
+    let pending =
+        otto.wait_for("the brief on its way", |o| Some(row(o).1).filter(|s| summary(s)["state"] == "pending"));
+    assert!(texts(&pending).as_array().is_some_and(|t| !t.is_empty()), "the transcript drawn: {pending}");
+    std::fs::write(&go, "").unwrap();
     let (shown, state) = otto.wait_for("the brief's line", |o| Some(row(o)).filter(|(row, _)| row["needs"] == true));
+    // The row takes its place at once and keeps its height: the transcript does not move as the brief lands.
+    assert_eq!(texts(&state), texts(&pending), "the transcript moved");
     assert_eq!(shown["group"], "needs_you", "{shown}");
+    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"]}), "{state}");
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
+    assert!(!state.to_string().contains("Made-up fix done"), "the brief's words in the state");
     // One call, the task fenced: its title and the reply.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent.matches("<task>").count(), 1, "{sent}");

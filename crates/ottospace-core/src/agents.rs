@@ -134,6 +134,8 @@ pub struct Launch {
     pub body: Option<String>,
     /// Images pasted in the new-task box: with its first message, where it is drawn natively.
     pub images: Vec<crate::tasks::Pasted>,
+    /// It asks nothing (its runner's `bypass`): only an armed routine's run whose file asks for it.
+    pub bypass: bool,
 }
 
 /// How a task's agent comes up in its conversation.
@@ -158,7 +160,15 @@ pub fn launch(tag: Option<&str>, default: &str, models: &Models, title: String) 
     let model = model.or(fallback.model.filter(|_| fallback.runner == runner));
     // A listed id came from the settings, which keep only names; checked again where it is used.
     let model = model.filter(|id| is_name(id));
-    runner.map(|runner| Launch { runner, model, title, skills: Vec::new(), body: None, images: Vec::new() })
+    runner.map(|runner| Launch {
+        runner,
+        model,
+        title,
+        skills: Vec::new(),
+        body: None,
+        images: Vec::new(),
+        bypass: false,
+    })
 }
 
 /// True if `id` is written as a UUID: `8f14e45f-ceea-467f-a8d3-0242ac130003`.
@@ -168,6 +178,12 @@ pub fn is_uuid(id: &str) -> bool {
 }
 
 impl Launch {
+    /// Its runner's flags for a run that asks nothing, if it is one.
+    pub fn mode_args(&self) -> Vec<String> {
+        let bypass = self.runner.spec().terminal.bypass.iter().filter(|_| self.bypass);
+        bypass.map(|arg| arg.to_string()).collect()
+    }
+
     /// What to run: `claude --model <id> --session-id <uuid> -- <prompt>`. The prompt (see
     /// `prompt`) is one element, after `--`: whatever it holds, it is never read as an option.
     /// `session`: a new UUID, passed if the runner takes one. `brief`: the path of the task's
@@ -184,7 +200,7 @@ impl Launch {
             SessionId::Found { .. } => None,
         };
         let session = flag.into_iter().flat_map(|flag| [flag.to_string(), session.to_string()]);
-        let added = run_args(self.runner, see, mcp);
+        let added = run_args(self.runner, see, mcp).into_iter().chain(self.mode_args());
         let prompt = ["--".to_string(), prompt(&self.title, self.body.as_deref(), brief, &self.skills)];
         let args = model.chain(session).chain(added).chain(prompt).collect();
         Some(Command { program: cli.program, args })
@@ -635,6 +651,7 @@ mod tests {
             skills: Vec::new(),
             body: None,
             images: Vec::new(),
+            bypass: false,
         };
         for id in ["", "--resume", "8f14e45f-ceea-467f-a8d3-0242ac13000", "8f14e45f-ceea-467f-a8d3-0242ac13000g"] {
             assert_eq!(
@@ -643,7 +660,15 @@ mod tests {
                 "{id}"
             );
         }
-        assert_eq!(Launch { model: Some("--yolo".into()), ..ask }.command(uuid, None, true, None), None);
+        assert_eq!(Launch { model: Some("--yolo".into()), ..ask.clone() }.command(uuid, None, true, None), None);
+        // A run that asks nothing: its runner's own flags, never for a launch that asks.
+        let args = |launch: &Launch| launch.command(uuid, None, false, None).map(|c| c.args).unwrap_or_default();
+        let has = |args: &[String], flag: &str| args.iter().any(|arg| arg == flag);
+        assert!(!has(&args(&ask), "bypassPermissions") && ask.mode_args().is_empty());
+        let free = Launch { bypass: true, ..ask.clone() };
+        assert!(has(&args(&free), "bypassPermissions"), "{:?}", args(&free));
+        let codex = Launch { runner: RunnerId::Codex, bypass: true, ..ask };
+        assert_eq!(codex.mode_args()[1], r#"approval_policy="never""#);
         // Going on with a session: its id and nothing of the task.
         let args = |runner: Option<RunnerId>| {
             runner

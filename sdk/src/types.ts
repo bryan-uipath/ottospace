@@ -65,6 +65,8 @@ export interface NativeChat {
   dial: AgentDial;
   /** The working line while a turn runs, else null. */
   working: ChatWorking | null;
+  /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
+  summary: ChatSummary | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -78,6 +80,12 @@ export interface NativeChat {
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+}
+
+/** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
+export interface ChatSummary {
+  state: "pending" | "ready" | "failed";
+  artifacts: ("pr" | "issue" | "ticket" | "url")[];
 }
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
@@ -463,6 +471,12 @@ export interface PaneFit {
   hint: string;
   /** Only when a `fit` would move nothing: no split on the axis, or the splits at their 10%. */
   stuck?: "no_split" | "at_limit";
+}
+
+/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+export interface Stack {
+  tabs: PaneId[];
+  shown: PaneId;
 }
 
 export interface Tab {
@@ -1648,6 +1662,8 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
+  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
   layout: Layout | null;
@@ -1708,6 +1724,8 @@ export interface Model {
   talk_width: number;
   /** The sidebar's width in points, as dragged. */
   sidebar_width: number;
+  /** The sidebar is pinned beside the panes, which make room for it. */
+  sidebar_pinned: boolean;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */

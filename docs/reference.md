@@ -140,7 +140,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌃G | In the composer or the new-task box: its text in your editor (`$VISUAL`, else `$EDITOR`, else `vi`, as Open Settings runs it), in the drawer: the editor takes the conversation's place (the drawer widens to 60 columns if it is narrower). Save and quit: the text is back in the composer (one trailing newline dropped), nothing sent; quit with an error, or save nothing new: as it was. ⌃G again while it runs goes back to it. A permission card that arrives meanwhile shows under the editor, which keeps the keyboard: click the card to answer it (`a`, `d`), ⌃G to go back. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in your editor](#compose-in-your-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
-| ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width |
+| ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
 | ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | Next task: the space and chat of the first task that needs you. With the `decisions` [flag](#features) on, what needs you next: [Decisions](#decisions) while a card waits, else the next task |
@@ -1504,7 +1504,15 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
 - The drawer folds into its rail on ⌘⇧R, →| or its rail item, a click outside it, or the keyboard
   leaving it for a pane. Esc in a conversation is still the agent's. A capture's draft keeps it open.
 - Both may be open at once, each over its own side; one click outside both closes both.
-- The sidebar's right edge drags its width (200 to 600 points, 260 at first); `layout.json` keeps it.
+- The sidebar's right edge drags its width (200 to 600 points, 260 at first, at most half the
+  window); `layout.json` keeps it.
+- The pin in the sidebar's header (or Pin or Float the Sidebar) docks it beside the panes, which
+  make room for it: a click outside, a row chosen, Esc or the keyboard leaving it keeps it open; only
+  ⌘⇧L, ← or its section's icon closes it. A client's step never opens it by the way (the panes would
+  move), but a restart opens it again as it was (not Calendar, Projects or Routines, which no
+  restart opens). Only the user pins it. `layout.json` keeps the pin;
+  the state's `sidebar_pinned` says it, and `overlays.sidebar` is its rect beside the panes. A
+  client's opening or closing of it is refused: the panes would move.
 - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
   "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
   takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,
@@ -1726,7 +1734,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Experimental | off | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
-| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is, what is next, what it needs from you (its row's line), and its links. Sends the task's text to that model |
+| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. Sends the task's text to that model |
 
 - `marks` off: no Marks cell or section, ⌘' and ⌘⌥1…9 do nothing, no Mark commands or
   menu items, no ◆ on a marked pane, and `marks`, `mark_add`, `mark_go`, `mark_remove`,
@@ -1856,8 +1864,11 @@ Its ▶ runs it now: a task named for the routine, in the routines folder, its a
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
-runs Claude's default model, and an ottobot alias (`investigate`) the default agent. Every run asks
-for permissions, `bypassPermissions` or not: a prompt makes its task need you. ottobot's
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A run asks
+for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
+and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
+bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
+the run since it started and nobody edited it (skills, images, its words). ottobot's
 `$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
 what it would have written. The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
@@ -1871,9 +1882,13 @@ armed (a click disarms it); ◐ says its file changed since (a run may edit its 
 fires nothing, a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
-(every run asks). A fire waits for a read of the folder after its time (up to 30 s), so what runs
+(see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs
 is the file as it is then. Each scheduled time fires once, never twice after a restart, and a cron
-more often than the reads fires at most once a read. While a run of it is starting or in a turn
+more often than the reads fires at most once a read. ottospace keeps the armed routines in memory
+and never reads `routines.json` again while it runs: when it finds the file written by something
+else (a run's agent could, to arm a file of its own), it writes it back as you set it and a task
+`routines.json was changed outside ottospace` needs you. It checks when it reads the folder, before
+each write, and at quit (then written back and logged, with no task). It guards only while ottospace runs: a write while it is closed, or before a crash, is read at the next start. Two ottospace on one folder: only the first runs routines (`routines.lock`). While a run of it is starting or in a turn
 (also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
 minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.
