@@ -6657,7 +6657,7 @@ impl Model {
         let overlays = self.overlay_before(&sent);
         let states: Vec<(TaskId, State)> = self.tasks.list.iter().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
-        let task_spaces_held = self.task_spaces_held();
+        let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar.zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
@@ -6702,9 +6702,7 @@ impl Model {
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
-        if origin == Origin::User {
-            self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
-        }
+        self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.repo_unhold();
@@ -15866,12 +15864,19 @@ mod tests {
         term(&mut m);
         m.update(Action::Close { pane: m.focused }.sent_by(Origin::Socket));
         assert_eq!((m.space(), m.layout.is_none()), (&task_space(1), true));
-        // The user's: it closes; the task stays listed.
+        // Its last pane moved to another space by the user: none closed, it stays.
+        term(&mut m);
+        let to = m.tabs.iter().position(|tab| tab.space == WORKSPACE).unwrap_or_default();
+        m.update(Action::MovePane { pane: None, tab: to });
+        assert!(has(&m, &task_space(1)));
+        // The user's close: it closes; the task stays listed.
+        m.update(Action::SpaceOpen { space: task_space(1) });
         term(&mut m);
         m.update(Action::Close { pane: None });
         assert_eq!((has(&m, &task_space(1)), m.tasks.live(1).is_some()), (false, true));
-        // A workspace of no task: on show, empty.
+        // A workspace of no task (its pane and the one moved there): on show, empty.
         m.update(Action::SpaceOpen { space: WORKSPACE });
+        m.update(Action::Close { pane: None });
         m.update(Action::Close { pane: None });
         assert_eq!((m.space(), m.layout.is_none()), (&WORKSPACE, true));
         // Off, the user's close of a task's last pane leaves it, as before.

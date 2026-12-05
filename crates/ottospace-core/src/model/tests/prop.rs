@@ -5086,7 +5086,7 @@ impl Run {
             m.compose_to.clone().filter(|_| m.compose.is_some() && m.capture.is_none() && origin != Origin::User);
         let agents_before = (m.agents.clone(), m.starting.clone());
         let spaces_before: Vec<Owner> = m.spaces.iter().map(|space| space.of.clone()).collect();
-        let task_held_before = m.task_spaces_held();
+        let task_held_before = m.task_spaces_held(origin);
 
         // An action of a feature that is off changes nothing at all, whoever sent it.
         let gated = m.disabled(&action).map(|_| format!("{m:?}"));
@@ -5858,16 +5858,12 @@ impl Run {
                 ensure!(was.is_none(), "{origin:?}'s {action:?} made a workspace beside {:?}", was.map(|s| &s.of));
             }
         }
-        // Tabs in panes: a task's own space the user's step emptied is closed.
-        if origin == Origin::User {
-            let panes = m.tab_panes();
-            let empty = |of: &&Owner| {
-                let tabs = m.space_tabs(of);
-                !tabs.is_empty() && tabs.iter().all(|at| panes[*at].is_empty())
-            };
-            let left = task_held_before.iter().find(empty);
-            ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");
-        }
+        // Tabs in panes: a task's own space the user's step emptied, closing a pane of it, is closed.
+        let emptied = |(of, panes): &&(Owner, Vec<PaneId>)| {
+            !m.space_tabs(of).is_empty() && !m.space_holds(of) && panes.iter().any(|id| m.pane(*id).is_none())
+        };
+        let left = task_held_before.iter().find(emptied).map(|(of, _)| of);
+        ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");
         check_zones(m)?;
         if !self.sparse || self.steps.len().is_multiple_of(8) {
             check_state(m)?;

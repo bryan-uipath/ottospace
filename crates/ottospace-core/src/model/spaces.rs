@@ -72,11 +72,16 @@ pub struct Space {
     /// It has its place on the row: false until the step that made it ends (`settle_space_order`).
     #[serde(skip)]
     pub(crate) placed: bool,
+    /// Made for a task (from Home, a session's, the user's ↵, a new worktree), never by a bind:
+    /// it closes with its last pane (`pane_tabs`).
+    #[serde(skip)]
+    pub(crate) from_task: bool,
 }
 
 impl Space {
     pub(crate) fn new(of: Owner) -> Self {
-        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false }
+        let from_task = matches!(of, Owner::Task { .. });
+        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false, from_task }
     }
 }
 
@@ -199,37 +204,40 @@ impl Model {
         }
     }
 
-    /// Made for a task: its own space, no workspace bound to it (a task started in one is that one's).
-    pub(crate) fn from_task(&self, of: &Owner) -> bool {
-        matches!(of, Owner::Task { id } if self.workbooks.bound_to(*id).is_none())
-    }
-
-    /// Tabs in panes: the spaces made for a task that hold a pane, before a step.
-    pub(crate) fn task_spaces_held(&self) -> Vec<Owner> {
-        if !self.features.on(Feature::PaneTabs) {
+    /// Tabs in panes: before the user's step, the spaces made for a task that hold a pane, each
+    /// with its panes.
+    pub(crate) fn task_spaces_held(&self, origin: Origin) -> Vec<(Owner, Vec<PaneId>)> {
+        if origin != Origin::User || !self.features.on(Feature::PaneTabs) {
             return Vec::new();
         }
         let panes = self.tab_panes();
-        let held = |of: &Owner| self.space_tabs(of).iter().any(|at| !panes[*at].is_empty());
-        self.spaces.iter().map(|space| space.of.clone()).filter(|of| self.from_task(of) && held(of)).collect()
+        let held = |of: &Owner| self.space_tabs(of).into_iter().flat_map(|at| panes[at].clone()).collect::<Vec<_>>();
+        let spaces = self.spaces.iter().filter(|space| space.from_task);
+        spaces.map(|space| (space.of.clone(), held(&space.of))).filter(|(_, panes)| !panes.is_empty()).collect()
     }
 
     /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
-    /// (`held`: those holding one before it). The task stays, its row opens it again. Any other
-    /// space, or one a client or a shell's exit emptied, stays on show, empty.
-    pub(crate) fn close_emptied_task_spaces(&mut self, held: &[Owner], effects: &mut Vec<Effect>) {
-        let panes = self.tab_panes();
-        for of in held {
+    /// (`held`: those holding one before it, and their panes). A pane moved out closes none. The
+    /// task stays, its row opens it again. Any other space, or one a client or a shell's exit
+    /// emptied, stays on show, empty.
+    pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
+        let mut closed = false;
+        for (of, panes) in held {
             let tabs = self.space_tabs(of);
-            if tabs.is_empty() || tabs.iter().any(|at| !panes[*at].is_empty()) {
+            if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
                 continue;
             }
             let ids: Vec<u32> = tabs.iter().map(|at| self.tabs[*at].id).collect();
             for id in ids {
                 if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
                     self.act(Action::CloseTab { index: Some(index) }, effects);
+                    closed = true;
                 }
             }
+        }
+        // Another space is on show after the step's slots were settled: once more.
+        if closed {
+            self.settle_slots(effects);
         }
     }
 
