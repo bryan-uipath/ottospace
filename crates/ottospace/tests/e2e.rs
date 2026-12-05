@@ -366,6 +366,29 @@ fn workbook_tabs(reply: &Value) -> usize {
     tabs.iter().filter(|tab| tab["space"]["kind"] == "workbook").count()
 }
 
+/// Tabs in panes (`pane_tabs`): a task's own space closes with its last pane, by the user's ⌘W
+/// alone; a client's close leaves it on show, empty, and a workspace of no task stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close() {
+    let otto = Otto::launch_with("pane-tabs-autoclose", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    let task = json!({"kind": "task", "id": 1});
+    let has = |reply: &Value, of: &Value| reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == *of));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
+    otto.call(json!({"cmd": "open_space", "space": task}));
+    let reply = otto.call(json!({"cmd": "split"}));
+    let pane = reply["state"]["focused"].clone();
+    let reply = otto.call(json!({"cmd": "close", "pane": pane}));
+    assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "a client's close: {reply}");
+    otto.call(json!({"cmd": "split"}));
+    let reply = otto.user_key("cmd-w");
+    assert!(!has(&reply, &task), "the user's ⌘W: {reply}");
+    assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1), "{reply}");
+    let reply = otto.user_key("cmd-w");
+    assert!(reply["state"]["layout"].is_null() && has(&reply, &json!({"kind": "workbook", "id": 1})), "{reply}");
+}
+
 /// Tabs in panes (`pane_tabs`): a workspace kept with two top-row tabs comes back, the flag on,
 /// as one layout: the first tab's terminal kept behind the focused pane of the second, on show.
 #[test]

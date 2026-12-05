@@ -6689,6 +6689,7 @@ impl Model {
         let overlays = self.overlay_before(&sent);
         let states: Vec<(TaskId, State)> = self.tasks.list.iter().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
+        let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar.zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
@@ -6733,6 +6734,7 @@ impl Model {
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
+        self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.repo_unhold();
@@ -15938,6 +15940,42 @@ mod tests {
         assert_eq!(launch.skills, ["xreview"]);
         let asked = agents::prompt(&launch.title, None, None, &launch.skills);
         assert_eq!(asked, "Task: this pr pls\n\nUse the skill `xreview`.");
+    }
+
+    #[test]
+    fn with_tabs_in_panes_only_a_tasks_own_space_closes_with_its_last_pane_and_only_by_the_users_close() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetRepos { repos: listed() });
+        term(&mut m);
+        m.update(Action::TaskFromLine { line: "fix the zoom >app-2".into(), known: Default::default(), open: false });
+        m.update(Action::SpaceOpen { space: task_space(1) });
+        let has = |m: &Model, of: &Owner| m.spaces.iter().any(|space| space.of == *of);
+        // A client's close, or a shell's exit, of its last pane: on show, empty.
+        term(&mut m);
+        m.update(Action::Close { pane: m.focused }.sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.layout.is_none()), (&task_space(1), true));
+        // Its last pane moved to another space by the user: none closed, it stays.
+        term(&mut m);
+        let to = m.tabs.iter().position(|tab| tab.space == WORKSPACE).unwrap_or_default();
+        m.update(Action::MovePane { pane: None, tab: to });
+        assert!(has(&m, &task_space(1)));
+        // The user's close: it closes; the task stays listed.
+        m.update(Action::SpaceOpen { space: task_space(1) });
+        term(&mut m);
+        m.update(Action::Close { pane: None });
+        assert_eq!((has(&m, &task_space(1)), m.tasks.live(1).is_some()), (false, true));
+        // A workspace of no task (its pane and the one moved there): on show, empty.
+        m.update(Action::SpaceOpen { space: WORKSPACE });
+        m.update(Action::Close { pane: None });
+        m.update(Action::Close { pane: None });
+        assert_eq!((m.space(), m.layout.is_none()), (&WORKSPACE, true));
+        // Off, the user's close of a task's last pane leaves it, as before.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        m.update(Action::SpaceOpen { space: task_space(1) });
+        term(&mut m);
+        m.update(Action::Close { pane: None });
+        assert!(has(&m, &task_space(1)));
     }
 
     #[test]

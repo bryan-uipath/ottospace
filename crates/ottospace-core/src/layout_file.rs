@@ -117,6 +117,10 @@ pub struct SavedSpace {
     /// How many tiles it was kept over (none in an older file: fitted again).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_tiles: Option<usize>,
+    /// A task's space made for it (`Space::from_task`). None in an older file: one with no
+    /// workspace bound to its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task: Option<bool>,
 }
 
 /// The right drawer. Its conversation is shown, to go on with; agents that ran are in `running`.
@@ -368,6 +372,7 @@ impl Model {
                 front,
                 canvas,
                 canvas_tiles,
+                from_task: space.of.task().map(|_| space.from_task),
             };
             Some((space.of.clone(), space.last, saved))
         };
@@ -671,12 +676,14 @@ impl Model {
                 let tabs = if saved.canvas_tiles == Some(tabs.len()) { tabs } else { Vec::new() };
                 self.canvases.insert(of.clone(), (camera, tabs));
             }
+            let unbound = of.task().is_some_and(|task| self.workbooks.bound_to(task).is_none());
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of && *of != Owner::Home) {
                 space.hidden = saved.hidden;
                 // A task's space only; what is unsound of it (a task twice, one with a space
                 // of its own) goes at the step's end (`settle_joined`).
                 if of.task().is_some() {
                     (space.joined, space.front) = (joined, saved.front);
+                    space.from_task = saved.from_task.unwrap_or(unbound);
                 }
             }
             let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
@@ -1093,6 +1100,22 @@ mod tests {
     }
 
     /// A fresh model with `m`'s tasks and workspaces, and the file of `m` restored into it.
+    #[test]
+    fn a_space_made_for_its_task_is_kept_so_and_an_older_files_is_one_of_no_workspace() {
+        let mut m = Model::default();
+        m.update(Action::TaskFromLine { line: "fix it".into(), known: Default::default(), open: false });
+        let of = Owner::Task { id: 1 };
+        m.update(Action::SpaceOpen { space: of.clone() });
+        let mut file = m.layout_file(&[], &[], 0);
+        let saved = file.spaces.iter().find(|space| space.kind == "task").map(|space| space.from_task);
+        assert_eq!(saved, Some(Some(true)));
+        let made = |m: &Model| m.spaces.iter().find(|space| space.of == of).map(|space| space.from_task);
+        file.spaces.iter_mut().for_each(|space| space.from_task = space.from_task.map(|_| false));
+        assert_eq!(made(&restored(&m, file.clone(), &[], false).0), Some(false));
+        file.spaces.iter_mut().for_each(|space| space.from_task = None);
+        assert_eq!(made(&restored(&m, file, &[], false).0), Some(true));
+    }
+
     fn restored(m: &Model, file: Layout, gone: &[&str], launch: bool) -> (Model, Vec<Effect>) {
         let mut fresh = Model::default();
         fresh.update(Action::SetFeatures { features: m.features.clone() });
