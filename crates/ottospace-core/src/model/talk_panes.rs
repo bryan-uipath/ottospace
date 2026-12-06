@@ -72,8 +72,6 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        // Its pane takes focus: visual mode on the terminal it covers ends (seed 42).
-        self.leave_visual(effects);
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
     }
