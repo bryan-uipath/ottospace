@@ -14116,7 +14116,8 @@ fn launch_env(name: &str, env: &[(String, String)]) -> Otto {
 
 /// Made-up stream-json for the rows: a call of each tool kind (its result after it), a
 /// sub-agent with its start, a call of its own and its end, a permission check, a denial by a
-/// settings rule, a notification and a model fallback; last a command with a description.
+/// settings rule, a notification, a model fallback and a background shell that fails; last a command
+/// with a description.
 fn row_fixtures(repo: &Path) -> Vec<(&'static str, String)> {
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let call = |id: &str, name: &str, input: Value, parent: Option<&str>| {
@@ -14166,6 +14167,10 @@ fn row_fixtures(repo: &Path) -> Vec<(&'static str, String)> {
         system(json!({"subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_x", "decision_reason_type": "rule"})),
         system(json!({"subtype": "notification", "key": "made-up", "text": "Fast mode is off for now", "priority": "low"})),
         system(json!({"subtype": "model_fallback", "originalModel": "claude-opus-5-5", "fallbackModel": "claude-sonnet-5"})),
+        call("k", "Bash", json!({"command": "cargo build", "run_in_background": true, "description": "Build it"}), None),
+        result("k", "Running in the background"),
+        system(json!({"subtype": "task_started", "task_id": "t3", "tool_use_id": "toolu_k", "description": "Build it", "task_type": "local_bash"})),
+        system(json!({"subtype": "task_notification", "task_id": "t3", "tool_use_id": "toolu_k", "status": "failed", "summary": "Build it failed"})),
         call("b", "Bash", json!({"command": "git status --short\ngit diff --stat", "description": "Show changes"}), None),
         result("b", " M src/auth.rs"),
         done,
@@ -14216,14 +14221,18 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
             ("Agent", "subtask", false),
             ("Grep", "pattern", true),
             ("Bash", "command", false),
+            ("Bash", "command", false),
         ],
         "{ended}"
     );
-    let bash = entries.iter().find(|e| e["tool"] == "Bash" && e["kind"] == "tool").unwrap();
+    // A background shell's task is its row's state: its failure, no note.
+    let mut shells = entries.iter().filter(|e| e["tool"] == "Bash" && e["kind"] == "tool");
+    assert_eq!(shells.next().map(|e| &e["state"]), Some(&json!("failed")), "{ended}");
+    let bash = shells.next().unwrap();
     assert_eq!(bash["summary"], json!({"kind": "command", "lines": 2, "note": true}), "{bash}");
     assert_eq!(bash["expanded"], false);
-    // The CLI's other words: the subtask's end, a background task's start (no call of its
-    // own), the denial by settings and the model it fell back to. The check says nothing.
+    // The CLI's other words: a background task's start (no call of its own), the denial by
+    // settings and the model it fell back to. A subtask with a row says nothing; nor does the check.
     let notes: Vec<Value> = entries
         .iter()
         .filter(|e| e["kind"] == "note" || e["kind"] == "notice")
@@ -14232,7 +14241,6 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     assert_eq!(
         notes,
         [
-            json!(["note", "ended"]),
             json!(["note", "subtask"]),
             json!(["notice", "denied_by"]),
             json!(["note", "notification"]),
@@ -14267,7 +14275,8 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|e| e["tool"] == "Bash" && e["kind"] == "tool")
+            .filter(|e| e["tool"] == "Bash" && e["kind"] == "tool")
+            .last()
             .unwrap()
             .clone()
     };

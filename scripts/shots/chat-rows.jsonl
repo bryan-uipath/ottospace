@@ -1,6 +1,7 @@
 # Tool rows over a native chat: each call shows what ran (a path, a pattern, a sub-agent's
 # description with its own call under it, a host, a command with its description), and what the
-# CLI said besides is a row (a subtask's end, a denial by settings, a notification). Then the
+# CLI said besides is a row (a denial by settings, a notification); a background shell is one row,
+# its task its state. Then the
 # command's row opened by the user's click: the whole command and what it printed. The stand-in
 # `claude` replays chat-rows/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
