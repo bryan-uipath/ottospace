@@ -33,8 +33,9 @@ impl Model {
         let Some(talk) = self.talk.clone() else { return };
         if let Some(id) = self.talk_pane(&talk.task) {
             // Collapsing it closes its pane (`talk_pane_collapse`): one on show is open.
+            // The drawer's state follows, as `follow_space` keeps it: else the next step opens it (seed 703).
             if let Some(talk) = self.talk.as_mut() {
-                talk.open = true;
+                (talk.open, self.drawer_open) = (true, true);
             }
             if talk.keys && self.focused != Some(id) {
                 self.reveal(id, effects);
