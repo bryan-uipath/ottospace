@@ -5,7 +5,6 @@ pub mod activity;
 pub mod agent_mode;
 pub mod agents;
 pub mod app_wheel;
-pub mod apps;
 pub mod ask;
 pub mod atlas;
 pub mod ax;

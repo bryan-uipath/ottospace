@@ -84,8 +84,10 @@ pub const ALL: [Feature; 24] = [
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] =
-    &["overlay_panels", "multi_monitor", "marks", "apps_section", "transcripts", "dictation", "system_usage"];
+pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor", "marks", "transcripts", "dictation", "system_usage"];
+
+/// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
+pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor"];

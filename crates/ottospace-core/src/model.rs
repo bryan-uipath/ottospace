@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agents;
-use crate::apps;
 use crate::ax::{Source, Target};
 use crate::calendar::{self, Calendar};
 use crate::capture::{self, Content, Facts, Tool};
@@ -636,7 +635,6 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
-    Apps,
     Tasks,
     Repos,
     Marks,
@@ -657,7 +655,7 @@ impl Section {
             Section::Projects => Some(Feature::Projects),
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
-            Section::Marks | Section::Apps | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
 }
@@ -1416,41 +1414,6 @@ pub enum Action {
     /// say otherwise (`sessions_range`). Nothing on screen picks it; nothing is written.
     SessionsRange {
         range: sessions::Range,
-    },
-    /// Replace the Apps list with the apps the shell can host now.
-    SetApps {
-        names: Vec<String>,
-    },
-    /// What the settings say of apps, read at start: the pinned ones (`apps`), those not to
-    /// suggest (`apps_hidden`), and whether the Dock's are suggested at all.
-    SetAppSettings {
-        pinned: Vec<apps::Entry>,
-        hidden: Vec<apps::Entry>,
-        suggest: bool,
-    },
-    /// The Dock's apps, in its order, as the shell last read them.
-    SetDock {
-        apps: Vec<Installed>,
-    },
-    /// Pin the app at `path`, or unpin it if it is pinned. `Effect::SaveApps` says what to write.
-    AppPin {
-        path: String,
-    },
-    /// Stop suggesting the Dock's app at `path`.
-    AppHide {
-        path: String,
-    },
-    /// Take back the last pin, unpin or hide.
-    AppsUndo,
-    /// Pin or unpin the selected row's app.
-    ListPin,
-    /// Fold or unfold "and N more" or "All apps".
-    AppsToggle {
-        group: apps::Group,
-    },
-    /// Give the keyboard to the filter of "All apps", or take it back.
-    AppsFilter {
-        on: bool,
     },
     /// Give the keyboard to the secondary bar (it opens if it is closed), or take it back.
     FocusList,
@@ -3047,7 +3010,6 @@ impl Action {
                 | Action::RepoClick { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
-                | Action::AppsFilter { .. }
                 | Action::ListSection { .. }
                 | Action::ListChoose { .. }
                 | Action::SessionClick { .. }
@@ -3146,8 +3108,6 @@ impl Action {
             | Action::ToggleVisual
             | Action::ToggleAxOverlay
             | Action::ZoomOut
-            // The Apps section's filter is a text field: typing in it takes the keyboard.
-            | Action::AppsFilter { on: true }
             | Action::QuitAsked { .. }
             | Action::QuitGo { .. }
             | Action::SpaceHideAsked { .. }
@@ -3333,15 +3293,6 @@ impl Action {
             | Action::RowDismiss { .. }
             | Action::CloseCompose
             | Action::TaskFromLine { .. }
-            | Action::SetApps { .. }
-            | Action::SetAppSettings { .. }
-            | Action::SetDock { .. }
-            | Action::AppPin { .. }
-            | Action::AppHide { .. }
-            | Action::AppsUndo
-            | Action::ListPin
-            | Action::AppsToggle { .. }
-            | Action::AppsFilter { on: false }
             | Action::FocusList
             | Action::LeaveList
             | Action::ListMove { .. }
@@ -3753,13 +3704,10 @@ impl Action {
             | Action::MarksChecked { .. }
             | Action::Titles { .. }
             | Action::Fill { .. }
-            | Action::Unfilled { .. }
-            | Action::SetApps { .. }
-            | Action::SetAppSettings { .. }
-            | Action::SetDock { .. } => None,
+            | Action::Unfilled { .. } => None,
             Action::ToggleSection {
                 section:
-                    Section::Marks | Section::Apps | Section::Tasks | Section::Repos | Section::Calendar,
+                    Section::Marks | Section::Tasks | Section::Repos | Section::Calendar,
             }
             | Action::MarkAdd { .. }
             | Action::MarkToggle { .. }
@@ -3770,12 +3718,6 @@ impl Action {
             | Action::MarkBind { .. }
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
-            | Action::AppPin { .. }
-            | Action::AppHide { .. }
-            | Action::AppsUndo
-            | Action::ListPin
-            | Action::AppsToggle { .. }
-            | Action::AppsFilter { .. }
             | Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -4256,17 +4198,10 @@ pub enum Effect {
         pane: PaneId,
         window: u32,
     },
-    /// A window of `app` was picked (`PickItem::Window`): host it in a new pane, as `HostApp`.
+    /// A window of `app` was picked (`PickItem::Window`): host it in a new pane.
     HostPicked {
         app: String,
         window: u32,
-        axis: Axis,
-        new_tab: bool,
-    },
-    /// The user picked a running app: host its main window in a new pane.
-    /// With `new_tab`, in a new tab (send `NewTab` first, once hosting has succeeded).
-    HostApp {
-        name: String,
         axis: Axis,
         new_tab: bool,
     },
@@ -4281,11 +4216,6 @@ pub enum Effect {
     /// The user's ✎ in the new-task box: start a capture of the pane in use, as the capture key
     /// does (`Action::CaptureStart`), for the box.
     PenStart,
-    /// The pinned or hidden apps changed: make these changes to `apps` and `apps_hidden` in
-    /// the settings file, as it is then.
-    SaveApps {
-        changes: Vec<crate::settings::ListChange>,
-    },
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
         kept: crate::projects::Kept,
@@ -4967,9 +4897,6 @@ pub struct Model {
     /// The row a section's list was left on.
     #[serde(skip)]
     list_kept: zones::KeptRow,
-    /// The Apps section's list: names of the apps the shell can host.
-    #[serde(skip)]
-    pub apps: Vec<String>,
     /// The Repos section's list, as last read from disk.
     pub repos: Vec<Repo>,
     /// The directories it is read from.
@@ -5170,9 +5097,6 @@ pub struct Model {
     /// The apps found installed and the bundles running, as the shell last said (`SetInstalled`).
     #[serde(skip)]
     pub(crate) installed: (Vec<Installed>, Vec<String>),
-    /// The Apps section's pinned, suggested and hidden apps. In the snapshot it is `apps_bar`.
-    #[serde(skip)]
-    pub app_lists: apps::Lists,
     /// The quit question, while it is up.
     pub confirm: Option<Confirm>,
     /// "Copied 3 lines", while the title strip and the status bar say it.
@@ -5494,7 +5418,6 @@ impl Default for Model {
             list: None,
             rail_focus: None,
             list_kept: zones::KeptRow::default(),
-            apps: Vec::new(),
             repos: Vec::new(),
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
@@ -5564,7 +5487,6 @@ impl Default for Model {
             inspector: None,
             palette_over_talk: false,
             installed: (Vec::new(), Vec::new()),
-            app_lists: apps::Lists::default(),
             confirm: None,
             clip: None,
             copy_asks: Default::default(),
@@ -5803,19 +5725,17 @@ impl Model {
         matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. }).then_some(id)
     }
 
-    /// The new-task box, the picker, the key reference, the Apps section's filter, visual
-    /// mode, sneak mode or the quit question has the keyboard.
+    /// The new-task box, the picker, the key reference, visual mode, sneak mode or the quit
+    /// question has the keyboard.
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
         let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
-        // The Apps section's filter is a text field with the keyboard, as the picker's is.
-        let filtering = self.app_lists.filtering;
         let menu = self.row_menu.is_some();
         let bug = self.bug.is_some();
         // Zoomed out: no terminal has the keyboard, and no client's task changes the tab under it.
         let held = self.visual.is_some() || self.sneak.is_some() || self.confirm.is_some() || self.zoom.is_some();
-        boxed || filtering || menu || bug || held
+        boxed || menu || bug || held
     }
 
     /// Why an action does nothing because of who sent it. Only the user may take the keyboard
@@ -6008,13 +5928,8 @@ impl Model {
             Action::SneakType { text } if self.sneak.as_ref().is_some_and(|s| s.reaches_app(text)) => {
                 Some(crate::sneak_apps::USERS_ALONE)
             }
-            // A pin, an unpin, a hidden suggestion and their undo write the user's settings
-            // file: no client's key or label does that.
-            Action::AppPin { .. } | Action::AppHide { .. } | Action::AppsUndo | Action::ListPin => {
-                Some(apps::USERS_ALONE)
-            }
-            // So do a directory added to the Repos list and one taken off it.
-            Action::RepoAdd { .. } | Action::RepoRemove { .. } => Some(apps::USERS_ALONE),
+            // A directory added to the Repos list and one taken off it.
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } => Some(crate::settings::USERS_ALONE),
             // A clone writes a folder and the settings: no client or timer opens the dialog, types
             // in it, clones or closes it. Only the shell says how a clone went.
             Action::RepoPickFolder
@@ -6055,7 +5970,6 @@ impl Model {
             Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
             Action::CalendarRetry => Some(calendar::USERS_RETRY),
             Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
-            Action::ListDismiss | Action::ListUndo if self.sidebar == Some(Section::Apps) => Some(apps::USERS_ALONE),
             // The layout file is read by the shell at start, and its app panes start the user's apps.
             Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
             // Read at start: one while the user types in the new-task box is no start, and would
@@ -6195,7 +6109,7 @@ impl Model {
             Action::QuitConfirm | Action::QuitCancel
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.unlist.is_some()) =>
             {
-                Some(apps::USERS_ALONE)
+                Some(crate::settings::USERS_ALONE)
             }
             // "New window" presses in another app (a menu item, an Apple Event): the user's alone.
             Action::PickerChoose { index } if self.chooses_new_window(*index) => Some(crate::new_window::PICK_USERS),
@@ -6239,7 +6153,7 @@ impl Model {
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
-            Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
+            Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
             }
@@ -6628,7 +6542,6 @@ impl Model {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::MarkGo { .. }
-            | Action::AppsFilter { on: true }
             | Action::MarkEdit { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
@@ -7035,8 +6948,6 @@ impl Model {
                 | Action::ListSnooze { .. }
                 | Action::ListHold
                 | Action::ListDismiss
-                | Action::ListPin
-                | Action::AppsFilter { .. }
                 | Action::ListReorder { .. }
                 | Action::TaskUndo
                 | Action::ListUndo
@@ -7116,11 +7027,9 @@ impl Model {
         // Nor is there one to offer once it is taken back, or an agent's report made it stale.
         // The offer to put a mark back goes with the mark it would put back.
         let of_mark = self.undo_offer.is_some_and(|offer| offer.moved == Moved::MarkRemoved);
-        let of_apps = self.undo_offer.is_some_and(|offer| offer.moved.of_apps());
-        let stale = match (of_mark, of_apps) {
-            (true, _) => self.marks.removed().is_none(),
-            (_, true) => !self.app_lists.can_undo(),
-            _ => moves || !self.tasks.can_undo(),
+        let stale = match of_mark {
+            true => self.marks.removed().is_none(),
+            false => moves || !self.tasks.can_undo(),
         };
         if stale {
             self.undo_offer = None;
@@ -7135,7 +7044,6 @@ impl Model {
         self.prune_unfilled();
         self.settle_slots(&mut effects);
         self.settle_offers();
-        self.settle_app_filter();
         self.settle_talk();
         // The inspector goes with its pane, and gives up the keyboard to an app that takes it.
         let panes = &self.panes;
@@ -7763,7 +7671,6 @@ impl Model {
                     }
                 }
                 Some("bug") => drop(self.bug.as_mut().and_then(crate::bug::Report::comment_mut).map(|f| f.apply(edit))),
-                Some("apps") => drop(self.app_lists.filter.apply(edit)),
                 Some("slot") => drop(self.slot_dialog.as_mut().map(|dialog| dialog.words.apply(edit))),
                 Some("talk") => self.talk_edit(edit),
                 Some("btw") => self.btw_edit(edit),
@@ -8129,22 +8036,11 @@ impl Model {
                     progress::record(&mut task.work, work);
                 }
             }
-            Action::SetApps { names } => self.apps = names,
-            Action::SetAppSettings { pinned, hidden, suggest } => {
-                self.app_lists.set(pinned, hidden, suggest);
-                self.app_lists.resolve(&self.installed.0);
-            }
-            Action::SetDock { apps } => self.app_lists.set_dock(apps),
-            Action::AppPin { path } => self.app_pin(&path, effects),
-            Action::AppHide { path } => self.app_hide(&path, effects),
-            Action::AppsUndo => self.apps_undo(effects),
-            Action::ListPin => self.list_pin(effects),
-            Action::AppsToggle { group } => self.apps_toggle(group),
-            Action::AppsFilter { on } => self.apps_filter(on, effects),
             Action::FocusList if self.list.is_some() => self.list = None,
             Action::FocusList => {
                 self.leave(effects);
-                self.sidebar = self.sidebar.or(Some(Section::Apps));
+                // The rail's first section.
+                self.sidebar = self.sidebar.or(Some(self.sections()[0]));
                 self.list = Some(0);
                 self.list = Some(self.first_row());
             }
@@ -8165,8 +8061,6 @@ impl Model {
                 }
             }
             Action::ListChoose { axis } => match self.list.and_then(|at| self.list_rows().into_iter().nth(at)) {
-                // The shell hosts the window, then opens the pane; the list keeps the keys if it fails.
-                Some(ListRow::App(name)) => effects.push(Effect::HostApp { name, axis, new_tab: false }),
                 Some(ListRow::Repo(path)) => self.act(Action::RepoClick { path, axis }, effects),
                 // The selection stays on the name: the same key unfolds it again.
                 Some(ListRow::RepoHead(path) | ListRow::RepoGroup(path)) => self.repo_fold(&path, None),
@@ -8190,9 +8084,6 @@ impl Model {
                     }
                 }
                 Some(ListRow::Mark(id)) => self.mark_go(id, axis, effects),
-                Some(ListRow::Closed(path)) => self.app_launch(&path, axis, effects),
-                Some(ListRow::MoreApps) => self.apps_toggle(apps::Group::More),
-                Some(ListRow::AllApps) => self.apps_toggle(apps::Group::All),
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
@@ -8224,8 +8115,6 @@ impl Model {
                 if let Some(id) = self.selected_mark() {
                     self.mark_remove(id);
                 }
-                // On a suggested app's row it hides the suggestion.
-                self.list_hide(effects);
             }
             Action::OpenPicker { axis, new_tab, items } => {
                 self.leave(effects);
@@ -8236,7 +8125,6 @@ impl Model {
                     Some(Picker { axis, new_tab, items, query, selected: 0, installed, transcribe, start, app });
             }
             Action::SetInstalled { apps, running } => {
-                self.app_lists.resolve(&apps);
                 self.installed = (apps, running);
                 // The transcript's picker lists sound apps alone: no installed app joins it.
                 // Nor the second step: its rows are one app's windows.
@@ -8741,7 +8629,6 @@ impl Model {
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
             Action::MarkUndo => self.mark_undo(),
             Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
-            Action::ListUndo if self.sidebar == Some(Section::Apps) => self.apps_undo(effects),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
@@ -9345,7 +9232,7 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => self.set_features(features),
+            Action::SetFeatures { features } => self.set_features(features, effects),
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -9420,7 +9307,7 @@ impl Model {
 
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
-    fn set_features(&mut self, features: Features) {
+    fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
@@ -12006,16 +11893,13 @@ impl Model {
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
         // A note being typed on a capture, unless the draft's title has the keyboard.
         let note = self.note().filter(|_| !self.compose_keys()).map(|field| ("note", field));
-        // The Apps section's filter, while it has the keyboard and no box does.
-        let boxed = self.compose_modal() || self.compose_keys();
-        let apps = (self.app_lists.filtering && !boxed).then_some(("apps", &self.app_lists.filter));
         let palette = self.palette.as_ref().map(|palette| ("palette", &palette.query));
         let palette = palette.or(self.clone.as_ref().map(|dialog| ("clone", &dialog.query)));
         let palette = palette.or(self.inspector.as_ref().filter(|i| i.filtering).map(|i| ("inspector", &i.filter)));
-        picker.or(palette).or(note).or(apps).or(self.compose.as_ref().map(|field| ("compose", field)))
+        picker.or(palette).or(note).or(self.compose.as_ref().map(|field| ("compose", field)))
     }
 
-    /// A field by whose it is: `picker`, `note`, `apps`, `mark` or `compose`. Two can show at once
+    /// A field by whose it is: `picker`, `note`, `mark` or `compose`. Two can show at once
     /// (the draft's title in the bar, and a note or a filter), so the shell asks for each by name.
     pub fn field_of(&self, of: &str) -> Option<&Field> {
         match of {
@@ -12027,7 +11911,6 @@ impl Model {
             "bug" => self.bug.as_ref().and_then(crate::bug::Report::comment),
             "talk" => self.talk_draft(),
             "btw" => self.btw_field(),
-            "apps" => Some(&self.app_lists.filter),
             "slot" => self.slot_words(),
             "mark" => match &self.mark_input {
                 Some(MarkInput::Rename { text, .. }) => Some(text),
@@ -12060,9 +11943,8 @@ impl Model {
         if let Some(words) = self.slot_words() {
             return (!self.keys).then_some(("slot", words));
         }
-        // Each field in its own mode: the Apps section's filter in list mode, a mark's name
-        // while it is typed, a note on a capture in annotate mode. A mark that waits for a
-        // letter is over the filter, not in it.
+        // Each field in its own mode: a mark's name while it is typed, a note on a capture in
+        // annotate mode.
         let of = match self.mode() {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) => "workbook",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
@@ -12080,7 +11962,6 @@ impl Model {
             Mode::Annotate => "note",
             Mode::Talk if self.btw_typing() => "btw",
             Mode::Talk if self.talk_typing() => "talk",
-            Mode::List if self.app_lists.filtering => "apps",
             _ => return None,
         };
         self.field_of(of).filter(|_| !self.keys).map(|field| (of, field))
@@ -12094,7 +11975,6 @@ impl Model {
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
         match self.sidebar {
-            Some(Section::Apps) => self.app_rows(),
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
@@ -13136,7 +13016,6 @@ mod tests {
         sneak(&mut m, 3);
         for news in [
             Action::Tick { now: 1 },
-            Action::SetApps { names: vec!["Notes".into()] },
             Action::SetRepos { repos: Vec::new() },
             Action::Adopt { kind: app(7), beside: None, seen: None },
             Action::Close { pane: Some(2) },
@@ -13452,15 +13331,6 @@ mod tests {
         Action::TerminalAgentGo,
         Action::SessionOpen { .. },
         Action::SessionsRange { .. },
-        Action::SetApps { .. },
-        Action::SetAppSettings { .. },
-        Action::SetDock { .. },
-        Action::AppPin { .. },
-        Action::AppHide { .. },
-        Action::AppsUndo,
-        Action::ListPin,
-        Action::AppsToggle { .. },
-        Action::AppsFilter { .. },
         Action::FocusList,
         Action::LeaveList,
         Action::ListMove { .. },
@@ -13797,7 +13667,7 @@ mod tests {
             Action::Equalize,
             Action::Enter { pane: 1 },
             Action::Leave,
-            Action::ToggleSection { section: Section::Apps },
+            Action::ToggleSection { section: Section::Tasks },
             Action::CloseSidebar,
             Action::OpenPicker { axis: Right, new_tab: false, items: Vec::new() },
             Action::NewTab,
@@ -13946,15 +13816,6 @@ mod tests {
             Action::RowHold { id: 1 },
             Action::RowDismiss { id: 1 },
             Action::TaskFromLine { line: text(), known: Default::default(), open: false },
-            Action::SetApps { names: Vec::new() },
-            Action::SetAppSettings { pinned: Vec::new(), hidden: Vec::new(), suggest: true },
-            Action::SetDock { apps: Vec::new() },
-            Action::AppPin { path: text() },
-            Action::AppHide { path: text() },
-            Action::AppsUndo,
-            Action::ListPin,
-            Action::AppsToggle { group: apps::Group::All },
-            Action::AppsFilter { on: true },
             Action::FocusList,
             Action::LeaveList,
             Action::ListMove { delta: 1 },
@@ -14431,11 +14292,9 @@ mod tests {
         }
     }
 
-    /// A pin, a hide or their undo: refused from all but the user on its own ground.
+    /// A directory added to or taken off the Repos list: refused from all but the user on its own ground.
     fn writes_settings(action: &Action) -> bool {
-        let apps =
-            matches!(action, Action::AppPin { .. } | Action::AppHide { .. } | Action::AppsUndo | Action::ListPin);
-        apps || matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. })
+        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. })
     }
 
     /// A workbook saved, opened, renamed, deleted or put back: the user's alone, as those are.
@@ -14836,7 +14695,7 @@ mod tests {
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
                     }
-                    _ if writes_settings(action) => Some(apps::USERS_ALONE),
+                    _ if writes_settings(action) => Some(crate::settings::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
                     _ if agent_refused(action, origin).is_some() => agent_refused(action, origin),
@@ -14976,7 +14835,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
-                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
@@ -15272,11 +15131,11 @@ mod tests {
     fn rail_buttons_switch_sections_and_the_open_one_closes_the_bar() {
         let mut m = Model::default();
         assert_eq!(m.sidebar, None);
-        m.update(Action::ToggleSection { section: Section::Apps });
-        assert_eq!(m.sidebar, Some(Section::Apps));
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(m.sidebar, Some(Section::Tasks));
-        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::ToggleSection { section: Section::Marks });
+        assert_eq!(m.sidebar, Some(Section::Marks));
+        m.update(Action::ToggleSection { section: Section::Marks });
         assert_eq!(m.sidebar, None);
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::CloseSidebar);
@@ -15288,7 +15147,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Enter { pane: 1 });
-        assert_eq!(m.update(Action::ToggleSection { section: Section::Apps }), [Effect::Parked(1)]);
+        assert_eq!(m.update(Action::ToggleSection { section: Section::Tasks }), [Effect::Parked(1)]);
         // The user's opening gives its list the keyboard.
         assert_eq!(m.mode(), Mode::List);
     }
@@ -15381,7 +15240,7 @@ mod tests {
             Action::Split { axis: Right, kind: Kind::Terminal },
             Action::FocusDir { dir: Dir::Left },
             Action::Enter { pane: 1 },
-            Action::ToggleSection { section: Section::Apps },
+            Action::ToggleSection { section: Section::Tasks },
         ] {
             assert_eq!(m.update(action), []);
         }
@@ -17689,10 +17548,11 @@ mod tests {
     fn list_mode_moves_over_the_rows_and_opens_one() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
-        // With no section open the bar opens on Apps; on an open one it stays there.
+        // With no section open the bar opens on the rail's first, Repos.
         m.update(Action::FocusList);
-        assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Apps)));
+        assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Repos)));
         m.update(Action::FocusList);
+        m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::ToggleSection { section: Section::Repos });
         // The repository's name is a row, over its checkouts; the list starts on the first checkout.
         assert_eq!((m.mode(), m.sidebar, m.list), (Mode::List, Some(Section::Repos), Some(1)));
@@ -17796,21 +17656,14 @@ mod tests {
     }
 
     #[test]
-    fn list_mode_changes_section_hosts_apps_and_ends_with_the_bar() {
+    fn list_mode_changes_section_and_ends_with_the_bar() {
         let mut m = Model::default();
-        m.update(Action::SetApps { names: vec!["Notes".into(), "Safari".into()] });
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Marks, with no rows yet
         assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Marks), vec![]));
-        m.update(Action::ListSection { delta: 3 }); // then Repos again, Tasks, and Apps
+        m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
-        assert_eq!((m.sidebar, m.list), (Some(Section::Apps), Some(1)));
-        // The shell hosts the app; until it opens a pane, the list keeps the keyboard.
-        let host = Effect::HostApp { name: "Safari".into(), axis: Right, new_tab: false };
-        assert_eq!((m.update(Action::ListChoose { axis: Right }), m.mode()), (vec![host], Mode::List));
-        // ⇧Tab: Apps, then Tasks. Nothing to move to or open there.
-        m.update(Action::ListSection { delta: -1 });
-        m.update(Action::ListMove { delta: 1 });
+        // Nothing to move to or open there.
         assert_eq!(
             (m.sidebar, m.list, m.update(Action::ListChoose { axis: Right })),
             (Some(Section::Tasks), Some(0), vec![])
@@ -21678,7 +21531,10 @@ mod tests {
         m.update(Action::SetRepos { repos: listed() });
         let add = |dir: &str, found: Vec<Repo>| Action::RepoAdd { dir: dir.into(), found };
         // A client writes no settings: refused, and nothing changes.
-        assert_eq!(m.refusal(&add("/src/zed", vec![repo("/src/zed")]), Origin::Socket), Some(apps::USERS_ALONE));
+        assert_eq!(
+            m.refusal(&add("/src/zed", vec![repo("/src/zed")]), Origin::Socket),
+            Some(crate::settings::USERS_ALONE)
+        );
         // Not a repository's own folder, even one that holds some: said, and nothing is written.
         assert_eq!(m.update(add("/tmp", vec![])), notice("Not a repository: /tmp"));
         assert_eq!(m.update(add("/src", vec![repo("/src/zed")])), notice("Not a repository: /src"));
@@ -21761,7 +21617,7 @@ mod tests {
         assert_eq!((m.update(remove.clone()), m.mode()), (vec![], Mode::Confirm));
         assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Unlist this repository?"));
         // Only the user answers: a client's ↵ is refused.
-        assert_eq!(m.refusal(&Action::QuitConfirm, Origin::Socket), Some(apps::USERS_ALONE));
+        assert_eq!(m.refusal(&Action::QuitConfirm, Origin::Socket), Some(crate::settings::USERS_ALONE));
         m.update(Action::QuitCancel);
         assert!(m.confirm.is_none() && m.repo_listed("/code/app"));
         // ↵: unlisted, said, and the settings written.
@@ -23110,7 +22966,7 @@ mod tests {
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
                     }
-                    _ if writes_settings(action) => Some(apps::USERS_ALONE),
+                    _ if writes_settings(action) => Some(crate::settings::USERS_ALONE),
                     _ if of_workbooks(action) => Some(workbook::USERS_ALONE),
                     _ if listen_refused(action, origin).is_some() => listen_refused(action, origin),
                     _ if agent_refused(action, origin).is_some() => agent_refused(action, origin),
@@ -23250,7 +23106,7 @@ mod tests {
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
-                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::apps::USERS_ALONE),
+                    Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }

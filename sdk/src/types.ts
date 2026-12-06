@@ -186,7 +186,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "slots"
@@ -1007,35 +1007,6 @@ export interface SessionRow {
   waits_for: "permission" | "question" | "input" | "turn" | null;
 }
 
-/** An app that is not running, in the Apps section. */
-export interface ClosedApp {
-  name: string;
-  /** The bundle: `/Applications/Slack.app`. */
-  path: string;
-  pinned: boolean;
-  /** Listed because the Dock has it: it can be hidden. */
-  suggested: boolean;
-}
-
-/** The Apps section below the running apps. */
-export interface AppsBar {
-  /** Pinned apps, then the Dock's, in the Dock's order. */
-  not_running: ClosedApp[];
-  /** Suggestions behind "and N more". 0: no such row. */
-  more: number;
-  more_open: boolean;
-  /** Every other installed app, whatever the filter. */
-  all_count: number;
-  all_open: boolean;
-  /** Those apps, narrowed by `filter`. None while the group is folded. */
-  all: ClosedApp[];
-  filter: string;
-  /** The filter has the keyboard. */
-  filtering: boolean;
-  /** What the line at the top offers to take back: `Pinned`, `Unpinned`, `Suggestion hidden`. */
-  undo: string | null;
-}
-
 /** The Projects section (flag `projects`). Never a project's title or path. */
 export interface ProjectsBar {
   /** `projects_dir` is set and the flag is on. */
@@ -1323,8 +1294,8 @@ export type PickItem =
 
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
-  /** Whose it is: the new-task line, the picker's or the Apps section's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "apps" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot";
+  /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
+  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */
@@ -2640,9 +2611,6 @@ export interface Snapshot {
   city: CityDrawn | null;
   /** Null outside a test run: the Developer command's timed typing (`typing_time`). */
   typing: TypingState | null;
-  /** Names of `apps_bar.not_running`. */
-  closed_apps: string[];
-  apps_bar: AppsBar;
   apps: AppEntry[];
   ax_overlay: AxOverlay | null;
   /** Null unless `mode` is `sneak`. */

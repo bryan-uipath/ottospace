@@ -241,6 +241,10 @@ pub fn parse(text: &str) -> Result<Layout, Unread> {
     }
     let mut value: serde_json::Value = serde_json::from_str(text).map_err(|err| Unread::Bad(err.to_string()))?;
     empty_unknown_kinds(&mut value);
+    // A removed section's (`apps`) opens none, not an unread file.
+    if value.get("section").and_then(serde_json::Value::as_str) == Some("apps") {
+        value["section"] = serde_json::Value::Null;
+    }
     let mut layout: Layout = serde_json::from_value(value).map_err(|err| Unread::Bad(err.to_string()))?;
     let mut records: Vec<TabRecord> = layout.tabs.iter().map(|saved| saved.tab.clone()).collect();
     workbook::fit_history(&mut records);
@@ -895,6 +899,17 @@ mod tests {
         let mut odd = file;
         odd.cameras[0].folder = "app".into();
         assert!(odd.unsound().is_some(), "not a path");
+    }
+
+    /// An older build's file with the removed Apps section open is read: its tabs kept, no section.
+    #[test]
+    fn a_file_with_the_removed_apps_section_open_is_read() {
+        let m = workspace();
+        let mut older: serde_json::Value = serde_json::from_str(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        older["section"] = "apps".into();
+        let file = parse(&older.to_string()).unwrap();
+        assert_eq!((file.section, file.tabs.len()), (None, m.layout_file(&[], &[], 0).tabs.len()));
+        assert!(!file.tabs.is_empty());
     }
 
     /// The canvas camera the user left zoomed out (`zoom_out`) is kept with its space, and comes back.
@@ -1642,12 +1657,12 @@ mod tests {
     fn an_empty_tab_comes_back_and_the_open_section_does_not() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
-        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::ToggleSection { section: Section::Tasks });
         let (r, _) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Apps), None));
+        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Tasks), None));
     }
 
     /// A file of a build with the Workspaces section, open: it reads, with none open.
