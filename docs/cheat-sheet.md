@@ -51,8 +51,8 @@ ottospace            # opens on the Repos list
 | Switch task or workspace (top row) | ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
 | Go to Home (the house, first on the top row) | ⌘⌃1, or Go to Home in the palette |
 | Switch what the drawer shows | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
-| New workspace | + on the top row, or in the Workspaces section's header |
-| Hide the task or workspace on show | ⌘⌃W, or its × on the top row. Its row in Tasks or Workspaces opens it again |
+| New workspace | + on the top row |
+| Hide the task or workspace on show | ⌘⌃W, or its × on the top row. Its row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
 | Every tab of the workspace at once, as tiles | ⌘⇧\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |
@@ -67,7 +67,7 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
 
 | I want to | Do |
 |---|---|
@@ -76,7 +76,7 @@ ottospace            # opens on the Repos list
 | Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar (⌘K) |
 | Use it from the keyboard | ⌘⌃E (the open section, else the first), then `j` `k` move · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
 | Read the lists again | Close and open the section, or ⌘⌃E: Repos is read when it opens |
-| Add something | + in the bar's header: a new task in Tasks, a new empty workspace in Workspaces, a repository in Repos (Local folder…: pick its folder, or one inside it; From GitHub…: clone one; it goes at the end of `repos` in the settings) |
+| Add something | + in the bar's header: a new task in Tasks, a repository in Repos (Local folder…: pick its folder, or one inside it; From GitHub…: clone one; it goes at the end of `repos` in the settings) |
 | Add a repository | Repos lists only what you add: its + (↵: Local folder…), "Add a local folder…" while it is empty, a folder dropped on it, or ⌘⇧P ▸ Add Folder to Repos (the focused terminal's folder, else the tab's task's) |
 | Clone from GitHub | Repos' + ▸ From GitHub… (or "Clone from GitHub…" while it is empty): paste `owner/name` or a link, ↵. It goes in `~/code/<name>` (`clone_dir`) with your `gh`, and is listed. Esc stops it; a click outside hides it |
 | Stop listing a repository | Point at its name in Repos: the trash. Nothing on disk is touched. While a task works there it asks first (↵ unlists, Esc keeps it). A folder of repositories from older settings is one folded group: its trash takes it off whole |
@@ -88,7 +88,7 @@ ottospace            # opens on the Repos list
 | See your projects | Set `projects_dir` to your projects folder: Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
 | See your skills | The `skills` flag: Skills on the rail lists every skill your agents can load, by runner (Agents, Claude, Codex, Claude plugins), the workspace's first. A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |
 | Make an agent of your own | `~/.ottospace/agents/bob.md`: `runner:` and `model:` in its frontmatter, its instructions below. `@bob` in the new-task box starts that runner and model, told them, with the `$skill`s its runner loads |
-| See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked once armed. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions, unless armed with `bypass`); a click shows its latest run. ○ arms a cron routine to fire by itself while ottospace runs (● armed, ◐ file changed: disarm, then arm again); `missed` when ottospace was closed. **Pause** in its header stops every fire (⏸ on the rail; Resume makes up no time); ■ on a working row stops its run. A run's verdict (`$OTTO_VERDICT`) decides: `normal` is done, `critical`/`immediate` need you at P2/P1, none valid needs you (`no verdict`) |
+| See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked once armed. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions, unless armed with `bypass`); a click shows its latest run. ○ arms a cron routine to fire by itself while ottospace runs (● armed, ◐ file changed: disarm, then arm again); `missed` when ottospace was closed. **Pause** in its header stops every fire (⏸ on the rail; Resume makes up no time); ■ on a working row stops its run. A run's verdict (`$OTTO_VERDICT`) decides: `normal` is done, `critical`/`immediate` need you at P2/P1, none valid needs you (`no verdict`). One open task an `incident_key` (only a higher level brings a put-away one back; `normal` closes it). ▤ opens its latest report (Markdown in a viewer; HTML in a pane, network off, in the web build, else the browser). Tasks lists five open runs a routine; `and N more` unfolds the rest |
 | Close the bar | × in its header |
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
 
@@ -110,7 +110,7 @@ A new window of a hosted app never splits a pane by itself: it floats over the a
 
 A workspace is a named set of tabs, for a context that comes back. A new one is temporary (its
 name muted and italic) until it gets a task, a repository, a name or Keep; kept, it is kept between runs and
-listed in the Workspaces section whether it is open or not. The first item of the top row is
+go-to (⌘P) lists it whether it is open or not. The first item of the top row is
 Home, a house: it holds no pane. Each item after it says what goes on in it: a task's badge
 breathes while its agent works and is amber while it needs you; a workspace shows its one app's
 icon, else a dot, lit while a session works in its worktree. What you open there (a pane, ⌘T, a Repos row) gets a new
@@ -118,18 +118,16 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 
 | I want to | Do |
 |---|---|
-| Make a new, empty one | + on the top row, or in the Workspaces section's header: "Workspace 2", one empty tab, selected. It never takes the tab on show |
-| Reorder | Drag its row in the Workspaces section, or its space on the top row: one order for both, kept. A task's tab of no workspace drags anywhere after Home and keeps its place. Esc puts it back |
-| Take it off the top row | Its ×, or ⌘⌃W. Nothing in it stops; it stays listed, and its row opens it again |
-| Close a temporary one for good | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast, and on its row in the Workspaces section, for six seconds. A terminal in it runs a program: asked first |
-| Keep a temporary one | Its row's … ▸ Keep, the … on its item on the top row, File ▸ Keep Workspace, or rename it. A task or a Repos click keeps it too |
-| Save the tab on show | ⌘⇧S. In a workspace: into that one. Elsewhere: as a new one; type its name, ↵ |
-| Add the tab on show to one | ⌘⌃E, then `a` on its row. Or File ▸ Add Tab to Workspace… |
+| Make a new, empty one | + on the top row: "Workspace 2", one empty tab, selected. It never takes the tab on show |
+| Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere after Home and keeps its place. Esc puts it back |
+| Take it off the top row | Its ×, or ⌘⌃W. Nothing in it stops; go-to (⌘P) opens it again |
+| Close a temporary one for good | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
+| Keep a temporary one | The … on its item on the top row, File ▸ Keep Workspace, or rename it. A task or a Repos click keeps it too |
+| Save the tab on show | ⌘⇧S. In a workspace: into that one. Elsewhere: as a new one |
 | Save every tab on the bar as one | File ▸ Save All Tabs as Workspace |
 | Update a tab of it after changing it | ⌘⇧S again on that tab. Undo on a toast (six seconds) |
-| Open it | Workspaces, click it. Or ⌘⌃E, ↵. Its saved tabs open in order; one already open is kept. None saved: one empty tab |
-| See, open, rename or remove one of its tabs | ▸ on its row (⌘⌃E: space), then the tab's row: click opens it; its … has Rename, Remove |
-| Rename or delete it | Point at its row: … opens a menu with Rename, Delete; or right click its item on the top row ▸ Rename. Or ⌘⌃E, then `r`, `x`. Undo on a toast (six seconds), or `u`, puts a deleted one back |
+| Open it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵. Its saved tabs open in order; one already open is kept. None saved: one empty tab |
+| Rename it | Right click its item on the top row ▸ Rename |
 
 A saved tab keeps the splits, each app, and each terminal's directory, last 500 lines and the command
 running in it. Opened, a terminal shows those lines above its prompt with the command typed on

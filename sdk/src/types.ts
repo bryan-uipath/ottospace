@@ -186,7 +186,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -306,7 +306,9 @@ export type PaneKind =
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
   | { type: "web_tools"; of: number }
   /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
-  | { type: "inspector"; of: number };
+  | { type: "inspector"; of: number }
+  /** A page of ottospace's own: a routine run's HTML report, by its task. */
+  | { type: "page"; page: { source: "report"; task: number } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -483,8 +485,8 @@ export type Owner =
   /** Decisions: ephemeral, never kept. */
   | { kind: "decisions" };
 
-/** What the user's reorder drag carries: a row of the Workspaces section, or a space of the top row (never Home's). */
-export type ReorderItem = { kind: "workbook"; id: number } | { kind: "space"; of: Owner } | { kind: "repo"; path: string }
+/** What the user's reorder drag carries: a space of the top row (never Home's), or a Repos entry. */
+export type ReorderItem = { kind: "space"; of: Owner } | { kind: "repo"; path: string }
   /** A Projects row: never its path. */
   | { kind: "project" };
 
@@ -572,7 +574,12 @@ export interface Task {
   routine?: string;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
+  /** The report its run wrote, as found when its turn last ended. Absent: none. */
+  report?: RunReport;
 }
+
+/** A routine run's report: `$OTTO_REPORT` (HTML) or `$OTTO_REPORT_MD`. */
+export type RunReport = "html" | "markdown";
 
 /** How much a routine run's outcome needs the user; `unassessed`: no valid verdict. */
 export type VerdictLevel = "normal" | "critical" | "immediate" | "unassessed";
@@ -1038,7 +1045,7 @@ export interface RoutineRow {
   /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
   missed: boolean;
   /** Its latest run's task, or null: none yet. */
-  run: { task: number; state: TaskState; level: VerdictLevel | null } | null;
+  run: { task: number; state: TaskState; level: VerdictLevel | null; report: RunReport | null } | null;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }
@@ -1170,6 +1177,15 @@ export interface TaskRow {
   more: number;
   /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
   needs: boolean;
+  /** The fold row under it: its routine's open runs past five (`and 3 more`); `open`, unfolded. Absent on any other row. */
+  fold?: RunFold;
+}
+
+/** A routine's open runs past the five listed, as the row after its last shown run says them. */
+export interface RunFold {
+  routine: string;
+  more: number;
+  open: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */
@@ -1562,17 +1578,13 @@ export interface WorkbookTab {
   /** It is open now: `tab` is that tab's `id`. */
   open: boolean;
   tab: number | null;
-  /** Where the Workspaces section drew its row (while unfolded), or null; `menu`: its …, while it shows (the pointer on the row, list mode's selection, or its menu open). */
-  row: Rect | null;
-  buttons: { menu: Rect | null };
 }
 
 /** The open menu of a row of the bar (its …), or of the drawer's transcript header (its ⋯): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
 export interface RowMenu {
-  /** The workspace whose row it is of; `tab`: that tab's row, by place. */
+  /** The workspace whose item on the top row it is of. */
   workbook: number | null;
-  tab: number | null;
-  /** The workspace's item on the top row's (Rename; a temporary one's also Keep), not its row's. */
+  /** The workspace's item on the top row's (Rename; a temporary one's also Keep). */
   space: boolean;
   /** The transcript header's: Pause, or Resume while paused. */
   transcript: boolean;
@@ -1588,7 +1600,7 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "keep" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model";
@@ -1611,13 +1623,8 @@ export interface Workbook {
   open: boolean;
   tab: number | null;
   tabs: WorkbookTab[];
-  /** Its tabs are listed under its row. */
-  unfolded: boolean;
   /** The task it is bound to (started in it by the user's ↵): its space on the top row is that task's, until the task is dismissed. Null: none. */
   task: number | null;
-  /** Where the Workspaces section drew its row, or null; `fold`: its ▸; `menu`: its …, while it shows (the pointer on the row, list mode's selection, or its menu open). */
-  row: Rect | null;
-  buttons: { fold: Rect | null; menu: Rect | null };
 }
 
 /** A mark: a named, saved way back to a pane or a tab. */
@@ -2665,8 +2672,8 @@ export interface Snapshot {
   unfilled: Array<{ pane: PaneId; why: string; open: Rect | null }>;
   /** The user's workspaces, by name. Only the user makes, saves, opens, renames or deletes one. */
   workbooks: Workbook[];
-  /** Temporary workspaces the user closed, each with its own Undo (the user's alone) until its time is up. */
-  workbooks_closing: Array<{ id: number; name: string; undo: Rect | null }>;
+  /** Temporary workspaces the user closed, until their time is up. The toast's Undo (the user's alone) brings back the last. */
+  workbooks_closing: Array<{ id: number; name: string }>;
   /** What the toast offers to take back (`kind` `undo`), while it offers. */
   workbook_offer: "deleted" | "updated" | "closed" | null;
   /** The open menu of a row of the bar, or null. */

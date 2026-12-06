@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::edit::{Edit, Field};
 use crate::layout::Node;
 use crate::marks::{self, Extra, MAX_NAME, MarkInput, Need, PaneRecord, RecordKind, TabRecord};
-use crate::model::{Action, Effect, Kind, Model, Origin, Owner, PaneId, Section, Space, Tab};
+use crate::model::{Action, Effect, Kind, Model, Origin, Owner, PaneId, Space, Tab};
 use crate::notice::{self, Notice};
 use crate::tasks::{NOTICE_MS, TaskId};
 
@@ -258,8 +258,8 @@ pub struct Workbook {
     /// terminals and tasks start. Set by the user's Repos click; `None`: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
-    /// Its place in the Workspaces section once the user dragged one there (`Workbooks::renumber`).
-    /// None in every file before that: the section is by name.
+    /// Its place among the workspaces once the user dragged one on the top row (`Workbooks::renumber`).
+    /// None in every file before that: they are by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
     /// The id of each tab's open tab, this run, by place in `tabs`. Shorter than `tabs`: the rest are closed.
@@ -432,7 +432,7 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-/// One tab of a workbook, as its row lists it when unfolded.
+/// One tab of a workbook, as the state lists it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RowTab {
     pub title: String,
@@ -457,8 +457,6 @@ pub struct WorkbookRow {
     pub open: bool,
     pub tab: Option<u32>,
     pub tabs: Vec<RowTab>,
-    /// Its tabs are listed under it. Only a workbook of more than one tab unfolds.
-    pub unfolded: bool,
     /// The task it is bound to: its space on the top row is that task's.
     pub task: Option<TaskId>,
     /// The badge its row shows: its space's task not done (`Model::space_task`). Drawn only.
@@ -480,8 +478,6 @@ pub struct Workbooks {
     pub list: Vec<Workbook>,
     next: WorkbookId,
     offer: Option<Offer>,
-    /// The workbooks whose tabs are listed under them, this run.
-    unfolded: Vec<WorkbookId>,
 }
 
 impl Workbooks {
@@ -599,13 +595,12 @@ impl Workbooks {
         self.get(id).is_some_and(|book| book.closing.is_some())
     }
 
-    /// The workbooks the section lists: all but those closing.
+    /// The workbooks listed: all but those closing.
     pub fn listed(&self) -> impl Iterator<Item = &Workbook> {
         self.list.iter().filter(|book| book.closing.is_none())
     }
 
-    /// The temporary workspaces the user closed whose Undo still stands, in the list's order: the section
-    /// lists each under the others with its own Undo (`WorkbookReopen`), until its time is up.
+    /// The temporary workspaces the user closed that have not closed for good yet, in the list's order.
     pub fn closing_rows(&self) -> Vec<ClosingRow> {
         let closing = self.list.iter().filter(|book| book.closing.is_some());
         closing.map(|book| ClosingRow { id: book.id, name: book.name.clone() }).collect()
@@ -656,11 +651,6 @@ impl Workbooks {
     /// The workbook and place of the open tab `tab`.
     pub fn entry_of(&self, tab: u32) -> Option<(WorkbookId, usize)> {
         self.list.iter().find_map(|book| Some((book.id, book.place_of(tab)?)))
-    }
-
-    /// True if its tabs are listed under it.
-    pub fn unfolded(&self, id: WorkbookId) -> bool {
-        self.unfolded.contains(&id) && self.get(id).is_some_and(|book| book.tabs.len() > 1)
     }
 
     /// The change the section offers to take back, while it offers.
@@ -764,12 +754,12 @@ impl Model {
             let held = panes.iter().any(|pane| pane.lines > 0 || pane.has_command);
             let summary = if held { format!("{summary} · history") } else { summary };
             let tab = tabs.iter().find_map(|tab| tab.tab);
-            let (id, name, unfolded) = (book.id, book.name.clone(), self.workbooks.unfolded(book.id));
+            let (id, name) = (book.id, book.name.clone());
             let of = self.workbooks.space_of(&Owner::Workbook { id });
             let shown = self.spaces.iter().any(|space| space.of == of && !space.hidden);
             let (task, badge) = (book.task, book.task.and_then(|_| self.space_task(&of)));
             let open = tab.is_some() || shown;
-            WorkbookRow { id, name, panes, summary, open, tab, tabs, unfolded, task, badge }
+            WorkbookRow { id, name, panes, summary, open, tab, tabs, task, badge }
         };
         self.workbooks.listed().map(row).collect()
     }
@@ -796,15 +786,6 @@ impl Model {
     pub fn workbook_of_tab(&self) -> Option<WorkbookId> {
         let tab = self.tabs.get(self.active)?.id;
         self.workbooks.entry_of(tab).map(|(id, _)| id)
-    }
-
-    /// The workbook of the selected row in list mode, and the place of its tab on a tab's row.
-    pub fn selected_workbook(&self) -> Option<(WorkbookId, Option<usize>)> {
-        match self.list.and_then(|at| self.list_rows().into_iter().nth(at)) {
-            Some(crate::list::ListRow::Workbook(id)) => Some((id, None)),
-            Some(crate::list::ListRow::WorkbookTab(id, at)) => Some((id, Some(at))),
-            _ => None,
-        }
     }
 
     /// The tab at `index` as a workbook keeps it: splits, directories, apps by bundle id and
@@ -903,16 +884,6 @@ impl Model {
         }
     }
 
-    /// Why the tab on show cannot be added to workbook `id`, for the shell to say.
-    pub fn workbook_add_refusal(&self, id: WorkbookId) -> Option<String> {
-        let tab = self.tabs.get(self.active).map(|tab| tab.id)?;
-        let at = self.workbooks.get(id)?.place_of(tab);
-        match self.workbook_record(self.active, &[], &[]) {
-            Ok(record) => self.workbook_with(id, at, record).err(),
-            Err(why) => Some(why),
-        }
-    }
-
     /// Why the selected space's tabs cannot be saved as a workbook, for the shell to say.
     pub fn workbook_save_all_refusal(&self) -> Option<String> {
         self.workbook_all_records((&[], &[])).err()
@@ -962,13 +933,6 @@ impl Model {
         }
         fit(&mut book);
         sized(&book).map(|_| book)
-    }
-
-    /// The section shows workbook `id`, its row selected in list mode.
-    fn show_workbook(&mut self, id: WorkbookId) {
-        self.sidebar = Some(Section::Workbook);
-        let row = self.list_rows().iter().position(|row| *row == crate::list::ListRow::Workbook(id));
-        self.list = self.list.map(|_| row.unwrap_or(0));
     }
 
     /// Replaces the record of workbook `id`'s tab at `at` (`None`: adds one) with `record`, open
@@ -1043,68 +1007,40 @@ impl Model {
 
     /// Saves the tab on show: updates its tab of the workbook it came from (the old one is
     /// offered back), or adds it to the workbook whose space it is in, else adds a workbook of
-    /// that tab, named for it, and starts typing its name. `uid`: a new one's file name.
+    /// that tab, named for it. `uid`: a new one's file name.
     pub(crate) fn workbook_save(&mut self, uid: String, read: Read, effects: &mut Vec<Effect>) {
         let Ok(record) = self.workbook_record(self.active, read.0, read.1) else { return };
         let Some((tab, title)) = self.tabs.get(self.active).map(|tab| (tab.id, tab.title.clone())) else { return };
-        let saved = match self.tabs.get(self.active).and_then(|tab| self.workbook_to_save(tab)) {
-            Some((id, at)) => {
-                self.workbook_put(id, at, record, tab);
-                id
-            }
-            None => match self.workbook_new(uid, title, vec![(tab, record)], effects) {
-                Some(id) => id,
-                None => return,
-            },
-        };
-        self.show_workbook(saved);
-    }
-
-    /// Adds the tab on show to workbook `id`, or updates it there if it is one of its tabs.
-    /// A tab of another workbook is that one's no longer: it stands for its tab here.
-    pub(crate) fn workbook_add_tab(&mut self, id: WorkbookId, read: Read) {
-        if self.workbooks.closing(id) {
-            return;
+        match self.tabs.get(self.active).and_then(|tab| self.workbook_to_save(tab)) {
+            Some((id, at)) => self.workbook_put(id, at, record, tab),
+            None => self.workbook_new(uid, title, vec![(tab, record)], effects),
         }
-        let Ok(record) = self.workbook_record(self.active, read.0, read.1) else { return };
-        let Some(tab) = self.tabs.get(self.active).map(|tab| tab.id) else { return };
-        let Some(at) = self.workbooks.get(id).map(|book| book.place_of(tab)) else { return };
-        self.workbook_put(id, at, record, tab);
-        self.show_workbook(id);
     }
 
     /// Saves every tab on the bar that has something in it as one new workbook, in bar order.
     pub(crate) fn workbook_save_all(&mut self, uid: String, read: Read, effects: &mut Vec<Effect>) {
         let Ok(tabs) = self.workbook_all_records(read) else { return };
-        if let Some(id) = self.workbook_new(uid, self.free_name(), tabs, effects) {
-            self.show_workbook(id);
-        }
+        self.workbook_new(uid, self.free_name(), tabs, effects);
     }
 
-    /// A new workbook of `tabs` (each with the open tab it stands for), and the typing of its name.
-    fn workbook_new(
-        &mut self,
-        uid: String,
-        name: String,
-        tabs: Vec<(u32, TabRecord)>,
-        effects: &mut Vec<Effect>,
-    ) -> Option<WorkbookId> {
+    /// A new workbook of `tabs` (each with the open tab it stands for).
+    fn workbook_new(&mut self, uid: String, name: String, tabs: Vec<(u32, TabRecord)>, effects: &mut Vec<Effect>) {
         if !valid_uid(&uid) || self.workbooks.holds(&uid) {
-            return None;
+            return;
         }
         let live = tabs.iter().map(|(tab, _)| Some(*tab)).collect();
         let records = tabs.iter().map(|(_, record)| record.clone()).collect();
         let mut book = Workbook { live, kept: true, ..Workbook::new(uid, name, records) };
         fit(&mut book);
-        sized(&book).ok()?;
+        if sized(&book).is_err() {
+            return;
+        }
         for (tab, _) in &tabs {
             self.workbooks.forget_tab(*tab);
         }
-        let id = self.workbooks.add(book);
+        self.workbooks.add(book);
         self.workbooks.offer = None;
         self.leave(effects);
-        self.workbook_edit(id, None);
-        Some(id)
     }
 
     /// The directories of a workbook's closed tabs' terminals that are gone, for the shell to
@@ -1210,7 +1146,7 @@ impl Model {
         };
         let mut text = Field::new(&name, MAX_NAME);
         text.apply(Edit::SelectAll);
-        self.mark_input = Some(MarkInput::Workbook { workbook: id, tab, text, top: false });
+        self.mark_input = Some(MarkInput::Workbook { workbook: id, tab, text });
     }
 
     /// Keeps a typed name, unless it is empty once cleaned. Its open tab takes the name too: a
@@ -1287,17 +1223,6 @@ impl Model {
         // The name being typed is of a workbook or a tab that is gone, or has moved.
         if matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. }) if *workbook == id) {
             self.mark_input = None;
-        }
-    }
-
-    /// Lists a workbook's tabs under it, or stops.
-    pub(crate) fn workbook_fold(&mut self, id: WorkbookId) {
-        let known = self.workbooks.get(id).is_some();
-        let unfolded = &mut self.workbooks.unfolded;
-        match unfolded.iter().position(|book| *book == id) {
-            Some(at) => drop(unfolded.remove(at)),
-            None if known => unfolded.push(id),
-            None => {}
         }
     }
 
@@ -1380,7 +1305,6 @@ impl Model {
         if matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. }) if *workbook == id) {
             self.mark_input = None;
         }
-        self.workbooks.unfolded.retain(|book| *book != id);
     }
 
     /// Whether `action` would bring a closing workspace back or change what it keeps for its Undo:
@@ -1556,8 +1480,6 @@ impl Model {
                 self.workbooks.add(book);
             }
         }
-        let list = &self.workbooks.list;
-        self.workbooks.unfolded.retain(|id| list.iter().any(|book| book.id == *id));
         if let Some(MarkInput::Workbook { workbook, tab, .. }) = &self.mark_input {
             let book = self.workbooks.get(*workbook);
             if book.is_none_or(|book| tab.is_some_and(|at| at >= book.tabs.len() || book.tabs.len() < 2)) {
@@ -1631,8 +1553,8 @@ mod tests {
             parse(&text, MADE).map(|read| Workbook { id: book.id, live: book.live.clone(), ..read }).as_ref(),
             Ok(book)
         );
-        // The section opens on it, and its name is typed there, all selected.
-        assert_eq!((m.sidebar, m.mode()), (Some(Section::Workbook), Mode::Mark));
+        // Its name is typed, all selected.
+        assert_eq!(m.mode(), Mode::Mark);
         let field = m.field().map(|(of, field)| (of, field.text(), field.selected()));
         assert_eq!(field, Some(("workbook", "Workspace 2", "Workspace 2")));
         let row = &m.workbook_rows()[0];
@@ -1674,7 +1596,7 @@ mod tests {
         }
         assert_eq!((names(&m), m.sidebar), (vec![], None));
         save(&mut m, UID, &[]);
-        assert_eq!((names(&m), m.sidebar, m.mode()), (vec!["fix zoom"], Some(Section::Workbook), Mode::Mark));
+        assert_eq!(names(&m), ["fix zoom"]);
     }
 
     #[test]
@@ -1682,7 +1604,7 @@ mod tests {
         let mut m = saved();
         m.update(Action::FieldEdit { edit: Edit::Insert("Maestro DRI".into()) });
         m.update(Action::MarkSubmit);
-        assert_eq!((names(&m), m.tabs[0].title.as_str(), m.mode()), (vec!["Maestro DRI"], "Maestro DRI", Mode::List));
+        assert_eq!((names(&m), m.tabs[0].title.as_str()), (vec!["Maestro DRI"], "Maestro DRI"));
         // A second workspace given the same name is numbered.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::WorkbookEdit { workbook: 2, tab: None });
@@ -1709,7 +1631,7 @@ mod tests {
         save(&mut m, UID_2, &[(1, "/code/other")]);
         let book = &m.workbooks.list[0];
         assert_eq!((names(&m), book.uid.as_str(), book.tabs[0].panes.len()), (vec!["Workspace 2"], MADE, 2));
-        assert_eq!((book.tabs[0].panes[0].cwd.as_deref(), m.mode()), (Some("/code/other"), Mode::List));
+        assert_eq!((book.tabs[0].panes[0].cwd.as_deref(), m.mode()), (Some("/code/other"), Mode::Normal));
         assert_eq!((m.workbooks.offered(), m.due(1_000 + NOTICE_MS)), (Some(Change::Updated), true));
         m.update(Action::WorkbookUndo);
         assert_eq!((&m.workbooks.list[0].tabs, m.workbooks.offered()), (&before, None));
@@ -2023,7 +1945,7 @@ mod tests {
         m.update(Action::MarkCancel);
         m.update(Action::NewTab);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: Vec::new() });
+        save(&mut m, UID_2, &[]);
         let note = m.workbook_saved_note();
         assert!(note.as_ref().is_some_and(|note| note.starts_with("Saved ")), "{note:?}");
         assert_eq!(m.workbooks.notice().map(|n| n.text), note.clone());
@@ -2037,47 +1959,6 @@ mod tests {
         assert!(m.workbooks.notice().is_some());
         m.update(Action::Tick { now: m.now + NOTICE_MS }.sent_by(Origin::System));
         assert_eq!(m.workbooks.notice(), None);
-    }
-
-    #[test]
-    fn list_mode_opens_renames_deletes_and_puts_back() {
-        let mut m = saved();
-        m.update(Action::MarkCancel);
-        m.update(Action::CloseTab { index: None });
-        // The tab closed under it closed the sidebar: the user opens it again, on its list.
-        m.update(Action::ToggleSection { section: Section::Workbook });
-        assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Workbook), vec![crate::list::ListRow::Workbook(1)]));
-        m.update(Action::ListMarkEdit { field: marks::Field::Name });
-        assert_eq!(m.field().map(|(of, _)| of), Some("workbook"));
-        m.update(Action::MarkCancel);
-        m.update(Action::ListDismiss);
-        m.update(Action::ListUndo);
-        assert_eq!(names(&m), ["Workspace 2"]);
-        assert_eq!((m.update(Action::ListChoose { axis: Right }), m.mode()), (opened(4, 5), Mode::Normal));
-        // Tab reaches the section after Tasks.
-        // The user's opening gives the list the keyboard.
-        m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::ListSection { delta: 1 });
-        assert_eq!(m.sidebar, Some(Section::Workbook));
-    }
-
-    #[test]
-    fn saving_from_another_sections_list_selects_the_row_saved() {
-        let mut m = saved();
-        m.update(Action::FieldEdit { edit: Edit::Insert("Beta".into()) });
-        m.update(Action::MarkSubmit);
-        m.update(Action::NewTab);
-        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        save(&mut m, UID_2, &[]);
-        m.update(Action::FieldEdit { edit: Edit::Insert("Alpha".into()) });
-        m.update(Action::MarkSubmit);
-        // List mode in Tasks, Beta's tab on show: the section turns to Beta's row, not Alpha's.
-        m.update(Action::SelectTab { index: 0 });
-        m.update(Action::ToggleSection { section: Section::Tasks });
-        m.update(Action::FocusList);
-        save(&mut m, UID, &[]);
-        assert_eq!((m.sidebar, m.workbooks.offered()), (Some(Section::Workbook), Some(Change::Updated)));
-        assert_eq!(m.selected_workbook(), Some((1, None)));
     }
 
     #[test]
@@ -2104,10 +1985,6 @@ mod tests {
                 Action::WorkbookEdit { workbook: 1, tab: None },
                 Action::WorkbookRemove { workbook: 1, tab: None },
                 Action::WorkbookUndo,
-                Action::ListChoose { axis: Right },
-                Action::ListDismiss,
-                Action::ListUndo,
-                Action::ListMarkEdit { field: marks::Field::Name },
             ];
             for action in own {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
@@ -2163,8 +2040,8 @@ mod tests {
         m.update(Action::RestoreWorkbooks { workbooks: vec![] }.sent_by(Origin::System));
         let made: Vec<(&str, usize)> =
             m.workbooks.list.iter().map(|book| (book.name.as_str(), book.tabs.len())).collect();
-        // The typing ends: the keys back on the open sidebar's list.
-        assert_eq!((m.mode(), made, m.panes.len()), (Mode::List, vec![("Workspace 2", 0)], 3));
+        // The typing ends.
+        assert_eq!((m.mode(), made, m.panes.len()), (Mode::Normal, vec![("Workspace 2", 0)], 3));
     }
 
     /// Two tabs of a workspace, the first a terminal beside Slack, the second a terminal, not
@@ -2194,13 +2071,14 @@ mod tests {
 
     #[test]
     fn saving_all_tabs_keeps_each_in_bar_order_and_each_tab_stands_for_its_own() {
-        // As one new workspace, beside the one the tabs are in: its name is typed.
+        // As one new workspace, beside the one the tabs are in; then named.
         let mut m = two_open();
         m.update(Action::WorkbookSaveAll {
             uid: UID.into(),
             cwds: vec![(1, "/code/app".into()), (3, "/logs".into())],
             histories: Vec::new(),
         });
+        m.update(Action::WorkbookEdit { workbook: 2, tab: None });
         m.update(Action::FieldEdit { edit: Edit::Insert("DRI".into()) });
         m.update(Action::MarkSubmit);
         // The list is in name order: "DRI" before "Workspace 2".
@@ -2277,90 +2155,6 @@ mod tests {
         assert_eq!(m.update(Action::WorkbookOpen { workbook: 1, tab: Some(2), home: None }), vec![]);
     }
 
-    #[test]
-    fn a_tab_is_added_to_a_workbook_and_stands_for_one_workbooks_tab_at_most() {
-        let mut m = saved();
-        m.update(Action::MarkCancel);
-        m.update(Action::NewTab);
-        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        // A tab with nothing in it is not added.
-        m.update(Action::NewTab);
-        assert!(m.workbook_add_refusal(1).is_some());
-        m.update(Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: Vec::new() });
-        assert_eq!(m.workbooks.list[0].tabs.len(), 1);
-        m.update(Action::CloseTab { index: None });
-        m.update(Action::WorkbookAddTab { workbook: 1, cwds: vec![(4, "/logs".into())], histories: Vec::new() });
-        let book = &m.workbooks.list[0];
-        assert_eq!((book.tabs.len(), book.tabs[1].panes[0].cwd.as_deref(), book.live(1)), (2, Some("/logs"), Some(2)));
-        assert_eq!(
-            (m.workbooks.offered(), m.sidebar, m.mode()),
-            (Some(Change::Updated), Some(Section::Workbook), Mode::List)
-        );
-        // Undo takes the tab out again, and the open tab stands for nothing.
-        m.update(Action::WorkbookUndo);
-        assert_eq!((m.workbooks.list[0].tabs.len(), m.workbook_of_tab()), (1, None));
-        // Saved in a new workspace (with the other tab), then added to the first: it is the first's only.
-        m.update(Action::WorkbookSaveAll { uid: UID_2.into(), cwds: vec![], histories: Vec::new() });
-        m.update(Action::MarkCancel);
-        let lives = |m: &Model| m.workbooks.list.iter().map(|book| book.live.clone()).collect::<Vec<_>>();
-        assert_eq!(lives(&m), [vec![None], vec![Some(1), Some(2)]]);
-        m.update(Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: Vec::new() });
-        assert_eq!(lives(&m), [vec![None, Some(2)], vec![Some(1), None]]);
-        // A workbook is full at MAX_TABS.
-        m.workbooks.list[0].tabs = vec![m.workbooks.list[0].tabs[0].clone(); MAX_TABS];
-        m.update(Action::NewTab);
-        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        let full = format!("a workspace keeps {MAX_TABS} tabs at most");
-        assert_eq!(m.workbook_add_refusal(1), Some(full));
-        m.update(Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: Vec::new() });
-        assert_eq!(m.workbooks.list[0].tabs.len(), MAX_TABS);
-    }
-
-    #[test]
-    fn an_unfolded_workbook_lists_its_tabs_each_opened_renamed_or_removed_alone() {
-        let mut m = two_tabs();
-        m.update(Action::ToggleSection { section: Section::Workbook });
-        assert_eq!(m.list_rows(), [crate::list::ListRow::Workbook(1)]);
-        m.update(Action::WorkbookFold { workbook: 1 });
-        use crate::list::ListRow::{Workbook as Book, WorkbookTab};
-        assert_eq!(
-            (m.list_rows(), m.workbook_rows()[0].unfolded),
-            (vec![Book(1), WorkbookTab(1, 0), WorkbookTab(1, 1)], true)
-        );
-        // R on a tab's row types its title; its open tab takes it.
-        m.update(Action::ListMove { delta: 2 });
-        assert_eq!(m.selected_workbook(), Some((1, Some(1))));
-        m.update(Action::ListMarkEdit { field: marks::Field::Name });
-        assert_eq!(m.field().map(|(of, field)| (of, field.text())), Some(("workbook", "Tab 2")));
-        m.update(Action::FieldEdit { edit: Edit::Insert("logs".into()) });
-        m.update(Action::MarkSubmit);
-        assert_eq!((m.workbooks.list[0].tabs[1].title.as_str(), m.tabs[1].title.as_str()), ("logs", "logs"));
-        // X removes that tab; the workbook stays, and folds no more with one tab.
-        m.update(Action::ListDismiss);
-        assert_eq!(
-            (names(&m), m.workbooks.list[0].tabs.len(), m.workbooks.offered()),
-            (vec!["DRI"], 1, Some(Change::Updated))
-        );
-        assert_eq!(m.list_rows(), [Book(1)]);
-        // U puts it back, open as it was.
-        m.update(Action::ListUndo);
-        assert_eq!((m.workbooks.list[0].tabs.len(), m.workbooks.list[0].live(1)), (2, Some(2)));
-        // ↵ on a tab's row opens that one alone.
-        m.update(Action::CloseTab { index: Some(1) });
-        m.list = Some(2);
-        m.update(Action::ListChoose { axis: Right });
-        // Both its tabs in its space now; Workspace keeps one of its own.
-        assert_eq!((m.tabs.len(), m.tabs[m.active].title.as_str()), (3, "logs"));
-        // Removing a workbook's last tab deletes it.
-        m.update(Action::WorkbookRemove { workbook: 1, tab: Some(0) });
-        m.update(Action::WorkbookRemove { workbook: 1, tab: Some(0) });
-        // Its open tabs are a workspace's still: one made for them.
-        assert_eq!((names(&m), m.workbooks.offered()), (vec!["Workspace 2"], Some(Change::Deleted)));
-    }
-
-    /// The owner: "if we close that kind of workspace - no task or repo associated - it doesn't
-    /// need to persist by default". Temporary until renamed, saved into, kept, bound or given a
-    /// worktree; never temporary again by itself. Only a kept one has a file.
     #[test]
     fn a_new_workspace_is_temporary_until_named_saved_kept_bound_or_given_a_worktree() {
         let stored = |m: &Model| m.workbooks.stored().map(|book| book.name.clone()).collect::<Vec<_>>();
@@ -2643,38 +2437,6 @@ mod tests {
         assert_eq!((m.confirm.is_none(), m.space_tabs(&Owner::Workbook { id: 1 }).len()), (true, 1));
     }
 
-    /// Each closing workspace keeps its own Undo: a later close takes the bar, and A is still
-    /// listed as closing with its Undo, the user's alone, until its own time is up.
-    #[test]
-    fn each_closing_workspace_keeps_its_own_undo() {
-        let mut m = Model::default();
-        for uid in [UID, UID_2] {
-            m.update(Action::WorkbookNew { uid: uid.into() });
-            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-            m.update(Action::SpaceHide { index: None });
-        }
-        let rows = |m: &Model| m.workbooks.closing_rows().into_iter().map(|row| row.name).collect::<Vec<_>>();
-        assert_eq!(
-            (rows(&m), m.workbooks.notice().map(|n| n.text)),
-            (vec!["Workspace 2".to_string(), "Workspace 3".into()], Some("Workspace closed".into()))
-        );
-        let reopen = Action::WorkbookReopen { workbook: 1 };
-        assert_eq!(m.refusal(&reopen, Origin::Socket), Some(USERS_ALONE));
-        m.update(reopen.clone().sent_by(Origin::Socket));
-        assert!(m.workbooks.closing(1));
-        // The user's Undo on A's row: A is back, selected; B's offer stays on the bar.
-        m.update(reopen);
-        assert_eq!(
-            (names(&m), m.space(), rows(&m)),
-            (vec!["Workspace 2"], &Owner::Workbook { id: 1 }, vec!["Workspace 3".to_string()])
-        );
-        assert_eq!(m.workbooks.offered(), Some(Change::Closed));
-        // Reopening B takes its offer off the bar too; one not closing is nothing.
-        m.update(Action::WorkbookReopen { workbook: 2 });
-        assert_eq!((rows(&m), m.workbooks.offered()), (Vec::<String>::new(), None));
-        assert_eq!(m.update(Action::WorkbookReopen { workbook: 2 }), vec![]);
-    }
-
     /// A tab of a temporary workspace being closed selected again by the user: it is back on the
     /// row, and its Undo is no longer offered. A client's selection, focus or mark is refused.
     #[test]
@@ -2948,7 +2710,7 @@ mod tests {
         assert!(first < MAX_FILE_BYTES, "{first}");
         // Added again and again under the cap, then refused with the reason.
         let mut added = 1;
-        while m.workbook_add_refusal(1).is_none() && added < MAX_TABS {
+        while m.workbook_save_refusal().is_none() && added < MAX_TABS {
             m.update(Action::NewTab);
             for pane in 0..40 {
                 let kind = Kind::Terminal;
@@ -2960,7 +2722,7 @@ mod tests {
             }
             let ids: Vec<PaneId> = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
             let cwds: Vec<(PaneId, String)> = ids.iter().map(|id| (*id, dir.clone())).collect();
-            m.update(Action::WorkbookAddTab { workbook: 1, cwds, histories: Vec::new() });
+            m.update(Action::WorkbookSave { uid: UID_2.into(), cwds, histories: Vec::new() });
             added += 1;
         }
         // With room for history, the tab cap comes first: the file still reads back.

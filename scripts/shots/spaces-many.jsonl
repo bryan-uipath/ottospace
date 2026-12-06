@@ -1,31 +1,73 @@
-# The top row with many workspaces open, as Chrome's tabs: a few, then 22 sharing the row.
-{"cmd":"section","section":"workbook"}
+# The top row with many workspaces open, as Chrome's tabs: a few, then 22 sharing the row. Each
+# opened by go-to (⌘P).
 {"until":"workbooks","len":22}
-{"click": "workbook:1", "at": [0.3, 0.5]}
-{"click": "workbook:2", "at": [0.3, 0.5]}
-{"click": "workbook:3", "at": [0.3, 0.5]}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "P a y m e n t s space w e b h o o k", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "D e s i g n space r e v i e w", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "R e l e a s e", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"shot":"few"}
-{"click": "workbook:4", "at": [0.3, 0.5]}
-{"click": "workbook:5", "at": [0.3, 0.5]}
-{"click": "workbook:6", "at": [0.3, 0.5]}
-{"click": "workbook:7", "at": [0.3, 0.5]}
-{"click": "workbook:8", "at": [0.3, 0.5]}
-{"click": "workbook:9", "at": [0.3, 0.5]}
-{"click": "workbook:10", "at": [0.3, 0.5]}
-{"click": "workbook:11", "at": [0.3, 0.5]}
-{"click": "workbook:12", "at": [0.3, 0.5]}
-{"click": "workbook:13", "at": [0.3, 0.5]}
-{"click": "workbook:14", "at": [0.3, 0.5]}
-{"click": "workbook:15", "at": [0.3, 0.5]}
-{"click": "workbook:16", "at": [0.3, 0.5]}
-{"click": "workbook:17", "at": [0.3, 0.5]}
-{"click": "workbook:18", "at": [0.3, 0.5]}
-{"click": "workbook:19", "at": [0.3, 0.5]}
-{"click": "workbook:20", "at": [0.3, 0.5]}
-{"click": "workbook:21", "at": [0.3, 0.5]}
-{"click": "workbook:22", "at": [0.3, 0.5]}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "O n b o a r d i n g space f l o w", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "S e a r c h space r a n k i n g", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "B i l l i n g space e x p o r t", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "D o c s space s i t e", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "I n f r a space u p g r a d e", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "L o g i n space l o o p", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "M o b i l e space n a v", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "A n a l y t i c s space e v e n t s", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "R e t r y space b u g", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "C a n v a s space m i n i m a p", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "S o c k e t space g u i d e", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "Z o o m space f l i c k e r", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "B u i l d space i m a g e", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "C a l e n d a r space s y n c", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "N o t e s", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "H i r i n g space l o o p", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "P e r f space b u d g e t", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "D a r k space m o d e", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "cmd-p", "as": "user"}
+{"cmd": "key", "keys": "E r r o r space t o a s t s", "as": "user"}
+{"cmd": "key", "keys": "enter", "as": "user"}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"shot":"many"}
-{"cmd":"section","section":"workbook"}
-{"shot":"many-no-section"}

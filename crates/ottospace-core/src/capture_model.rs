@@ -135,6 +135,7 @@ impl Model {
             | Kind::Decision
             | Kind::Web { .. }
             | Kind::WebTools { .. }
+            | Kind::Page { .. }
             | Kind::Conversation { .. }
             | Kind::Inspector { .. } => None,
             Kind::Terminal => Some(Source::Terminal {

@@ -207,9 +207,6 @@ pub enum MarkInput {
         #[serde(skip_serializing_if = "Option::is_none")]
         tab: Option<usize>,
         text: crate::edit::Field,
-        /// Typed in its item on the top row (its right click's Rename), not in its row of the bar.
-        #[serde(skip)]
-        top: bool,
     },
     /// An open tab's name is being typed in the tab itself (`tab`: its id). The user's alone.
     Tab { tab: u32, text: crate::edit::Field },
@@ -940,13 +937,14 @@ impl Model {
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
             // A Decisions card ends with its run, a review list is read again from Repos, a web page
-            // (for now) ends with the app, its DevTools with its page, a conversation comes back with
+            // (for now) ends with the app, its DevTools with its page, a page of ours with the app, a conversation comes back with
             // the drawer's (`settle_talk_pane`): nothing to keep.
             Kind::Empty
             | Kind::Decision
             | Kind::Review { .. }
             | Kind::Web { .. }
             | Kind::WebTools { .. }
+            | Kind::Page { .. }
             | Kind::Conversation { .. }
             | Kind::Inspector { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,

@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Routine, Trigger, Verdict};
+use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Report, Routine, Trigger, Verdict};
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
@@ -217,10 +217,31 @@ impl Workspace {
                             let act = if at_work { Action::RoutineStop { name } } else { Action::RoutineRun { name } };
                             this.dispatch(act, this.input, window, cx);
                         }));
-                    let row = row.child(meta).child(play).on_click(cx.listener(move |this, _, window, cx| {
-                        let open = Action::RoutineOpen { name: open.clone() };
-                        this.dispatch(open, this.input, window, cx);
-                    }));
+                    // ▤ opens its last report: Markdown beside, HTML in the browser.
+                    let report = self.model.routine_report(&routine.name).is_some().then(|| {
+                        let name = routine.name.clone();
+                        div()
+                            .id(("routine-report", at))
+                            .relative()
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
+                            .child("▤")
+                            .child(self.controls.mark(format!("routine-report:{at}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.dispatch(Action::RoutineReport { name: name.clone() }, this.input, window, cx);
+                            }))
+                    });
+                    let row = row.child(meta).children(report).child(play).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            let open = Action::RoutineOpen { name: open.clone() };
+                            this.dispatch(open, this.input, window, cx);
+                        },
+                    ));
                     (row, tip(routine, armed, paused, verdict.as_ref()))
                 }
             };
@@ -344,6 +365,23 @@ pub(crate) fn read_verdict(task: &ottospace_core::tasks::Task) -> Option<String>
     let bytes = crate::collect::read_plain(&path, routines::MAX_VERDICT as u64);
     let _ = std::fs::remove_file(&path);
     String::from_utf8(bytes?).ok()
+}
+
+/// The report run `task` wrote, HTML first: a plain file with something in it, never a link.
+pub(crate) fn report_found(task: &ottospace_core::tasks::Task) -> Option<Report> {
+    [Report::Html, Report::Markdown].into_iter().find(|report| report_path(task, *report).is_some())
+}
+
+/// Where run `task`'s `report` is, checked as `read_verdict` reads. None: not there, or not plain.
+pub(crate) fn report_path(task: &ottospace_core::tasks::Task, report: Report) -> Option<PathBuf> {
+    let dir = config::run_dir(task).filter(|dir| plain_dir(dir))?;
+    let file = match report {
+        Report::Html => RUN_FILES[1].1,
+        Report::Markdown => RUN_FILES[2].1,
+    };
+    let path = dir.join(file);
+    let plain = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > 0);
+    plain.then_some(path)
 }
 
 /// `dir` and the `runs` folder above it are folders themselves, not links.

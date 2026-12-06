@@ -10,6 +10,10 @@ use crate::agents;
 
 /// The most routines listed, and the most files that did not read: a folder is input.
 pub const MAX_ROUTINES: usize = 200;
+
+/// The most open runs of one routine the Tasks section lists; the rest fold into one row.
+pub const OPEN_CAP: usize = 5;
+
 /// The longest name or reason kept, in characters.
 const MAX_TEXT: usize = 200;
 /// How late a scheduled fire may still start: ticks and reads lag, a machine wakes. Later, it was
@@ -164,6 +168,16 @@ pub struct Run {
     pub state: crate::tasks::State,
     /// Its verdict's level, once its turn ended (`Task::verdict`).
     pub level: Option<Level>,
+    /// The report its agent wrote, once its turn ended (`Task::report`).
+    pub report: Option<Report>,
+}
+
+/// The report a run's agent wrote in its folder: `$OTTO_REPORT` (HTML) or `$OTTO_REPORT_MD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Report {
+    Html,
+    Markdown,
 }
 
 /// How much a run's outcome needs the user: ottobot's levels, and `unassessed` for a run that
@@ -211,6 +225,16 @@ impl Level {
             Level::Critical => "critical",
             Level::Immediate => "immediate",
             Level::Unassessed => "unassessed",
+        }
+    }
+
+    /// How much it needs the user, for "a higher level": `normal` least, `immediate` most.
+    pub fn rank(self) -> u8 {
+        match self {
+            Level::Normal => 0,
+            Level::Unassessed => 1,
+            Level::Critical => 2,
+            Level::Immediate => 3,
         }
     }
 }
@@ -644,7 +668,7 @@ mod tests {
         assert!(!routine.bypasses());
         routine.permission = Some(BYPASS.into());
         let routines = Routines { dir: Some("/r".into()), listed: vec![routine], ..Routines::default() };
-        let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None });
+        let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None, report: None });
         let (armed, missed) = (Armed::Off, false);
         let row = Row { kind: "cron", next_fire: Some(3 * 3_600_000), bypass: true, armed, missed, run: run.clone() };
         assert_eq!(routines.rows(|name| run.clone().filter(|_| name == "ci")), [row]);
@@ -740,7 +764,7 @@ mod tests {
         let subject = Subject::Task(task.id);
         m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 5 }.sent_by(Origin::System));
         let rows = m.routines.rows(|name| m.routine_run_of(name));
-        assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running, level: None }));
+        assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running, level: None, report: None }));
         m.update(run.clone());
         assert_eq!(m.tasks.list.len(), 1);
         // Its agent ended (it waits on the user to look): Run now files a new run.
@@ -1005,7 +1029,7 @@ mod tests {
             id
         };
         let verdict = |id, text: Option<&str>| {
-            Action::RoutineVerdict { task: id, text: text.map(String::from) }.sent_by(Origin::System)
+            Action::RoutineVerdict { task: id, text: text.map(String::from), report: None }.sent_by(Origin::System)
         };
         let task = |m: &Model, id| m.tasks.get(id).map(|t| (t.state, t.priority, t.verdict.as_ref().map(|v| v.level)));
         // `normal`: done, its agent stopped, out of the inbox.
@@ -1041,7 +1065,209 @@ mod tests {
         assert_eq!(m.update(verdict(other, Some(r#"{"level":"normal"}"#))), []);
         assert_eq!(task(&m, other), Some((State::NeedsYou, 3, None)));
         // A client's verdict is refused.
-        assert_eq!(m.refusal(&Action::RoutineVerdict { task: other, text: None }, Origin::Socket), Some(SHELLS_ALONE));
+        assert_eq!(
+            m.refusal(&Action::RoutineVerdict { task: other, text: None, report: None }, Origin::Socket),
+            Some(SHELLS_ALONE)
+        );
+    }
+
+    #[test]
+    fn a_runs_report_opens_by_the_users_ask_done_or_not() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let ask = Action::RoutineReport { name: "ci".into() };
+        // No run yet: nothing to open.
+        assert_eq!(m.update(ask.clone()), []);
+        m.update(Action::RoutineRun { name: "ci".into() });
+        let id = m.routine_last("ci").map(|t| t.id).expect("a run");
+        // A run that wrote none: nothing.
+        assert_eq!(m.update(ask.clone()), []);
+        m.tasks.set_state(id, State::NeedsYou);
+        let verdict = |report| Action::RoutineVerdict { task: id, text: None, report }.sent_by(Origin::System);
+        m.update(verdict(Some(Report::Html)));
+        assert_eq!(m.routine_run_of("ci").and_then(|run| run.report), Some(Report::Html));
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        // Done, it opens still, and takes nothing up again.
+        m.tasks.set_state(id, State::Done);
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::Done));
+        // A later run at work, with none yet: the last report still opens.
+        let later = m.tasks.add("ci".into(), 3, State::Running);
+        m.tasks.set_routine(later, "ci");
+        assert_eq!(m.routine_last("ci").map(|t| t.id), Some(later));
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        // Markdown, its viewer open in the tab: focused again, none opened.
+        m.tasks.set_state(id, State::NeedsYou);
+        m.update(
+            Action::RoutineVerdict { task: id, text: None, report: Some(Report::Markdown) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Markdown }]);
+        let folder = m.tasks.get(id).map(run_folder).unwrap_or_default();
+        let path = format!("/home/runs/{folder}/report.md");
+        m.update(Action::OpenFile { path, axis: crate::layout::Axis::Right, beside: None, reuse: true, at: None });
+        let viewer = m.focused;
+        m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
+        assert_ne!(m.focused, viewer);
+        assert!(!m.update(ask.clone()).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
+        assert_eq!(m.focused, viewer);
+        // Only the user asks.
+        assert_eq!(m.refusal(&ask, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
+    fn an_html_report_opens_in_a_page_pane_and_the_next_ask_focuses_it() {
+        use crate::layout::Axis;
+        use crate::model::web::Page;
+        use crate::model::{Action, Effect, Kind, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let run = m.tasks.add("made-up-ci".into(), 3, State::NeedsYou);
+        m.tasks.set_routine(run, "made-up-ci");
+        let page = Page::Report { task: run };
+        let open = Action::PageOpen { page: page.clone() };
+        // No HTML report: no page.
+        m.update(open.clone());
+        assert!(m.page_pane(&page).is_none());
+        m.update(Action::RoutineVerdict { task: run, text: None, report: Some(Report::Html) }.sent_by(Origin::System));
+        let before = m.panes.len();
+        m.update(open.clone());
+        let pane = m.page_pane(&page);
+        assert_eq!((m.panes.len(), pane, m.focused.is_some_and(|f| Some(f) == pane)), (before + 1, pane, true));
+        assert_eq!(m.page_title(&page), "report · made-up-ci");
+        // ▤ again: that pane focused, no OpenReport and no second pane.
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal });
+        assert_ne!(m.focused, pane);
+        let effects = m.update(Action::RoutineReport { name: "made-up-ci".into() });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::OpenReport { .. })), "{effects:?}");
+        assert_eq!((m.focused, m.panes.len()), (pane, before + 2));
+        // ▤ from the list over its own page: the page takes the keyboard back.
+        m.list = Some(0);
+        m.update(Action::RoutineReport { name: "made-up-ci".into() });
+        assert_eq!((m.focused, m.list), (pane, None));
+        // Only the user's ▤ opens one.
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
+    fn a_later_run_on_an_incident_updates_its_task_and_only_a_higher_level_brings_it_back() {
+        use crate::model::{Action, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        // A run of `ci` whose turn ended, its verdict `text` read.
+        let run = |m: &mut Model, text: &str| {
+            let id = m.tasks.add("ci".into(), 3, State::NeedsYou);
+            m.tasks.set_routine(id, "ci");
+            let read = Action::RoutineVerdict { task: id, text: Some(text.into()), report: None };
+            m.update(read.sent_by(Origin::System));
+            id
+        };
+        let state = |m: &Model, id| m.tasks.get(id).map(|t| (t.state, t.dismissed, t.priority));
+        let first = run(&mut m, r#"{"level":"critical","incident_key":"main-red"}"#);
+        assert_eq!(state(&m, first), Some((State::NeedsYou, false, 2)));
+        // Put away; the same level again: the first says it, still put away; the later run done.
+        m.tasks.dismiss(first);
+        let second = run(&mut m, r#"{"level":"critical","incident_key":"main-red","headline":"again"}"#);
+        assert_eq!(state(&m, second).map(|s| s.0), Some(State::Done));
+        assert_eq!(state(&m, first), Some((State::NeedsYou, true, 2)));
+        assert_eq!(
+            m.tasks.get(first).map(|t| t.verdict.as_ref().map(|v| v.headline.clone())),
+            Some(Some("again".into()))
+        );
+        // Held too; higher: back in the inbox, at P1.
+        m.tasks.hold(first);
+        let third = run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
+        assert_eq!(state(&m, third).map(|s| s.0), Some(State::Done));
+        assert_eq!(state(&m, first), Some((State::NeedsYou, false, 1)));
+        // A dip, then the level the user saw again: it stays the highest, nothing brought back.
+        m.tasks.dismiss(first);
+        run(&mut m, r#"{"level":"critical","incident_key":"main-red"}"#);
+        run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
+        assert_eq!(state(&m, first), Some((State::NeedsYou, true, 1)));
+        let level = |m: &Model| m.tasks.get(first).and_then(|t| t.verdict.as_ref().map(|v| v.level));
+        assert_eq!(level(&m), Some(Level::Immediate));
+        // Its own later turn (a reply to the user) that wrote none: the verdict, its key, stay.
+        let again = Action::RoutineVerdict { task: first, text: None, report: None };
+        m.update(again.sent_by(Origin::System));
+        assert_eq!(level(&m), Some(Level::Immediate));
+        // Another key, or none, stands apart.
+        let other = run(&mut m, r#"{"level":"critical","incident_key":"flaky"}"#);
+        let keyless = run(&mut m, r#"{"level":"critical"}"#);
+        // `normal` on the key clears it.
+        let green = run(&mut m, r#"{"level":"normal","incident_key":"main-red"}"#);
+        assert_eq!([first, green].map(|id| state(&m, id).map(|s| s.0)), [Some(State::Done); 2]);
+        assert_eq!([other, keyless].map(|id| state(&m, id).map(|s| s.0)), [Some(State::NeedsYou); 2]);
+    }
+
+    #[test]
+    fn a_routine_lists_five_open_runs_and_folds_the_rest_into_one_row() {
+        use crate::features::{Feature, Features};
+        use crate::layout::Axis;
+        use crate::list::ListRow;
+        use crate::model::{Action, Model, Origin, Section, TasksView};
+        use crate::tasks::{Heading, State};
+        let mut m = Model::default();
+        let other = m.tasks.add("other".into(), 3, State::NeedsYou);
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                let id = m.tasks.add("ci".into(), 3, State::NeedsYou);
+                m.tasks.set_routine(id, "ci");
+                id
+            })
+            .collect();
+        let rows = |m: &Model| m.task_list_rows(TasksView::State, false);
+        let fold = ListRow::RunFold("ci".into());
+        let mut five: Vec<ListRow> = vec![ListRow::Heading(Heading::NeedsYou), ListRow::Task(other)];
+        five.extend(runs[..5].iter().map(|id| ListRow::Task(*id)));
+        five.push(fold.clone());
+        assert_eq!(rows(&m), five);
+        // Drawn: five rows, the fifth with the fold under it; the heading counts all.
+        let section = |m: &Model| m.task_sections(0).remove(0);
+        assert_eq!((section(&m).count, section(&m).rows.len()), (9, 6));
+        let said = section(&m).rows[5].fold.clone().map(|f| (f.routine, f.more, f.open));
+        assert_eq!(said, Some(("ci".into(), 3, false)));
+        // ⌘J never lands on a folded run: the shown ones are put away first.
+        for id in std::iter::once(other).chain(runs[..5].iter().copied()) {
+            assert_eq!(m.next_task(), Some(id));
+            m.tasks.dismiss(id);
+        }
+        // Put away, they free their place: the next three show, nothing folded.
+        assert_eq!(m.next_task(), Some(runs[5]));
+        assert!(!rows(&m).contains(&fold));
+        for id in std::iter::once(other).chain(runs[..5].iter().copied()) {
+            m.tasks.show(id);
+        }
+        // ↵ on the fold unfolds in place, the selection on the fold row, now after the last run.
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.list = rows(&m).iter().position(|row| *row == fold);
+        m.update(Action::ListChoose { axis: Axis::Right });
+        let all = rows(&m);
+        assert_eq!(all.len(), five.len() + 3);
+        assert_eq!(all.last(), Some(&fold));
+        assert_eq!(m.list, Some(all.len() - 1));
+        assert_eq!(section(&m).rows[8].fold.as_ref().map(|f| (f.more, f.open)), Some((3, true)));
+        // Again: folded back. The Project view folds as the State view does.
+        m.update(Action::RoutineFold { name: "CI".into() });
+        assert_eq!(rows(&m), five);
+        let project = m.project_groups(0).remove(0);
+        assert_eq!(project.rows.iter().filter(|row| row.fold.is_some()).count(), 1);
+        assert_eq!(project.rows.len(), 6);
+        // The cap is a heading's: three running leave five under Needs you, nothing folded.
+        for id in &runs[5..] {
+            m.tasks.set_state(*id, State::Running);
+        }
+        assert!(!rows(&m).contains(&fold));
+        // Routines off: every task shows.
+        for id in &runs[5..] {
+            m.tasks.set_state(*id, State::NeedsYou);
+        }
+        let off = Features::all().with(Feature::Routines, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(rows(&m).len(), five.len() + 2);
     }
 
     #[test]
