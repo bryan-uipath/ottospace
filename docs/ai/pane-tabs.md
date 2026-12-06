@@ -245,8 +245,8 @@ never an origin of its own.
      started with no box open, grows nothing. `counts.task_fill_frames`.
 7. Flag on by default; the old top-row tabs and drawer deleted. Split:
    - 7a, as built: the top row's selected workspace is its header, not a tab: its title and
-     badges, no raised fill, no colour line, no divider, no × (⌘⌃W still hides it). The + stays:
-     the one way left to make a blank workspace once the Workspaces section goes.
+     badges, no raised fill, no colour line, no divider, no × (⌘⌃W still hides it). The + stays,
+     with ⌘T at Home, to make a blank workspace once the Workspaces section goes.
    - 7b, as built: the capture key's draft is the new-task box's, as ✎'s (`capture_start`): the box
      opens centred if closed, no bar opens, ↵ after marking is the box with the capture a pill.
    - 7b': the inspector a tab of the focused pane.
