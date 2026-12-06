@@ -8360,6 +8360,19 @@ fn random_actions_keep_the_model_sound_for_long() {
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
 /// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
+
+#[test]
+fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 #[test]
 fn seed_1663_a_pages_devtools_are_not_marked() {
     replay(&[
