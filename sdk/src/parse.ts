@@ -150,8 +150,6 @@ import type {
   AudioProbeReply,
   TraceReply,
   Workbook,
-  WorkbookPane,
-  WorkbookTab,
   Mode,
   Model,
   Pane,
@@ -566,6 +564,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
   if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
+  if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
     if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
@@ -1453,7 +1452,6 @@ function spaceRow(value: unknown, at: string): SpaceRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     glyph: glyph(o.glyph, `${at}.glyph`),
     indicator: oneOf(["idle", "working", "needs_you"] as const, "a space's indicator")(o.indicator, `${at}.indicator`),
-    kept: bool(o.kept, `${at}.kept`),
   };
 }
 
@@ -2163,10 +2161,7 @@ function markInput(value: unknown, at: string): MarkInput {
   if (o.type === "jump") return { type: "jump" };
   if (o.type === "rename") return { type: "rename", mark: num(o.mark, `${at}.mark`), text: str(o.text, `${at}.text`) };
   if (o.type === "set_key") return { type: "set_key", mark: num(o.mark, `${at}.mark`) };
-  if (o.type === "workbook") {
-    const typing = { type: "workbook" as const, workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
-    return o.tab === undefined ? typing : { ...typing, tab: num(o.tab, `${at}.tab`) };
-  }
+  if (o.type === "workbook") return { type: "workbook", workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
   if (o.type === "tab") return { type: "tab", tab: num(o.tab, `${at}.tab`), text: str(o.text, `${at}.text`) };
   if (o.type === "worktree") return { type: "worktree", repo: str(o.repo, `${at}.repo`), text: str(o.text, `${at}.text`) };
   throw wrong(`${at}.type`, "what a mark waits for", o.type);
@@ -2210,35 +2205,10 @@ function closingWorkbook(value: unknown, at: string): { id: number; name: string
 
 function workbook(value: unknown, at: string): Workbook {
   const o = fields(value, at);
-  const pane = (value: unknown, at: string): WorkbookPane => {
-    const p = fields(value, at);
-    const kind = p.kind;
-    if (kind !== "terminal" && kind !== "app" && kind !== "empty" && kind !== "file" && kind !== "explorer") {
-      throw wrong(`${at}.kind`, "a pane's kind", kind);
-    }
-    const read: WorkbookPane = p.app === undefined ? { kind } : { kind, app: str(p.app, `${at}.app`) };
-    if (p.lines !== undefined) read.lines = num(p.lines, `${at}.lines`);
-    if (p.has_command !== undefined) read.has_command = bool(p.has_command, `${at}.has_command`);
-    return read;
-  };
-  const tab = (value: unknown, at: string): WorkbookTab => {
-    const t = fields(value, at);
-    return {
-      title: str(t.title, `${at}.title`),
-      panes: list(pane)(t.panes, `${at}.panes`),
-      summary: str(t.summary, `${at}.summary`),
-      open: bool(t.open, `${at}.open`),
-      tab: orNull(num)(t.tab, `${at}.tab`),
-    };
-  };
   return {
     id: num(o.id, `${at}.id`),
     name: str(o.name, `${at}.name`),
-    panes: list(pane)(o.panes, `${at}.panes`),
-    summary: str(o.summary, `${at}.summary`),
     open: bool(o.open, `${at}.open`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
-    tabs: list(tab)(o.tabs, `${at}.tabs`),
     task: orNull(num)(o.task, `${at}.task`),
   };
 }
@@ -2272,7 +2242,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "keep", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",
@@ -2299,9 +2269,9 @@ function rowMenu(value: unknown, at: string): RowMenu {
   };
 }
 
-function workbookOffer(value: unknown, at: string): "deleted" | "updated" | "closed" {
-  if (value === "deleted" || value === "updated" || value === "closed") return value;
-  throw wrong(at, "deleted, updated or closed", value);
+function workbookOffer(value: unknown, at: string): "closed" {
+  if (value === "closed") return value;
+  throw wrong(at, "closed", value);
 }
 
 function copyAsk(value: unknown, at: string): CopyAsk {
@@ -2492,7 +2462,11 @@ function comment(value: unknown, at: string): Comment {
     const l = fields(value, at);
     return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
   };
-  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
+  return {
+    outline: orNull(outline)(o.outline, `${at}.outline`),
+    reading: bool(o.reading, `${at}.reading`),
+    building: bool(o.building, `${at}.building`),
+  };
 }
 
 function axMode(value: unknown, at: string): AxMode {
@@ -2501,8 +2475,8 @@ function axMode(value: unknown, at: string): AxMode {
     const a = fields(value, at);
     const by = a.by;
     if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
-    const reason = (value: unknown, at: string): "sneak" => {
-      if (value === "sneak") return value;
+    const reason = (value: unknown, at: string): "sneak" | "comment" => {
+      if (value === "sneak" || value === "comment") return value;
       throw wrong(at, "a reason", value);
     };
     return {

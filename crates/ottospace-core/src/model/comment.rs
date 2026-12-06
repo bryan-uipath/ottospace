@@ -5,8 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 use super::{Action, Effect, Model};
 use crate::ax::{Frame, Node};
+use crate::ax_mode::Family;
 use crate::block::Pick;
 use crate::capture::{MAX_MATERIALS, Source};
 use crate::features::Feature;
@@ -27,6 +30,10 @@ pub struct ScreenWindow {
     pub source: Source,
     /// The window rules say to leave it alone: never read or picked.
     pub ignored: bool,
+    /// What its app is built with: an Electron or Chromium one shows its full tree only once asked
+    /// (`crate::ax_mode`).
+    #[serde(default)]
+    pub family: Family,
 }
 
 /// The block outlined, for the state and the overlay: where and what, never its text.
@@ -45,6 +52,9 @@ pub struct Comment {
     pub outline: Option<Outline>,
     /// The window under the pointer has no tree yet: it is being read.
     pub reading: bool,
+    /// The window under the pointer is of an app building its full accessibility tree, asked by
+    /// ottospace (`crate::ax_mode`): it is read again once built.
+    pub building: bool,
     /// The window under the pointer, and its tree once read (`truncated`: cut by the reader's limits).
     #[serde(skip)]
     pub(crate) under: Option<ScreenWindow>,
@@ -64,6 +74,10 @@ pub struct Comment {
     pub(crate) word: String,
     #[serde(skip)]
     pub(crate) images: bool,
+    /// Each app whose window the pointer went over (not one the rules ignore), by process: its
+    /// name, bundle and family. Each is a reason for its accessibility mode while the mode lasts.
+    #[serde(skip)]
+    pub(crate) apps: BTreeMap<i32, (String, Option<String>, Family)>,
 }
 
 impl Comment {
@@ -109,6 +123,9 @@ impl Model {
                     if let Some(w) = window.as_ref().filter(|w| !w.ignored) {
                         comment.read += 1;
                         effects.push(Effect::CommentRead { window: w.id, pid: w.pid, read: comment.read });
+                        if let Source::App { name, bundle, .. } = &w.source {
+                            comment.apps.insert(w.pid, (name.clone(), bundle.clone(), w.family));
+                        }
                     }
                 }
                 comment.under = window;
@@ -149,6 +166,18 @@ impl Model {
         self.capture_block(taken, (comment.draft, comment.word), comment.images, effects);
     }
 
+    /// `pid`'s accessibility mode filled its tree: the window under the pointer, if its, is read
+    /// again (Slack's conversation, where before the write was one web area).
+    pub(super) fn comment_filled(&mut self, pid: i32, effects: &mut Vec<Effect>) {
+        let Some(comment) = &mut self.comment else { return };
+        let Some(under) = comment.under.as_ref().filter(|under| under.pid == pid && !under.ignored) else { return };
+        let window = under.id;
+        comment.read += 1;
+        (comment.tree, comment.reading) = (None, true);
+        comment.repick();
+        effects.push(Effect::CommentRead { window, pid, read: comment.read });
+    }
+
     /// With the flag off, or a draft in the bar, there is no comment mode.
     pub(super) fn settle_comment(&mut self, effects: &mut Vec<Effect>) {
         let off = !self.features.on(Feature::CommentAnywhere) || self.bar_draft().is_some();
@@ -179,7 +208,14 @@ mod tests {
 
     fn window(id: u32, ignored: bool) -> ScreenWindow {
         let source = Source::App { name: "Chat".into(), bundle: None, title: "#general".into() };
-        ScreenWindow { id, pid: 501, frame: Frame::new(100., 100., 800., 600.), source, ignored }
+        ScreenWindow {
+            id,
+            pid: 501,
+            frame: Frame::new(100., 100., 800., 600.),
+            source,
+            ignored,
+            family: Family::AppKit,
+        }
     }
 
     fn start() -> Model {

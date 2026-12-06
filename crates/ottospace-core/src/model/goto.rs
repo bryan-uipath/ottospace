@@ -17,14 +17,17 @@ pub const NOT_READ: &str = "git could not list its files";
 
 impl Model {
     /// The places, most recently selected first (`last_spaces`), the one on show last. Then, of
-    /// none selected yet, as their sections list them: the workspaces, each listed checkout, the
-    /// tasks not done (needs-you first).
+    /// none selected yet, as their sections list them: the open workspaces, each listed checkout,
+    /// the tasks not done (needs-you first).
     pub(crate) fn goto_places(&self) -> GoTo {
         let home = self.home.as_deref();
         let current = self.tabs[self.active].space.clone();
         let mut rows: Vec<(PlaceRow, Option<Owner>)> = Vec::new();
         for book in self.workbooks.listed() {
             let of = self.workbooks.space_of(&Owner::Workbook { id: book.id });
+            if !self.spaces.iter().any(|space| space.of == of) {
+                continue;
+            }
             let detail = book.worktree.as_deref().map(|folder| short(home, folder)).unwrap_or_default();
             let (name, folder) = (book.name.clone(), book.worktree.clone());
             rows.push((PlaceRow { place: Place::Workspace(book.id), name, detail, folder, current: false }, Some(of)));
@@ -77,7 +80,7 @@ impl Model {
     /// clicked, a task's conversation opens.
     fn goto_go(&mut self, place: Place, effects: &mut Vec<Effect>) {
         match place {
-            Place::Workspace(id) => self.workbook_open(id, None, self.home.clone(), effects),
+            Place::Workspace(id) => self.workbook_open(id, effects),
             Place::Checkout(path) => self.act(Action::RepoClick { path, axis: Axis::Right }, effects),
             Place::Task(id) => self.talk_to(Subject::Task(id), false, effects),
         }
