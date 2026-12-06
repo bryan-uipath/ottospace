@@ -14612,6 +14612,42 @@ fn the_working_line_sweeps_a_verb_while_the_agent_thinks() {
     }
 }
 
+/// The working line counts the turn's output tokens: none until a count comes, then its
+/// messages' usage; it goes with the turn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_working_line_counts_the_turns_output_tokens() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let mut fixtures = finish_fixtures();
+    let event = |event: &str| format!(r#"{{"type":"stream_event",{S},"event":{event}}}"#);
+    // The second turn streams, then its one message's usage comes; it runs until stopped.
+    fixtures[1].1 = [
+        event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Working"}}"#),
+        r#"{"_sleep":2}"#.into(),
+        event(r#"{"type":"message_start","message":{"id":"made-up-id","usage":{"output_tokens":1}}}"#),
+        event(r#"{"type":"message_delta","delta":{},"usage":{"output_tokens":4200}}"#),
+    ]
+    .join("\n");
+    let (root, _record, env) = native_setup("tokens", &fixtures, &[]);
+    let otto = launch_env("tokens", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the first reply", |o| (finish(o)["offered"] == true).then_some(()));
+    let working = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["working"].clone();
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("g o enter");
+    let first = otto.wait_for("a working line", |o| Some(working(o)).filter(Value::is_object));
+    assert_eq!(first["tokens"], Value::Null, "none until a count comes: {first}");
+    otto.wait_for("the turn's tokens", |o| (working(o)["tokens"] == 4200).then_some(()));
+    otto.user_key("escape");
+    otto.user_key("escape");
+    otto.wait_for("the interrupt", |o| working(o).is_null().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Made-up stream-json for Done and Later: a first turn that replies and ends; a second
 /// that works until it is interrupted.
 fn finish_fixtures() -> Vec<(&'static str, String)> {

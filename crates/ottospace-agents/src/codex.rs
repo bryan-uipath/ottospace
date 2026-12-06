@@ -137,6 +137,9 @@ pub struct Codex {
     /// Each `turn/steer` asked, by request id, with its message: refused (the turn ended), the
     /// message starts a turn of its own instead of being lost.
     steers: BTreeMap<i64, Input>,
+    /// The thread's output tokens before this turn's first model request: its own are the rest.
+    /// A sub-agent's thread is not counted: its usage is its own thread's.
+    before: Option<u64>,
 }
 
 impl Codex {
@@ -166,6 +169,7 @@ impl Codex {
             interrupt_pending: false,
             steering: Vec::new(),
             steers: BTreeMap::new(),
+            before: None,
         })
     }
 
@@ -265,6 +269,7 @@ impl Codex {
         match method {
             "turn/started" if ours => {
                 self.turn = params["turn"]["id"].as_str().map(str::to_string);
+                self.before = None;
                 out.events.push(Event::TurnStarted);
                 self.steer_if_pending(out);
                 self.interrupt_if_pending(out);
@@ -295,7 +300,15 @@ impl Codex {
                 let last = &usage["last"];
                 let context =
                     last["inputTokens"].as_u64().zip(last["outputTokens"].as_u64()).map(|(i, o)| i.saturating_add(o));
-                emit.push(Event::Usage { context, window: usage["modelContextWindow"].as_u64(), cost_micro_usd: None });
+                // `total` is the thread's, `last` the latest request's: the turn's is `total` less
+                // what came before its first request.
+                let output = usage["total"]["outputTokens"].as_u64().map(|total| {
+                    let before =
+                        *self.before.get_or_insert(total.saturating_sub(last["outputTokens"].as_u64().unwrap_or(0)));
+                    total.saturating_sub(before)
+                });
+                let window = usage["modelContextWindow"].as_u64();
+                emit.push(Event::Usage { context, window, cost_micro_usd: None, output });
             }
             "thread/compacted" if ours => emit.push(Event::Compaction),
             "error" if ours => emit.push(Event::Error {
@@ -670,6 +683,33 @@ mod tests {
             r#"{{"method":"turn/completed","params":{{"threadId":"{UUID}","turn":{{"id":"t1","status":"interrupted"}}}}}}"#
         ));
         assert_eq!(out.events, [Event::TurnFinished { outcome: Outcome::Interrupted }]);
+    }
+
+    /// A turn's output tokens: the thread's `total` less what came before the turn's first
+    /// request (`total` less `last` then); the next turn counts from its own start.
+    #[test]
+    fn a_turn_counts_its_own_output_tokens() {
+        let mut codex = codex();
+        codex.thread = Some(UUID.into());
+        let start = |turn: &str| {
+            format!(r#"{{"method":"turn/started","params":{{"threadId":"{UUID}","turn":{{"id":"{turn}"}}}}}}"#)
+        };
+        let usage = |last: u64, total: u64| {
+            let usage = json!({"last": {"inputTokens": 10, "outputTokens": last}, "total": {"outputTokens": total}});
+            json!({"method": "thread/tokenUsage/updated", "params": {"threadId": UUID, "tokenUsage": usage}})
+                .to_string()
+        };
+        let output = |out: Output| match &out.events[..] {
+            [Event::Usage { output, .. }] => *output,
+            events => panic!("{events:?}"),
+        };
+        codex.read(&start("t1"));
+        assert_eq!(output(codex.read(&usage(300, 5_300))), Some(300), "5,000 before the turn");
+        assert_eq!(output(codex.read(&usage(200, 5_500))), Some(500), "a second request adds");
+        codex.read(&start("t2"));
+        assert_eq!(output(codex.read(&usage(40, 5_540))), Some(40), "the next turn starts at none");
+        let none = json!({"method": "thread/tokenUsage/updated", "params": {"threadId": UUID, "tokenUsage": {}}});
+        assert_eq!(output(codex.read(&none.to_string())), None, "no total: no count");
     }
 
     /// An answer is `accept` or `decline`: this one action or not, never for the session.

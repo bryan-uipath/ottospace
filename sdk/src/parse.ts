@@ -1580,7 +1580,11 @@ function nativeChat(value: unknown, at: string): NativeChat {
 
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
-  return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+  return {
+    verb: orNull(str)(o.verb, `${at}.verb`),
+    shimmer: bool(o.shimmer, `${at}.shimmer`),
+    tokens: orNull(num)(o.tokens, `${at}.tokens`),
+  };
 }
 
 function chatSummary(value: unknown, at: string): ChatSummary {
