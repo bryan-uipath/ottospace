@@ -27,7 +27,7 @@ webzip="ottospace-$target-web.app.zip"
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=5
+OSI_VERSION=6
 
 tmp=""
 bg=""
@@ -602,10 +602,7 @@ install_build() {
     release_base "$channel" "$ref"
     # Behind a spinner; what went wrong is said after it.
     (
-      # release.yml publishes no web build yet.
-      hint=""
-      if [ "$kind" = web ] && [ "$channel" != main ]; then hint=". Releases have no web build yet: add --lite"; fi
-      fetch "$base/$bfile" "$dl/$bfile" || die "no $kind build at $base (download failed)$hint"
+      fetch "$base/$bfile" "$dl/$bfile" || die "no $kind build at $base (download failed)"
       fetch "$base/$rel_sums" "$dl/SHA256SUMS" || die "download failed: $base/$rel_sums"
       fetch "$base/$need" "$dl/$need" || die "download failed: $base/$need"
       if [ "$kind" = web ]; then

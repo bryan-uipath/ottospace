@@ -34,6 +34,9 @@ profile=debug
 [ "${1:-}" = --release ] && profile=release
 cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --features web --bin ottospace \
   --bin ottospace-web-helper
+# As bundle.sh: the package id ends in the version, e.g. "path+file:///.../crates/ottospace#0.1.0".
+version="$(cargo pkgid -p ottospace)"
+version="${version##*[#@]}"
 # Where cargo built: CARGO_TARGET_DIR or cargo config can move it out of ./target.
 target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)"
 app="$target/web/ottospace.app"
@@ -56,7 +59,8 @@ plist() {
   <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace</string>
   <key>CFBundleName</key><string>ottospace</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><$([ "$2" = 1 ] && echo true || echo false)/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>

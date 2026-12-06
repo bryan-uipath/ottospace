@@ -515,7 +515,8 @@ Design note: `docs/ai/attention/plan.md`.
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
-- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh`, GitHub Release.
+- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
+  named as `main-latest`'s: `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
@@ -644,7 +645,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds what
-  `build-web.yml` zips; not in a release.
+  `build-web.yml` and `release.yml` zip.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs

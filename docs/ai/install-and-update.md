@@ -11,7 +11,7 @@ release yet.
 | What is installed by default | Since osi 5, the build with web panes: `ottospace.app` in `~/Applications` and an `ottospace` script in `~/.local/bin` that runs its binary in place. `--lite`: the bare binary, the `.app` only with `--app` |
 | Where `main` builds come from | A rolling prerelease, tag `main-latest`, replaced on every push to `main` that changes more than docs |
 | Where pull request builds come from | Workflow artifacts of `build.yml`, fetched with `gh` |
-| Where releases come from | `release.yml` on a `v*` tag, same four files |
+| Where releases come from | `release.yml` on a `v*` tag, the same files as `main-latest` (lite and web) |
 | Default channel of the one-liner | `main`, until there is a tagged release |
 | State | `~/.ottospace/install/` |
 | Auto-update | None. `osi update` on demand, `osi update --check` to ask |
