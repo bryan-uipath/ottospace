@@ -13003,7 +13003,7 @@ impl Model {
             && self.tab_leaves().iter().any(|panes| panes[..] == [pane])
     }
 
-    /// An empty place that fills its workspace (`surface`) offers its conversation first while it
+    /// An empty place that fills its workspace (`surface`) offers its conversation while it
     /// is closed: ⌘W on it left the workspace empty (task 183). The box at its foot or not.
     pub fn reopens_conversation(&self, surface: crate::empty::Surface) -> bool {
         use crate::empty::Surface;

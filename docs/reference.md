@@ -1235,7 +1235,7 @@ with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing)
 click in an empty pane focuses it. What differs, on purpose: Home has its heading, its tasks and
 its legend; a pane a mark could not fill says why first (and Open *app*, for an app's pane); a
 slot that waits says what for; an app's replaced window offers the new one. A workspace whose task's
-conversation you closed (⌘W) offers it first: Reopen conversation (⌘⇧R). With tabs in panes, a
+conversation you closed (⌘W) offers it, in New task's place: Reopen conversation (⌘⇧R). With tabs in panes, a
 task's workspace emptied by your close stays on show while its task is pending (not done, snoozed
 or held).
 

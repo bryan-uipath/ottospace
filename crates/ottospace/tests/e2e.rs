@@ -431,7 +431,7 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
 }
 
 /// Tabs in panes (`pane_tabs`), task 183: ⌘W on a pending task's only conversation keeps its
-/// workspace, empty, offering it first (⌘⇧R): a click puts it back in a pane. The box at the
+/// workspace, empty, offering it in New task's place (⌘⇧R): a click puts it back in a pane. The box at the
 /// empty place's foot (`place_box`) or not; no agent chip beside the header.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

@@ -376,12 +376,15 @@ impl Workspace {
     }
 
     /// `hints` less New task where the box is at the place's foot: it says the same. A closed
-    /// conversation of the workspace first (`Model::reopens_conversation`).
+    /// conversation of the workspace in New task's place, before it (`Model::reopens_conversation`).
     fn foot_hints(&self, hints: &[empty::Hint], floor: Floor, surface: Surface) -> Vec<empty::Hint> {
         let foot = self.has_foot(floor);
-        let talk = self.model.reopens_conversation(surface);
-        let rest = hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask));
-        talk.then_some(empty::Hint::Conversation).into_iter().chain(rest).collect()
+        let mut hints: Vec<_> = hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask)).collect();
+        if self.model.reopens_conversation(surface) {
+            let at = hints.iter().position(|hint| *hint == empty::Hint::NewTask).unwrap_or(hints.len());
+            hints.insert(at, empty::Hint::Conversation);
+        }
+        hints
     }
 
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
