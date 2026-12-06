@@ -11131,7 +11131,10 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
-    let otto = Otto::launch_with("rail-more", &[SKILLS, ("OTTOSPACE_E2E_WINDOW", "1024x240")]);
+    // Skills shows while a home is named for it: the shots' made-up one.
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/skills/user");
+    let skills = ("OTTOSPACE_SKILLS_HOME", skills.to_str().unwrap());
+    let otto = Otto::launch_with("rail-more", &[SKILLS, skills, ("OTTOSPACE_E2E_WINDOW", "1024x240")]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
     let rails: Vec<String> =
@@ -11176,7 +11179,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     drop(otto);
 
     // At CI's size the tools are drawn whole.
-    let otto = Otto::launch_with("rail-whole", &[SKILLS, ("OTTOSPACE_E2E_WINDOW", "1024x674")]);
+    let otto = Otto::launch_with("rail-whole", &[SKILLS, skills, ("OTTOSPACE_E2E_WINDOW", "1024x674")]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.wait_for("the tools drawn", |o| o.control_opt("rail:skills"));
     assert!(otto.control_opt("rail:more").is_none());
