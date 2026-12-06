@@ -7558,6 +7558,40 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Comment mode over an Electron app's window (Slack's), with `ax_mode`: its tree is one web area
+/// until its accessibility mode is on; the mode goes on, the window is read again once it fills,
+/// and a message is outlined; the mode ends and it goes off.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() {
+    let home = user_folder("comment-electron", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere,ax_mode")];
+    let otto = Otto::launch_with("comment-electron", &env);
+    let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
+    // Before the write: the window and one web area, as Slack shows it.
+    let thin = json!({"role": "AXWindow", "frame": frame, "children": [
+        {"role": "AXGroup", "frame": {"x": 100, "y": 100, "w": 800, "h": 600}}]});
+    let message = |y: f64| json!({"role": "AXGroup", "frame": {"x": 100, "y": y, "w": 800, "h": 60}});
+    let full = json!({"role": "AXWindow", "frame": frame, "children": [
+        {"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400}, "children": [message(140.0), message(200.0)]}]});
+    let window = json!({"id": 4243, "frame": frame, "app": "Made-up Chat", "tree": thin, "filled": full});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    otto.call(json!({"cmd": "comment_input", "input": {"at": [150, 210]}}));
+    let outline = otto.wait_for("a message outlined from the filled tree", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let outline = state["state"]["comment"]["outline"].clone();
+        (outline["frame"]["y"] == 200.0).then_some(state)
+    });
+    let apps = &outline["state"]["ax_mode"]["apps"];
+    assert_eq!((&apps[0]["reasons"], &apps[0]["by"]), (&json!(["comment"]), &json!("ottospace")), "{apps}");
+    let ended = otto.call(json!({"cmd": "comment_input", "input": {"key": "escape"}}));
+    assert_eq!(ended["state"]["ax_mode"]["apps"], json!([]));
+    assert_eq!((ended["counts"]["ax_mode_ons"].as_u64(), ended["counts"]["ax_mode_offs"].as_u64()), (Some(1), Some(1)));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Waits until the capture being annotated has its picture drawn (the bar opens first, then
 /// the pane is drawn beside it and frozen) and its text read. Returns that state.
 fn pictured(otto: &Otto) -> Value {

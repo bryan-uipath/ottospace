@@ -637,6 +637,7 @@ impl AssetSource for Assets {
             "icons/runner-claude.svg" => Some(include_bytes!("../assets/icons/runner-claude.svg")),
             "icons/runner-codex.svg" => Some(include_bytes!("../assets/icons/runner-codex.svg")),
             "icons/bug.svg" => Some(include_bytes!("../assets/icons/bug.svg")),
+            "icons/comment.svg" => Some(include_bytes!("../assets/icons/comment.svg")),
             "icons/flask.svg" => Some(include_bytes!("../assets/icons/flask.svg")),
             _ => None,
         };
@@ -3864,6 +3865,10 @@ impl Workspace {
                     None
                 }
                 Request::CommentFixture { windows } => {
+                    // A made-up Electron window's made-up mode: never a write to a real process.
+                    if windows.iter().any(|w| w.filled.is_some()) {
+                        self.ax_mode_fake(comment::FIXTURE_PID);
+                    }
                     self.comments.fixture = Some(windows);
                     None
                 }
@@ -9797,8 +9802,8 @@ impl Workspace {
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
         let comment = self.comment_button(cx);
-        // 💬's room, and the gap before it.
-        let room = if comment.is_some() { 18. + 12. } else { 0. };
+        // The comment button's room (its 13-point icon and padding), and the gap before it.
+        let room = if comment.is_some() { 21. + 12. } else { 0. };
         let middle =
             kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12. + room;
         let segments = self.status_segments(middle, window, cx);

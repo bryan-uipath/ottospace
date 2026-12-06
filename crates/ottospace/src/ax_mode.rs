@@ -342,6 +342,12 @@ impl Workspace {
         Ok(serde_json::json!({ "ok": true, "pid": pid }))
     }
 
+    /// A test run's made-up process `pid` (`comment_fixture`): its mode off, its tree filling
+    /// after the write; nothing is written to it.
+    pub(crate) fn ax_mode_fake(&mut self, pid: i32) {
+        self.ax_modes.fixtures.insert(pid, Fixture { already: false, filled: true });
+    }
+
     /// The accessibility icon in an app pane's header, while its app's mode is on: ottospace's
     /// (a click turns it off) or already someone's (a click does nothing). None with the flag off.
     pub(crate) fn ax_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {

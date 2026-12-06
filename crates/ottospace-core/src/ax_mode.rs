@@ -1,7 +1,7 @@
 //! The extended accessibility mode (`docs/ai/pick-and-app-profiles.md` §3, §5): an Electron or
 //! Chromium app builds its full accessibility tree only once a client asks, by writing one
-//! attribute on the app. ottospace asks only while a reason holds (now: the user's own sneak mode
-//! on one of the app's panes), never writes over a mode already on, and writes off only what it
+//! attribute on the app. ottospace asks only while a reason holds (the user's own sneak mode on one
+//! of the app's panes, or the user's comment mode over one of its windows), never writes over a mode already on, and writes off only what it
 //! wrote on. What differs between apps is its profile, asked by capability.
 
 use std::collections::BTreeMap;
@@ -19,9 +19,10 @@ pub const USERS_ALONE: &str = "only the user turns an app's accessibility mode o
 pub const ELECTRON_FRAMEWORK: &str = "Electron Framework.framework";
 
 /// What an app is built with, from its bundle's frameworks: the core decides, the platform reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Family {
+    #[default]
     AppKit,
     Electron,
     Chromium,
@@ -108,11 +109,14 @@ pub fn filled(before: usize, now: usize) -> bool {
     now >= before + GROWN
 }
 
-/// Why the mode is on for an app. Slice 1 has one: the user's sneak mode on one of its panes.
+/// Why the mode is on for an app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
+    /// The user's sneak mode on one of its panes.
     Sneak,
+    /// The user's comment mode went over one of its windows, while the mode lasts.
+    Comment,
 }
 
 /// Who has an app's mode on, as far as ottospace knows.
@@ -199,7 +203,8 @@ pub fn tooltip(app: &App) -> String {
     match app.by {
         By::Already => format!("Accessibility already on for {}: not ottospace's", app.app),
         By::Checking | By::Ottospace => {
-            format!("Accessibility on for {}: you are in sneak mode, until it ends. Click to turn it off", app.app)
+            let mode = if app.reasons.contains(&Reason::Sneak) { "sneak" } else { "comment" };
+            format!("Accessibility on for {}: you are in {mode} mode, until it ends. Click to turn it off", app.app)
         }
     }
 }

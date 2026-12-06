@@ -5,9 +5,10 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, AnyView, Context, MouseButton, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgb, rgba,
+    AnyElement, AnyView, Context, MouseButton, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgb, rgba, svg,
 };
 use ottospace_core::ax::{Frame, Node};
+use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
@@ -29,6 +30,10 @@ pub(crate) struct FixtureWindow {
     #[serde(default)]
     pub(crate) title: String,
     pub(crate) tree: Node,
+    /// Its tree once its accessibility mode is on and filled: an Electron app's (Slack's). With
+    /// one the window is an Electron app's, and its made-up mode fills after the write.
+    #[serde(default)]
+    pub(crate) filled: Option<Node>,
 }
 
 /// The user's hand over the panels, in a test run (`comment_input`): the pointer at, a key, a click.
@@ -57,7 +62,7 @@ pub(crate) enum Click {
 }
 
 /// The process a fixture's windows belong to: never ottospace's.
-const FIXTURE_PID: i32 = 1;
+pub(crate) const FIXTURE_PID: i32 = 1;
 
 /// Ticks between two looks at a still pointer: a window may have come or gone under it.
 const LOOK_AGAIN: u32 = 15;
@@ -87,7 +92,7 @@ pub(crate) struct Comments {
 }
 
 impl Workspace {
-    /// 💬: comment mode, as the user's (`origin`). `Err`: why nothing starts.
+    /// The comment button: comment mode, as the user's (`origin`). `Err`: why nothing starts.
     pub(crate) fn comment_start(
         &mut self,
         origin: Origin,
@@ -224,7 +229,8 @@ impl Workspace {
         if let Some(windows) = &self.comments.fixture {
             let w = windows.iter().find(|w| w.id == found.id)?;
             let source = Source::App { name: w.app.clone(), bundle: None, title: w.title.clone() };
-            let under = ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false };
+            let family = if w.filled.is_some() { Family::Electron } else { Family::AppKit };
+            let under = ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false, family };
             self.comments.known = Some(under.clone());
             return Some(under);
         }
@@ -257,8 +263,12 @@ impl Workspace {
     /// reader, answered as `Action::CommentTree`. A failed read answers an empty tree: nothing
     /// to pick, and the mode is not left reading.
     pub(crate) fn comment_read(&mut self, id: u32, pid: i32, read: u64, window: &Window, cx: &mut Context<Self>) {
-        let fixture =
-            self.comments.fixture.as_ref().map(|windows| windows.iter().find(|w| w.id == id).map(|w| w.tree.clone()));
+        // A made-up window's filled tree once its made-up mode filled.
+        let filled = self.model.ax_mode.app(pid).is_some_and(|app| app.filled);
+        let fixture = self.comments.fixture.as_ref().map(|windows| {
+            let w = windows.iter().find(|w| w.id == id)?;
+            Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
+        });
         let session = self.comments.session;
         let work = cx.background_executor().spawn(async move {
             let tree = match fixture {
@@ -336,22 +346,24 @@ impl Workspace {
         .detach();
     }
 
-    /// 💬 in the status bar, while the flag is on: comment mode, as the user's click.
+    /// The comment button in the status bar, while the flag is on: comment mode, as the user's click.
     pub(crate) fn comment_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.on(ottospace_core::features::Feature::CommentAnywhere) {
             return None;
         }
         let on = self.model.comment.is_some();
+        let colour = if on { theme::PRIMARY } else { theme::MUTED };
         let button = div()
             .id("status-comment")
             .relative()
             .flex_none()
+            .flex()
+            .items_center()
             .cursor_pointer()
             .px_1()
             .rounded(px(theme::RADIUS_SM))
-            // An emoji takes no text colour: on, it sits on a tint.
-            .when(on, |button| button.bg(rgba((theme::PRIMARY << 8) | 0x40)))
-            .child("💬")
+            .hover(|button| button.bg(rgb(theme::SELECTED)))
+            .child(svg().path("icons/comment.svg").size(px(13.)).text_color(rgb(colour)))
             .child(self.controls.mark("status:comment"))
             .tooltip(|_, cx| {
                 AnyView::from(cx.new(|_| Tooltip("Comment on any window: pick a block, file a task".into())))
@@ -432,8 +444,8 @@ impl Workspace {
     }
 }
 
-/// A real window found under the pointer: its app's name and bundle, its title (asked with a
-/// short wait), and whether a rule ignores it.
+/// A real window found under the pointer: its app's name, bundle and family, its title (asked with
+/// a short wait), and whether a rule ignores it.
 fn read_under(found: Listed) -> ScreenWindow {
     let (bundle, name) = ax::app_identity(found.pid);
     let name = name.or_else(|| ottospace_mac::capture::name_of(found.pid)).unwrap_or_default();
@@ -452,5 +464,6 @@ fn read_under(found: Listed) -> ScreenWindow {
     };
     let ignored = rules::ignores(&config::live().windows, &window);
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
-    ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored }
+    let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
+    ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family }
 }
