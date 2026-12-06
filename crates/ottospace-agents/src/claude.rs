@@ -137,6 +137,10 @@ impl Tally {
         let event = &record["event"];
         match (record["type"].as_str(), event["type"].as_str()) {
             (Some("stream_event"), Some("message_start")) => {
+                // A stream its agent left unfinished (an API retry) estimates nothing more.
+                if let Some(left) = self.streaming(&parent) {
+                    left.chars = 0;
+                }
                 self.message(&event["message"]["id"], parent, usage(&event["message"]["usage"]))
             }
             (Some("assistant"), _) => {
@@ -157,7 +161,8 @@ impl Tally {
             _ => {}
         }
         let total = self.messages.iter().map(Message::tokens).fold(self.spent, u64::saturating_add);
-        let counted = !self.messages.is_empty() || self.spent > 0;
+        // Nothing said until a count: a message with no usage yet is no `0 tokens`.
+        let counted = total > 0;
         (counted && self.said != Some(total)).then(|| *self.said.insert(total))
     }
 
@@ -169,7 +174,12 @@ impl Tally {
             Some(message) => message.usage = message.usage.max(usage),
             None => {
                 if self.messages.len() == MOST_MESSAGES {
-                    let oldest = self.messages.remove(0);
+                    // The oldest no stream reaches goes (finished, or its agent's on to the next):
+                    // one still streaming awaits its final usage.
+                    let messages = &self.messages;
+                    let past = |at: usize| messages[at + 1..].iter().any(|later| later.parent == messages[at].parent);
+                    let oldest = (0..messages.len()).find(|&at| messages[at].done || past(at)).unwrap_or(0);
+                    let oldest = self.messages.remove(oldest);
                     self.spent = self.spent.saturating_add(oldest.tokens());
                 }
                 self.messages.push(Message { id, parent, usage, chars: 0, done: false });
@@ -1044,6 +1054,8 @@ mod tests {
         };
         let (main, sub) = (None, Some("toolu_1"));
         let lines = [
+            // No usage yet: no `0 tokens`.
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {"id": "m0", "content": []}}),
             start("m1", main, 1),
             delta(main, "thinking_delta", "thinking", 40),
             delta(main, "text_delta", "text", 2),
@@ -1056,9 +1068,19 @@ mod tests {
             start("m2", main, 1),
             json!({"type": "result", "subtype": "success", "is_error": false}),
             start("m3", main, 2),
+            delta(main, "text_delta", "text", 400),
+            // Retried: the stream left unfinished estimates nothing more.
+            start("m4", main, 1),
         ];
         let events = replay(&lines.map(|line| line.to_string()).join("\n"));
-        assert_eq!(outputs(&events), [1, 10, 8, 108, 109, 128, 129, 2], "{events:#?}");
+        assert_eq!(outputs(&events), [1, 10, 8, 108, 109, 128, 129, 2, 100, 3], "{events:#?}");
+
+        // Past `MOST_MESSAGES`, a message still streaming is kept for its final usage.
+        let many = (0..MOST_MESSAGES).map(|n| whole(&format!("w{n}"), main, 1));
+        let lines: Vec<String> =
+            [start("s", sub, 1)].into_iter().chain(many).chain([end(sub, 100)]).map(|line| line.to_string()).collect();
+        let events = replay(&lines.join("\n"));
+        assert_eq!(outputs(&events).last(), Some(&(MOST_MESSAGES as u64 + 100)), "{events:#?}");
     }
 
     /// The CLI's own failures are never silent: an API key's failure names its code, a retry and

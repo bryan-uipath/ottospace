@@ -302,7 +302,9 @@ impl Codex {
                     last["inputTokens"].as_u64().zip(last["outputTokens"].as_u64()).map(|(i, o)| i.saturating_add(o));
                 // `total` is the thread's, `last` the latest request's: the turn's is `total` less
                 // what came before its first request.
-                let output = usage["total"]["outputTokens"].as_u64().map(|total| {
+                // A late update of an earlier turn (its `turnId`) says nothing of this one.
+                let earlier = params["turnId"].as_str().is_some_and(|turn| self.turn.as_deref() != Some(turn));
+                let output = usage["total"]["outputTokens"].as_u64().filter(|_| !earlier).map(|total| {
                     let before =
                         *self.before.get_or_insert(total.saturating_sub(last["outputTokens"].as_u64().unwrap_or(0)));
                     total.saturating_sub(before)
@@ -694,20 +696,21 @@ mod tests {
         let start = |turn: &str| {
             format!(r#"{{"method":"turn/started","params":{{"threadId":"{UUID}","turn":{{"id":"{turn}"}}}}}}"#)
         };
-        let usage = |last: u64, total: u64| {
+        let usage = |turn: &str, last: u64, total: u64| {
             let usage = json!({"last": {"inputTokens": 10, "outputTokens": last}, "total": {"outputTokens": total}});
-            json!({"method": "thread/tokenUsage/updated", "params": {"threadId": UUID, "tokenUsage": usage}})
-                .to_string()
+            let params = json!({"threadId": UUID, "turnId": turn, "tokenUsage": usage});
+            json!({"method": "thread/tokenUsage/updated", "params": params}).to_string()
         };
         let output = |out: Output| match &out.events[..] {
             [Event::Usage { output, .. }] => *output,
             events => panic!("{events:?}"),
         };
         codex.read(&start("t1"));
-        assert_eq!(output(codex.read(&usage(300, 5_300))), Some(300), "5,000 before the turn");
-        assert_eq!(output(codex.read(&usage(200, 5_500))), Some(500), "a second request adds");
+        assert_eq!(output(codex.read(&usage("t1", 300, 5_300))), Some(300), "5,000 before the turn");
+        assert_eq!(output(codex.read(&usage("t1", 200, 5_500))), Some(500), "a second request adds");
         codex.read(&start("t2"));
-        assert_eq!(output(codex.read(&usage(40, 5_540))), Some(40), "the next turn starts at none");
+        assert_eq!(output(codex.read(&usage("t1", 100, 5_600))), None, "a late update of the turn before");
+        assert_eq!(output(codex.read(&usage("t2", 40, 5_640))), Some(40), "the next turn starts at none");
         let none = json!({"method": "thread/tokenUsage/updated", "params": {"threadId": UUID, "tokenUsage": {}}});
         assert_eq!(output(codex.read(&none.to_string())), None, "no total: no count");
     }

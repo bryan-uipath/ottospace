@@ -52,7 +52,7 @@ pub fn line(tool: Option<&str>, since: u64, now: u64, calm: bool) -> String {
 
 /// A token count as Claude Code says it: `999`, `1.2k`, `12k`, `1.2M`. Rounded down: never more
 /// than was spent.
-pub fn tokens(n: u64) -> String {
+fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
         1_000..10_000 => format!("{}.{}k", n / 1_000, n % 1_000 / 100),
@@ -65,8 +65,7 @@ pub fn tokens(n: u64) -> String {
 /// The working line's clock for a turn begun at `since`: `(0:58)`, with its output tokens once
 /// counted: `(0:58 · ↓ 4.2k tokens)`.
 pub fn clock(since: u64, now: u64, tokens: Option<u64>) -> String {
-    let secs = now.saturating_sub(since) / 1000;
-    let time = format!("{}:{:02}", secs / 60, secs % 60);
+    let time = crate::activity::clock(now.saturating_sub(since));
     match tokens {
         Some(n) => format!("({time} · ↓ {} tokens)", self::tokens(n)),
         None => format!("({time})"),
@@ -89,6 +88,7 @@ mod tests {
         assert_eq!(clock(0, 58_900, Some(4_200)), "(0:58 · ↓ 4.2k tokens)");
         assert_eq!(clock(10_000, 0, Some(3)), "(0:00 · ↓ 3 tokens)", "a clock behind starts at none");
         assert_eq!(clock(0, 610_000, Some(0)), "(10:10 · ↓ 0 tokens)");
+        assert_eq!(clock(0, 3_720_000, None), "(1h02)", "the dial's clock from an hour");
     }
 
     #[test]

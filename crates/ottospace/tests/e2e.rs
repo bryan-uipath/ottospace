@@ -14623,7 +14623,7 @@ fn the_working_line_counts_the_turns_output_tokens() {
     // The second turn streams, then its one message's usage comes; it runs until stopped.
     fixtures[1].1 = [
         event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Working"}}"#),
-        r#"{"_sleep":2}"#.into(),
+        r#"{"_sleep":3}"#.into(),
         event(r#"{"type":"message_start","message":{"id":"made-up-id","usage":{"output_tokens":1}}}"#),
         event(r#"{"type":"message_delta","delta":{},"usage":{"output_tokens":4200}}"#),
     ]
@@ -21280,7 +21280,7 @@ fn a_read_flashes_and_a_search_sweeps_then_lights_what_it_found() {
             r#"{"_sleep":4}"#.into(),
             call("r1", "Read", json!({"file_path": app.join("docs/a.md")})),
             result("r1", "ok"),
-            r#"{"_sleep":2}"#.into(),
+            r#"{"_sleep":3}"#.into(),
             call("g1", "Grep", json!({"pattern": "x", "path": app.join("src")})),
             r#"{"_sleep":0.3}"#.into(),
             result("g1", &found),
