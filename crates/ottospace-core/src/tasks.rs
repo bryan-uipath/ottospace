@@ -1076,6 +1076,15 @@ impl Tasks {
         }
     }
 
+    /// Task `id` hidden as task `from` is (snoozed, dismissed), or shown if it is not: a run that
+    /// takes over an alert the user put away. Not the user's move: nothing to undo.
+    pub fn hide_as(&mut self, id: TaskId, from: TaskId) {
+        let Some(hidden) = self.get(from).map(|t| (t.snoozed_until, t.dismissed)) else { return };
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            (task.snoozed_until, task.dismissed) = hidden;
+        }
+    }
+
     /// A snooze, hold or dismiss that changes nothing is no move: `undo` still takes back the
     /// one before it.
     pub fn snooze(&mut self, id: TaskId, until: u64) {

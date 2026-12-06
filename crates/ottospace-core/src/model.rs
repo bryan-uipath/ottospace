@@ -10848,12 +10848,34 @@ impl Model {
             return;
         }
         let verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
-        let normal = verdict.level == Level::Normal;
+        let (level, normal) = (verdict.level, verdict.level == Level::Normal);
+        let earlier = self.open_incident(id, &verdict.incident_key);
         self.tasks.set_verdict(id, verdict);
         self.tasks.set_report(id, report);
+        // One open task a key: this run takes over its alert, put away as it was unless higher.
+        for (prev, prev_level) in earlier {
+            if !normal && level.rank() <= prev_level.rank() {
+                self.tasks.hide_as(id, prev);
+            }
+            self.verdict_done(prev, effects);
+        }
         if normal {
             self.verdict_done(id, effects);
         }
+    }
+
+    /// The open runs of run `id`'s routine with incident `key` (none: no key), newest last, with
+    /// their levels.
+    fn open_incident(&self, id: TaskId, key: &str) -> Vec<(TaskId, crate::routines::Level)> {
+        let routine = self.tasks.get(id).and_then(|t| t.routine.clone());
+        let Some(routine) = routine.filter(|_| !key.is_empty()) else { return Vec::new() };
+        let same = |t: &&Task| {
+            // Dismissed or snoozed, still open: put away, not done.
+            let open = !matches!(t.state, State::Done | State::Cleaned);
+            t.id != id && open && t.routine.as_deref() == Some(routine.as_str())
+        };
+        let keyed = |t: &Task| Some((t.id, t.verdict.as_ref().filter(|v| v.incident_key == key)?.level));
+        self.tasks.list.iter().filter(same).filter_map(keyed).collect()
     }
 
     /// `routines.json` as the model holds it.

@@ -2472,6 +2472,8 @@ const MAKERS: &[Make] = &[
             Some(r#"{"severity":"critical","summary":"Red. Again."}"#),
             Some(r#"{"level":"immediate","evidence":["5xx 9% vs 0.1%"]}"#),
             Some(r#"{"level":"later"}"#),
+            Some(r#"{"level":"critical","incident_key":"main-red"}"#),
+            Some(r#"{"level":"normal","incident_key":"main-red"}"#),
             Some("not json"),
         ]);
         let report = g.rng.pick(&[None, Some(Report::Html), Some(Report::Markdown)]);
@@ -6681,9 +6683,15 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    // Or a run's own `normal` verdict, read by ottospace: it is done.
+                    // Or a run's own `normal` verdict, read by ottospace: it is done. Or an earlier run
+                    // of its routine whose incident it takes over.
+                    let routine = |id: TaskId| m.tasks.get(id).and_then(|t| t.routine.clone());
+                    let over = |t: TaskId| match task {
+                        Subject::Task(other) => routine(*other).is_some() && routine(*other) == routine(t),
+                        _ => false,
+                    };
                     let done = origin == Origin::System
-                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task);
+                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task || over(*t));
                     ensure!(
                         (user || done) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"

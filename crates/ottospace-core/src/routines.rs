@@ -223,6 +223,16 @@ impl Level {
             Level::Unassessed => "unassessed",
         }
     }
+
+    /// How much it needs the user, for "a higher level": `normal` least, `immediate` most.
+    pub fn rank(self) -> u8 {
+        match self {
+            Level::Normal => 0,
+            Level::Unassessed => 1,
+            Level::Critical => 2,
+            Level::Immediate => 3,
+        }
+    }
 }
 
 /// A run's folder in `<home>/runs`, where its agent writes `$OTTO_VERDICT` and its report: by
@@ -1101,6 +1111,46 @@ mod tests {
         assert_eq!(m.focused, viewer);
         // Only the user asks.
         assert_eq!(m.refusal(&ask, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
+    fn a_later_run_on_an_incident_takes_it_over_and_only_a_higher_level_brings_it_back() {
+        use crate::model::{Action, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        // A run of `ci` whose turn ended, its verdict `text` read.
+        let run = |m: &mut Model, text: &str| {
+            let id = m.tasks.add("ci".into(), 3, State::NeedsYou);
+            m.tasks.set_routine(id, "ci");
+            let read = Action::RoutineVerdict { task: id, text: Some(text.into()), report: None };
+            m.update(read.sent_by(Origin::System));
+            id
+        };
+        let state = |m: &Model, id| m.tasks.get(id).map(|t| (t.state, t.dismissed));
+        let red = r#"{"level":"critical","incident_key":"main-red"}"#;
+        let first = run(&mut m, red);
+        assert_eq!(state(&m, first), Some((State::NeedsYou, false)));
+        // The user puts it away; the same level again: one open task, still put away.
+        m.tasks.dismiss(first);
+        let second = run(&mut m, red);
+        assert_eq!(state(&m, first), Some((State::Done, true)));
+        assert_eq!(state(&m, second), Some((State::NeedsYou, true)));
+        // Snoozed, then higher: back in the inbox.
+        m.tasks.snooze(second, u64::MAX);
+        let third = run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
+        assert_eq!(state(&m, second).map(|s| s.0), Some(State::Done));
+        let shown = m.tasks.get(third).map(|t| (t.state, t.dismissed, t.snoozed_until));
+        assert_eq!(shown, Some((State::NeedsYou, false, None)));
+        // Another key, or none, stands apart.
+        let other = run(&mut m, r#"{"level":"critical","incident_key":"flaky"}"#);
+        let keyless = run(&mut m, r#"{"level":"critical"}"#);
+        assert_eq!(state(&m, third).map(|s| s.0), Some(State::NeedsYou));
+        // `normal` on the key closes it.
+        let green = run(&mut m, r#"{"level":"normal","incident_key":"main-red"}"#);
+        assert_eq!([third, green].map(|id| state(&m, id).map(|s| s.0)), [Some(State::Done); 2]);
+        assert_eq!([other, keyless].map(|id| state(&m, id).map(|s| s.0)), [Some(State::NeedsYou); 2]);
     }
 
     #[test]

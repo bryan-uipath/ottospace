@@ -63,7 +63,8 @@ Slices, each behind the `routines` flag, each shippable:
 | 3c. Pause all, Stop | Built | |
 | 4a. Verdicts | Built | |
 | 4b-1. Reports opened: Markdown in a viewer, HTML in the browser | Built | |
-| 4b-2. Incident keys, five-open cap, a higher level back; HTML in a web pane | Planned | |
+| 4b-2. Incident keys, a higher level back | Built | |
+| 4b-3. Five-open cap; HTML in a web pane | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -192,12 +193,19 @@ Known gaps, none blocking:
 | Found | With the verdict (`RoutineVerdictRead`), the shell looks for `report.html`, then `report.md`, in the run's folder: a plain file with something in it, no link (`routines::report_found`), and answers it in `RoutineVerdict { report }`. Kept on the task (`Task::report`); the state's `routines_bar.rows[].run.report` |
 | Opened | The row's ▤ (sneak label `routine-report:<row>`) while a run of it has one: `Action::RoutineReport { name }` (the user's alone) opens the latest run's that wrote one (`Model::routine_report`: a run at work hides none), done or not, taking nothing up again; `Effect::OpenReport`, its path checked again. Markdown: a viewer beside the focused pane, the same one again on the next ▤ (`OpenFile` with `reuse`, as the user's). HTML: the default browser, not the app for `.html` files (`open_in_browser`); a test run opens none and counts it (`counts.report_opens`) |
 
-### Next: slice 4b-2, alerts
+**Slice 4b-2: incident keys.**
 
+| Rule | As built |
+|---|---|
+| One open a key | A verdict with an `incident_key` (`Model::open_incident`): each open run of its routine on that key (not done or cleaned; dismissed or snoozed counts) goes to done (`verdict_done`), and this run carries the alert: its conversation, report and verdict. Another key, or none, stands apart |
+| Put away | The run that takes over is put away as the one before it was (`Tasks::hide_as`: snoozed, dismissed), unless its level is higher (`Level::rank`: normal, unassessed, critical, immediate): then it is back in the inbox. Not the user's move: nothing to undo |
+| Cleared | `normal` on the key: the open run and this one both done |
+
+### Next: slice 4b-3
+
+- At most five open a routine, the rest folded into one "and N more" row.
 - HTML reports in a web pane under a `reports` profile with no logins, only the run's own checked
   path; the browser stays for a build without web panes.
-- Incident keys (one open task per key), at most five open a routine, a higher level bringing back
-  a dismissed or snoozed run.
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).
