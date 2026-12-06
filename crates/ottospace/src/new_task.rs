@@ -818,7 +818,7 @@ impl Workspace {
             .relative()
             .w_full()
             .occlude()
-            .child(self.new_task_body(cx))
+            .child(self.centred_body(cx))
             .child(self.controls.mark("new-task-centred"))
             .child(crate::mark(&self.marks, crate::Mark::CentredBox));
         // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
@@ -829,6 +829,16 @@ impl Workspace {
             spread_radius: px(0.),
         };
         div().w(width).rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
+    }
+
+    /// The centred box's body: its line, or with tabs in panes (no drawer) the editor while ⌃G has it.
+    fn centred_body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let compose =
+            self.model.editing.as_ref().is_some_and(|e| e.target == ottospace_core::model::editor::Target::Compose);
+        if self.model.editor_shown() && compose {
+            return div().h(px(360.)).flex().flex_col().child(self.editor_body(cx)).into_any_element();
+        }
+        self.new_task_body(cx).into_any_element()
     }
 
     /// The new-task state's box (or, closed, the line to open it), under the line that says where it goes.

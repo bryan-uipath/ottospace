@@ -560,6 +560,10 @@ impl Model {
         self.push_tab_of(Owner::Decisions);
         let pane = self.add(Kind::Decision, None, Axis::Right);
         effects.push(Effect::Opened(pane));
+        // Tabs in panes: the card alone; ⌘L splits its conversation beside it (`settle_talk_pane`).
+        if let Some(talk) = self.talk.as_mut().filter(|_| self.features.on(crate::features::Feature::PaneTabs)) {
+            (talk.open, talk.keys) = (false, false);
+        }
         let tab = self.tabs[self.active].id;
         // The agents' questions in focus first (all, with no focus set); then the week's card;
         // triage as one card; then the questions out of focus.
@@ -600,6 +604,17 @@ impl Model {
         let run = self.decisions.take();
         let (from, task) = (run.as_ref().and_then(|run| run.from), run.and_then(|run| run.task));
         // A pane the person added stays on show, its tab a workspace's now: nothing moves under them.
+        // The card's conversation beside it (tabs in panes) is no pane the person added: it closes, the talk kept.
+        let talks: Vec<PaneId> = self.tabs.iter().position(|t| t.space == Owner::Decisions).map_or(Vec::new(), |at| {
+            let panes = self.tab_panes().get(at).cloned().unwrap_or_default();
+            let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
+            self.with_stacked(panes).into_iter().filter(talk).collect()
+        });
+        let kept = self.talk.clone();
+        for id in talks {
+            self.close_pane(id, effects);
+        }
+        self.talk = kept;
         let card = |id: &PaneId| self.pane(*id).is_some_and(|p| p.kind == Kind::Decision);
         let at = self.tabs.iter().position(|t| t.space == Owner::Decisions);
         let added =
@@ -1039,6 +1054,40 @@ mod tests {
         let Key::Act(close) = m.decision_key("escape", Mods::default(), 0) else { panic!() };
         m.update(close);
         assert!(m.decisions.is_none() && !on_show(&m));
+    }
+
+    /// Tabs in panes: Decisions opens on its card alone; ⌘L splits the card's conversation
+    /// beside it, never behind it; Decisions' end closes it, the talk going on in its workspace.
+    #[test]
+    fn with_tabs_in_panes_the_cards_conversation_splits_beside_the_card() {
+        let (mut m, ..) = two();
+        m.update(Action::SetFeatures {
+            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
+        });
+        let talks = |m: &Model| {
+            let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+            shown
+                .into_iter()
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. })))
+                .count()
+        };
+        m.update(Action::DecisionsOpen);
+        let card = m.decisions.as_ref().map(|run| run.pane);
+        assert_eq!((talks(&m), m.focused), (0, card), "the card alone");
+        m.update(Action::TalkKeys { on: true });
+        let leaves = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        assert_eq!((leaves.len(), talks(&m), leaves.first().copied()), (2, 1, card), "beside the card");
+        assert!(m.stack_of(card.unwrap_or_default()).is_none(), "not behind it");
+        // Esc on the card ends Decisions: the conversation goes on in its task's workspace.
+        if let Some(card) = card {
+            m.update(Action::Focus { pane: card });
+        }
+        let task = m.decision_card().map(|(task, _)| Subject::Task(task));
+        m.update(Action::DecisionsClose);
+        assert!(m.decisions.is_none() && !on_show(&m));
+        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), task);
+        assert_eq!(talks(&m), 1, "in its workspace");
+        assert!(m.panes.iter().all(|p| p.kind != Kind::Decision));
     }
 
     #[test]

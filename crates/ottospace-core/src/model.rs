@@ -6771,7 +6771,13 @@ impl Model {
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
-        if origin != Origin::User && self.drawer_collapsed() && !self.drawer_opens() && self.welcome() {
+        // No drawer with tabs in panes.
+        if origin != Origin::User
+            && self.drawer_collapsed()
+            && !self.drawer_opens()
+            && self.welcome()
+            && !self.tools_left()
+        {
             self.folded = Some(rail::Folded::Box);
         }
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
@@ -9895,7 +9901,9 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject));
+        // Tabs in panes: Home and Decisions hold no conversation pane, so a session gets a space of its own.
+        let paneless = self.features.on(Feature::PaneTabs) && matches!(self.space(), Owner::Home | Owner::Decisions);
+        let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject)) && !paneless;
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
         } else if !card {
@@ -10151,6 +10159,10 @@ impl Model {
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away.
+        // Tabs in panes: no drawer, so a client's box and the editor's are centred too.
+        if self.tools_left() {
+            return self.compose_host() == Some(Host::Drawer) && !self.pen_marking();
+        }
         let drawers = self.edits_compose() || self.welcome() || self.pen_marking();
         self.compose_centred && self.compose_host() == Some(Host::Drawer) && !drawers
     }
@@ -21027,6 +21039,22 @@ mod tests {
         m.update(Action::SessionAdopt { runner: "claude".into(), id: "h".into() });
         assert!(m.glance.is_none() && m.tasks.adopted("claude", "h"));
         assert!(m.talk.as_ref().is_some_and(|t| t.task.task().is_some()), "its task's conversation");
+    }
+
+    /// Tabs in panes: Home holds no conversation pane, so a terminal session opened at Home has a
+    /// space of its own, its conversation a pane there; in a workspace it is still looked at in place.
+    #[test]
+    fn with_tabs_in_panes_a_session_opened_at_home_gets_a_space_of_its_own() {
+        let now = 100 * sessions::QUIET_MS;
+        let mut m = cards_model(now);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
+        m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "h".into() });
+        let shown = Subject::Session { runner: "claude".into(), id: "h".into() };
+        assert!(m.glance.is_none() && *m.space() == Owner::of(&shown), "{:?}", m.space());
+        assert!(m.talk_pane(&shown).is_some(), "its conversation a pane");
     }
 
     /// What ends a session looked at in place, besides another space: a client tracking it (the
