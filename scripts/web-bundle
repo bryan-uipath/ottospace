@@ -28,6 +28,11 @@ if [ -z "${CEF_PATH:-}" ]; then
     mv "$tmp/$name" "$CEF_PATH"
   fi
 fi
+# Another CEF builds, then aborts at launch ("unsupported CEF API version"): its CEF_VERSION must be the archive's.
+want="${name#cef_binary_}"
+want="${want%_macos*}"
+got="$(sed -n 's/^#define CEF_VERSION "\(.*\)"$/\1/p' "$CEF_PATH/include/cef_version.h" 2>/dev/null || true)"
+[ "$got" = "$want" ] || { echo "web-bundle: CEF_PATH $CEF_PATH is CEF ${got:-unknown}, not $want" >&2; exit 1; }
 export CEF_PATH
 
 profile=debug
