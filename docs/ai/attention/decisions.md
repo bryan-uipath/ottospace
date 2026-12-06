@@ -155,7 +155,7 @@ Nothing on screen. `ottospace-core/src/model/decisions.rs`.
 - To open it: the palette's "Decisions" and **⌘J** under the flag. ⌘J is next task today
   (`keymap()`, #340); under the flag it opens Decisions first, else the next task: one rule. ⌘⇧N is
   untouched here (the quick task and note take it in their own work).
-- e2e, under `OTTOSPACE_FEATURES=decisions`: two waiting tasks → open → answer → next → closes;
+- e2e: two waiting tasks → open → answer → next → closes;
   skip; later; a client is refused. A `scripts/shots/` scenario with made-up tasks.
 - Docs: `docs/reference.md`, the cheat sheet, `site/docs.html`, each as behind the flag.
 

@@ -2,7 +2,6 @@
 # window: `app_fixture` makes app panes with none. Every app pane is at the default (See and act:
 # amber, the pane's header line too) for every task: in a workspace no task works in, the user's
 # pick (Mail) and a client's (Notes) alike.
-{"env":{"OTTOSPACE_FEATURES":"agent_mode"}}
 {"cmd":"app_fixture","name":"Calendar","user":true}
 {"shot":"no-task"}
 {"cmd":"task_add","title":"Plan the launch","state":"running"}

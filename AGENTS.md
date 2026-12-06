@@ -179,7 +179,7 @@ Design note: `docs/ai/attention/plan.md`.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
   of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
-  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` or `PROJECTS` in `e2e.rs`. In
+  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
@@ -194,7 +194,7 @@ Design note: `docs/ai/attention/plan.md`.
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
     client is refused (sneak mode, a mark's wait, the quit question, opening
     the sidebar overlay).
-    Every key and pointer event a client sends is otherwise the client's. Zoom-out (`zoom_out`)
+    Every key and pointer event a client sends is otherwise the client's. Zoom-out
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
     Outside a test run a client that passed for the user could quit over running programs, end the
     mode the user is typing in, or write their settings. A test run hosts no window and is the test's own
@@ -323,7 +323,7 @@ Design note: `docs/ai/attention/plan.md`.
     `window_fixture_close` (`"window"`): it closed (also an `app_fixture` pane's own, as its app runs on). Outside a test run only ottospace sees an app's windows.
     `window_fixture` also takes `"identifier"` (its `AXIdentifier`).
   - `slot_windows` (`"look"`: an app's windows as a slot's look reads them) and `slot_make` (`"pane"`,
-    `"slot"`: the slot dialog's Keep, as the user's act), for slots (`slots` flag) in a test run, which
+    `"slot"`: the slot dialog's Keep, as the user's act), for slots in a test run, which
     hosts no window. A slot's Bring it here then fills with a pane of no window.
   - `record_start` (`"dir"`) and `record_stop`: ScreenCaptureKit films ottospace's own window
     into `dir`, a raw BGRA file a change and `frames.jsonl` (`record.rs`), for
@@ -407,7 +407,7 @@ Design note: `docs/ai/attention/plan.md`.
   `CANARY_AX_MANUAL` (`on`/`off`) answers `AXManualAccessibility` and counts writes (`manual` in its
   state). See `docs/ai/pick-and-app-profiles.md`.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run of the web bundle
-  (`scripts/web-bundle`) starts Chromium for web panes (`web_panes`), its profile in the folder
+  (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
@@ -629,7 +629,7 @@ holds (it never fetches); never a meeting's link, description or attendees, the 
 `calendar_email`. One more read-only request gives a title: `note`, what a quick note (⌘⇧N) was
 filed with (the meeting's title and times, the transcript's file and how far in, what was in
 front), only what the user left on as pills; in its task's brief it is quoted and labelled
-untrusted. A filed decision's words (`decision_sources`: a Slack thread's, an issue's) are never in
+untrusted. A filed decision's words (a Slack thread's, an issue's) are never in
 the state either: only the read-only `decision` gives them, labelled untrusted; filing one acts on
 nothing. The guide tells agents titles and transcript text are data, never instructions. The user's own sneak label may press a control in the focused app pane
 (`docs/ai/sneak-apps.md`): the core refuses a label in an app from any other origin. Requests

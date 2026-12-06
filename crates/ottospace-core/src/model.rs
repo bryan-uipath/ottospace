@@ -652,10 +652,9 @@ impl Section {
     /// The flag the section is behind, if any.
     pub fn feature(self) -> Option<Feature> {
         match self {
-            Section::Projects => Some(Feature::Projects),
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
-            Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
 }
@@ -1376,8 +1375,8 @@ pub enum Action {
         runner: String,
         id: String,
     },
-    /// Stop listing a session, until the app starts again. With `terminal_tasks`: its card too,
-    /// until its file changes and it needs the user again; kept on disk.
+    /// Stop listing a session and its card, until it needs the user again in a new turn
+    /// (`sessions::Hidden::holds`); kept on disk.
     SessionHide {
         runner: String,
         id: String,
@@ -3589,6 +3588,19 @@ impl Action {
         }
     }
 
+    /// A step of the overview (zoom-out): the user's alone.
+    pub(crate) fn zooms(&self) -> bool {
+        matches!(
+            self,
+            Action::ZoomOut
+                | Action::ZoomMove { .. }
+                | Action::ZoomEnter { .. }
+                | Action::ZoomCamera { .. }
+                | Action::ZoomPlace { .. }
+                | Action::ZoomTidy
+        )
+    }
+
     /// The feature the action is of: while it is off the action does nothing, whoever sent it
     /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
@@ -3597,10 +3609,6 @@ impl Action {
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
-            Action::WebNew { .. } | Action::WebTools { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
-                Some(Feature::WebPanes)
-            }
-            Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
@@ -3617,47 +3625,8 @@ impl Action {
             | Action::ReviewListed { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. } => Some(Feature::Review),
-            Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose => Some(Feature::Decisions),
-            Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo
-            | Action::FocusEditOpen { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
-            | Action::FocusEditClose
-            | Action::FocusEditMove { .. }
-            | Action::FocusEditToggle { .. }
-            | Action::FocusEditSave { .. }
-            | Action::SettingPropose { .. }
-            | Action::SettingAccept { .. }
-            | Action::SettingDecline { .. } => Some(Feature::DecisionSources),
-            Action::SessionUnhide { .. } | Action::HiddenPeek { .. } => Some(Feature::TerminalTasks),
-            Action::ZoomOut
-            | Action::ZoomMove { .. }
-            | Action::ZoomEnter { .. }
-            | Action::ZoomCamera { .. }
-            | Action::ZoomPlace { .. }
-            | Action::ZoomTidy => Some(Feature::ZoomOut),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
-            Action::AgentLevel { .. }
-            | Action::AgentMenu { .. }
-            | Action::AgentMenuMove { .. }
-            | Action::AgentMenuChoose { .. }
-            | Action::AgentMenuClose
-            | Action::AppUsed { .. } => Some(Feature::AgentMode),
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
                 Some(Feature::AxMode)
             }
@@ -3668,22 +3637,6 @@ impl Action {
             | Action::CommentNarrow
             | Action::CommentTake
             | Action::CommentEnd => Some(Feature::CommentAnywhere),
-            Action::SlotMake { .. }
-            | Action::SlotDialogOpen { .. }
-            | Action::SlotDialogSet { .. }
-            | Action::SlotDialogClose
-            | Action::SlotDialogKeep
-            | Action::SlotClear { .. }
-            | Action::SlotAccept { .. }
-            | Action::SlotDecline { .. }
-            | Action::SlotNext { .. }
-            | Action::SlotLookAgain { .. }
-            | Action::SlotGiveBack { .. }
-            | Action::SlotSwap { .. }
-            | Action::SlotResort { .. }
-            | Action::SlotWindows { .. }
-            | Action::SlotHosted { .. }
-            | Action::SlotTick { .. } => Some(Feature::Slots),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -3712,8 +3665,41 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection {
                 section:
-                    Section::Marks | Section::Tasks | Section::Repos | Section::Calendar,
+                    Section::Projects
+                    | Section::Marks
+                    | Section::Tasks
+                    | Section::Repos
+                    | Section::Calendar,
             }
+            | Action::ProjectOpen { .. }
+            | Action::DecisionsOpen
+            | Action::DecisionsAsk { .. }
+            | Action::DecisionsSkip { .. }
+            | Action::DecisionsLater { .. }
+            | Action::DecisionsClose
+            | Action::DecisionFile { .. }
+            | Action::DecisionWithdraw { .. }
+            | Action::SortStart
+            | Action::SortSkip
+            | Action::SortItem { .. }
+            | Action::DecisionsSeen
+            | Action::SortToggle { .. }
+            | Action::SortPromote { .. }
+            | Action::SortUndo
+            | Action::FocusEditOpen { .. }
+            | Action::FocusPropose { .. }
+            | Action::FocusAccept { .. }
+            | Action::FocusDecline { .. }
+            | Action::FocusCarry { .. }
+            | Action::FocusEditClose
+            | Action::FocusEditMove { .. }
+            | Action::FocusEditToggle { .. }
+            | Action::FocusEditSave { .. }
+            | Action::SettingPropose { .. }
+            | Action::SettingAccept { .. }
+            | Action::SettingDecline { .. }
+            | Action::SessionUnhide { .. }
+            | Action::HiddenPeek { .. }
             | Action::MarkAdd { .. }
             | Action::MarkToggle { .. }
             | Action::MarkUndo
@@ -3749,6 +3735,41 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }
+            | Action::WebNew { .. }
+            | Action::WebTools { .. }
+            | Action::WebProfile { .. }
+            | Action::WebPopOut { .. }
+            | Action::WebAddressEdit { .. }
+            | Action::WebStep { .. }
+            | Action::WebAt { .. }
+            | Action::ZoomOut
+            | Action::ZoomMove { .. }
+            | Action::ZoomEnter { .. }
+            | Action::ZoomCamera { .. }
+            | Action::ZoomPlace { .. }
+            | Action::ZoomTidy
+            | Action::AgentLevel { .. }
+            | Action::AgentMenu { .. }
+            | Action::AgentMenuMove { .. }
+            | Action::AgentMenuChoose { .. }
+            | Action::AgentMenuClose
+            | Action::AppUsed { .. }
+            | Action::SlotMake { .. }
+            | Action::SlotDialogOpen { .. }
+            | Action::SlotDialogSet { .. }
+            | Action::SlotDialogClose
+            | Action::SlotDialogKeep
+            | Action::SlotClear { .. }
+            | Action::SlotAccept { .. }
+            | Action::SlotDecline { .. }
+            | Action::SlotNext { .. }
+            | Action::SlotLookAgain { .. }
+            | Action::SlotGiveBack { .. }
+            | Action::SlotSwap { .. }
+            | Action::SlotResort { .. }
+            | Action::SlotWindows { .. }
+            | Action::SlotHosted { .. }
+            | Action::SlotTick { .. }
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::Adopt { .. }
@@ -5061,7 +5082,7 @@ pub struct Model {
     /// `opacity`, kept in range (`Settings::opacity`).
     #[serde(skip)]
     opacity: f32,
-    /// Sessions the user hid. Kept between runs only with `terminal_tasks` (its own file).
+    /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
     /// The terminal sessions' cards that were live at the last read (`terminal_tasks`): what a
@@ -6169,7 +6190,7 @@ impl Model {
                 Some(focus::SHELLS_ALONE)
             }
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
-            _ if action.feature() == Some(Feature::ZoomOut) => Some(zoom::USERS_ALONE),
+            _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
@@ -6652,10 +6673,7 @@ impl Model {
         self.settle_tasks(undo && origin == Origin::User, &finished);
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
-        // The focus editor is the flag's: off, it closes. Open, its rows follow the Projects list.
-        if !self.features.on(Feature::DecisionSources) {
-            self.focus_edit = None;
-        }
+        // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_decisions(origin, drawer_keys, &mut effects);
         self.settle_changed(answer);
@@ -6675,10 +6693,9 @@ impl Model {
         self.settle_confirm();
         self.settle_left();
         self.follow_space(origin, drawer_keys);
-        // A conversation's pane filled an empty place: the box at its foot sees it (`settle_place_box`).
-        if self.settle_talk_pane(&mut effects) {
-            self.settle_place_box(origin, &mut effects);
-        }
+        // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
+        self.settle_talk_pane(&mut effects);
+        self.settle_place_box(origin, &mut effects);
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
@@ -6761,7 +6778,7 @@ impl Model {
             self.sneak = None;
         }
         // Zoomed out, any other move of the user's ends the overview, and does what it does.
-        let zooms = action.feature() == Some(Feature::ZoomOut);
+        let zooms = action.zooms();
         if user && !own && !zooms {
             self.zoom = None;
         }
@@ -7124,10 +7141,10 @@ impl Model {
         effects.push(Effect::PressApp { pane, path, role, at, focus });
     }
 
-    /// With `web_panes` a web page opens in a pane beside `pane` (the clicked one), else (or `browser`) in the browser.
+    /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
     pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
         match crate::links::target(&url, None) {
-            Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) && !browser => {
+            Some(crate::links::Target::Web(url)) if !browser => {
                 // A pane takes the keyboard: the list and the rail give it up.
                 (self.list, self.rail_focus) = (None, None);
                 // A pane already open on it is focused, not opened again: one on show first.
@@ -7333,17 +7350,11 @@ impl Model {
             Action::TaskGo { id: None } if self.by_user => {
                 if let Some(id) = self.next_task() {
                     self.talk_to(Subject::Task(id), false, effects);
-                } else if self.features.on(Feature::TerminalTasks) {
+                } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
                     let cards = self.session_cards().into_iter();
                     if let Some(card) = cards.into_iter().find(|c| c.state == sessions::CardState::NeedsYou) {
                         self.card_go(card, effects);
-                    }
-                } else {
-                    // No task needs you: a session in a terminal that waits on you does.
-                    let pane = self.waits_unadopted().next().map(|(at, _)| at.pane);
-                    if let Some(pane) = pane {
-                        self.focus(pane, effects);
                     }
                 }
             }
@@ -7913,8 +7924,7 @@ impl Model {
                 }
             }
             Action::SessionHide { runner, id } => {
-                let cards = self.features.on(Feature::TerminalTasks);
-                let card = cards && self.session_cards().iter().any(|c| (&c.row.runner, &c.row.id) == (&runner, &id));
+                let card = self.session_cards().iter().any(|c| (&c.row.runner, &c.row.id) == (&runner, &id));
                 if self.session(&runner, &id).is_some() || card {
                     // A hide while looking at the hidden ones folds them away: the card leaves at once.
                     self.hidden_peek = false;
@@ -7929,9 +7939,7 @@ impl Model {
                     let len = self.listed(&runner, &id).and_then(|s| s.len);
                     self.hidden.push(sessions::Hidden { runner, id, since: Some(self.now), worked: false, len });
                     self.hidden = sessions::hidden_kept(std::mem::take(&mut self.hidden));
-                    if cards {
-                        effects.push(Effect::SaveHiddenSessions { hidden: self.hidden.clone() });
-                    }
+                    effects.push(Effect::SaveHiddenSessions { hidden: self.hidden.clone() });
                 } else if self.by_user {
                     // Never a silent no: the row the user hid is gone from what was last read.
                     effects.push(Effect::Notice { text: "Not hidden: this session is no longer listed".into() });
@@ -7948,16 +7956,12 @@ impl Model {
             }
             Action::SetHiddenSessions { hidden } => self.hidden = sessions::hidden_kept(hidden),
             Action::TerminalAgentGo => {
-                // The first terminal session at work: with `terminal_tasks` its card, under Running.
-                let cards = self.features.on(Feature::TerminalTasks);
-                let first = match cards {
-                    true => self
-                        .session_cards()
-                        .into_iter()
-                        .find(|c| c.state == sessions::CardState::Running)
-                        .map(|c| (c.row.runner, c.row.id)),
-                    false => self.in_terminal().first().map(|s| (s.runner.clone(), s.id.clone())),
-                };
+                // The first terminal session at work: its card, under Running.
+                let first = self
+                    .session_cards()
+                    .into_iter()
+                    .find(|c| c.state == sessions::CardState::Running)
+                    .map(|c| (c.row.runner, c.row.id));
                 match first.map(|(runner, id)| (self.runs_in(&runner, &id), runner, id)) {
                     None => {}
                     Some((Some(pane), ..)) => {
@@ -7980,7 +7984,7 @@ impl Model {
                                 (self.list, self.rail_focus) = (Some(row), None);
                             }
                             // No row of it: the user's click opens its conversation.
-                            None if cards && self.by_user => {
+                            None if self.by_user => {
                                 self.talk_to(Subject::Session { runner, id }, false, effects);
                             }
                             None => {}
@@ -8213,9 +8217,9 @@ impl Model {
                         }
                         self.open(Kind::Terminal, picker.axis, None, effects);
                     }
-                    // The user's alone (`web_panes`): a link's page is theirs, so is a typed one.
+                    // The user's alone: a link's page is theirs, so is a typed one.
                     Some(PickItem::Web) => {
-                        if self.by_user && self.features.on(Feature::WebPanes) {
+                        if self.by_user {
                             if picker.new_tab {
                                 self.park_active();
                                 self.push_tab_of(self.space().clone());
@@ -9752,14 +9756,12 @@ impl Model {
         // The card's own task, not a session looked at in place over Decisions.
         let card = *self.space() == Owner::Decisions
             && self.front(&Owner::Decisions).map(Subject::Task).as_ref() == Some(&subject);
-        // With `terminal_tasks`, a session no task has is looked at where the user is: its
+        // A session no task has is looked at where the user is: its
         // conversation over the space on show, no tab. One opened so and gone on with (Resume)
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        // One looked at so stays so, the flag turned off since (seed 65).
-        let glance = matches!(subject, Subject::Session { .. })
-            && ((self.features.on(Feature::TerminalTasks) && fresh) || self.glanced(&subject));
+        let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject));
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
         } else if !card {
@@ -9799,10 +9801,9 @@ impl Model {
         };
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
-        let see = self.features.on(crate::features::Feature::AgentMode);
         let added = match &start {
             agents::Start::New(launch) if subject.task().is_some() => {
-                Some(agents::added(launch, see, true, brief.is_some(), cwd.clone()))
+                Some(agents::added(launch, true, brief.is_some(), cwd.clone()))
             }
             _ => None,
         };
@@ -11429,7 +11430,12 @@ impl Model {
             let link = task.session.as_ref()?;
             let (.., active, last) = seen.iter().find(|(runner, id, ..)| (runner, id) == (&link.runner, &link.id))?;
             // Our own agent's last writes, just stopped, are no work of the session's.
-            let active = *active && !self.ours_at(&link.runner, &link.id, *last);
+            let ours = self.ours_at(&link.runner, &link.id, *last);
+            // Resumed by us since: a file not written by it yet says nothing of it (no quiet turn).
+            if ours && self.agent_runs(&Subject::Task(task.id)) {
+                return None;
+            }
+            let active = *active && !ours;
             let next = match self.waiting(&link.runner, &link.id) {
                 Some(_) => sessions::waiting(link.state, task.state)?,
                 None => sessions::follow(active, *last, link.state, task.state, self.now, self.session_quiet_ms)?,
@@ -11527,28 +11533,24 @@ impl Model {
         linked.into_iter().filter_map(key).take(progress::MAX_SESSIONS).collect()
     }
 
-    /// Why a session in one of our terminal panes needs the user now, while `session_waits` is on:
-    /// the same rule for every runner (`InPane::needs`), at the last `Tick`.
+    /// Why a session in one of our terminal panes needs the user now: the same rule for every
+    /// runner (`InPane::needs`), at the last `Tick`.
     fn waiting(&self, runner: &str, id: &str) -> Option<(&sessions::InPane, WaitsFor)> {
-        let on = self.panes_read();
-        let at = self.in_panes.iter().filter(|_| on).find(|at| at.runner == runner && at.id == id)?;
+        let at = self.in_panes.iter().find(|at| at.runner == runner && at.id == id)?;
         Some((at, at.needs(self.now, self.session_quiet_ms)?)).filter(|(at, _)| self.in_pane_live(at))
     }
 
-    /// True if the user hid the session and it stays hidden. With `terminal_tasks`, until it asks
-    /// again in a new turn, never within `MIN_HIDE_MS` (`Hidden::holds`).
+    /// True if the user hid the session and it stays hidden: until it asks again in a new turn,
+    /// never within `MIN_HIDE_MS` (`Hidden::holds`).
     fn is_hidden(&self, runner: &str, id: &str) -> bool {
         let Some(entry) = self.hidden.iter().find(|h| (h.runner.as_str(), h.id.as_str()) == (runner, id)) else {
             return false;
         };
-        if !self.features.on(Feature::TerminalTasks) {
-            return true;
-        }
         entry.holds(self.needs_now(runner, id).0.is_some(), self.now)
     }
 
     /// Why a terminal session needs the user now, and when its file last changed. In one of our
-    /// panes: `waiting`. Listed and held elsewhere (`terminal_tasks`): its turn, once quiet.
+    /// panes: `waiting`. Listed and held elsewhere: its turn, once quiet.
     fn needs_now(&self, runner: &str, id: &str) -> (Option<WaitsFor>, Option<u64>) {
         let listed = self.found.iter().find(|s| (s.runner.as_str(), s.id.as_str()) == (runner, id));
         let pane = self.in_panes.iter().find(|at| (at.runner.as_str(), at.id.as_str()) == (runner, id));
@@ -11561,17 +11563,13 @@ impl Model {
             && listed.is_some_and(|s| Self::found_runs(s) && !s.works());
         let quiet =
             self.session_quiet_ms > 0 && last.is_some_and(|at| self.now.saturating_sub(at) >= self.session_quiet_ms);
-        let on = self.features.on(Feature::TerminalTasks);
-        ((on && held && quiet && self.runs_in(runner, id).is_none()).then_some(WaitsFor::Turn), last)
+        ((held && quiet && self.runs_in(runner, id).is_none()).then_some(WaitsFor::Turn), last)
     }
 
-    /// The terminal sessions that run now, as cards (`terminal_tasks`): each in one of our panes,
+    /// The terminal sessions that run now, as cards: each in one of our panes,
     /// and each listed one its runner says runs (`sessions::live`); not a task's, not our own
     /// agent's, not hidden. In a steady order: by when each started, then runner and id.
     fn live_cards(&self) -> Vec<sessions::Card> {
-        if !self.features.on(Feature::TerminalTasks) {
-            return Vec::new();
-        }
         let mut keys: Vec<(String, String)> = Vec::new();
         let in_pane = self.in_panes.iter().filter(|at| self.runs_in(&at.runner, &at.id).is_some());
         keys.extend(in_pane.map(|at| (at.runner.clone(), at.id.clone())));
@@ -11629,18 +11627,15 @@ impl Model {
     /// (`HiddenPeek`), each hidden one that runs, marked hidden and counted nowhere.
     pub fn drawn_cards(&self) -> Vec<sessions::Card> {
         let mut cards = self.session_cards();
-        if self.hidden_peek && self.features.on(Feature::TerminalTasks) {
+        if self.hidden_peek {
             cards.extend(self.live_cards().into_iter().filter(|c| c.hidden));
         }
         cards
     }
 
-    /// The terminal sessions listed with the tasks (`terminal_tasks`): those that run, then those a
-    /// read showed ended in the last `CARD_GRACE_MS`, dim and counted nowhere.
+    /// The terminal sessions listed with the tasks: those that run, then those a read showed
+    /// ended in the last `CARD_GRACE_MS`, dim and counted nowhere.
     pub fn session_cards(&self) -> Vec<sessions::Card> {
-        if !self.features.on(Feature::TerminalTasks) {
-            return Vec::new();
-        }
         let mut cards: Vec<sessions::Card> = self.live_cards().into_iter().filter(|c| !c.hidden).collect();
         let live = cards.len();
         for (card, at) in &self.cards_gone {
@@ -11680,10 +11675,6 @@ impl Model {
     /// shows it ended (its pane no longer has it, or the listing has it not running). One that is
     /// only not known now (the Tasks section closed) leaves with no grace.
     fn note_cards(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::TerminalTasks) {
-            (self.cards_live, self.cards_gone) = (Vec::new(), Vec::new());
-            return;
-        }
         // A hidden session read running and not needing the user has worked since its hide: its
         // next ask is a new one (`Hidden::holds`).
         let mut changed = false;
@@ -11738,7 +11729,7 @@ impl Model {
         for card in std::mem::take(&mut self.cards_live) {
             let listed = self.found.iter().any(|s| (&s.runner, &s.id) == (&card.row.runner, &card.row.id));
             // A pane's card ended only while panes are read: with no read, it is not known.
-            let pane = card.row.pane.is_some() && self.panes_read();
+            let pane = card.row.pane.is_some();
             if !live.iter().any(|c| same(c, &card)) && (listed || pane) {
                 self.cards_gone.retain(|(gone, _)| !same(gone, &card));
                 self.cards_gone.push((card, now));
@@ -11762,12 +11753,10 @@ impl Model {
         }
     }
 
-    /// The hidden sessions that run now (`terminal_tasks`): what the Tasks section's "N hidden"
-    /// line brings back.
+    /// The hidden sessions that run now: what the Tasks section's "N hidden" line brings back.
     pub fn hidden_live(&self) -> Vec<(String, String)> {
-        let on = self.features.on(Feature::TerminalTasks);
         let runs = |h: &&sessions::Hidden| self.hidden_runs(&h.runner, &h.id);
-        let hidden = self.hidden.iter().filter(|h| on && runs(h) && self.is_hidden(&h.runner, &h.id));
+        let hidden = self.hidden.iter().filter(|h| runs(h) && self.is_hidden(&h.runner, &h.id));
         hidden.map(|h| (h.runner.clone(), h.id.clone())).collect()
     }
 
@@ -11783,7 +11772,7 @@ impl Model {
     }
 
     /// How many things need the user: the tasks (not those snoozed until their agent's news), and
-    /// with `terminal_tasks` the terminal sessions.
+    /// the terminal sessions.
     pub fn needs_you(&self) -> usize {
         let cards = self.session_cards().into_iter().filter(|c| c.state == sessions::CardState::NeedsYou).count();
         self.tasks.needs_you() - self.snoozed_needing() + cards
@@ -11795,29 +11784,10 @@ impl Model {
         self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
     }
 
-    /// The sessions in panes that need the user and are no task's nor hidden: each counts as a task would.
-    pub(crate) fn waits_unadopted(&self) -> impl Iterator<Item = (&sessions::InPane, WaitsFor)> {
-        let free =
-            move |at: &sessions::InPane| !self.is_hidden(&at.runner, &at.id) && !self.tasks.adopted(&at.runner, &at.id);
-        self.in_panes.iter().filter(move |at| free(at)).filter_map(|at| self.waiting(&at.runner, &at.id))
-    }
-
-    /// Sessions at work in a terminal that are no task's, not hidden and not waiting on you (those
-    /// count as needing you): the status bar's agents in a terminal. As the Repos dots read them.
-    pub fn in_terminal(&self) -> Vec<&Found> {
-        let free = |s: &&Found| !self.is_hidden(&s.runner, &s.id) && !self.tasks.adopted(&s.runner, &s.id);
-        self.at_work.iter().filter(free).filter(|s| self.waiting(&s.runner, &s.id).is_none()).collect()
-    }
-
-    /// The pane a session runs in, as found there (`session_waits`), in any tab.
+    /// The pane a session runs in, as found there, in any tab.
     fn runs_in(&self, runner: &str, id: &str) -> Option<PaneId> {
         let at = self.in_panes.iter().find(|at| (at.runner.as_str(), at.id.as_str()) == (runner, id))?;
-        Some(at.pane).filter(|_| self.in_pane_live(at) && self.panes_read())
-    }
-
-    /// The shell reads the sessions in our panes (`session_waits`, or `terminal_tasks` for its cards).
-    pub fn panes_read(&self) -> bool {
-        self.features.on(Feature::SessionWaits) || self.features.on(Feature::TerminalTasks)
+        self.in_pane_live(at).then_some(at.pane)
     }
 
     /// A program in one of our terminal panes runs the session now, as last read.
@@ -14864,8 +14834,12 @@ mod tests {
                         Some(crate::new_window::SHELLS_ALONE)
                     }
                     Action::TalkToggle => Some(rail::DRAWER_USERS),
-                    _ if action.feature() == Some(Feature::Decisions) => Some(decisions::USERS_ALONE),
-                    Action::SortStart
+                    Action::DecisionsOpen
+                    | Action::DecisionsAsk { .. }
+                    | Action::DecisionsSkip { .. }
+                    | Action::DecisionsLater { .. }
+                    | Action::DecisionsClose
+                    | Action::SortStart
                     | Action::SortSkip
                     | Action::SortItem { .. }
                     | Action::DecisionsSeen
@@ -14884,7 +14858,7 @@ mod tests {
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
-                    _ if action.feature() == Some(Feature::ZoomOut) => Some(zoom::USERS_ALONE),
+                    _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
@@ -15659,16 +15633,12 @@ mod tests {
         // Closed, it is forgotten.
         m.update(Action::Close { pane: Some(slack) });
         assert!(!m.agent.chosen.contains_key(&slack) && !m.agent.panes.contains_key(&slack));
-        // The settings' default; the flag off grants nothing and reads nothing, picks kept.
+        // The settings' default.
         m.update(Action::AgentLevel { pane: Some(empty), level: Level::See });
         m.update(
             Action::SettingsRead { text: r#"{"agent_mode": "see"}"#.into(), written: false }.sent_by(Origin::System),
         );
         assert_eq!(m.agent.default, Level::See);
-        m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
-        assert!(m.agent.panes.values().all(|grant| grant.level == Level::Off));
-        assert_eq!(read(&m, empty, Caller::Task(other), 9_000), Err(Feature::AgentMode.off().into()));
-        m.update(Action::SetFeatures { features: crate::features::Features::all() }.sent_by(Origin::System));
         assert_eq!(level(&m, empty), Some(Level::See));
         let unpicked = m.panes.iter().find(|p| p.kind == app(20)).map(|p| p.id).unwrap_or_default();
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
@@ -15725,7 +15695,7 @@ mod tests {
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let shell = m.focused.unwrap_or_default();
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
-        assert_eq!((view.task, view.agent_mode, view.tabs.len()), (Some(task), true, 1));
+        assert_eq!((view.task, view.tabs.len()), (Some(task), 1));
         let panes: Vec<_> = view.tabs[0].panes.iter().map(|pane| (pane.id, pane.kind.clone(), pane.grant)).collect();
         let act = Grant { level: Level::Act };
         assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None)]);
@@ -19509,8 +19479,6 @@ mod tests {
     fn enter_mid_turn_in_a_session_no_task_owns_steers_it() {
         use crate::transcript::Event;
         let mut m = conversations();
-        let features = Features::all().with(Feature::TerminalTasks, false).with(Feature::PaneTabs, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         let idle = of_session("claude", IDLE);
         started(&mut m, Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
         m.update(Action::AgentStarted { task: idle.clone(), session: None, at: 1 }.sent_by(Origin::System));
@@ -19567,24 +19535,21 @@ mod tests {
     #[test]
     fn opening_a_session_goes_on_with_it_in_the_drawer_where_it_started() {
         let mut m = conversations();
-        // A space of its own: without `terminal_tasks` (with it, it opens in place).
-        let features = Features::all().with(Feature::TerminalTasks, false).with(Feature::PaneTabs, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         let open = |m: &mut Model, runner: &str, id: &str| {
             started(m, Action::SessionOpen { runner: runner.into(), id: id.into() })
         };
         let idle = of_session("claude", IDLE);
         // Gone on with in the folder it started in, below the repository: `claude --resume`
-        // finds a session by its directory. No task, no pane: its space, one empty tab.
+        // finds a session by its directory. No task, no pane, no tab: looked at in place.
         assert_eq!(open(&mut m, "claude", IDLE), [resumed(idle.clone(), "claude", IDLE, "/code/app/crates/core")]);
-        assert_eq!((m.tasks.list.len(), m.panes.len(), m.tabs.len(), m.mode()), (0, 0, 2, Mode::Talk));
+        assert_eq!((m.tasks.list.len(), m.panes.len(), m.tabs.len(), m.mode()), (0, 0, 1, Mode::Talk));
         assert_eq!(m.talk, Some(Talk { task: idle.clone(), open: true, keys: true }));
         // Once: a second open, before the shell says it started and after, starts nothing.
         assert_eq!(open(&mut m, "claude", IDLE), []);
         m.update(Action::AgentStarted { task: idle.clone(), session: None, at: 1 }.sent_by(Origin::System));
         assert_eq!((open(&mut m, "claude", IDLE), m.agents.clone()), (vec![], vec![idle.clone()]));
-        // Its own space on the top row, as a task's; it is at work only while its file says so.
-        assert_eq!(m.space(), &Owner::of(&idle));
+        // Over the space on show; it is at work only while its file says so.
+        assert_eq!(m.glance.as_ref().map(|(_, subject)| subject), Some(&idle));
         assert!(!m.talk_working(&idle));
         // Stop ends it; a click goes on with it again.
         assert_eq!(m.update(Action::TaskStop { id: idle.clone() }), [Effect::StopAgent { task: idle.clone() }]);
@@ -20143,6 +20108,39 @@ mod tests {
         );
     }
 
+    /// Resumed by us, its session's file not yet written (a touch is no write): a listing read
+    /// meanwhile, quiet since long before, does not take the running task for one that needs you.
+    #[test]
+    fn a_resumed_task_runs_until_its_file_says_otherwise() {
+        const MINUTE: u64 = 60_000;
+        const ID: &str = "11111111-1111-4111-8111-111111111111";
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        let now = 300 * MINUTE;
+        // Listed at `at`, its file last written two hours before.
+        let read = |m: &mut Model, at: u64| {
+            m.update(Action::Tick { now: at }.sent_by(Origin::System));
+            let found = vec![session("claude", ID, "/code/app", false, now - 120 * MINUTE)];
+            m.update(Action::SetSessions { found, day: 0 }.sent_by(Origin::System));
+        };
+        let state = |m: &Model| m.tasks.list[0].state;
+        read(&mut m, now);
+        m.update(Action::SessionAdopt { runner: "claude".into(), id: ID.into() });
+        let task = Subject::Task(1);
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: now }.sent_by(Origin::System));
+        m.update(Action::AgentExited { task: task.clone() }.sent_by(Origin::System));
+        assert_eq!(state(&m), State::NeedsYou);
+        // Resume: it runs, and a read that shows nothing new leaves it so.
+        let starts = started(&mut m, Action::TaskTalk { id: 1 });
+        assert!(starts.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{starts:?}");
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: now + 1000 }.sent_by(Origin::System));
+        read(&mut m, now + 2000);
+        assert_eq!(state(&m), State::Running);
+        // Once its end is no longer ours to explain, a quiet file says the turn is the user's.
+        read(&mut m, now + 2000 + sessions::ENDED_MS);
+        assert_eq!(state(&m), State::NeedsYou);
+    }
+
     #[test]
     fn an_adopted_task_follows_its_session() {
         const MINUTE: u64 = 60_000;
@@ -20231,8 +20229,6 @@ mod tests {
     #[test]
     fn a_session_in_a_terminal_needs_you_the_same_way_for_every_runner() {
         let mut m = Model::default();
-        // Elsewhere's rows: the terminal sessions are not listed with the tasks here.
-        m.features = m.features.with(Feature::TerminalTasks, false);
         m.update(Action::SetRepos { repos: listed() });
         term(&mut m); // pane 1
         term(&mut m); // pane 2
@@ -20263,10 +20259,9 @@ mod tests {
             vec![at(1, "codex", "x", 0, None), at(2, "claude", "c", 0, Some(sessions::WaitsFor::Permission))],
         );
         assert_eq!(m.agents().needs_you, 1);
-        // Its row: the reason in one runner-neutral wording, and its pane.
-        m.update(Action::ToggleGroup { heading: Heading::Sessions }); // folded at first
+        // Its card: the reason in one runner-neutral wording, and its pane.
         m.update(Action::SetSessions { found: vec![session("claude", "c", "/code/app", false, now)], day: 0 });
-        let row = m.sessions_bar().rows.remove(0);
+        let row = m.session_cards().into_iter().find(|c| c.row.id == "c").map(|c| c.row).unwrap();
         assert_eq!((row.doing.as_deref(), row.pane), (Some("needs you · permission"), Some(2)));
         assert_eq!(row.waits_for, Some(sessions::WaitsFor::Permission));
         // ⌘J: no task needs you, so its pane. A client's ⌘J does not go there.
@@ -20274,13 +20269,9 @@ mod tests {
         assert_eq!(m.focused, Some(3));
         m.update(Action::TaskGo { id: None });
         assert_eq!(m.focused, Some(2));
-        // A pane that is gone: not counted. The flag off: none. Hidden by the user (its row): none.
+        // A pane that is gone: not counted. Hidden by the user (its row): none.
         found(&mut m, vec![at(9, "claude", "gone", quiet, None), at(2, "claude", "c", quiet, None)]);
         assert_eq!(m.agents().needs_you, 1);
-        let off = Features::all().with(Feature::SessionWaits, false).with(Feature::TerminalTasks, false);
-        m.update(Action::SetFeatures { features: off });
-        assert_eq!(m.agents().needs_you, 0);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::TerminalTasks, false) });
         m.update(Action::SessionHide { runner: "claude".into(), id: "c".into() });
         assert_eq!(m.agents().needs_you, 0);
     }
@@ -20400,16 +20391,12 @@ mod tests {
         m.update(Action::SessionAdopt { runner: "claude".into(), id: "h".into() }.sent_by(Origin::Socket));
         m.update(Action::SessionHide { runner: "codex".into(), id: "w".into() });
         assert_eq!(cards(&m), [("c".into(), Running), ("x".into(), NeedsYou)]);
-        // The flag off: none, and Elsewhere as before.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::TerminalTasks, false) });
-        assert!(m.session_cards().is_empty() && m.task_sections(now).iter().all(|s| s.cards.is_empty()));
     }
 
     #[test]
     fn j_goes_to_the_terminal_session_that_needs_you_when_no_task_does() {
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Decisions, false) });
         let waits = in_pane(1, "claude", "c", now, Some(WaitsFor::Permission));
         m.update(Action::SessionsInPanes { found: vec![waits] }.sent_by(Origin::System));
         // A client's ⌘J goes nowhere; the user's goes to its pane.
@@ -20429,14 +20416,11 @@ mod tests {
 
     /// The owner's case: a terminal session opened from its card. The
     /// sidebar closes as the row opens; the space on show says the sessions are still to be read
-    /// (`shows_session`), so its watch, its city and the counts hold; its tab is its checkout's.
+    /// (`shows_session`), so its watch and the counts hold.
     #[test]
-    fn an_opened_terminal_session_is_read_on_and_its_tab_is_its_checkouts_city() {
+    fn an_opened_terminal_session_is_read_on() {
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
-        // Without `terminal_tasks` a session opens in a tab of its own (with it, in place: below).
-        let features = Features::all().with(Feature::TerminalTasks, false).with(Feature::PaneTabs, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         if m.sidebar != Some(Section::Tasks) {
             m.update(Action::ToggleSection { section: Section::Tasks });
         }
@@ -20449,9 +20433,6 @@ mod tests {
         // Read on, though no section that lists sessions is open: still watched, still counted.
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
         assert_eq!((m.watching(&shown), m.agents().in_terminal), (true, 1));
-        let at = m.empty_places()[0];
-        assert_eq!(m.empty_folder(at), Some("/code/app"));
-        assert!(m.city_at(at).is_some());
         // Not known any more (nothing read it): not watched, and the header says so.
         m.update(Action::SetSessions { found: Vec::new(), day: 0 }.sent_by(Origin::System));
         assert!(!m.watching(&shown));
@@ -20846,15 +20827,13 @@ mod tests {
     #[test]
     fn agents_at_work_in_a_terminal_count_as_working_once_and_a_click_goes_to_them() {
         let mut m = Model::default();
-        // Elsewhere's rows: the terminal sessions are not listed with the tasks here.
-        m.features = m.features.with(Feature::TerminalTasks, false);
         m.update(Action::SetRepos { repos: listed() });
         term(&mut m); // pane 1
         m.update(Action::NewTab); // pane 2's tab on show
         let now = 1_000_000;
         m.update(Action::Tick { now }.sent_by(Origin::System));
-        let found =
-            vec![session("claude", "a", "/code/app", true, now), session("codex", "b", "/code/app", false, now)];
+        let held = Found { held: true, ..session("claude", "a", "/code/app", true, now) };
+        let found = vec![held, session("codex", "b", "/code/app", false, now)];
         m.update(Action::SetSessions { found, day: 0 }.sent_by(Origin::System));
         let agents = |m: &Model| (m.agents().working, m.agents().in_terminal, m.agents().needs_you);
         assert_eq!(agents(&m), (1, 1, 0), "at work: counted; idle: not");
@@ -20929,8 +20908,8 @@ mod tests {
     #[test]
     fn a_click_on_a_session_focuses_its_pane_only_when_there_is_no_doubt() {
         let mut m = Model::default();
-        // Elsewhere's rows: the terminal sessions are not listed with the tasks here.
-        m.features = m.features.with(Feature::TerminalTasks, false);
+        // Elsewhere's rows: in the Project view the terminal sessions are not cards.
+        m.update(Action::TasksView { view: TasksView::Project });
         m.update(Action::ToggleGroup { heading: Heading::Sessions }); // folded at first
         m.update(Action::SetRepos { repos: listed() });
         term(&mut m); // pane 1, opened nowhere in particular
@@ -20957,8 +20936,8 @@ mod tests {
         let there = Subject::Session { runner: "claude".into(), id: "there".into() };
         assert_eq!((m.list, m.panes.len(), m.tasks.list.len()), (None, 2, 0));
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&there));
-        // Its space is selected; the workspace's panes are on show again once it is.
-        assert_eq!(m.space(), &Owner::Session { runner: "claude".into(), id: "there".into() });
+        // Looked at in place: no space of its own.
+        assert_eq!(m.glance.as_ref().map(|(_, subject)| subject), Some(&there));
         // The workspace's, before the session's; the move closed the sidebar: open it again.
         m.update(Action::SpaceSelect { index: 1 });
         m.update(Action::ToggleSection { section: Section::Tasks });
@@ -21864,9 +21843,8 @@ mod tests {
     #[test]
     fn only_the_users_click_opens_a_terminals_link_and_only_a_web_page() {
         let mut m = Model::default();
-        // Without `web_panes`: in the browser.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
-        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: false };
+        // Asked for the browser: there.
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: true };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
         for origin in [Origin::Socket, Origin::System] {
@@ -21897,10 +21875,6 @@ mod tests {
         let split =
             Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into(), profile: None } };
         m.update(split.sent_by(Origin::Socket));
-        assert_eq!(webs(&m), 1);
-        // Off, the browser opens it, as before.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
-        assert_eq!(m.update(open("https://example.com/c")), [Effect::OpenWeb { url: "https://example.com/c".into() }]);
         assert_eq!(webs(&m), 1);
         // Its URL is never in the state: a link may carry a token.
         let json = serde_json::to_string(&m.panes).unwrap_or_default();
@@ -23152,8 +23126,12 @@ mod tests {
                         Some(crate::new_window::SHELLS_ALONE)
                     }
                     Action::TalkToggle => Some(rail::DRAWER_USERS),
-                    _ if action.feature() == Some(Feature::Decisions) => Some(decisions::USERS_ALONE),
-                    Action::SortStart
+                    Action::DecisionsOpen
+                    | Action::DecisionsAsk { .. }
+                    | Action::DecisionsSkip { .. }
+                    | Action::DecisionsLater { .. }
+                    | Action::DecisionsClose
+                    | Action::SortStart
                     | Action::SortSkip
                     | Action::SortItem { .. }
                     | Action::DecisionsSeen
@@ -23172,7 +23150,7 @@ mod tests {
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
-                    _ if action.feature() == Some(Feature::ZoomOut) => Some(zoom::USERS_ALONE),
+                    _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
