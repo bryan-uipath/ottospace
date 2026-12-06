@@ -2458,6 +2458,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
+    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -7870,6 +7871,7 @@ fn code(sent: &Envelope) -> String {
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
         ("report", "Report"),
+        ("page", "crate::model::web::Page"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -12056,6 +12058,19 @@ fn a_zoom_step_leaves_a_held_card_on_show() {
         Action::TaskGo { id: None }.into(),
         restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null}]", 3).sent_by(Origin::Socket),
         Action::ZoomPlace { tab: 0, at: [0.0, 1e9] }.into(),
+    ])
+    .unwrap();
+}
+
+/// A user's session read, answering the resume a done task's card asked for, put the agent's events
+/// it carried in the conversation: only the shell's runner reports them.
+#[test]
+fn a_users_session_read_reports_no_agents_events() {
+    let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+    replay(&[
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
     ])
     .unwrap();
 }

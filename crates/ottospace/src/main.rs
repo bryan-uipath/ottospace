@@ -1433,6 +1433,8 @@ struct Workspace {
     link_opens: u32,
     /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
     report_opens: u32,
+    /// Each page's file as a `file:` URL (`web::local_url`), checked once: a report is written once.
+    page_urls: RefCell<HashMap<ottospace_core::model::web::Page, Option<String>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     folder_picks: u32,
@@ -2199,6 +2201,7 @@ impl Workspace {
             pr_opens: 0,
             link_opens: 0,
             report_opens: 0,
+            page_urls: RefCell::default(),
             cloner: clone::Cloner::new(),
             folder_picks: 0,
             filing: Vec::new(),
@@ -2761,6 +2764,9 @@ impl Workspace {
                             reuse: true,
                             at: None,
                         }),
+                        // A build that draws pages: in a pane of ours, as the user asked.
+                        (Some(_), ottospace_core::routines::Report::Html) if self.web.running() => users
+                            .push(Action::PageOpen { page: ottospace_core::model::web::Page::Report { task: *task } }),
                         (Some(_), ottospace_core::routines::Report::Html)
                             if std::env::var_os("OTTOSPACE_E2E").is_some() =>
                         {
@@ -7589,6 +7595,22 @@ impl Workspace {
         self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
+    /// Page `page`'s file as a `file:` URL, checked as the report's ▤ checks it, once a page.
+    fn page_url(&self, page: &ottospace_core::model::web::Page) -> Option<String> {
+        if let Some(found) = self.page_urls.borrow().get(page) {
+            return found.clone();
+        }
+        let ottospace_core::model::web::Page::Report { task } = page;
+        let run = self.model.tasks.get(*task);
+        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
+        let url = path.map(|path| web::local_url(&path));
+        // Only a file found is kept: one written later is found then.
+        if url.is_some() {
+            self.page_urls.borrow_mut().insert(page.clone(), url.clone());
+        }
+        url
+    }
+
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
     /// for an empty pane, `Slot · Zoom` for a slot that waits.
     fn pane_title(&self, pane: &Pane) -> String {
@@ -7612,6 +7634,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
+            Kind::Page { page } => self.model.page_title(page),
             Kind::Conversation { subject } => self.model.named(subject),
         }
     }
@@ -8762,6 +8785,13 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::Page { page } = &pane.kind {
+            match self.page_url(page) {
+                Some(url) => self.web_body(id, &url, cx),
+                None => {
+                    div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
+                }
+            }
         } else if let Kind::Conversation { subject } = &pane.kind {
             // The one shown is drawn here; another kept behind waits to be shown.
             let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
@@ -10109,6 +10139,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
+        Kind::Page { .. } => "Page".into(),
         Kind::Conversation { .. } => "Conversation".into(),
     }
 }
@@ -10822,7 +10853,16 @@ impl Render for Workspace {
             Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
             _ => None,
         });
-        self.web.sync(webs.collect(), tools.collect());
+        let pages: Vec<(PaneId, ottospace_core::model::web::Page)> = (self.model.panes.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Page { page } => Some((p.id, page.clone())),
+                _ => None,
+            })
+            .collect();
+        let local =
+            pages.iter().map(|(id, page)| (*id, self.page_url(page), shown.contains(id), keyboard == Some(*id)));
+        let local = local.collect();
+        self.web.sync(webs.collect(), tools.collect(), local);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

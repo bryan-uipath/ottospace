@@ -1118,6 +1118,40 @@ mod tests {
     }
 
     #[test]
+    fn an_html_report_opens_in_a_page_pane_and_the_next_ask_focuses_it() {
+        use crate::layout::Axis;
+        use crate::model::web::Page;
+        use crate::model::{Action, Effect, Kind, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let run = m.tasks.add("made-up-ci".into(), 3, State::NeedsYou);
+        m.tasks.set_routine(run, "made-up-ci");
+        let page = Page::Report { task: run };
+        let open = Action::PageOpen { page: page.clone() };
+        // No HTML report: no page.
+        m.update(open.clone());
+        assert!(m.page_pane(&page).is_none());
+        m.update(Action::RoutineVerdict { task: run, text: None, report: Some(Report::Html) }.sent_by(Origin::System));
+        let before = m.panes.len();
+        m.update(open.clone());
+        let pane = m.page_pane(&page);
+        assert_eq!((m.panes.len(), pane, m.focused.is_some_and(|f| Some(f) == pane)), (before + 1, pane, true));
+        assert_eq!(m.page_title(&page), "report · made-up-ci");
+        // ▤ again: that pane focused, no OpenReport and no second pane.
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal });
+        assert_ne!(m.focused, pane);
+        let effects = m.update(Action::RoutineReport { name: "made-up-ci".into() });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::OpenReport { .. })), "{effects:?}");
+        assert_eq!((m.focused, m.panes.len()), (pane, before + 2));
+        // ▤ from the list over its own page: the page takes the keyboard back.
+        m.list = Some(0);
+        m.update(Action::RoutineReport { name: "made-up-ci".into() });
+        assert_eq!((m.focused, m.list), (pane, None));
+        // Only the user's ▤ opens one.
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
     fn a_later_run_on_an_incident_updates_its_task_and_only_a_higher_level_brings_it_back() {
         use crate::model::{Action, Model, Origin};
         use crate::tasks::State;

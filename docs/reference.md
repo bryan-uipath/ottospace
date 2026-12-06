@@ -1832,7 +1832,9 @@ done, out of the inbox (its conversation stays open if it is on show); `critical
 the level while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
-Markdown in a viewer beside the focused pane (the same viewer next time), HTML in your browser.
+Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
+it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
+file alone: no other file or web request (a script's WebSocket or WebRTC still connects), its links open in your browser. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
 higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and

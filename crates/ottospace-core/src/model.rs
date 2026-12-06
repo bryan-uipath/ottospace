@@ -90,6 +90,9 @@ pub enum Kind {
     /// Chromium's DevTools of web pane `of`'s page (`web_panes`). Only the user's `WebTools` makes
     /// one; a restart brings it back empty.
     WebTools { of: PaneId },
+    /// A page of ottospace's own drawn by Chromium (`web::Page`): a local file the shell checks, the
+    /// network shut. Never made from an action's kind: only `PageOpen`.
+    Page { page: web::Page },
     /// A conversation (`pane_tabs`): a task's, or a session's no task owns, drawn as the drawer
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
     /// (`settle_talk_pane`).
@@ -2479,6 +2482,11 @@ pub enum Action {
     RoutineFold {
         name: String,
     },
+    /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
+    /// shell's answer to their ▤, in a build that draws pages).
+    PageOpen {
+        page: web::Page,
+    },
     /// Open the report the routine `name`'s latest run that wrote one wrote (`Task::report`), done
     /// or not. Only the user's.
     RoutineReport {
@@ -2987,6 +2995,7 @@ impl Action {
                     | Kind::Decision
                     | Kind::Web { .. }
                     | Kind::WebTools { .. }
+                    | Kind::Page { .. }
                     | Kind::Conversation { .. }
             )
         )
@@ -3066,6 +3075,7 @@ impl Action {
                 | Action::RoutineRun { .. }
                 | Action::RoutineOpen { .. }
                 | Action::RoutineReport { .. }
+                | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
@@ -3532,6 +3542,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -3640,6 +3651,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
@@ -5823,7 +5835,7 @@ impl Model {
             && self.field().is_none();
         let menu = self.row_menu().is_some() || self.agent.menu.is_some();
         let id = self.focused.filter(|_| free && !menu)?;
-        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. }).then_some(id)
+        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. } | Kind::Page { .. }).then_some(id)
     }
 
     /// The new-task box, the picker, the key reference, visual mode, sneak mode or the quit
@@ -6051,6 +6063,7 @@ impl Model {
             Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
@@ -6387,7 +6400,7 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // Only the shell's runner reports events (System); a client never does.
-            // Only the shell's runner reports an agent's events (a user's is dropped in `chat_act`).
+            // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -9141,6 +9154,9 @@ impl Model {
                     self.chat_restart(subject, effects);
                 }
             }
+            // Only the shell's runner reports an agent's events: a user's read that carries some is none
+            // (as a client's is refused).
+            Action::SessionRead { past, .. } if self.by_user && !past.is_empty() => {}
             Action::SessionRead { runner, id, found, past } => {
                 let found = found.and_then(|found| sessions::kept(vec![found]).pop());
                 let found = found.filter(|found| (&found.runner, &found.id) == (&runner, &id));
@@ -9306,10 +9322,15 @@ impl Model {
                     self.talk_to(Subject::Task(id), false, effects);
                 }
             }
+            Action::PageOpen { page } => self.page_open(page, effects),
             // A done run's too: reading its report takes nothing up again.
             // A viewer of it in the focused tab already: focused, not a second one.
             Action::RoutineReport { name } => match self.routine_report(&name) {
                 Some((task, report)) => match self.report_viewer(task, report) {
+                    // Its page takes the keyboard from the list, as when it opened.
+                    Some(_) if report == crate::routines::Report::Html => {
+                        self.page_open(web::Page::Report { task }, effects)
+                    }
                     Some(id) => self.focus(id, effects),
                     None => effects.push(Effect::OpenReport { task, report }),
                 },
@@ -10226,6 +10247,7 @@ impl Model {
                 | Kind::Decision
                 | Kind::Web { .. }
                 | Kind::WebTools { .. }
+                | Kind::Page { .. }
                 | Kind::Conversation { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
@@ -11021,7 +11043,10 @@ impl Model {
 
     /// A viewer in the focused tab of run `task`'s Markdown report (`<runs>/<run_folder>/report.md`).
     fn report_viewer(&self, task: TaskId, report: crate::routines::Report) -> Option<PaneId> {
-        let run = self.tasks.get(task).filter(|_| report == crate::routines::Report::Markdown)?;
+        if report == crate::routines::Report::Html {
+            return self.page_pane(&web::Page::Report { task });
+        }
+        let run = self.tasks.get(task)?;
         let file = format!("/{}/report.md", crate::routines::run_folder(run));
         let tab = self.tab_of(self.focused?)?;
         let shows = |pane: &&Pane| matches!(&pane.kind, Kind::File { path } if path.ends_with(&file));
@@ -12606,6 +12631,7 @@ impl Model {
             Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
             Kind::WebTools { .. } => Some("a page's DevTools"),
+            Kind::Page { .. } => Some("a page"),
             Kind::Conversation { .. } => Some("a conversation"),
         };
         if let Some(kind) = kind {
@@ -13814,6 +13840,7 @@ mod tests {
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
         Action::RoutineReport { .. },
+        Action::PageOpen { .. },
         Action::RoutineFold { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
@@ -14321,6 +14348,7 @@ mod tests {
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineReport { name: "ci".into() },
+            Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
@@ -15060,6 +15088,7 @@ mod tests {
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
                     | Action::RoutineReport { .. }
+                    | Action::PageOpen { .. }
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
@@ -21579,6 +21608,29 @@ mod tests {
         assert_eq!((m.tab_task(), talk, m.compose.as_ref().map(Field::text)), (Some(2), Some(2), None));
     }
 
+    /// A done task's card asks its session read; a user's read carrying an agent's events answers
+    /// nothing (only the shell's runner reports them), the shell's goes on with them on show.
+    #[test]
+    fn a_users_session_read_reports_no_agents_events() {
+        const UUID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+        let task = format!(
+            "[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{UUID}\",\"state\":null}}}}]"
+        );
+        let mut m = Model::default();
+        m.update(
+            Action::RestoreTasks { tasks: serde_json::from_str(&task).unwrap(), floor: 1 }.sent_by(Origin::System),
+        );
+        let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: true };
+        assert!(m.update(Action::TaskCard { id: 1, ticket: None }).contains(&read));
+        let past = vec![crate::transcript::Event::TurnStarted];
+        let answer = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past };
+        let chats = m.chats.clone();
+        assert_eq!(m.update(answer.clone()), []);
+        assert_eq!(m.chats, chats, "the user's read put events in the conversation");
+        assert_ne!(m.update(answer.sent_by(Origin::System)), []);
+        assert_ne!(m.chats, chats);
+    }
+
     #[test]
     fn a_task_talks_in_the_drawer_and_only_the_user_starts_its_agent() {
         const UUID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
@@ -23474,6 +23526,7 @@ mod tests {
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
                     | Action::RoutineReport { .. }
+                    | Action::PageOpen { .. }
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),

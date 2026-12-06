@@ -304,7 +304,9 @@ export type PaneKind =
   /** A web page, read-only. Never its URL. */
   | { type: "web" }
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
-  | { type: "web_tools"; of: number };
+  | { type: "web_tools"; of: number }
+  /** A page of ottospace's own: a routine run's HTML report, by its task. */
+  | { type: "page"; page: { source: "report"; task: number } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
