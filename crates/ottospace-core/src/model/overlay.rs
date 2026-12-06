@@ -66,6 +66,8 @@ impl Model {
         match action {
             Action::ToggleSection { .. } | Action::FocusList => true,
             Action::OpenCompose { .. } => origin != Origin::System,
+            // Tabs in panes off: an open conversation leaves its pane for the drawer, keys and all (seed 55).
+            Action::SetFeatures { features } => !features.on(crate::features::Feature::PaneTabs),
             _ => false,
         }
     }
