@@ -657,6 +657,11 @@ impl Section {
             Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
+
+    /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
+    pub fn tool(self) -> bool {
+        matches!(self, Section::Skills | Section::Calendar | Section::Marks)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
