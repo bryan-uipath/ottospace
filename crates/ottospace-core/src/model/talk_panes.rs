@@ -18,10 +18,10 @@ impl Model {
 
     /// After every step: the shown conversation, open, has a pane in the tab on show; with one
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
-    /// pane on show (the focused first), else it is a new tab of the focused pane. True if it made one.
-    pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) -> bool {
+    /// pane on show (the focused first), else it is a new tab of the focused pane.
+    pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
         if !self.features.on(Feature::PaneTabs) || matches!(self.space(), Owner::Home | Owner::Decisions) {
-            return false;
+            return;
         }
         // A task gone: its conversation's pane is an empty place.
         for pane in &mut self.panes {
@@ -30,7 +30,7 @@ impl Model {
                 pane.kind = Kind::Empty;
             }
         }
-        let Some(talk) = self.talk.clone() else { return false };
+        let Some(talk) = self.talk.clone() else { return };
         if let Some(id) = self.talk_pane(&talk.task) {
             // Collapsing it closes its pane (`talk_pane_collapse`): one on show is open.
             if let Some(talk) = self.talk.as_mut() {
@@ -40,10 +40,10 @@ impl Model {
                 self.reveal(id, effects);
                 self.focused = Some(id);
             }
-            return false;
+            return;
         }
         if !talk.open {
-            return false;
+            return;
         }
         let kind = Kind::Conversation { subject: talk.task };
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
@@ -72,9 +72,10 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
+        // Its pane takes focus: visual mode on the terminal it covers ends (seed 42).
+        self.leave_visual(effects);
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
-        true
     }
 
     /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,

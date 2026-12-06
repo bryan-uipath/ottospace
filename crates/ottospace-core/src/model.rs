@@ -6695,10 +6695,9 @@ impl Model {
         self.settle_confirm();
         self.settle_left();
         self.follow_space(origin, drawer_keys);
-        // A conversation's pane filled an empty place: the box at its foot sees it (`settle_place_box`).
-        if self.settle_talk_pane(&mut effects) {
-            self.settle_place_box(origin, &mut effects);
-        }
+        // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
+        self.settle_talk_pane(&mut effects);
+        self.settle_place_box(origin, &mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
