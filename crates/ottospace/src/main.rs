@@ -9155,7 +9155,17 @@ impl Workspace {
             // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
-            let tip: SharedString = title.clone().into();
+            // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
+            let reopens = on && header && self.model.agent_chip().is_some();
+            let tip: SharedString = if reopens {
+                format!(
+                    "{title}
+Open the conversation (⌘⇧R)"
+                )
+            } else {
+                title.clone()
+            }
+            .into();
             let colour = self.space_colour(&of);
             let count = self.model.space_tabs(&of).len();
             // Home's house, a task's badge, a lone app's icon, a workbook's glyph; a session's chat

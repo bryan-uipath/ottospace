@@ -364,7 +364,8 @@ fn workbook_tabs(reply: &Value) -> usize {
 }
 
 /// Tabs in panes (`pane_tabs`): a task's own space closes with its last pane, by the user's ⌘W
-/// alone; a client's close leaves it on show, empty, and a workspace of no task stays.
+/// alone, once its task is settled (held here); a client's close, or the user's while the task is
+/// pending, leaves it on show, empty, and a workspace of no task stays.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close() {
@@ -380,7 +381,11 @@ fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close
     assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "a client's close: {reply}");
     otto.call(json!({"cmd": "split"}));
     let reply = otto.user_key("cmd-w");
-    assert!(!has(&reply, &task), "the user's ⌘W: {reply}");
+    assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "the user's ⌘W, pending: {reply}");
+    otto.call(json!({"cmd": "task_hold", "id": 1}));
+    otto.call(json!({"cmd": "split"}));
+    let reply = otto.user_key("cmd-w");
+    assert!(!has(&reply, &task), "the user's ⌘W, held: {reply}");
     assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1), "{reply}");
     let reply = otto.user_key("cmd-w");
     assert!(reply["state"]["layout"].is_null() && has(&reply, &json!({"kind": "workbook", "id": 1})), "{reply}");
@@ -410,6 +415,60 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     let reply = otto.user_key("cmd-w");
     assert!(reply["state"]["panes"].as_array().is_some_and(|p| p.iter().all(|p| p["kind"]["type"] != "conversation")));
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
+    // Its last pane closed too, the task pending: the workspace stays, offering it (task 183).
+    let reply = otto.user_key("cmd-w");
+    let task = json!({"kind": "task", "id": 1});
+    let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+    assert!(reply["state"]["layout"].is_null() && kept, "{reply}");
+    let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+    otto.user_click(at(offer, 0.5, 0.5));
+    otto.wait_for("the conversation back in a pane", |o| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        panes.iter().any(|p| p["kind"]["type"] == "conversation").then_some(())
+    });
+    assert!(otto.control_opt("home:conversation").is_none(), "offered no more");
+}
+
+/// Tabs in panes (`pane_tabs`), task 183: ⌘W on a pending task's only conversation keeps its
+/// workspace, empty, offering it in New task's place (⌘⇧R): a click puts it back in a pane. The box at the
+/// empty place's foot (`place_box`) or not; no agent chip beside the header.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_closed_conversation_is_offered_again() {
+    for (name, features) in [("reopen", "pane_tabs"), ("reopen-box", "pane_tabs,place_box")] {
+        let otto = Otto::launch_with(name, &[("OTTOSPACE_FEATURES", features)]);
+        otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
+        otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+        otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+        let conversation = |o: &Otto| {
+            let r = o.drawn();
+            let panes = r["state"]["panes"].as_array()?.clone();
+            let pane = panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].clone();
+            (r["state"]["focused"] == pane).then_some(())
+        };
+        otto.wait_for("the conversation in its pane", conversation);
+        // Its arrival's box put away: ⌘W is the conversation's.
+        if features.contains("place_box") {
+            otto.user_key("escape");
+        }
+        let reply = otto.user_key("cmd-w");
+        let task = json!({"kind": "task", "id": 1});
+        let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+        assert!(reply["state"]["layout"].is_null() && kept, "{name}: {reply}");
+        if features.contains("place_box") {
+            // The box opened at its foot: ⌘⇧R is the conversation's, not the box's fold.
+            otto.user_key("cmd-shift-r");
+            otto.wait_for("the conversation back by ⌘⇧R", conversation);
+            otto.user_key("cmd-w");
+            // The box put aside, for the overlays at rest.
+            otto.user_key("escape");
+        }
+        let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+        assert!(otto.control_opt("agent-chip").is_none(), "{name}: the header is the chip");
+        otto.user_click(at(offer, 0.5, 0.5));
+        otto.wait_for("the conversation back in a pane", conversation);
+    }
 }
 
 /// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the

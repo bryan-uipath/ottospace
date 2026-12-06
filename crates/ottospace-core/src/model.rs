@@ -9140,6 +9140,14 @@ impl Model {
             }
             Action::TalkCycle { delta } => self.rail_cycle(delta, effects),
             Action::RailSelect { item } => self.rail_select(item, effects),
+            // ⌘⇧R or the empty place's row: its closed conversation back in a pane, before the box at
+            // its foot folds (task 183).
+            Action::TalkToggle if self.by_user && self.empty_here() && self.talk_closed_here() => {
+                if let Some(talk) = &mut self.talk {
+                    talk.open = true;
+                }
+                self.talk_keys(true, effects);
+            }
             // ⌘⇧R or a →: the drawer collapses into its rail, whatever it shows (a brief, the
             // inspector, the box's line put aside), but a capture's draft: the user's work in progress.
             Action::TalkToggle if self.by_user && !self.drawer_collapsed() && self.capture.is_none() => {
@@ -12948,6 +12956,30 @@ impl Model {
             && self.tab_leaves().iter().any(|panes| panes[..] == [pane])
     }
 
+    /// An empty place that fills its workspace (`surface`) offers its conversation while it
+    /// is closed: ⌘W on it left the workspace empty (task 183). The box at its foot or not.
+    pub fn reopens_conversation(&self, surface: crate::empty::Surface) -> bool {
+        use crate::empty::Surface;
+        matches!(surface, Surface::Tab | Surface::LonePane) && self.talk_closed_here()
+    }
+
+    /// Tabs in panes: the selected workspace's conversation is closed.
+    fn talk_closed_here(&self) -> bool {
+        let here = self.space_subject(self.space());
+        self.features.on(Feature::PaneTabs)
+            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+            && self.talk.as_ref().is_some_and(|talk| !talk.open && Some(&talk.task) == here.as_ref())
+    }
+
+    /// The workspace on show is an empty place: no pane, or one empty pane alone.
+    fn empty_here(&self) -> bool {
+        match self.layout.as_ref().map(Node::leaves).as_deref() {
+            None => true,
+            Some([id]) => self.pane(*id).is_some_and(|p| p.kind == Kind::Empty),
+            Some(_) => false,
+        }
+    }
+
     /// The empty place empty pane `pane` is (`empty::empty`).
     pub fn empty_surface(&self, pane: PaneId) -> crate::empty::Surface {
         match self.lone_empty(pane) {
@@ -16016,8 +16048,13 @@ mod tests {
         let to = m.tabs.iter().position(|tab| tab.space == WORKSPACE).unwrap_or_default();
         m.update(Action::MovePane { pane: None, tab: to });
         assert!(has(&m, &task_space(1)));
-        // The user's close: it closes; the task stays listed.
+        // The user's close while its task is pending: on show, empty, its badge there (task 183).
         m.update(Action::SpaceOpen { space: task_space(1) });
+        term(&mut m);
+        m.update(Action::Close { pane: None });
+        assert_eq!((m.space(), m.layout.is_none()), (&task_space(1), true));
+        // Snoozed (as held or done), the user's close closes it; the task stays listed.
+        m.update(Action::TaskSnooze { id: 1, until: u64::MAX });
         term(&mut m);
         m.update(Action::Close { pane: None });
         assert_eq!((has(&m, &task_space(1)), m.tasks.live(1).is_some()), (false, true));
@@ -17607,6 +17644,37 @@ mod tests {
         // The flag off: it leaves its pane, open, for the drawer.
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         assert_eq!((talks(&m), open(&m), m.drawer_collapsed()), (vec![], Some(true), false));
+    }
+
+    /// Task 183: ⌘W on a pending task's conversation, its workspace's only pane, keeps the
+    /// workspace on show, empty, offering the conversation; ⌘⇧R or the offer puts it back.
+    #[test]
+    fn with_tabs_in_panes_closing_a_pending_tasks_only_conversation_keeps_its_workspace_to_reopen_it() {
+        use crate::empty::Surface;
+        // The box at an empty place's foot (`place_box`, on by default) or not.
+        for place_box in [false, true] {
+            let mut m = Model::default();
+            m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, place_box) });
+            term(&mut m);
+            let a = add_task(&mut m, "a", State::Running);
+            m.update(Action::TaskTalk { id: a });
+            assert!(!m.reopens_conversation(Surface::Tab), "open: nothing to reopen");
+            // The box its arrival opened (`place_box`) put away first: ⌘W is the conversation's.
+            m.update(Action::CloseCompose);
+            m.update(Action::Close { pane: None });
+            assert_eq!((m.space(), m.layout.is_none()), (&task_space(a), true));
+            assert!(m.reopens_conversation(Surface::Tab), "place_box {place_box}");
+            assert!(!m.reopens_conversation(Surface::Pane));
+            m.update(Action::TalkToggle);
+            let conv = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
+            assert_eq!(
+                conv.iter().map(|id| m.pane(*id).map(|p| &p.kind)).collect::<Vec<_>>(),
+                [Some(&Kind::Conversation { subject: Subject::Task(a) })],
+                "place_box {place_box}"
+            );
+            assert!(!m.reopens_conversation(Surface::Tab));
+            assert_eq!((m.compose.is_none(), m.focused), (true, conv.first().copied()), "place_box {place_box}");
+        }
     }
 
     #[test]
