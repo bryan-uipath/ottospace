@@ -327,6 +327,10 @@ impl Workspace {
                     group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
                 }
                 *listed += 1;
+                if let Some(fold) = &row.fold {
+                    group_rows.push(self.run_fold_row(fold, self.model.list == Some(*listed), cx));
+                    *listed += 1;
+                }
             }
             if group.done > 0 {
                 let project = group.project.clone();
