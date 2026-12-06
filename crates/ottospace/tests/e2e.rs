@@ -416,19 +416,30 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
 }
 
 /// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the
-/// box growing into it over that, not into the drawer. Frames only while it plays; none under Reduce Motion.
+/// box growing into it over that, not into the drawer; the box at an empty place's foot too.
+/// Frames only while it plays; none under Reduce Motion.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
-    for calm in [false, true] {
-        let mut env = vec![("OTTOSPACE_FEATURES", "pane_tabs")];
+    for (name, features, calm) in [
+        ("task-fill", "pane_tabs", false),
+        ("task-fill-calm", "pane_tabs", true),
+        ("task-fill-place", "pane_tabs,place_box", false),
+    ] {
+        let mut env = vec![("OTTOSPACE_FEATURES", features)];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
-        let otto = Otto::launch_with(if calm { "task-fill-calm" } else { "task-fill" }, &env);
-        otto.call(json!({"cmd": "split"}));
+        let otto = Otto::launch_with(name, &env);
+        // An empty tab's box at its foot (⌘T), else ⌘N's centred over a terminal.
+        match features.contains("place_box") {
+            true => drop(otto.user_key("cmd-t")),
+            false => drop(otto.call(json!({"cmd": "split"}))),
+        }
         let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
         let frames = |o: &Otto| counts(o)["task_fill_frames"].as_u64().unwrap_or(0);
-        otto.user_key("cmd-n");
-        assert_eq!(otto.drawn()["compose_centred"], true);
+        if !features.contains("place_box") {
+            otto.user_key("cmd-n");
+        }
+        otto.wait_for("the box open", |o| (!o.drawn()["overlays"]["box"].is_null()).then_some(()));
         assert_eq!(frames(&otto), 0, "nothing plays while it waits");
         let entered = otto.user_key("f i x enter");
         let panes = entered["state"]["panes"].as_array().cloned().unwrap_or_default();
@@ -441,7 +452,7 @@ fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
         });
         match calm {
             true => assert_eq!(grown, 0, "no frames under Reduce Motion"),
-            false => assert!(grown > 2, "the grow played: {grown}"),
+            false => assert!(grown > 2, "{name}: the grow played: {grown}"),
         }
         assert_eq!(counts(&otto)["fly_frames"], 0, "not into the drawer");
     }

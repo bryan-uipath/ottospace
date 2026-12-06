@@ -20,7 +20,7 @@ const DIM: f32 = 0.45;
 /// grows into (a new task's, `pane_tabs`).
 pub(crate) struct Flying {
     left: Instant,
-    since: Instant,
+    since: Option<Instant>,
     from: Bounds<Pixels>,
     line: String,
     grow: bool,
@@ -39,10 +39,8 @@ pub(crate) struct Fly {
 impl Workspace {
     /// Before a step: the open box's bounds, line, and whether it is at an empty place's foot.
     pub(crate) fn fly_before(&self) -> Option<(Bounds<Pixels>, String, bool)> {
-        let placed = self.model.compose_placed();
-        let id = if placed { "place-box" } else { "new-task-centred" };
-        let at = self.model.compose_centred().then(|| self.controls.bounds(id)).flatten()?;
-        Some((at, self.model.compose_line()?.clone(), placed))
+        let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten()?;
+        Some((at, self.model.compose_line()?.clone(), self.model.compose_placed()))
     }
 
     /// After it: the box closed or was put aside. A task it started grows into its pane (`into`);
@@ -60,7 +58,8 @@ impl Workspace {
         if placed && into.is_none() {
             return;
         }
-        self.fly.now = Some(Flying { left: Instant::now(), since: Instant::now(), from, line, grow, into });
+        self.fly.now =
+            Some(Flying { left: Instant::now(), since: into.is_none().then(Instant::now), from, line, grow, into });
     }
 
     /// The dim, the centred box over it, and the ghost of one leaving. None at rest with no box.
@@ -91,21 +90,23 @@ impl Workspace {
             let place = div().absolute().bottom(px(crate::STATUS_BAR + 12.)).left_0().right_0().flex().justify_center();
             return Some(place.child(pill).into_any_element());
         }
-        // A new pane is drawn a frame or more after its step: the grow's clock waits for it, a moment at most.
+        let calm = crate::dial::calm();
         let into = self.fly.now.as_ref()?.into;
         let drawn =
-            into.and_then(|pane| self.cells.get(&pane)).map(|cell| cell.get()).filter(|b| b.size.width > px(1.));
-        if let Some(flying) = self.fly.now.as_mut().filter(|f| f.into.is_some() && drawn.is_none()) {
-            if flying.left.elapsed().as_millis() > 500 {
+            into.and_then(|pane| self.frames.get(&pane)).map(|cell| cell.get()).filter(|b| b.size.width > px(1.));
+        let flying = self.fly.now.as_mut()?;
+        // A new pane is drawn a frame or more after its step: the fill's clock starts at its first frame.
+        match (into, drawn) {
+            (Some(_), Some(_)) if flying.since.is_none() => flying.since = Some(Instant::now()),
+            // Closed mid-way, not drawn in a moment, or Reduce Motion: it ends.
+            (Some(_), None) if flying.since.is_some() || calm || flying.left.elapsed().as_millis() > 500 => {
                 self.fly.now = None;
                 return None;
             }
-            window.request_animation_frame();
-            flying.since = Instant::now();
+            _ => {}
         }
         let flying = self.fly.now.as_ref()?;
-        let t = flying.since.elapsed().as_secs_f32() * 1000.;
-        let calm = crate::dial::calm();
+        let t = flying.since.map_or(0., |since| since.elapsed().as_secs_f32() * 1000.);
         let frame = match flying.into {
             Some(_) => fly::fill(t, calm),
             None => fly::frame(t, flying.grow, calm),

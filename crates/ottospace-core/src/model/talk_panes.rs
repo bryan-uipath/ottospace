@@ -74,10 +74,12 @@ impl Model {
             (None, None) => self.add(kind, None, Axis::Right),
         };
         self.focused = Some(id);
-        // Its agent's first start, this step: a new task, which the shell grows into its pane.
+        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
+        // shell grows into its pane.
         let started =
             |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
-        if matches!(talk.task, Subject::Task(_)) && effects.iter().any(started) {
+        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
+        if matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started)) {
             effects.push(Effect::TaskFill(id));
         }
         effects.push(Effect::Opened(id));

@@ -17655,6 +17655,17 @@ mod tests {
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         m.update(Action::OpenCompose { text: "another".into() });
         assert!(fills(&m.update(Action::ComposeEnter)).is_empty());
+        // In a new worktree, its agent started once it is made: it grows at the box's ↵.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetRepos { repos: branched() });
+        let dirs = repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::OpenCompose { text: "in a worktree".into() });
+        let effects = m.update(Action::ComposeEnter);
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        let conv = m.talk.as_ref().and_then(|talk| m.talk_pane(&talk.task));
+        assert_eq!(fills(&effects), conv.into_iter().collect::<Vec<_>>());
     }
 
     #[test]
