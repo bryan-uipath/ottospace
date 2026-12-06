@@ -8395,6 +8395,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Tabs in panes turned on stacked the open conversation's new pane over the picture being
+/// annotated: annotate mode stayed on, its picture hidden.
+#[test]
+fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
+    replay(&[
+        // After the restore, tabs in panes is off.
+        restore_layout("{\"version\":1,\"selected\":0,\"tabs\":[{\"title\":\"Tab 1\",\"focused\":1,\"layout\":{\"leaf\":1},\"panes\":[{\"id\":1,\"kind\":{\"type\":\"terminal\"}}]}]}", "[]", "\"/code/app\"", false).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
+            .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
 /// next step, even a refused one, opened it.
 #[test]

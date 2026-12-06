@@ -6768,6 +6768,8 @@ impl Model {
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         self.settle_talk_pane(&mut effects);
+        // Its pane may now hide the picture being annotated, which ends the markup (seed 296).
+        self.settle_capture(&mut effects);
         self.settle_place_box(origin, &mut effects);
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
