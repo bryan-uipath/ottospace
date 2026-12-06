@@ -12028,10 +12028,9 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
 /// the user's next step. Their zoom step, only a look, released it and closed Decisions' tab.
 #[test]
 fn a_zoom_step_leaves_a_held_card_on_show() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
     replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
         Action::TaskTalk { id: 2 }.into(),
         Action::TalkStart.into(),
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
@@ -12055,7 +12054,7 @@ fn a_zoom_step_leaves_a_held_card_on_show() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.into(),
         Action::TaskGo { id: None }.into(),
-        restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"session\":null}]", 3).sent_by(Origin::Socket),
+        restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null}]", 3).sent_by(Origin::Socket),
         Action::ZoomPlace { tab: 0, at: [0.0, 1e9] }.into(),
     ])
     .unwrap();
