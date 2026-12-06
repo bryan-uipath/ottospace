@@ -412,7 +412,7 @@ pub enum Request {
         busy: bool,
     },
     /// For tests (`OTTOSPACE_E2E`): the city of `pane`'s folder drawn under that pane (a
-    /// terminal), on its live layer with `city_live_layer`, and the pane's background at
+    /// terminal), on its live layer, and the pane's background at
     /// `opacity` (0 to 1) over it; none (`pane` null) ends it. Refused outside a test run: the city
     /// behind panes is not built.
     CityUnder {

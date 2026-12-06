@@ -333,15 +333,6 @@ impl Model {
             })
             .collect();
         self.viewers.retain(|id, _| files.iter().any(|(file, _)| file == id));
-        // `review` turned off: a diff view shows its file.
-        if !self.features.on(crate::features::Feature::Review) {
-            for (id, view) in self.viewers.iter_mut().filter(|(_, view)| view.diff) {
-                if let Some((_, path)) = files.iter().find(|(file, _)| file == id) {
-                    *view = Viewer::new(path, 0, view.opener);
-                    effects.push(Effect::ViewFile { pane: *id });
-                }
-            }
-        }
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {
                 self.viewers.insert(*id, Viewer::new(path, 0, None));
@@ -683,12 +674,9 @@ mod tests {
             at: Lines::new(40, 40),
         });
         assert_eq!((m.panes.len(), m.viewer(id).map(|v| (v.diff, v.marked))), (panes + 1, Some((true, None))));
-        // A diff view is kept as its file at the top; `review` turned off, it shows its file.
+        // A diff view is kept as its file at the top.
         m.update(Action::ViewerScrolled { pane: id, top: 30, most: 40, page: 20 }.sent_by(Origin::System));
         let kept = m.layout_file(&[], &[], 0);
         assert!(format!("{kept:?}").contains(&format!("File {{ path: \"{SRC}\", top: 0 }}")), "{kept:?}");
-        let effects = m.update(Action::SetFeatures { features: crate::features::Features::default() });
-        assert!(effects.contains(&Effect::ViewFile { pane: id }));
-        assert_eq!(m.viewer(id).map(|v| (v.diff, v.top)), Some((false, 0)));
     }
 }

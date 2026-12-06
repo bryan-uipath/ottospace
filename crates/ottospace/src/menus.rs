@@ -23,8 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let city = features.on(ottospace_core::features::Feature::CodeCity);
-    let review = features.on(ottospace_core::features::Feature::Review);
     let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
     let routines = features.on(ottospace_core::features::Feature::Routines);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
@@ -89,15 +87,13 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Command Palette…", commands::CommandPalette),
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
-            ]
-            .into_iter()
-            .chain(review.then(|| item("Review Changes", commands::ReviewChanges)))
-            .chain([
+                item("Review Changes", commands::ReviewChanges),
                 MenuItem::separator(),
                 item("Previous Day in Calendar", commands::CalendarBack),
                 item("Next Day in Calendar", commands::CalendarForward),
                 item("Today in Calendar", commands::CalendarToday),
-            ])
+            ]
+            .into_iter()
             .chain(mark_tab)
             .chain(transcribe)
             .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
@@ -182,22 +178,18 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         },
         Menu {
             name: "Developer".into(),
-            items: [
+            items: vec![
                 item("Accessibility Overlay", AxOverlay),
                 item("Accessibility Inspector", commands::AxInspector),
                 item("Filter the Accessibility Inspector", commands::InspectorFilter),
                 item("Read the Inspected App Again", commands::InspectorRefresh),
                 item("Copy State as JSON", commands::CopyState),
-            ]
-            .into_iter()
-            .chain(city.then(|| item("Spin the City and Time Its Frames", commands::CitySpin)))
-            .chain([
+                item("Spin the City and Time Its Frames", commands::CitySpin),
                 item("Time Typing in This Terminal", commands::TypingTime),
                 item("Open the Settings File", commands::OpenSettings),
                 item("Open the ottospace Folder", commands::OpenFolder),
                 item("Bring All Windows Back", commands::BringBack),
-            ])
-            .collect(),
+            ],
         },
         // Named "Window": AppKit lists the open windows in it.
         Menu { name: "Window".into(), items: vec![item("Zoom", ZoomWindow)] },

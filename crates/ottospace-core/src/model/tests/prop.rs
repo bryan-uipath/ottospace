@@ -3361,19 +3361,18 @@ fn check(m: &Model) -> Result<(), String> {
     // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
-    // A city only with its flag, only on an empty place, only of a listed checkout; never Home's.
+    // A city only on an empty place, only of a listed checkout; never Home's.
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
-        ensure!(m.features.on(Feature::CodeCity), "a city with its flag off");
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
         let tab = match at {
             crate::model::city::At::Tab(id) => Some(id),
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
-        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
-        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        let listing = m.goto_folder() == Some(city.dir);
         ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
         ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
@@ -8658,8 +8657,7 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
         }
         .sent_by(Origin::System),
         Action::NewEmptyTab.sent_by(Origin::User),
-        set_features(&["code_city", "city_live_layer", "city_behind", "city_wall_names", "city_goto", "place_box"])
-            .sent_by(Origin::User),
+        set_features(&["place_box"]).sent_by(Origin::User),
         Action::DictateCancel.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -8927,7 +8925,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["code_city"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8960,7 +8958,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["code_city"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -11409,7 +11407,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
-        set_features(&["city_live_layer", "city_kinds", "ax_mode"]).sent_by(Origin::User),
+        set_features(&["ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -11461,7 +11459,7 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         .sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
-        set_features(&["code_city", "city_wall_names", "city_kinds", "routines", "place_box"]).sent_by(Origin::User),
+        set_features(&["routines", "place_box"]).sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
@@ -11530,8 +11528,7 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
-        set_features(&["city_live_layer", "review", "city_wall_names", "city_kinds", "place_box"])
-            .sent_by(Origin::System),
+        set_features(&["place_box"]).sent_by(Origin::System),
         Action::Focus { pane: 3 }.sent_by(Origin::User),
         Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
         Action::SpaceHideAsked {
@@ -11648,7 +11645,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["review", "city_behind", "city_kinds", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }

@@ -1,7 +1,6 @@
-# Sub-agents in the code city (`code_city`): one task's agent replays city-subagents/fixtures,
+# Sub-agents in the code city: one task's agent replays city-subagents/fixtures,
 # a read of a made-up file, then eleven `Agent` calls that run on, three with calls of their own
 # (a read, a search, a shell line): eight small icons, tied to it, and `+3` (`subagents`). Waits by time: a base with none takes the same picture.
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}

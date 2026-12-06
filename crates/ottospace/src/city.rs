@@ -1,4 +1,4 @@
-//! The code city behind an empty place (flag `code_city`): an empty tab or pane draws the
+//! The code city behind an empty place: an empty tab or pane draws the
 //! checkout it is of (`Model::city_at`). Each folder on show is read once, off the main thread;
 //! each picture (a folder, its lit files, a size) is rendered once off it (`city_gpu`), and every
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
@@ -1506,11 +1506,6 @@ impl Workspace {
     /// pictures made; forgets the places gone and drops the pictures none shows. Redraws when
     /// a read or a picture came.
     pub(crate) fn read_city(&mut self, cx: &mut Context<Self>) {
-        // The flag off and nothing left to forget: nothing to look for, each step.
-        let on = self.model.features.on(ottospace_core::features::Feature::CodeCity);
-        if !on && self.city_drawn.borrow().places.is_empty() && self.city_drawn.borrow().pictures.is_empty() {
-            return;
-        }
         let mut roots = None;
         let exclude = Rules::live();
         let mut on_show: HashMap<String, Asked> = HashMap::new();
@@ -1799,11 +1794,8 @@ impl Workspace {
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
-        let (live_on, main) =
-            (self.model.features.on(ottospace_core::features::Feature::CityLiveLayer), self.main_window);
+        let main = self.main_window;
         let targets = self.city_painter.live.clone();
-        let walls = self.model.features.on(ottospace_core::features::Feature::CityWallNames);
-        let kinds = self.model.features.on(ottospace_core::features::Feature::CityKinds);
         let (home, hints) = (self.home.clone(), self.home.clone());
         // The new-task box at the place's foot: the city fits above it.
         let foot = if self.has_foot(floor) { px(crate::home::FOOT_ROOM) } else { px(0.) };
@@ -1856,18 +1848,8 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                let live = live_on && in_main && !small && plan.is_some() && !over_behind;
+                let live = in_main && !small && plan.is_some() && !over_behind;
                 held.live_shown.remove(&floor);
-                // The flag turned off: its layer goes, and with no other the window is opaque again.
-                if !live_on && held.live_views.remove(&floor).is_some() {
-                    held.presented.remove(&floor);
-                    if let Ok(mut targets) = targets.lock() {
-                        targets.remove(&floor);
-                    }
-                }
-                if !live_on && held.live_views.is_empty() && held.transparent.remove(&id) {
-                    window.set_background_appearance(gpui::WindowBackgroundAppearance::Opaque);
-                }
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
                 // frame's hole before that frame was replaced.
@@ -1934,8 +1916,8 @@ impl Workspace {
                     calm: crate::dial::calm(),
                     live,
                     // None behind panes.
-                    walls: (walls && !behind).then(|| (scale * 100.).round() as u32),
-                    kinds,
+                    walls: (!behind).then(|| (scale * 100.).round() as u32),
+                    kinds: true,
                     changes: changes.clone(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
@@ -2176,10 +2158,7 @@ impl Workspace {
     pub(crate) fn city_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.city_drag.take() {
             Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
-            Some(drag)
-                if drag.button == MouseButton::Left
-                    && self.model.features.on(ottospace_core::features::Feature::Review) =>
-            {
+            Some(drag) if drag.button == MouseButton::Left => {
                 if let Some((id, false)) = self.city_target(drag.floor, drag.from) {
                     self.dispatch(Action::CityDiff { at: drag.at, id }, self.input, window, cx);
                 }
@@ -4034,10 +4013,9 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            // `CITY_WALLS=1`: names drawn in the picture (`city_wall_names`), at 2×.
-            walls: std::env::var_os("CITY_WALLS").map(|_| 200),
-            // `CITY_KINDS=1`: roof caps by kind of file (`city_kinds`).
-            kinds: std::env::var_os("CITY_KINDS").is_some(),
+            // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
+            walls: Some(200),
+            kinds: true,
             changes: Changes::default(),
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).

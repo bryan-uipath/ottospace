@@ -3642,15 +3642,6 @@ impl Action {
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::CityCamera { .. } | Action::CityOpen { .. } | Action::SessionEvents { .. } => {
-                Some(Feature::CodeCity)
-            }
-            Action::OpenDiff { .. }
-            | Action::CityDiff { .. }
-            | Action::ReviewOpen { .. }
-            | Action::ReviewListed { .. }
-            | Action::ReviewKey { .. }
-            | Action::ReviewClick { .. } => Some(Feature::Review),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
@@ -3699,6 +3690,15 @@ impl Action {
                     | Section::Calendar,
             }
             | Action::ProjectOpen { .. }
+            | Action::CityCamera { .. }
+            | Action::CityOpen { .. }
+            | Action::SessionEvents { .. }
+            | Action::OpenDiff { .. }
+            | Action::CityDiff { .. }
+            | Action::ReviewOpen { .. }
+            | Action::ReviewListed { .. }
+            | Action::ReviewKey { .. }
+            | Action::ReviewClick { .. }
             | Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
