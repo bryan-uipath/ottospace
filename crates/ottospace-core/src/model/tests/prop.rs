@@ -2458,6 +2458,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
+    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -7870,6 +7871,7 @@ fn code(sent: &Envelope) -> String {
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
         ("report", "Report"),
+        ("page", "crate::model::web::Page"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -12022,4 +12024,17 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
     steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
     assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
     assert!(!run.m.listen.shown, "the transcript still shows");
+}
+
+/// A user's session read, answering the resume a done task's card asked for, put the agent's events
+/// it carried in the conversation: only the shell's runner reports them.
+#[test]
+fn a_users_session_read_reports_no_agents_events() {
+    let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+    replay(&[
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
+    ])
+    .unwrap();
 }

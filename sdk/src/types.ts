@@ -306,7 +306,9 @@ export type PaneKind =
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
   | { type: "web_tools"; of: number }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
-  | { type: "conversation"; subject: Subject };
+  | { type: "conversation"; subject: Subject }
+  /** A page of ottospace's own: a routine run's HTML report, by its task. */
+  | { type: "page"; page: { source: "report"; task: number } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
