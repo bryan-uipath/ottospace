@@ -16037,17 +16037,17 @@ mod tests {
     }
 
     #[test]
-    fn a_clients_pane_on_home_makes_a_workspace_once_while_one_is_kept() {
+    fn a_clients_pane_on_home_makes_one_workspace_and_its_last_tab_closed_discards_it() {
         let mut m = Model::default();
         let split = || Action::Split { axis: Right, kind: Kind::Terminal }.sent_by(Origin::Socket);
         m.update(split());
         assert_eq!((m.space(), m.workbooks.list.len()), (&WORKSPACE, 1));
-        // Its tab closed, the workspace is off the row but kept: the next pane goes back there.
-        for _ in 0..3 {
+        // Its tab closed, the workspace goes: the next pane makes another, never two.
+        for id in 2..5 {
             m.update(Action::CloseTab { index: None }.sent_by(Origin::Socket));
-            assert_eq!(m.space(), &Owner::Home);
+            assert_eq!((m.space(), m.workbooks.list.len()), (&Owner::Home, 0));
             m.update(split());
-            assert_eq!((m.space(), m.workbooks.list.len()), (&WORKSPACE, 1));
+            assert_eq!((m.space(), m.workbooks.list.len()), (&Owner::Workbook { id }, 1));
         }
     }
 

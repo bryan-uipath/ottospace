@@ -696,7 +696,7 @@ impl Model {
     }
 
     /// After every step: a workspace of `before` the user's step took off the row closes. One closing that is on the row again (a tab of it selected) is back; one whose
-    /// time is up at a `tick` goes, and its tabs close: only time passing ends one.
+    /// time is up at a `tick` goes, and its tabs close. One left with no tab goes.
     pub(crate) fn settle_closing(
         &mut self,
         user: bool,
@@ -735,6 +735,19 @@ impl Model {
                 self.close_background_tab(at, effects);
             }
             self.workbooks.list.retain(|book| book.id != id);
+        }
+        // One left with no tab by another's step (a client's close_tab of its last) goes: nothing could show it again.
+        let tabs = &self.tabs;
+        let stranded = |book: &Workbook| {
+            book.closing.is_none()
+                && book.task.is_none()
+                && !tabs.iter().any(|t| t.space == Owner::Workbook { id: book.id })
+        };
+        let gone: Vec<WorkbookId> =
+            self.workbooks.list.iter().filter(|book| stranded(book)).map(|book| book.id).collect();
+        self.workbooks.list.retain(|book| !gone.contains(&book.id));
+        if matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. }) if gone.contains(workbook)) {
+            self.mark_input = None;
         }
     }
 
@@ -858,6 +871,22 @@ mod tests {
             m.update(Action::WorkbookEdit { workbook: 1 });
             assert_eq!(format!("{m:?}"), before);
         }
+    }
+
+    /// A client's close of a workspace's last tab leaves it no tab: it goes at once, no Undo,
+    /// as nothing could show it again. A client's hide keeps its tab: it stays.
+    #[test]
+    fn a_workspace_a_client_leaves_with_no_tab_goes() {
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        m.update(Action::WorkbookNew { uid: UID_2.into() });
+        m.update(Action::SpaceHide { index: None }.sent_by(Origin::Socket));
+        let ids: Vec<WorkbookId> = m.workbooks.listed().map(|book| book.id).collect();
+        assert_eq!((ids, names(&m)), (vec![1, 2], vec!["Workspace 2", "Workspace 3"]));
+        m.update(Action::SpaceOpen { space: Owner::Workbook { id: 1 } });
+        m.update(Action::CloseTab { index: None }.sent_by(Origin::Socket));
+        assert!(!m.tabs.iter().any(|tab| tab.space == Owner::Workbook { id: 1 }));
+        assert_eq!((names(&m), m.workbooks.offered()), (vec!["Workspace 3"], None));
     }
 
     /// Closed by the user, a workspace goes: off the list and the row at once, its panes running

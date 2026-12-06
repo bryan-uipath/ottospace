@@ -774,7 +774,7 @@ a request that would select another space, take the keyboard, open the list or c
 fails with `the user is typing in the chat`, and nothing else you send moves their keys. While the
 user writes a new task, your `escape`, ↵ and close of the box fail with `the user is writing a new
 task` (a line you put or typed in is yours to file). Closing a
-space's last tab closes the space (your `hide_space` or `close_tab` never discards a workspace of the user's: only the user's close does); with none left, Home is on show. A workspace of the user's opens
+space's last tab closes the space (your `hide_space` keeps a workspace of the user's; your `close_tab` of its last tab discards it, with no Undo); with none left, Home is on show. A workspace of the user's opens
 from their go-to (⌘P) only, and only they make one (+ on the top row: a new, empty one, its space
 after the selected one); yours is refused.
 

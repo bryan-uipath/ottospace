@@ -4268,6 +4268,11 @@ fn check(m: &Model) -> Result<(), String> {
         let own = m.tabs.iter().any(|tab| tab.space == Owner::Workbook { id: book.id });
         ensure!(!own, "workspace {:?} is bound to a task and has a space of its own", book.name);
     }
+    // One of no task, not closing, has a tab: one left with none goes (`settle_closing`).
+    for book in books.iter().filter(|book| book.task.is_none() && book.closing.is_none()) {
+        let tab = m.tabs.iter().any(|tab| tab.space == Owner::Workbook { id: book.id });
+        ensure!(tab, "workspace {:?} is listed with no tab", book.name);
+    }
     // One closing is not listed, not on the row and not in `layout.json`, nor are its tabs.
     let layout = m.layout_file(&[], &[], 0);
     for book in books.iter().filter(|book| book.closing.is_some()) {
@@ -4991,6 +4996,8 @@ impl Run {
         // Each listed workspace by its uid.
         let listed = |m: &Model| -> Vec<String> { m.workbooks.listed().map(|b| b.uid.clone()).collect() };
         let listed_before = listed(m);
+        let free_before: Vec<(String, workbook::WorkbookId)> =
+            m.workbooks.listed().filter(|b| b.task.is_none()).map(|b| (b.uid.clone(), b.id)).collect();
         let closing_before: Vec<workbook::WorkbookId> =
             m.workbooks.list.iter().filter(|book| book.closing.is_some()).map(|book| book.id).collect();
         let until = |m: &Model| -> Vec<(workbook::WorkbookId, Option<u64>)> {
@@ -5741,10 +5748,16 @@ impl Run {
             };
             ensure!(read || follows, "{origin:?}'s {action:?} moved task {id} to {worktree:?}");
         }
-        // Only the user closes a workspace: no one else's step discards one, or takes one off the list.
+        // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
+        // but one of no task it left with no tab, which nothing could show again.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
-            let gone: Vec<&String> = listed_before.iter().filter(|uid| !now.contains(uid)).collect();
+            let stranded = |uid: &String| {
+                free_before
+                    .iter()
+                    .any(|(was, id)| was == uid && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id: *id }))
+            };
+            let gone: Vec<&String> = listed_before.iter().filter(|uid| !now.contains(uid) && !stranded(uid)).collect();
             ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
         }
         // + makes at most one workbook, with a new empty tab on show in its space; it changes no
