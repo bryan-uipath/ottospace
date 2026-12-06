@@ -256,5 +256,3 @@ never an origin of its own.
 
 ## Open questions
 
-- **The drawer's other surface.** The accessibility inspector (Developer: a hosted app's tree)
-  shows in the drawer today (a capture's draft is the box's, 7b). Proposed: a pane of its own.
