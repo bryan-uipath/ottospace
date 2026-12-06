@@ -1837,7 +1837,11 @@ A verdict's `incident_key` keeps one open task an incident: a later run on the s
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
 higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
 `$OTTO_LEDGER` are not set).
-The run is a task like any other, in Tasks. ottospace reads the
+The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
+heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
+rest fold into one row after the fifth, `made-up-ci · and 3 more`;
+a click (or ↵) unfolds them in place, and again folds them. The heading's count and `needs you` count
+every run; ⌘J goes to a shown one. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a

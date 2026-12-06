@@ -10,6 +10,10 @@ use crate::agents;
 
 /// The most routines listed, and the most files that did not read: a folder is input.
 pub const MAX_ROUTINES: usize = 200;
+
+/// The most open runs of one routine the Tasks section lists; the rest fold into one row.
+pub const OPEN_CAP: usize = 5;
+
 /// The longest name or reason kept, in characters.
 const MAX_TEXT: usize = 200;
 /// How late a scheduled fire may still start: ticks and reads lag, a machine wakes. Later, it was
@@ -1163,6 +1167,73 @@ mod tests {
         let green = run(&mut m, r#"{"level":"normal","incident_key":"main-red"}"#);
         assert_eq!([first, green].map(|id| state(&m, id).map(|s| s.0)), [Some(State::Done); 2]);
         assert_eq!([other, keyless].map(|id| state(&m, id).map(|s| s.0)), [Some(State::NeedsYou); 2]);
+    }
+
+    #[test]
+    fn a_routine_lists_five_open_runs_and_folds_the_rest_into_one_row() {
+        use crate::features::{Feature, Features};
+        use crate::layout::Axis;
+        use crate::list::ListRow;
+        use crate::model::{Action, Model, Origin, Section, TasksView};
+        use crate::tasks::{Heading, State};
+        let mut m = Model::default();
+        let other = m.tasks.add("other".into(), 3, State::NeedsYou);
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                let id = m.tasks.add("ci".into(), 3, State::NeedsYou);
+                m.tasks.set_routine(id, "ci");
+                id
+            })
+            .collect();
+        let rows = |m: &Model| m.task_list_rows(TasksView::State, false);
+        let fold = ListRow::RunFold("ci".into());
+        let mut five: Vec<ListRow> = vec![ListRow::Heading(Heading::NeedsYou), ListRow::Task(other)];
+        five.extend(runs[..5].iter().map(|id| ListRow::Task(*id)));
+        five.push(fold.clone());
+        assert_eq!(rows(&m), five);
+        // Drawn: five rows, the fifth with the fold under it; the heading counts all.
+        let section = |m: &Model| m.task_sections(0).remove(0);
+        assert_eq!((section(&m).count, section(&m).rows.len()), (9, 6));
+        let said = section(&m).rows[5].fold.clone().map(|f| (f.routine, f.more, f.open));
+        assert_eq!(said, Some(("ci".into(), 3, false)));
+        // ⌘J never lands on a folded run: the shown ones are put away first.
+        for id in std::iter::once(other).chain(runs[..5].iter().copied()) {
+            assert_eq!(m.next_task(), Some(id));
+            m.tasks.dismiss(id);
+        }
+        // Put away, they free their place: the next three show, nothing folded.
+        assert_eq!(m.next_task(), Some(runs[5]));
+        assert!(!rows(&m).contains(&fold));
+        for id in std::iter::once(other).chain(runs[..5].iter().copied()) {
+            m.tasks.show(id);
+        }
+        // ↵ on the fold unfolds in place, the selection on the fold row, now after the last run.
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.list = rows(&m).iter().position(|row| *row == fold);
+        m.update(Action::ListChoose { axis: Axis::Right });
+        let all = rows(&m);
+        assert_eq!(all.len(), five.len() + 3);
+        assert_eq!(all.last(), Some(&fold));
+        assert_eq!(m.list, Some(all.len() - 1));
+        assert_eq!(section(&m).rows[8].fold.as_ref().map(|f| (f.more, f.open)), Some((3, true)));
+        // Again: folded back. The Project view folds as the State view does.
+        m.update(Action::RoutineFold { name: "CI".into() });
+        assert_eq!(rows(&m), five);
+        let project = m.project_groups(0).remove(0);
+        assert_eq!(project.rows.iter().filter(|row| row.fold.is_some()).count(), 1);
+        assert_eq!(project.rows.len(), 6);
+        // The cap is a heading's: three running leave five under Needs you, nothing folded.
+        for id in &runs[5..] {
+            m.tasks.set_state(*id, State::Running);
+        }
+        assert!(!rows(&m).contains(&fold));
+        // Routines off: every task shows.
+        for id in &runs[5..] {
+            m.tasks.set_state(*id, State::NeedsYou);
+        }
+        let off = Features::all().with(Feature::Routines, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(rows(&m).len(), five.len() + 2);
     }
 
     #[test]

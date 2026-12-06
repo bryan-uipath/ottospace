@@ -1,0 +1,10 @@
+# Routines' cap unfolded: as routines-fold, then a click on `and 3 more` lists every run, the row
+# after the last saying `show five`.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"section":"tasks"}
+{"until":"tasks_bar.sections.0.count","is":8}
+{"settle":500}
+{"click":"run-fold:made-up-ci"}
+{"settle":500}
+{"shot":"unfolded"}

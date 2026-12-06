@@ -1453,7 +1453,18 @@ const MAKERS: &[Make] = &[
         Action::SetHeads { heads, at: g.rng.below(2_000) as u64, calm: g.rng.coin() }
     },
     |g| {
-        let tasks = (0..g.rng.below(4)).map(|_| g.kept_task()).collect();
+        let mut tasks: Vec<Task> = (0..g.rng.below(4)).map(|_| g.kept_task()).collect();
+        // Now and then a routine's backlog of open runs, past its cap of five.
+        if g.rng.one_in(3) {
+            let routine = format!("routine-{}", g.rng.below(2));
+            for id in 50..57 {
+                let mut run = g.kept_task();
+                (run.id, run.routine) = (id, Some(routine.clone()));
+                run.state = g.rng.pick(&[State::NeedsYou, State::NeedsYou, State::Running]);
+                (run.snoozed_until, run.dismissed, run.priority) = (None, false, 0);
+                tasks.push(run);
+            }
+        }
         Action::RestoreTasks { tasks, floor: g.rng.pick(&[0, 5, tasks::MAX_ID, u32::MAX]) }
     },
     |g| Action::TaskAdd {
@@ -2446,6 +2457,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -2895,6 +2907,64 @@ fn selects_tab(action: &Action) -> bool {
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
+/// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
+/// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
+/// Routines off: none folded.
+fn check_run_folds(m: &Model) -> Result<(), String> {
+    if !m.features.on(Feature::Routines) {
+        let none = |view| m.task_list_rows(view, false).iter().all(|row| !matches!(row, ListRow::RunFold(_)));
+        ensure!(none(TasksView::State) && none(TasksView::Project), "a fold row with routines off");
+        return Ok(());
+    }
+    let open = |id: TaskId| {
+        let task = m.tasks.get(id);
+        let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
+        task.is_some_and(|t| t.undone() && t.snoozed_until.is_none() && group.is_some() && !m.snoozed(id))
+    };
+    let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));
+    for view in [TasksView::State, TasksView::Project] {
+        let (rows, all) = (m.task_list_rows(view, false), m.task_list_rows(view, true));
+        // Each group's rows, as drawn (folded: none) and with nothing folded.
+        let groups = |rows: &[ListRow]| {
+            let mut out: Vec<(ListRow, Vec<ListRow>)> = Vec::new();
+            for row in rows {
+                match out.last_mut() {
+                    _ if head(row) => out.push((row.clone(), Vec::new())),
+                    Some((_, rows)) => rows.push(row.clone()),
+                    None => {}
+                }
+            }
+            out
+        };
+        let drawn = groups(&rows);
+        for (heading, every) in groups(&all) {
+            let shown = drawn.iter().find(|(h, _)| *h == heading).map(|(_, r)| r.clone()).unwrap_or_default();
+            if shown.is_empty() {
+                continue; // folded
+            }
+            for row in &every {
+                let ListRow::Task(id) = row else { continue };
+                let Some(name) = m.tasks.get(*id).and_then(|t| t.routine.clone()).filter(|_| open(*id)) else {
+                    continue;
+                };
+                let of = |row: &ListRow| matches!(row, ListRow::Task(i) if open(*i) && m.tasks.get(*i).is_some_and(|t| routine_of(t, &name)));
+                let listed = shown.iter().filter(|r| of(r)).count();
+                let cap =
+                    if m.runs_unfolded.contains(&name.to_lowercase()) { usize::MAX } else { crate::routines::OPEN_CAP };
+                ensure!(listed <= cap, "{view:?}: {listed} open runs of {name} under {heading:?}");
+                if !shown.contains(row) {
+                    let fold = shown
+                        .iter()
+                        .any(|r| matches!(r, ListRow::RunFold(f) if f.to_lowercase() == name.to_lowercase()));
+                    ensure!(fold, "{view:?}: run {id} of {name} folded away with no fold row under {heading:?}");
+                    ensure!(m.tasks_view != view || m.next_task() != Some(*id), "⌘J lands on run {id}, folded away");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
     ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
@@ -3065,7 +3135,8 @@ fn check_cards(m: &Model) -> Result<(), String> {
     // List mode walks what is drawn: each heading, its tasks, then its cards.
     if drawn {
         let sections = m.task_sections(m.now);
-        let drawn: usize = sections.iter().map(|s| 1 + s.rows.len() + s.cards.len()).sum();
+        let folds = |s: &tasks::TaskSection| s.rows.iter().filter(|r| r.fold.is_some()).count();
+        let drawn: usize = sections.iter().map(|s| 1 + s.rows.len() + folds(s) + s.cards.len()).sum();
         let bar = m.sessions_bar();
         let elsewhere = if bar.total > 0 { 1 + bar.rows.len() } else { 0 };
         let rows = m.task_list_rows(TasksView::State, false).len();
@@ -3272,6 +3343,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    check_run_folds(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -4601,9 +4673,11 @@ fn check_views(m: &Model) -> Result<(), String> {
         let bar = group.bar;
         let open = bar.needs_you + bar.running + bar.later;
         ensure!(bar.done == group.done, "the bar of {:?} counts {} done of {}", group.project, bar.done, group.done);
+        // A routine's runs past its cap are counted, folded into the row after its fifth.
+        let hidden: usize = group.rows.iter().filter_map(|r| r.fold.as_ref().filter(|f| !f.open)).map(|f| f.more).sum();
         ensure!(
-            group.folded || group.rows.len() == open,
-            "{:?} lists {} open of {open}",
+            group.folded || group.rows.len() + hidden == open,
+            "{:?} lists {} open of {open}, {hidden} folded",
             group.project,
             group.rows.len()
         );
