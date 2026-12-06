@@ -56,7 +56,7 @@ open target/web/ottospace.app
 ```
 
 `CEF_PATH` names another folder of CEF 158's binaries (an Intel Mac needs one: the download is
-Apple silicon's); one whose `include/cef_version.h` names another version is refused. Quit an
+Apple silicon's); one whose `include/cef_version.h` names no or another version is refused. Quit an
 installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
