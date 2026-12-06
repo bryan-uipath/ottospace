@@ -4248,6 +4248,9 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Opened(PaneId),
+    /// A task started now has its conversation in pane `0`: the new-task box grows into it
+    /// (`pane_tabs`, `docs/ai/pane-tabs.md`, "The new task's animation").
+    TaskFill(PaneId),
     Closed(Pane),
     /// Write the clipboard's text the user pasted (`Action::Paste`) to terminal `pane`.
     Paste {
@@ -17625,6 +17628,33 @@ mod tests {
         m.tasks.list.retain(|task| task.id != a);
         m.update(Action::Focus { pane: shell.unwrap_or_default() });
         assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Conversation { .. })));
+    }
+
+    #[test]
+    fn with_tabs_in_panes_a_new_task_grows_into_its_conversations_pane_and_only_a_new_one() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetRepos { repos: listed() });
+        term(&mut m);
+        let fills = |effects: &[Effect]| -> Vec<PaneId> {
+            effects.iter().filter_map(|e| if let Effect::TaskFill(id) = e { Some(*id) } else { None }).collect()
+        };
+        // The box's ↵: a task started, its conversation's pane the one it grows into.
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        let effects = m.update(Action::ComposeEnter);
+        let conv = m.talk.as_ref().and_then(|talk| m.talk_pane(&talk.task));
+        assert!(conv.is_some(), "{effects:?}");
+        assert_eq!(fills(&effects), conv.into_iter().collect::<Vec<_>>());
+        // Its pane closed and opened again (⌘⇧R): no new task, nothing grows.
+        m.update(Action::Close { pane: conv });
+        assert!(fills(&m.update(Action::TalkToggle)).is_empty());
+        // A captured task's row: it opens, nothing starts, nothing grows.
+        let a = add_task(&mut m, "a", State::Captured);
+        assert!(fills(&m.update(Action::TaskTalk { id: a })).is_empty());
+        // The flag off: the drawer, none.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        m.update(Action::OpenCompose { text: "another".into() });
+        assert!(fills(&m.update(Action::ComposeEnter)).is_empty());
     }
 
     #[test]

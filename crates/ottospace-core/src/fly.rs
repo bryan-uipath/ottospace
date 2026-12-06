@@ -10,6 +10,9 @@ pub const FADE_MS: f32 = 150.;
 /// The box's corner radius at rest, in points.
 pub const RADIUS: f32 = 10.;
 
+/// The grow into a new task's pane (`pane_tabs`): quicker, as the pane is where the eye already is.
+pub const FILL_MS: f32 = 200.;
+
 /// The ghost at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -42,6 +45,20 @@ pub fn frame(t: f32, grow: bool, calm: bool) -> Option<Frame> {
     Some(Frame { at, alpha, dim, radius: RADIUS * (1. - at) })
 }
 
+/// The ghost `t` ms after a new task's box left, growing into its conversation's pane (`pane_tabs`):
+/// it lands by 80%, fading into the pane drawn under it from 50%. None once over, and under Reduce Motion.
+pub fn fill(t: f32, calm: bool) -> Option<Frame> {
+    use crate::seal::part;
+    if calm || !(0. ..FILL_MS).contains(&t) {
+        return None;
+    }
+    // A quart's ease out: it leaves fast and settles softly.
+    let at = 1. - (1. - part(t, 0., FILL_MS * 0.8)).powi(4);
+    let alpha = 1. - part(t, FILL_MS * 0.5, FILL_MS);
+    let dim = 1. - part(t, 0., FILL_MS * 0.5);
+    Some(Frame { at, alpha, dim, radius: RADIUS * (1. - at) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,8 +82,19 @@ mod tests {
     }
 
     #[test]
+    fn the_fill_lands_on_the_pane_and_fades_into_it() {
+        let start = fill(0., false).expect("plays");
+        assert_eq!((start.at, start.alpha, start.dim, start.radius), (0., 1., 1., RADIUS));
+        let landed = fill(FILL_MS * 0.8, false).expect("plays");
+        assert_eq!((landed.at, landed.dim, landed.radius), (1., 0., 0.));
+        assert!(landed.alpha > 0. && landed.alpha < 1.);
+        assert!(fill(FILL_MS * 0.2, false).is_some_and(|f| f.at > 0.6), "eased out");
+        assert_eq!((fill(FILL_MS, false), fill(-1., false)), (None, None));
+    }
+
+    #[test]
     fn reduce_motion_plays_nothing() {
-        assert_eq!((frame(0., true, true), frame(0., false, true)), (None, None));
+        assert_eq!((frame(0., true, true), frame(0., false, true), fill(0., true)), (None, None, None));
         assert_eq!(frame(-1., true, false), None);
     }
 }

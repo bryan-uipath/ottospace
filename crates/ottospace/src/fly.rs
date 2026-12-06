@@ -1,13 +1,14 @@
 //! The centred new-task box in the shell: the dim over the panes, the box, and
 //! the ghost that plays when it leaves (`ottospace_core::fly`). ↵ grows it into the drawer, which is
-//! already the task's and takes keys under it; any other close fades it. The ghost takes no click.
+//! already the task's and takes keys under it; any other close fades it. With tabs in panes a new
+//! task's box grows into its conversation's pane (`Effect::TaskFill`). The ghost takes no click.
 
 use std::time::Instant;
 
 use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, hsla, prelude::*, px, rgb};
 use ottospace_core::{fly, theme};
 
-use crate::Workspace;
+use crate::{PaneId, Workspace};
 
 /// The box's width at most, and its margin from the panes' edges.
 const WIDTH: f32 = 680.;
@@ -15,36 +16,51 @@ const MARGIN: f32 = 24.;
 /// How dark the dim over the panes is.
 const DIM: f32 = 0.45;
 
-/// The box leaving: since when, where it was drawn, its line, and whether it grows.
+/// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, and the pane it
+/// grows into (a new task's, `pane_tabs`).
 pub(crate) struct Flying {
+    left: Instant,
     since: Instant,
     from: Bounds<Pixels>,
     line: String,
     grow: bool,
+    into: Option<PaneId>,
 }
 
-/// The ghost playing, if one is, and the frames it asked for (`counts.fly_frames`, test runs).
+/// The ghost playing, if one is, and the frames it asked for (`counts.fly_frames`, test runs; a
+/// grow into a pane's `counts.task_fill_frames`).
 #[derive(Default)]
 pub(crate) struct Fly {
     now: Option<Flying>,
     pub(crate) frames: u64,
+    pub(crate) fill_frames: u64,
 }
 
 impl Workspace {
-    /// Before a step: the centred box's bounds and line, if it is open.
-    pub(crate) fn fly_before(&self) -> Option<(Bounds<Pixels>, String)> {
-        // At an empty place's foot: no ghost, the place shows it blurred.
-        let centred = self.model.compose_centred() && !self.model.compose_placed();
-        let at = centred.then(|| self.controls.bounds("new-task-centred")).flatten()?;
-        Some((at, self.model.compose_line()?.clone()))
+    /// Before a step: the open box's bounds, line, and whether it is at an empty place's foot.
+    pub(crate) fn fly_before(&self) -> Option<(Bounds<Pixels>, String, bool)> {
+        let placed = self.model.compose_placed();
+        let id = if placed { "place-box" } else { "new-task-centred" };
+        let at = self.model.compose_centred().then(|| self.controls.bounds(id)).flatten()?;
+        Some((at, self.model.compose_line()?.clone(), placed))
     }
 
-    /// After it: the box closed or was put aside. ↵ that filed its task grows; Esc, ⇧↵, ⌘↵ or a
-    /// click outside fade. Handed to the drawer still open (⌃G's editor, the flag off): none.
-    pub(crate) fn fly_after(&mut self, before: Option<(Bounds<Pixels>, String)>, entered: bool) {
-        let Some((from, line)) = before.filter(|_| self.model.compose.is_none()) else { return };
-        let grow = entered && self.model.compose.is_none() && !self.model.drawer_collapsed();
-        self.fly.now = Some(Flying { since: Instant::now(), from, line, grow });
+    /// After it: the box closed or was put aside. A task it started grows into its pane (`into`);
+    /// else ↵ that filed its task grows into the drawer; Esc, ⇧↵, ⌘↵ or a click outside fade. At an
+    /// empty place's foot only the grow plays: the place shows a fade blurred. Handed to the drawer
+    /// still open (⌃G's editor, the flag off): none.
+    pub(crate) fn fly_after(
+        &mut self,
+        before: Option<(Bounds<Pixels>, String, bool)>,
+        entered: bool,
+        into: Option<PaneId>,
+    ) {
+        let Some((from, line, placed)) = before.filter(|_| self.model.compose.is_none()) else { return };
+        let grow = into.is_some() || entered && !self.model.drawer_collapsed();
+        if placed && into.is_none() {
+            return;
+        }
+        self.fly.now = Some(Flying { left: Instant::now(), since: Instant::now(), from, line, grow, into });
     }
 
     /// The dim, the centred box over it, and the ghost of one leaving. None at rest with no box.
@@ -75,20 +91,46 @@ impl Workspace {
             let place = div().absolute().bottom(px(crate::STATUS_BAR + 12.)).left_0().right_0().flex().justify_center();
             return Some(place.child(pill).into_any_element());
         }
+        // A new pane is drawn a frame or more after its step: the grow's clock waits for it, a moment at most.
+        let into = self.fly.now.as_ref()?.into;
+        let drawn =
+            into.and_then(|pane| self.cells.get(&pane)).map(|cell| cell.get()).filter(|b| b.size.width > px(1.));
+        if let Some(flying) = self.fly.now.as_mut().filter(|f| f.into.is_some() && drawn.is_none()) {
+            if flying.left.elapsed().as_millis() > 500 {
+                self.fly.now = None;
+                return None;
+            }
+            window.request_animation_frame();
+            flying.since = Instant::now();
+        }
         let flying = self.fly.now.as_ref()?;
         let t = flying.since.elapsed().as_secs_f32() * 1000.;
-        let Some(frame) = fly::frame(t, flying.grow, crate::dial::calm()) else {
+        let calm = crate::dial::calm();
+        let frame = match flying.into {
+            Some(_) => fly::fill(t, calm),
+            None => fly::frame(t, flying.grow, calm),
+        };
+        let Some(frame) = frame else {
             self.fly.now = None;
             return None;
         };
-        self.fly.frames += 1;
         window.request_animation_frame();
-        // Where the drawer lies at rest: against its rail, under the top row.
-        let inner = (self.drawer.width - self.drawer_rail_width()).max(0.);
-        let to = Bounds::new(
-            gpui::point(px(w - self.drawer.width), px(crate::TOP_BAR)),
-            gpui::size(px(inner), px(h - crate::TOP_BAR - crate::STATUS_BAR)),
-        );
+        let to = match flying.into {
+            // The pane as last drawn; before its first frame, where the box is.
+            Some(_) => {
+                self.fly.fill_frames += 1;
+                drawn.unwrap_or(flying.from)
+            }
+            // Where the drawer lies at rest: against its rail, under the top row.
+            None => {
+                self.fly.frames += 1;
+                let inner = (self.drawer.width - self.drawer_rail_width()).max(0.);
+                Bounds::new(
+                    gpui::point(px(w - self.drawer.width), px(crate::TOP_BAR)),
+                    gpui::size(px(inner), px(h - crate::TOP_BAR - crate::STATUS_BAR)),
+                )
+            }
+        };
         let from = flying.from;
         let mix = |a: Pixels, b: Pixels| a + (b - a) * frame.at;
         let ghost = div()

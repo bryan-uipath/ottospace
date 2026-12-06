@@ -415,6 +415,38 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
 }
 
+/// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the
+/// box growing into it over that, not into the drawer. Frames only while it plays; none under Reduce Motion.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
+    for calm in [false, true] {
+        let mut env = vec![("OTTOSPACE_FEATURES", "pane_tabs")];
+        env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
+        let otto = Otto::launch_with(if calm { "task-fill-calm" } else { "task-fill" }, &env);
+        otto.call(json!({"cmd": "split"}));
+        let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
+        let frames = |o: &Otto| counts(o)["task_fill_frames"].as_u64().unwrap_or(0);
+        otto.user_key("cmd-n");
+        assert_eq!(otto.drawn()["compose_centred"], true);
+        assert_eq!(frames(&otto), 0, "nothing plays while it waits");
+        let entered = otto.user_key("f i x enter");
+        let panes = entered["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let conv = panes.iter().find(|p| p["kind"]["type"] == "conversation").map(|p| p["id"].clone());
+        assert_eq!(conv.as_ref(), Some(&entered["state"]["focused"]), "its pane at once: {}", entered["state"]);
+        let grown = otto.wait_for("the grow at rest", |o| {
+            let was = frames(o);
+            std::thread::sleep(Duration::from_millis(300));
+            (frames(o) == was).then_some(was)
+        });
+        match calm {
+            true => assert_eq!(grown, 0, "no frames under Reduce Motion"),
+            false => assert!(grown > 2, "the grow played: {grown}"),
+        }
+        assert_eq!(counts(&otto)["fly_frames"], 0, "not into the drawer");
+    }
+}
+
 /// Tabs in panes (`pane_tabs`): no drawer rail; the transcript at the left rail's foot, shown over
 /// the panes from it, taking turns with a section.
 #[test]
