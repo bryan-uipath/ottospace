@@ -12362,10 +12362,12 @@ fn with_tabs_in_panes_the_inspector_is_a_pane_beside_its_own() {
         (pane["kind"]["of"] == 1).then(|| (r.clone(), pane["id"].to_string()))
     });
     let (r, pane) = r;
-    let (b, row) = (rect(&r["bounds"][&pane]), otto.control("inspector-row:0"));
-    assert!(row[0] >= b[0] - 1. && row[0] + row[2] <= b[0] + b[2] + 1., "drawn in its pane: {row:?} in {b:?}");
     assert!(r["overlays"]["drawer"].is_null(), "no drawer: {}", r["overlays"]);
     assert_eq!(r["state"]["focused"].to_string(), pane, "focused");
+    // Its filter has the keys, as the drawer's on a click; ⎋ leaves it, the inspector open.
+    assert!(!otto.user_key("escape")["inspector"].is_null(), "⎋ closed it");
+    let (b, row) = (rect(&r["bounds"][&pane]), otto.control("inspector-row:0"));
+    assert!(row[0] >= b[0] - 1. && row[0] + row[2] <= b[0] + b[2] + 1., "drawn in its pane: {row:?} in {b:?}");
     let closed = otto.user_key("cmd-w");
     assert!(closed["inspector"].is_null(), "{}", closed["inspector"]);
 }
