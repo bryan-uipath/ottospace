@@ -419,8 +419,7 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
     let fixture = root.join("fixture.jsonl");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
-    let env =
-        [("OTTOSPACE_FEATURES", "transcripts,pane_tabs"), ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap())];
+    let env = [("OTTOSPACE_FEATURES", "pane_tabs"), ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap())];
     let otto = Otto::launch_with("tools-left", &env);
     let r = otto.drawn();
     assert_eq!(r["drawer"]["rail"], json!([]), "no drawer rail");
