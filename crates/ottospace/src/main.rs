@@ -9076,6 +9076,8 @@ impl Workspace {
         // The one name typed in an item on the top row, drawn once.
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { top: true, .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
+        // As the header: where its work is, repository › worktree, and that checkout's pull request.
+        let mut context = header.then(|| self.header_where(&selected, cx)).flatten();
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -9242,7 +9244,9 @@ impl Workspace {
                 .h_full()
                 // Each its share of the row; the selected keeps its name (`selected_width`).
                 // Its name typed: room for it, as the selected's.
-                .when(of != Owner::Home, |d| d.w(px(if on || renaming { selected_width } else { share })))
+                .when(of != Owner::Home && !(on && header), |d| {
+                    d.w(px(if on || renaming { selected_width } else { share }))
+                })
                 // Its title may be cut: whole on hover.
                 .tooltip({
                     let tip = tip.clone();
@@ -9251,6 +9255,8 @@ impl Workspace {
                 .flex_none()
                 // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
                 .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
+                // The header fills the row: its menu and the + at its right, by the split buttons.
+                .when(on && header, |d| d.flex_1().min_w_0())
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
@@ -9278,10 +9284,13 @@ impl Workspace {
                 .children((!small || renaming).then(|| match if renaming { field.take() } else { None } {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
                     None => {
-                        let name = cut_text(title).flex_1();
+                        let name = cut_text(title);
+                        let name = if header { name.flex_initial().min_w_0() } else { name.flex_1() };
                         if temporary { name.text_color(rgb(theme::MUTED)).italic() } else { name }
                     }
                 }))
+                .children(context.take().filter(|_| on))
+                .when(on && header, |d| d.child(div().flex_1()))
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9396,6 +9405,7 @@ impl Workspace {
                     .relative()
                     .flex_shrink()
                     .min_w_0()
+                    .when(header, |d| d.flex_1())
                     .h_full()
                     .flex()
                     .overflow_hidden()
@@ -9442,6 +9452,26 @@ impl Workspace {
             .detach();
         }
         row
+    }
+
+    /// The header's context (`pane_tabs`): the workspace's checkout, repository › worktree, quiet,
+    /// whole on hover, then its pull request. None outside a listed checkout.
+    fn header_where(&self, of: &Owner, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let checkout = match of {
+            Owner::Task { id } => self.model.task_worktree(*id),
+            other => self.model.space_worktree(other),
+        }?;
+        let place = self.model.where_at(checkout, None);
+        let tip: SharedString = place.full.clone().into();
+        let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
+        let mut names = [place.repo, place.worktree].into_iter().flatten();
+        let first = names.next()?;
+        let parts = std::iter::once(div().child(first)).chain(names.flat_map(|n| [sep(), div().child(n)]));
+        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none());
+        let place = div().id("top-where").min_w_0().overflow_hidden().flex().items_center().gap_1().children(parts);
+        let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
+        let row = div().flex_shrink().min_w_0().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
+        Some(row.child(place).children(pr).into_any_element())
     }
 
     /// New tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
