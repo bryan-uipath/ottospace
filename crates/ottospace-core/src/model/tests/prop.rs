@@ -3026,7 +3026,8 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
     }
     if let Some(comment) = m.comment.as_ref().filter(|comment| comment.building) {
         let pid = comment.under.as_ref().map(|under| under.pid);
-        ensure!(m.ax_mode.apps.iter().any(|app| Some(app.pid) == pid), "building with no mode asked for its window");
+        let settling = pid.and_then(|pid| m.ax_mode.app(pid)).is_some_and(|app| app.settling);
+        ensure!(settling, "building with no write of its window's app watched");
     }
     for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
         ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");

@@ -319,8 +319,12 @@ impl Workspace {
             let action = match answer {
                 Answer::Checked { pid, check, already } => Action::AxModeChecked { pid, check, already },
                 Answer::Filled { pid, filled, wrote, nodes: [before, after], ms } => {
-                    let fields = serde_json::json!({ "filled": filled, "before": before, "after": after, "ms": ms });
-                    crate::event_log::event("ax_mode_fill", fields);
+                    // Only a write made was watched.
+                    if wrote {
+                        let fields =
+                            serde_json::json!({ "filled": filled, "before": before, "after": after, "ms": ms });
+                        crate::event_log::event("ax_mode_fill", fields);
+                    }
                     // Made and recorded: from now its moves bracket it, if asked and still on.
                     if let Some(attribute) = self.ax_modes.moves_asked.get(&pid).copied().filter(|_| wrote) {
                         self.set_ax_moves(pid, Some(attribute));
@@ -329,7 +333,8 @@ impl Workspace {
                 }
             };
             self.dispatch(action, Origin::System, window, cx);
-            cx.notify();
+            // Comment mode's panel says whether the app builds.
+            self.comment_drawn(cx);
         }
     }
 

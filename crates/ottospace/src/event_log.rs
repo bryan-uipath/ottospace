@@ -160,7 +160,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // An app's accessibility mode written on: its main window's nodes before and at the watch's end.
         "ax_mode_fill" => &["filled", "before", "after", "ms"],
         // Comment mode's read of the window under the pointer: how many nodes, how long.
-        "comment_read" => &["nodes", "ms", "truncated"],
+        "comment_read" => &["ok", "nodes", "ms", "truncated"],
         "overlay_opened" => &["side", "by"],
         // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
         "key" => &["keys", "mode", "focus", "by", "taken"],
@@ -462,7 +462,7 @@ mod tests {
                     "live": false, "made": 240, "paints": 240, "new": 236 }),
             ),
             ("ax_mode_fill", json!({ "filled": true, "before": 13, "after": 960, "ms": 2250 })),
-            ("comment_read", json!({ "nodes": 960, "ms": 25, "truncated": false })),
+            ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (
                 "typing_time",

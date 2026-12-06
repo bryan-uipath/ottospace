@@ -86,8 +86,8 @@ pub(crate) struct Comments {
     queued: Vec<Input>,
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
-    /// The outline the panels last drew.
-    drawn: Option<Frame>,
+    /// What the panels last drew: the outline, and whether it read or built.
+    drawn: (Option<Frame>, bool, bool),
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
 }
 
@@ -194,10 +194,12 @@ impl Workspace {
     }
 
     /// The outline moved: the panels draw it again.
-    fn comment_drawn(&mut self, cx: &mut Context<Self>) {
-        let outline = self.model.comment.as_ref().and_then(|c| c.outline.as_ref()).map(|o| o.frame);
-        if outline != self.comments.drawn && self.model.comment.is_some() {
-            self.comments.drawn = outline;
+    pub(crate) fn comment_drawn(&mut self, cx: &mut Context<Self>) {
+        let comment = self.model.comment.as_ref();
+        let outline = comment.and_then(|c| c.outline.as_ref()).map(|o| o.frame);
+        let drawn = (outline, comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        if drawn != self.comments.drawn && comment.is_some() {
+            self.comments.drawn = drawn;
             self.sync_comment_panels(true, cx);
         }
         cx.notify();
@@ -274,14 +276,19 @@ impl Workspace {
             let started = std::time::Instant::now();
             let tree = match fixture {
                 Some(tree) => tree.map(|root| (root, false)),
-                None => ax_debug::read_window(pid, id).ok().map(|(_, tree)| {
-                    let cut = tree.truncated;
-                    let ms = started.elapsed().as_millis() as u64;
-                    let truncated = cut.depth || cut.nodes || cut.timeout;
-                    let fields = serde_json::json!({ "nodes": tree.count, "ms": ms, "truncated": truncated });
+                None => {
+                    let read = ax_debug::read_window(pid, id).ok();
+                    let cut = read.as_ref().map(|(_, tree)| tree.truncated);
+                    let truncated = cut.is_some_and(|cut| cut.depth || cut.nodes || cut.timeout);
+                    let fields = serde_json::json!({
+                        "ok": read.is_some(),
+                        "nodes": read.as_ref().map_or(0, |(_, tree)| tree.count),
+                        "ms": started.elapsed().as_millis() as u64,
+                        "truncated": truncated,
+                    });
                     crate::event_log::event("comment_read", fields);
-                    (tree.root, truncated)
-                }),
+                    read.map(|(_, tree)| (tree.root, truncated))
+                }
             };
             tree.unwrap_or_default()
         });

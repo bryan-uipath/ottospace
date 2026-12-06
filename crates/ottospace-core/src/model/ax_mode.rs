@@ -68,8 +68,8 @@ impl Model {
         // The window under comment mode's pointer is of an app building its tree: the panel says so.
         if let Some(comment) = &mut self.comment {
             let pid = comment.under.as_ref().filter(|under| !under.ignored).map(|under| under.pid);
-            let app = pid.and_then(|pid| self.ax_mode.apps.iter().find(|app| app.pid == pid));
-            comment.building = app.is_some_and(|app| app.by == By::Checking || app.settling);
+            // Only once ottospace's write is made: a check may find it on already.
+            comment.building = pid.and_then(|pid| self.ax_mode.app(pid)).is_some_and(|app| app.settling);
         }
     }
 
@@ -334,9 +334,9 @@ mod tests {
         assert_eq!(m.ax_mode.app(SLACK).map(|app| app.reasons.clone()), Some(vec![Reason::Comment]));
         // Which apps the pointer went over is not in the state.
         assert_eq!(serde_json::to_value(&m.ax_mode).unwrap_or_default()["apps"], serde_json::json!([]));
-        assert!(m.comment.as_ref().is_some_and(|c| c.building), "checking: the panel says it builds");
+        assert!(m.comment.as_ref().is_some_and(|c| !c.building), "checking: nothing builds yet");
         assert_eq!(writes(&checked(&mut m, SLACK, false)), [(SLACK, true)]);
-        assert!(m.comment.as_ref().is_some_and(|c| c.building));
+        assert!(m.comment.as_ref().is_some_and(|c| c.building), "written: it builds");
         // The first tree came back thin; the filled one is asked for.
         let read = m.comment.as_ref().map_or(0, |c| c.read);
         let root = crate::ax::Node { role: "AXWindow".into(), frame: Some(frame), ..Default::default() };
@@ -351,6 +351,24 @@ mod tests {
         // The mode ends: off.
         assert_eq!(writes(&m.update(Action::CommentEnd)), [(SLACK, false)]);
         assert!(m.ax_mode.apps.is_empty());
+    }
+
+    /// An app whose mode is on already is never said to be building, nor read again.
+    #[test]
+    fn comment_mode_over_an_app_already_on_says_nothing_builds() {
+        use crate::capture::Source;
+        use crate::model::comment::ScreenWindow;
+        let mut m = Model::default();
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        let source = Source::App { name: "Slack".into(), bundle: None, title: String::new() };
+        let frame = crate::ax::Frame::new(0., 0., 800., 600.);
+        let family = ax_mode::Family::Electron;
+        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family };
+        m.update(Action::CommentPoint { at: [10., 10.], window: Some(window) });
+        let effects = checked(&mut m, SLACK, true);
+        assert_eq!(writes(&effects), []);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::CommentRead { .. })), "{effects:?}");
+        assert!(m.comment.as_ref().is_some_and(|c| !c.building));
     }
 
     #[test]
