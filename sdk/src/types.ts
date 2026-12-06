@@ -238,13 +238,15 @@ export type Focus =
   | { pane: PaneId }
   | { list: number }
   | { rail: Section }
+  /** The left rail's …, its tools folded in a short window. */
+  | "rail_more"
   | { drawer_rail: RailItem }
   | "drawer"
   | "inspector"
   | "nothing";
 
-/** The rail cell that has the keyboard (in list mode): a section, or an item of the drawer's rail. */
-export type RailFocus = { left: Section } | { right: RailItem };
+/** The rail cell that has the keyboard (in list mode): a section, the left rail's … (its tools folded), or an item of the drawer's rail. */
+export type RailFocus = { left: Section } | "more" | { right: RailItem };
 
 /** An item of the drawer's rail: the transcript (idle or on), or a task. */
 export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
@@ -1573,6 +1575,8 @@ export interface RowMenu {
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
+  /** The left rail's … (its tools folded in a short window): Skills, Calendar, Marks. */
+  rail_tools: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
@@ -1580,7 +1584,7 @@ export interface RowMenu {
     item: "rename" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model";
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "skills" | "calendar" | "marks";
     label: string;
     why: string | null;
     rect: Rect | null;

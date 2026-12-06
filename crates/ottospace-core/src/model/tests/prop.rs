@@ -292,6 +292,7 @@ impl Gen<'_> {
             ),
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
+            2 if self.rng.coin() => MenuOf::RailTools,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
@@ -2332,6 +2333,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
     |g| Action::SidebarResize { width: g.rng.pick(&[0., 320., 9e9, f32::NAN]) },
+    |g| Action::RailRoom { cells: g.rng.below(12) },
     |_| Action::SidebarPin,
     |_| Action::TalkWide,
     |_| Action::DialToggle,
@@ -4209,6 +4211,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
+            MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
@@ -4554,6 +4557,14 @@ fn check_zones(m: &Model) -> Result<(), String> {
     }
     if m.rail_focus.is_some() {
         ensure!(m.list.is_none() && m.mode() == Mode::List, "a rail and {:?} have the keyboard", m.mode());
+    }
+    // The left rail's keys are on what is drawn: a folded tool's cell is the ….
+    match m.rail_focus {
+        Some(crate::model::zones::RailFocus::More) => ensure!(m.rail_folded(), "the keyboard on the …, not folded"),
+        Some(crate::model::zones::RailFocus::Left(section)) if section.tool() => {
+            ensure!(!m.rail_folded(), "the keyboard on {section:?}, folded into the …")
+        }
+        _ => {}
     }
     if let Some(crate::model::zones::RailFocus::Right(item)) = m.rail_focus {
         ensure!(m.rail().contains(&item), "the keyboard on {item:?}, not on the rail");

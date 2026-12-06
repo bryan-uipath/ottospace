@@ -6,7 +6,7 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools); another row gets one by naming its
 //! items in `row_items`.
 
 use serde::Serialize;
@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::layout::Rect;
 use crate::links::Target;
 use crate::list::ListRow;
-use crate::model::{Action, HOME_TAB, Kind, Model, Owner};
+use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::workbook::WorkbookId;
 
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
@@ -67,6 +67,8 @@ pub enum Item {
     CopyLink,
     /// The shown conversation's agent on another model: the runner's listed model at this place.
     Model(u8),
+    /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
+    Tool(Section),
 }
 
 impl Serialize for Item {
@@ -106,6 +108,9 @@ impl Item {
             Item::OpenLink => "open_link",
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
+            Item::Tool(Section::Skills) => "skills",
+            Item::Tool(Section::Calendar) => "calendar",
+            Item::Tool(_) => "marks",
         }
     }
 
@@ -139,6 +144,9 @@ impl Item {
             Item::OpenLink => "Open link",
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
+            Item::Tool(Section::Skills) => "Skills",
+            Item::Tool(Section::Calendar) => "Calendar",
+            Item::Tool(_) => "Marks",
         }
     }
 }
@@ -162,6 +170,8 @@ pub enum MenuOf {
     Link(Target, Option<crate::model::PaneId>),
     /// A conversation's model, at the drawer's foot: open only while that conversation shows.
     Model(crate::talk::Subject),
+    /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
+    RailTools,
 }
 
 impl From<ListRow> for MenuOf {
@@ -237,6 +247,7 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            MenuOf::RailTools => return self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool).collect(),
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -313,6 +324,7 @@ impl Model {
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
+            MenuOf::RailTools => self.rail_folded(),
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show.
@@ -379,6 +391,7 @@ impl Model {
                 return Some(Action::TalkModel { model });
             }
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
+            (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
                 return Some(Action::ExplorerOpen { root: Some(path.clone()), axis: crate::layout::Axis::Right });
             }
@@ -456,6 +469,7 @@ impl Model {
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
+            action @ Action::ToggleSection { .. } => self.act(action, effects),
             // The shell opens the dialog with its look; the core only closed the menu.
             Action::SlotDialogOpen { .. } => {}
             action @ (Action::SlotClear { .. }

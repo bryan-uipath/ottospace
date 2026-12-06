@@ -1,0 +1,7 @@
+# The left rail's … in a short window, clicked: its tools listed beside it, an icon and a name a line.
+{"env":{"OTTOSPACE_E2E_WINDOW":"1024x300","OTTOSPACE_FEATURES":"pane_tabs,skills","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
+{"cmd":"split","kind":"empty"}
+{"settle":400}
+{"click":"rail:more"}
+{"settle":200}
+{"shot":"menu"}

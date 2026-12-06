@@ -338,7 +338,7 @@ function group(value: unknown, at: string): Group {
 }
 
 function focus(value: unknown, at: string): Focus {
-  if (value === "drawer" || value === "inspector" || value === "nothing") return value;
+  if (value === "drawer" || value === "inspector" || value === "nothing" || value === "rail_more") return value;
   const o = fields(value, at);
   if (o.pane !== undefined) return { pane: num(o.pane, `${at}.pane`) };
   if (o.list !== undefined) return { list: num(o.list, `${at}.list`) };
@@ -354,6 +354,7 @@ function railItem(value: unknown, at: string): RailItem {
 }
 
 function railFocus(value: unknown, at: string): RailFocus {
+  if (value === "more") return value;
   const o = fields(value, at);
   if (o.right !== undefined) return { right: railItem(o.right, `${at}.right`) };
   return { left: section(o.left, `${at}.left`) };
@@ -2244,7 +2245,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model",
+      "terminal_here", "open_link", "copy_link", "model", "skills", "calendar", "marks",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2263,6 +2264,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
     explorer: orNull(num)(o.explorer, `${at}.explorer`),
+    rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };
