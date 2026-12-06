@@ -5106,6 +5106,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
+        let paned_was = m.paned_talk();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5162,7 +5163,8 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref());
+            ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
         // and a section gone (its flag off, no feed) closes it.
@@ -5572,12 +5574,15 @@ impl Run {
         // Only the user changes what the drawer's rail has selected: after another's step in the
         // same space, an item still on the rail stays selected, unless a new-task box or the
         // editor took the drawer from the transcript.
+        // Nor tabs in panes off moving the keyed conversation into the drawer: it hides the transcript.
+        let keyed_unpaned = m.unpaned(paned_was.as_ref()) && m.talk.as_ref().is_some_and(|talk| talk.keys);
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
             && m.rail().contains(item)
             && m.compose.is_none()
             && m.editing.is_none()
+            && !keyed_unpaned
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -11646,4 +11651,58 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         set_features(&["review", "city_behind", "city_kinds", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+/// Tabs in panes turned off by settings moves the open conversation from its pane to the drawer,
+/// as it was: no overlay opened by the way, so it keeps the keys the user typed with.
+#[test]
+fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes off with the transcript over the left rail and the conversation in its pane: the
+/// conversation wins the drawer. With no keys the transcript moves into the drawer, still shown.
+#[test]
+fn tabs_in_panes_off_moves_the_transcript_into_the_drawer() {
+    let mut run = Run::default();
+    let steps = [
+        Action::ListenFixture.sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.listen.shown && !run.m.drawer_collapsed(), "the transcript left the drawer");
+}
+
+/// As above, the conversation keyed: it keeps the keys in the drawer, and the transcript hides.
+#[test]
+fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
+    let mut run = Run::default();
+    let steps = [
+        Action::ListenFixture.sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
+    assert!(!run.m.listen.shown, "the transcript still shows");
 }
