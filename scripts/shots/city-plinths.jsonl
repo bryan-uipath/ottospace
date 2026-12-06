@@ -4,7 +4,6 @@
 # (`developer.city_opaque`), for comparing. The settings written keep the launch's repositories
 # (no restart toast); ⌘⇧R folds the new-task drawer so the city fills the tab. `print` gives each
 # render time.
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/big", "files": 2000}
 {"cmd": "repo_add", "path": "{ROOT}/repos/big"}
 {"until": "repos_bar.1"}

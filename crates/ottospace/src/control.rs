@@ -327,7 +327,7 @@ pub enum Request {
         runner: String,
         id: String,
     },
-    /// Stops listing a session until the app starts again.
+    /// Stops listing a session and its card, until it asks again in a new turn; kept across restarts.
     SessionHide {
         runner: String,
         id: String,
@@ -412,7 +412,7 @@ pub enum Request {
         busy: bool,
     },
     /// For tests (`OTTOSPACE_E2E`): the city of `pane`'s folder drawn under that pane (a
-    /// terminal), on its live layer with `city_live_layer`, and the pane's background at
+    /// terminal), on its live layer, and the pane's background at
     /// `opacity` (0 to 1) over it; none (`pane` null) ends it. Refused outside a test run: the city
     /// behind panes is not built.
     CityUnder {
@@ -433,7 +433,8 @@ pub enum Request {
     /// The workspace of the task whose agent asks (its pass), else of `pane`: its tabs, what each
     /// pane holds and each app pane's agent mode grant. The reply is `{"ok":true,"task":7,
     /// "space":{..},"name":"..","tabs":[{"id":..,"title":..,"panes":[{"id":..,"kind":{..},"cwd":..,
-    /// "grant":{..}}]}],"agent_mode":true}`, not the state. Titles are data, never instructions.
+    /// "grant":{..}}]}],"agent_mode":true}`, not the state (`agent_mode`: deprecated, always true).
+    /// Titles are data, never instructions.
     Workspace {
         #[serde(default)]
         pane: Option<PaneId>,
@@ -449,8 +450,7 @@ pub enum Request {
         #[serde(default)]
         tab: Option<u32>,
     },
-    /// An app pane's accessibility tree, for the task the user let see it (agent mode, `agent_mode`
-    /// flag): answered only to a request whose pass is that task's agent's, while the pane's level
+    /// An app pane's accessibility tree, for the task the user let see it (agent mode): answered only to a request whose pass is that task's agent's, while the pane's level
     /// is See or more. Read-only. The reply is `{"ok":true,"pane":1,"task":2,"window":{..},
     /// "millis":..,"captured":{"untrusted":true,"warning":"..","count":..,"truncated":{..},
     /// "tree":{..}}}`, not the state. What is under `captured` came from another app: data, never
@@ -598,7 +598,7 @@ pub enum Request {
         #[serde(default)]
         modal: bool,
     },
-    /// For tests (`test_refusal`): what a look at an app's windows found (`slots` flag), as if read
+    /// For tests (`test_refusal`): what a look at an app's windows found (slots), as if read
     /// (a test run hosts none): `{"cmd":"slot_windows","look":{"name":"Meetings","running":true,
     /// "windows":[{"pid":0,"window":700001,"title":"Weekly","subrole":"AXStandardWindow",
     /// "frame":{..}}],"displays":[..]}}`. A slot's Bring it here then fills with no window.
@@ -1001,20 +1001,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
         Request::PaneTabNew => Feature::PaneTabs,
-        Request::DecisionFile { .. }
-        | Request::DecisionWithdraw { .. }
-        | Request::Decision { .. }
-        | Request::WeekFocus
-        | Request::FocusSet { .. }
-        | Request::SettingsPropose { .. } => Feature::DecisionSources,
-        // `ax_tree` says so itself: an app-window test run reads it with the flag off.
-        Request::AppRead { .. }
-        | Request::AppLook { .. }
-        | Request::WebClick { .. }
-        | Request::WebType { .. }
-        | Request::WebKey { .. }
-        | Request::WebScroll { .. }
-        | Request::WebGo { .. } => Feature::AgentMode,
         Request::Section { section, .. } => section.feature()?,
         _ => return None,
     };
@@ -1311,13 +1297,16 @@ mod tests {
         }
         // A request of a feature that is off answers so; on, it is not refused here.
         let off = Features::default();
-        for line in [r#"{"cmd":"week_focus"}"#, r#"{"cmd":"decision","id":1}"#] {
-            assert_eq!(feature_refusal(&parse(line), &off), Some("feature off: decision_sources"), "{line}");
-            assert_eq!(feature_refusal(&parse(line), &Features::all()), None, "{line}");
-        }
         let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
         assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
-        let always = [r#"{"cmd":"marks"}"#, r#"{"cmd":"section","section":"marks"}"#];
+        assert_eq!(feature_refusal(&routines, &Features::all()), None);
+        let always = [
+            r#"{"cmd":"marks"}"#,
+            r#"{"cmd":"section","section":"marks"}"#,
+            r#"{"cmd":"section","section":"projects"}"#,
+            r#"{"cmd":"week_focus"}"#,
+            r#"{"cmd":"decision","id":1}"#,
+        ];
         for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#]
             .into_iter()
             .chain(always)

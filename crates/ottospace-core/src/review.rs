@@ -1,4 +1,4 @@
-//! Reviewing a change (`review` flag): one file's patch, as `git diff` writes it, read into the
+//! Reviewing a change: one file's patch, as `git diff` writes it, read into the
 //! rows the viewer draws, and the steps between its hunks; and a checkout's change from its base,
 //! the files in reading order. Pure: the shell runs git and draws; the model holds the hunks'
 //! rows, never a line's text. Design: `docs/ai/review/plan.md`.

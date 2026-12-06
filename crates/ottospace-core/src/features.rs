@@ -29,22 +29,6 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    Slots,
-    AgentMode,
-    Decisions,
-    CodeCity,
-    SessionWaits,
-    Projects,
-    TerminalTasks,
-    ZoomOut,
-    DecisionSources,
-    CityLiveLayer,
-    Review,
-    CityBehind,
-    CityWallNames,
-    CityKinds,
-    WebPanes,
-    CityGoto,
     Routines,
     PlaceBox,
     AxMode,
@@ -56,23 +40,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 24] = [
-    Feature::Slots,
-    Feature::AgentMode,
-    Feature::Decisions,
-    Feature::CodeCity,
-    Feature::SessionWaits,
-    Feature::Projects,
-    Feature::TerminalTasks,
-    Feature::ZoomOut,
-    Feature::DecisionSources,
-    Feature::CityLiveLayer,
-    Feature::Review,
-    Feature::CityBehind,
-    Feature::CityWallNames,
-    Feature::CityKinds,
-    Feature::WebPanes,
-    Feature::CityGoto,
+pub const ALL: [Feature; 8] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -84,7 +52,30 @@ pub const ALL: [Feature; 24] = [
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
-pub const RETIRED: &[&str] = &["overlay_panels", "multi_monitor", "marks", "transcripts", "dictation", "system_usage"];
+pub const RETIRED: &[&str] = &[
+    "overlay_panels",
+    "multi_monitor",
+    "marks",
+    "transcripts",
+    "dictation",
+    "system_usage",
+    "slots",
+    "agent_mode",
+    "zoom_out",
+    "web_panes",
+    "decisions",
+    "session_waits",
+    "projects",
+    "terminal_tasks",
+    "decision_sources",
+    "code_city",
+    "city_live_layer",
+    "review",
+    "city_behind",
+    "city_wall_names",
+    "city_kinds",
+    "city_goto",
+];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
 pub const ORPHANED: &[&str] = &["apps_section"];
@@ -96,22 +87,6 @@ impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::Slots => "slots",
-            Feature::AgentMode => "agent_mode",
-            Feature::Decisions => "decisions",
-            Feature::CodeCity => "code_city",
-            Feature::SessionWaits => "session_waits",
-            Feature::Projects => "projects",
-            Feature::TerminalTasks => "terminal_tasks",
-            Feature::ZoomOut => "zoom_out",
-            Feature::DecisionSources => "decision_sources",
-            Feature::CityLiveLayer => "city_live_layer",
-            Feature::Review => "review",
-            Feature::CityBehind => "city_behind",
-            Feature::CityWallNames => "city_wall_names",
-            Feature::CityKinds => "city_kinds",
-            Feature::WebPanes => "web_panes",
-            Feature::CityGoto => "city_goto",
             Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
             Feature::AxMode => "ax_mode",
@@ -125,23 +100,7 @@ impl Feature {
 
     pub fn stage(self) -> Stage {
         match self {
-            Feature::Slots
-            | Feature::AgentMode
-            | Feature::Decisions
-            | Feature::CodeCity
-            | Feature::SessionWaits
-            | Feature::Projects
-            | Feature::TerminalTasks
-            | Feature::ZoomOut
-            | Feature::DecisionSources
-            | Feature::CityLiveLayer
-            | Feature::Review
-            | Feature::CityBehind
-            | Feature::CityWallNames
-            | Feature::CityKinds
-            | Feature::WebPanes
-            | Feature::CityGoto
-            | Feature::Routines
+            Feature::Routines
             | Feature::AxMode
             | Feature::TaskNames
             | Feature::PaneTabs
@@ -157,25 +116,9 @@ impl Feature {
         self.stage() == Stage::Preview
     }
 
-    /// Its name as the palette shows it, e.g. "Code city" for `code_city`.
+    /// Its name as the palette shows it, e.g. "Fuller accessibility trees" for `ax_mode`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::Slots => "Slots",
-            Feature::AgentMode => "Agent mode",
-            Feature::Decisions => "Decisions",
-            Feature::CodeCity => "Code city",
-            Feature::SessionWaits => "Waiting sessions",
-            Feature::Projects => "Projects",
-            Feature::TerminalTasks => "Terminal sessions as tasks",
-            Feature::ZoomOut => "Zoom out",
-            Feature::DecisionSources => "Decisions from any source",
-            Feature::CityLiveLayer => "Code city on a live layer",
-            Feature::Review => "Review a change",
-            Feature::CityBehind => "Code city behind panes",
-            Feature::CityWallNames => "Names drawn in the city",
-            Feature::CityKinds => "Roofs by kind of file",
-            Feature::WebPanes => "Web pages in a pane",
-            Feature::CityGoto => "Go-to lights the city",
             Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
             Feature::AxMode => "Fuller accessibility trees",
@@ -187,57 +130,14 @@ impl Feature {
         }
     }
 
-    /// Its own key, if it has one.
+    /// Its own key, if it has one: none today.
     pub fn key(self) -> Option<&'static str> {
-        match self {
-            Feature::AgentMode => Some("⌘⌃V"),
-            Feature::Decisions => Some("⌘J"),
-            Feature::ZoomOut => Some("⌘⇧\\"),
-            _ => None,
-        }
+        None
     }
 
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::Slots => "A pane that keeps its place and waits for a window you name (⋯ on an app pane's header)",
-            Feature::AgentMode => "Let every task see the app panes, each one's level set by the robot in its header",
-            Feature::Decisions => "A workspace that shows what waits on you, one question at a time",
-            Feature::CodeCity => {
-                "An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time"
-            }
-            Feature::SessionWaits => {
-                "An agent CLI you started in a terminal pane needs you when its turn ends, at once when it asks"
-            }
-            Feature::Projects => "The projects in your projects_dir, on the left rail: read, never written",
-            Feature::TerminalTasks => {
-                "A live Claude Code or Codex you started in a terminal is listed with the tasks, read-only, until it ends"
-            }
-            Feature::ZoomOut => "Every tab of the workspace on show at once, as tiles on a grid",
-            Feature::DecisionSources => {
-                "Agents and routines file decisions over the socket (Slack, Jira, a session): they wait to be sorted"
-            }
-            Feature::CityLiveLayer => {
-                "The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city)"
-            }
-            Feature::Review => {
-                "A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files); with code_city, a checkout's city lights its change by kind"
-            }
-            Feature::CityBehind => {
-                "A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city)"
-            }
-            Feature::CityWallNames => {
-                "The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city)"
-            }
-            Feature::CityKinds => {
-                "A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city)"
-            }
-            Feature::WebPanes => {
-                "A link you click in a chat, or Shift-Command-click in a terminal, opens beside it, drawn by Chromium, read-only (a build with the web feature); Command-click opens the browser"
-            }
-            Feature::CityGoto => {
-                "While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city)"
-            }
             Feature::Routines => {
                 "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself"
             }
@@ -272,22 +172,6 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::Slots => "feature off: slots",
-            Feature::AgentMode => "feature off: agent_mode",
-            Feature::Decisions => "feature off: decisions",
-            Feature::CodeCity => "feature off: code_city",
-            Feature::SessionWaits => "feature off: session_waits",
-            Feature::Projects => "feature off: projects",
-            Feature::TerminalTasks => "feature off: terminal_tasks",
-            Feature::ZoomOut => "feature off: zoom_out",
-            Feature::DecisionSources => "feature off: decision_sources",
-            Feature::CityLiveLayer => "feature off: city_live_layer",
-            Feature::Review => "feature off: review",
-            Feature::CityBehind => "feature off: city_behind",
-            Feature::CityWallNames => "feature off: city_wall_names",
-            Feature::CityKinds => "feature off: city_kinds",
-            Feature::WebPanes => "feature off: web_panes",
-            Feature::CityGoto => "feature off: city_goto",
             Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
             Feature::AxMode => "feature off: ax_mode",
@@ -322,10 +206,11 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=routines,ax_mode`: these on, the others off. `Err`: a name no flag has.
+    /// e.g. `OTTOSPACE_FEATURES=routines,ax_mode`: these on, the others off. A retired name is
+    /// skipped (a bench names one for an older build). `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
-        for name in list.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        for name in list.split(',').map(str::trim).filter(|name| !name.is_empty() && !RETIRED.contains(name)) {
             on.push(Feature::named(name).ok_or_else(|| unknown(name))?);
         }
         Ok(Self(ALL.into_iter().filter(|f| on.contains(f)).collect()))
@@ -426,22 +311,6 @@ mod tests {
         assert_eq!(
             Features::all().with(Feature::Routines, false),
             Features(vec![
-                Feature::Slots,
-                Feature::AgentMode,
-                Feature::Decisions,
-                Feature::CodeCity,
-                Feature::SessionWaits,
-                Feature::Projects,
-                Feature::TerminalTasks,
-                Feature::ZoomOut,
-                Feature::DecisionSources,
-                Feature::CityLiveLayer,
-                Feature::Review,
-                Feature::CityBehind,
-                Feature::CityWallNames,
-                Feature::CityKinds,
-                Feature::WebPanes,
-                Feature::CityGoto,
                 Feature::PlaceBox,
                 Feature::AxMode,
                 Feature::CommentAnywhere,
@@ -451,25 +320,9 @@ mod tests {
                 Feature::Skills
             ])
         );
-        let three = Features::default().with(Feature::Slots, true);
+        let three = Features::default().with(Feature::Routines, true);
         assert_eq!(
             three
-                .with(Feature::AgentMode, true)
-                .with(Feature::Decisions, true)
-                .with(Feature::CodeCity, true)
-                .with(Feature::SessionWaits, true)
-                .with(Feature::Projects, true)
-                .with(Feature::TerminalTasks, true)
-                .with(Feature::ZoomOut, true)
-                .with(Feature::DecisionSources, true)
-                .with(Feature::CityLiveLayer, true)
-                .with(Feature::Review, true)
-                .with(Feature::CityBehind, true)
-                .with(Feature::CityWallNames, true)
-                .with(Feature::CityKinds, true)
-                .with(Feature::WebPanes, true)
-                .with(Feature::CityGoto, true)
-                .with(Feature::Routines, true)
                 .with(Feature::PlaceBox, true)
                 .with(Feature::AxMode, true)
                 .with(Feature::TaskNames, true)
@@ -479,10 +332,11 @@ mod tests {
                 .with(Feature::Skills, true),
             Features::all()
         );
-        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines,city_goto,web_panes,city_kinds,city_wall_names,city_behind,review,city_live_layer,decision_sources,zoom_out,terminal_tasks,projects,session_waits,code_city,decisions,agent_mode,slots ";
+        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("slots, agent_mode, decisions"));
+        assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
+        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("routines, place_box, ax_mode"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -516,22 +370,6 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("slots", false),
-                    ("agent_mode", false),
-                    ("decisions", false),
-                    ("code_city", false),
-                    ("session_waits", false),
-                    ("projects", false),
-                    ("terminal_tasks", false),
-                    ("zoom_out", false),
-                    ("decision_sources", false),
-                    ("city_live_layer", false),
-                    ("review", false),
-                    ("city_behind", false),
-                    ("city_wall_names", false),
-                    ("city_kinds", false),
-                    ("web_panes", false),
-                    ("city_goto", false),
                     ("routines", false),
                     ("place_box", true),
                     ("ax_mode", false),
@@ -544,16 +382,16 @@ mod tests {
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
             // Its id or its title finds it, first.
-            for query in ["code_city", "city", "Code city"] {
+            for query in ["routines", "rout", "Routines"] {
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(query.into()) });
                 let first = m.palette.as_ref().and_then(|p| p.feature_matches().first().map(|c| c.feature));
-                assert_eq!(first, Some(Feature::CodeCity), "{query}");
+                assert_eq!(first, Some(Feature::Routines), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
-            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("slots".into()) });
+            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("ax_mode".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Slots, on: true }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: true }]);
             assert!(m.palette.is_none());
         }
     }
@@ -564,7 +402,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

@@ -1030,7 +1030,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
     name: str(o.name, "name"),
     tabs: list(tab)(o.tabs, "tabs"),
     elsewhere: list(pane)(o.elsewhere, "elsewhere"),
-    agent_mode: bool(o.agent_mode, "agent_mode"),
+    ...(o.agent_mode === undefined ? {} : { agent_mode: bool(o.agent_mode, "agent_mode") }),
   };
 }
 
@@ -1678,6 +1678,7 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     rail: list(railRow)(o.rail, `${at}.rail`),
     width: num(o.width, `${at}.width`),
     collapsed: bool(o.collapsed, `${at}.collapsed`),
+    transcript_left: bool(o.transcript_left, `${at}.transcript_left`),
     agents: map(agent)(o.agents, `${at}.agents`),
     native: native(o.native, `${at}.native`),
     line: orNull(agentLine)(o.line, `${at}.line`),
@@ -1874,6 +1875,7 @@ function repoDirs(value: unknown, at: string): RepoDirs {
 function pickItem(value: unknown, at: string): PickItem {
   const o = fields(value, at);
   if (o.type === "terminal") return { type: "terminal" };
+  if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
@@ -1945,11 +1947,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "slots" || value === "agent_mode") return value;
-  if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
-  if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "routines" || value === "place_box") return value;
+  if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3101,8 +3100,9 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
-    // Absent from an older build's reply: no focus.
+    // Null from an older build with `decision_sources` off; absent from an older one still: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),
     home: orNull(home)(o.home, "home"),
     home_drawn: homeDrawn(o.home_drawn, "home_drawn"),

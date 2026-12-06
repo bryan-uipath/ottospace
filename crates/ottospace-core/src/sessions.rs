@@ -231,7 +231,7 @@ pub struct Hidden {
 }
 
 impl Hidden {
-    /// Still hidden at `now`, with `terminal_tasks` on: until it asks again in a new turn (it
+    /// Still hidden at `now`: until it asks again in a new turn (it
     /// needs the user, after a read saw it not need them since the hide), and never within
     /// `MIN_HIDE_MS`. Activity alone, or the wait it had when hidden, never ends a hide.
     pub fn holds(&self, needs: bool, now: u64) -> bool {

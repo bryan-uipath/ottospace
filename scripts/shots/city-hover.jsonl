@@ -1,8 +1,7 @@
-# The code city's hover (`code_city`): the user's pointer on a folder's own ground (`city.spots`:
+# The code city's hover: the user's pointer on a folder's own ground (`city.spots`:
 # its outline, its label by its near edge) and on a building (its beam, its label beside the
 # dot). code-city's small repository (`app`; city-hover/ is a link to code-city/) and a made-up
 # tree of 2,000 (`big`). After only: the base has no `city.spots`.
-{"env":{"OTTOSPACE_FEATURES":"code_city"}}
 {"tree":"repos/big","files":2000}
 {"cmd":"repo_add","path":"{ROOT}/repos/big"}
 {"until":"repos_bar.1"}

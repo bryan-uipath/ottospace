@@ -189,27 +189,11 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "slots"
-  | "agent_mode"
-  | "decisions"
-  | "code_city"
-  | "city_live_layer"
-  | "review"
-  | "city_behind"
-  | "city_wall_names"
-  | "city_kinds"
-  | "city_goto"
   | "ax_mode"
   | "comment_anywhere"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
-  | "session_waits"
-  | "projects"
-  | "terminal_tasks"
-  | "zoom_out"
-  | "decision_sources"
-  | "web_panes"
   | "routines"
   | "place_box"
   | "skills";
@@ -307,19 +291,19 @@ export type PaneKind =
   | { type: "terminal" }
   /** `window`: the window-server id of the hosted window. `bundle`, `name`: whose it is. */
   | { type: "app"; window: number; title: string; bundle?: string; name: string }
-  /** A slot that waits for a window of this app (the `slots` flag). Where it is: `slots`. */
+  /** A slot that waits for a window of this app. Where it is: `slots`. */
   | { type: "slot"; name: string; bundle?: string }
   /** A file, read only (`open_file`). Its view: `state.viewers`. */
   | { type: "file"; path: string }
   /** A checkout's tree (`File Explorer`): its shape is `state.explorers`. */
   | { type: "explorer"; root: string }
-  /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
+  /** A checkout's change from its base, as a list: its shape is `state.reviews`. */
   | { type: "review"; root: string }
-  /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
+  /** The Decisions workspace's card. What it shows: `state.decisions`. */
   | { type: "decision" }
-  /** A web page (the `web_panes` flag), read-only. Never its URL. */
+  /** A web page, read-only. Never its URL. */
   | { type: "web" }
-  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
   | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
@@ -494,7 +478,7 @@ export type Owner =
   | { kind: "task"; id: TaskId }
   | { kind: "session"; runner: string; id: string }
   | { kind: "workbook"; id: number }
-  /** Decisions (the `decisions` flag): ephemeral, never kept. */
+  /** Decisions: ephemeral, never kept. */
   | { kind: "decisions" };
 
 /** What the user's reorder drag carries: a row of the Workspaces section, or a space of the top row (never Home's). */
@@ -763,8 +747,8 @@ export interface WorkspaceReply {
   }[];
   /** The app panes of every other workspace: every task may read them too. */
   elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
-  /** The `agent_mode` flag. */
-  agent_mode: boolean;
+  /** @deprecated Always true: agent mode was a flag. Absent from builds between. */
+  agent_mode?: boolean;
 }
 
 export interface NoteReply {
@@ -1018,13 +1002,13 @@ export interface SessionRow {
   quoted_title: string | null;
   /** The model in short: `opus-4.7`, `gpt-6`. */
   model: string | null;
-  /** Why it needs you, while it runs in a terminal pane (flag `session_waits`): its runner's reason, or `turn` once quiet. */
+  /** Why it needs you, while it runs in a terminal pane: its runner's reason, or `turn` once quiet. */
   waits_for: "permission" | "question" | "input" | "turn" | null;
 }
 
-/** The Projects section (flag `projects`). Never a project's title or path. */
+/** The Projects section. Never a project's title or path. */
 export interface ProjectsBar {
-  /** `projects_dir` is set and the flag is on. */
+  /** `projects_dir` is set. */
   on: boolean;
   /** In the section's order: those the user placed first. */
   rows: ProjectRow[];
@@ -1244,11 +1228,11 @@ export interface TaskSection {
   collapsed: boolean;
   /** None while collapsed. */
   rows: TaskRow[];
-  /** The terminal sessions under it, after its tasks (flag `terminal_tasks`). None while collapsed. */
+  /** The terminal sessions under it, after its tasks. None while collapsed. */
   cards: SessionCard[];
 }
 
-/** A live terminal session listed with the tasks (flag `terminal_tasks`): not a task; nothing can be sent to it. */
+/** A live terminal session listed with the tasks: not a task; nothing can be sent to it. */
 export interface SessionCard extends SessionRow {
   /** `needs_you` or `running`; `ended`: a read showed it ended, a few minutes ago, counted nowhere. */
   state: "needs_you" | "running" | "ended";
@@ -1292,6 +1276,8 @@ export interface RepoDirs {
 
 export type PickItem =
   | { type: "terminal" }
+  /** "Web page": a web pane, its address to type. */
+  | { type: "web" }
   /** "File…": the open panel, then the file in a viewer. */
   | { type: "file" }
   /** A running app. Choosing it lists its windows: the picker's second step (`Picker.app`). */
@@ -1588,7 +1574,7 @@ export interface RowMenu {
   transcript: boolean;
   /** A linked worktree's row of the Repos section, by path (a right click opened it). */
   worktree: string | null;
-  /** An app pane's or a slot's ⋯ (`slots` on), by pane: Create slot…, or Edit slot… and Clear slot. */
+  /** An app pane's or a slot's ⋯, by pane: Create slot…, or Edit slot… and Clear slot. */
   pane: PaneId | null;
   /** A tab of the tab row, by its `id` (a right click opened it): Rename, Close. */
   open_tab: number | null;
@@ -1783,11 +1769,11 @@ export interface Model {
   slot_dialog: SlotDialog | null;
   /** Each file viewer's view, by pane id. */
   viewers: Record<string, Viewer>;
-  /** The Decisions workspace while it is open (the `decisions` flag), else null. */
+  /** The Decisions workspace while it is open, else null. */
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */
   focus_edit: FocusEdit | null;
-  /** Zoomed out (the `zoom_out` flag): the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
+  /** Zoomed out: the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
   zoom: Zoom | null;
 }
 
@@ -1901,7 +1887,7 @@ export interface AgentGrant {
 }
 
 export interface AgentMode {
-  /** By pane id: its level for every task: the user's pick, else the default (Off while the flag is off). */
+  /** By pane id: its level for every task: the user's pick, else the default. */
   panes: Record<string, AgentGrant>;
   /** The level of a pane the user did not pick one for (`agent_mode` in the settings). */
   default: AgentLevel;
@@ -2150,7 +2136,7 @@ export interface Home {
 /** Where a city is: the empty tab on show, or an empty pane. */
 export type CityOn = "tab" | { pane: number };
 
-/** The code city of the first empty place on show that draws one (`code_city`): a picture
+/** The code city of the first empty place on show that draws one: a picture
  * rendered on the GPU. Counts and rectangles, no name. */
 export interface CityDrawn {
   on: CityOn;
@@ -2190,7 +2176,7 @@ export interface CityDrawn {
   lower: number | null;
   /** How many `city_folder_colors` the picture's colours had: null with none. */
   folder_colors: number | null;
-  /** How many buildings drawn each kind's roof cap (`city_kinds`): null with it off. */
+  /** How many buildings drawn each kind's roof cap: null before a picture. */
   kinds: CityKinds | null;
   /** The changes layer (`review`): null with none. */
   changes: CityChanges | null;
@@ -2507,7 +2493,7 @@ export interface Snapshot {
   overlays: { sidebar: Rect | null; drawer: Rect | null; box: Rect | null };
   /** The Tasks rail cell's needs-you dot, whichever section is open (null: no task needs you). */
   tasks_dot: Rect | null;
-  /** Zoomed out, or zooming back in (the `zoom_out` flag): each tile as drawn, by tab id; else null. */
+  /** Zoomed out, or zooming back in: each tile as drawn, by tab id; else null. */
   zoom_tiles: Record<string, Rect> | null;
   /** While a pane is dragged: where a drop would land, both null over anything else. */
   drag: { target: PaneId | null; zone: Zone | null } | null;
@@ -2624,9 +2610,9 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
-  /** Decisions filed from any source (`decision_sources`), null with the flag off. */
+  /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;
-  /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
+  /** The week's focus: never an area's name. Null only from an older build. */
   week_focus: WeekFocusState | null;
   /** Null while the tab on show has a pane. */
   home: Home | null;
@@ -2736,6 +2722,8 @@ export interface Snapshot {
     width: number;
     /** Collapsed into its rail, which always shows: nothing in its place. Only the user collapses or opens it (⌘⇧R, its → and ←). */
     collapsed: boolean;
+    /** With tabs in panes (`pane_tabs`): the transcript shown over the panes from the left rail. */
+    transcript_left: boolean;
     agents: Record<string, { model: string; ended: boolean; cols: number; rows: number; lines: string[] }>;
     /**
      * Native conversations, by task id (a session's: `<runner>:<id>`): their view, structure,

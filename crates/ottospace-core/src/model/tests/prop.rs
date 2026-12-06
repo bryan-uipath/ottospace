@@ -2408,6 +2408,7 @@ const MAKERS: &[Make] = &[
             last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
+            agent: g.rng.coin().then(|| g.text()),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
             // Two versions of a file: an arm of one is changed by the other.
@@ -2432,6 +2433,18 @@ const MAKERS: &[Make] = &[
         };
         let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
         Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
+    },
+    |g| {
+        // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let saved = (0..g.rng.below(3))
+            .map(|_| {
+                let (name, runner, model) =
+                    (g.name(AGENTS), g.rng.pick(&[None, Some("claude"), Some("codex")]), g.rng.pick(&models));
+                crate::agents::Saved::new(name, runner, model, &g.text())
+            })
+            .collect();
+        Action::SetSavedAgents { saved }
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
@@ -2957,7 +2970,7 @@ fn check_selected(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Zoomed out: with its flag, on tabs of the space on show (never Home's), no app live over it.
+/// Zoomed out: on tabs of the space on show (never Home's), no app live over it.
 fn check_zoom(m: &Model) -> Result<(), String> {
     // A placed tile is a tab's, at a snapped, finite corner.
     for (id, at) in &m.placed {
@@ -2965,7 +2978,6 @@ fn check_zoom(m: &Model) -> Result<(), String> {
         ensure!(crate::model::canvas::snapped(*at) == Some(*at), "tab {id} placed at {at:?}");
     }
     let Some(zoom) = &m.zoom else { return Ok(()) };
-    ensure!(m.features.on(Feature::ZoomOut), "zoomed out with the flag off");
     let tabs = m.zoom_tabs();
     ensure!(tabs.contains(&zoom.from) && tabs.contains(&zoom.selected), "zoomed out on {zoom:?}, tiles {tabs:?}");
     ensure!(m.live.is_none(), "zoomed out, live {:?}", m.live);
@@ -3023,14 +3035,8 @@ fn drawn(material: &crate::capture::Material) -> Vec<crate::capture::Shape> {
     marks.shapes.iter().cloned().chain(typed).collect()
 }
 
-/// A waiting session counts once, as a task's or by itself; with its flag off, not at all.
+/// Agents in a terminal are part of the working count.
 fn check_waits(m: &Model) -> Result<(), String> {
-    let (all, free) = (m.agents().needs_you, m.waits_unadopted().count());
-    ensure!(all >= free, "needs you {all}, fewer than the {free} waits");
-    ensure!(m.panes_read() || free == 0, "{free} waits counted with the flags off");
-    let adopted = m.waits_unadopted().filter(|(at, _)| m.tasks.adopted(&at.runner, &at.id)).count();
-    ensure!(adopted == 0, "{adopted} waits of a task's session counted besides its task");
-    // Agents in a terminal are part of the working count, never a task's nor one that waits.
     let agents = m.agents();
     let running = crate::tasks::Segments::of(&m.tasks.inbox()).running;
     ensure!(
@@ -3039,24 +3045,14 @@ fn check_waits(m: &Model) -> Result<(), String> {
         agents.working,
         agents.in_terminal
     );
-    let twice = m
-        .in_terminal()
-        .iter()
-        .filter(|s| {
-            m.tasks.adopted(&s.runner, &s.id)
-                || m.waits_unadopted().any(|(at, _)| (&at.runner, &at.id) == (&s.runner, &s.id))
-        })
-        .count();
-    ensure!(twice == 0, "{twice} agents in a terminal counted twice");
     Ok(())
 }
 
-/// Terminal sessions' cards (`terminal_tasks`): none with the flag off; each once, never a task's
-/// or a hidden one, never also an Elsewhere row; counted as their state says, an ended one nowhere.
+/// Terminal sessions' cards: each once, never a task's or a hidden one, never also an Elsewhere
+/// row; counted as their state says, an ended one nowhere.
 fn check_cards(m: &Model) -> Result<(), String> {
     use crate::sessions::CardState;
     let cards = m.session_cards();
-    ensure!(m.features.on(Feature::TerminalTasks) || cards.is_empty(), "{} cards with the flag off", cards.len());
     let keys: Vec<(&str, &str)> = cards.iter().map(|c| (c.row.runner.as_str(), c.row.id.as_str())).collect();
     ensure!(unique(&keys), "a session twice among the cards: {keys:?}");
     for (runner, id) in &keys {
@@ -3079,10 +3075,8 @@ fn check_cards(m: &Model) -> Result<(), String> {
     let tasks = m.tasks.needs_you() - m.snoozed_needing();
     ensure!(m.needs_you() == tasks + count(CardState::NeedsYou), "needs you is not tasks + cards");
     ensure!(m.agents().needs_you >= tasks, "the status bar counts {} of {tasks} tasks", m.agents().needs_you);
-    if m.features.on(Feature::TerminalTasks) {
-        let agents = m.agents();
-        ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
-    }
+    let agents = m.agents();
+    ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
     let ended = cards.iter().filter(|c| c.state == CardState::Ended);
     ensure!(
         ended.clone().all(|c| c.row.pane.is_none() && c.row.waits_for.is_none()),
@@ -3092,11 +3086,11 @@ fn check_cards(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Decisions: none with the flag off; while open, its card is the queue's first, the queue not
+/// Decisions: while open, its card is the queue's first, the queue not
 /// empty, its one card pane in its one tab, "at of of" its title; closed, nothing of it is left.
 fn check_decisions(m: &Model) -> Result<(), String> {
-    // The rank: every open, sorted (or trusted) decision once and no triage item, with the flag;
-    // the focus tier never inverted.
+    // The rank: every open, sorted (or trusted) decision once and no triage item; the focus tier
+    // never inverted.
     {
         use crate::filed::Triage;
         use crate::rank::Card;
@@ -3104,9 +3098,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         let mut filed: Vec<u64> =
             ranked.iter().filter_map(|e| if let Card::Filed(id) = e.card { Some(id) } else { None }).collect();
         filed.sort_unstable();
-        let on = m.features.on(Feature::DecisionSources);
         let want: Vec<u64> =
-            m.filed.list.iter().filter(|d| on && d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
+            m.filed.list.iter().filter(|d| d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
         ensure!(filed == want, "ranked filed {filed:?}, open and sorted {want:?}");
         ensure!(ranked.windows(2).all(|w| w[0].why.tier() <= w[1].why.tier()), "a focus tier inverted");
     }
@@ -3117,7 +3110,6 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         ensure!(!m.spaces.iter().any(|s| s.of == Owner::Decisions), "a Decisions space with no run");
         return Ok(());
     };
-    ensure!(m.features.on(Feature::Decisions), "Decisions open with its flag off");
     let queue = m.decision_queue();
     ensure!(run.queue == queue, "the run's queue {:?} is not the queue {queue:?}", run.queue);
     // Held while the person types to its task in the drawer: it moves on at their next step.
@@ -3132,7 +3124,6 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
-        ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
         let waits = |id: u64| m.filed.get(id).is_some_and(|d| d.to_sort(m.now));
         ensure!(sort.item.is_none_or(waits), "triage shows item {:?}, which waits for nothing", sort.item);
         let all_sorted = sort.item.is_none() && !sort.undo.is_empty();
@@ -3178,7 +3169,6 @@ fn check_focus(m: &Model) -> Result<(), String> {
         ensure!(once && edit.ticked.len() <= crate::focus::MAX_AREAS, "ticked {:?}", edit.ticked);
         ensure!(edit.ticked.iter().all(|r| *r < edit.count) && edit.count == edit.rows.len(), "ticks past the rows");
         ensure!(edit.cursor < edit.count.max(1), "cursor {} of {}", edit.cursor, edit.count);
-        ensure!(m.features.on(Feature::DecisionSources), "the editor open with its flag off");
     }
     Ok(())
 }
@@ -3385,24 +3375,22 @@ fn check(m: &Model) -> Result<(), String> {
     let scored =
         |used: &crate::key_use::Use| used.score.is_finite() && (0.0..=crate::key_use::MOST).contains(&used.score);
     ensure!(m.key_use.uses().all(|(_, used)| scored(&used)), "key counts out of range: {:?}", m.key_use);
-    // Agent mode: every app pane has a grant, and only it, the flag on or off. One above Off is to
-    // a task that works in the pane's workspace; a pane in no task's is Off. Off, no menu is open.
-    ensure!(m.features.on(Feature::AgentMode) || m.agent.menu.is_none(), "the agent menu open with its flag off");
+    // Agent mode: every app pane has a grant, and only it. One above Off is to a task that works
+    // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
-    // A city only with its flag, only on an empty place, only of a listed checkout; never Home's.
+    // A city only on an empty place, only of a listed checkout; never Home's.
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
-        ensure!(m.features.on(Feature::CodeCity), "a city with its flag off");
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
         let tab = match at {
             crate::model::city::At::Tab(id) => Some(id),
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
-        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
-        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        let listing = m.goto_folder() == Some(city.dir);
         ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
         ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
@@ -3425,11 +3413,9 @@ fn check(m: &Model) -> Result<(), String> {
             apps.iter().all(|id| known.contains(id)) && known.len() == apps.len(),
             "grants {known:?} for app panes {apps:?}"
         );
-        // Every app pane is at the user's pick, else the default, for every task; Off with the flag off.
-        let on = m.features.on(Feature::AgentMode);
+        // Every app pane is at the user's pick, else the default, for every task.
         for (pane, grant) in &m.agent.panes {
             let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default);
-            let want = if on { want } else { crate::agent_mode::Level::Off };
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
@@ -4207,11 +4193,11 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
             }
-            // A pane's ⋯: on show, an app pane or a slot, `slots` on.
+            // A pane's ⋯: on show, an app pane or a slot.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
                 let kind = m.pane(*id).map(|pane| &pane.kind);
-                shown && m.features.on(Feature::Slots) && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
+                shown && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
             }
         };
         ensure!(listed, "a menu of {:?}, which is not listed", menu.row);
@@ -4456,9 +4442,6 @@ fn closed_with(m: &Model, action: &Action, closing_was: &[(u32, Vec<(PaneId, boo
 /// hidden tab offers nothing.
 fn check_slots(m: &Model) -> Result<(), String> {
     use crate::marks::same_app;
-    if !m.features.on(Feature::Slots) {
-        ensure!(m.slots.is_empty(), "slots with the flag off");
-    }
     for pane in &m.panes {
         let slot = m.slots.get(&pane.id);
         match &pane.kind {
@@ -4574,12 +4557,16 @@ fn check_zones(m: &Model) -> Result<(), String> {
     let tasks: Vec<TaskId> = rail.iter().filter_map(task).collect();
     let transcript = rail.iter().position(|item| *item == RailItem::Transcript);
     let placed = transcript.is_none_or(|at| at + 1 == rail.len());
-    ensure!(placed && transcript.is_some() == m.listen_item(), "the transcript on {rail:?}");
+    ensure!(placed && transcript.is_some() == (m.listen_item() && !m.tools_left()), "the transcript on {rail:?}");
+    // Tabs in panes: no right rail; over the left one, a section or the transcript.
+    ensure!(!m.tools_left() || rail.is_empty(), "with tabs in panes, a right rail {rail:?}");
+    let both = m.transcript_left() && m.sidebar.is_some();
+    ensure!(!both, "the transcript and section {:?} both over the left rail", m.sidebar);
     let sections = rail.windows(2).all(|two| two[0].section() <= two[1].section());
     ensure!(sections, "the rail's sections out of order: {rail:?}");
     let ordered = tasks.windows(2).all(|two| m.urgency(two[0]) <= m.urgency(two[1]));
     ensure!(unique(&tasks) && ordered, "the rail's tasks out of order: {tasks:?}");
-    if m.listen.shown {
+    if m.listen.shown && !m.tools_left() {
         ensure!(m.rail_selected() == Some(RailItem::Transcript), "the transcript shown, the rail on {rail:?}");
     }
     Ok(())
@@ -5136,6 +5123,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
+        let paned_was = m.paned_talk();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5192,7 +5180,8 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref());
+            ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
         // and a section gone (its flag off, no feed) closes it.
@@ -5205,7 +5194,7 @@ impl Run {
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
-        let zooms = action.feature() == Some(Feature::ZoomOut);
+        let zooms = action.zooms();
         ensure!(!zooms || made(m) == made_before, "{action:?} changed the tabs or panes");
         ensure!(zoom_before.is_some() || m.zoom.is_none() || origin == Origin::User, "{origin:?} zoomed out");
         if let (Some(was), None, true, Origin::User) = (&zoom_before, &m.zoom, zooms, origin) {
@@ -5266,10 +5255,9 @@ impl Run {
                 ensure!(!twice, "{action:?} filled slot {id} with window {window}, which another pane holds");
             }
         }
-        // A pane the user put a standard window in never goes because the window did (slots on).
+        // A pane the user put a standard window in never goes because the window did.
         if let Action::WindowGone { pane, .. } = &action
             && origin == Origin::System
-            && m.features.on(Feature::Slots)
             && placed_before.contains(pane)
         {
             ensure!(!was_managed || m.pane(*pane).is_some(), "{action:?} closed the user's pane {pane}");
@@ -5288,7 +5276,7 @@ impl Run {
             let now = m.slots.get(id);
             // Cleared, or gone with its pane: never by a client. A workspace the user closed goes
             // with its panes when its Undo runs out, at any `Tick`.
-            let gone = now.is_none() && m.features.on(Feature::Slots) && !closed_with(m, &action, &closing_was, *id);
+            let gone = now.is_none() && !closed_with(m, &action, &closing_was, *id);
             ensure!(!gone || origin != Origin::Socket, "{origin:?}'s {action:?} cleared slot {id}");
             ensure!(!gone || m.pane(*id).is_none() || users, "{origin:?}'s {action:?} cleared slot {id}");
             // A window of its own app keeps it a slot: only Clear makes it an app pane (an app's quit then closed it).
@@ -5603,12 +5591,15 @@ impl Run {
         // Only the user changes what the drawer's rail has selected: after another's step in the
         // same space, an item still on the rail stays selected, unless a new-task box or the
         // editor took the drawer from the transcript.
+        // Nor tabs in panes off moving the keyed conversation into the drawer: it hides the transcript.
+        let keyed_unpaned = m.unpaned(paned_was.as_ref()) && m.talk.as_ref().is_some_and(|talk| talk.keys);
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
             && m.rail().contains(item)
             && m.compose.is_none()
             && m.editing.is_none()
+            && !keyed_unpaned
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -6658,7 +6649,7 @@ impl Run {
                     let task = subject.task().unwrap_or_default();
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
-                        agents::Start::New(launch) => launch.command(uuid, None, true, None),
+                        agents::Start::New(launch) => launch.command(uuid, None, None),
                         agents::Start::Resume { runner, session, model } => {
                             agents::resume(*runner, session, model.as_deref(), Vec::new())
                         }
@@ -6780,7 +6771,7 @@ impl Run {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
                     ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
                 }
-                // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
+                // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
                     // Or a read that ended a hide (it worked and asked again): the read decides, as
                     // the hide's own rule says, whoever sent it (no request of a client is a read).
@@ -6789,10 +6780,7 @@ impl Run {
                         action,
                         Action::SetSessions { .. } | Action::SessionsInPanes { .. } | Action::Tick { .. }
                     );
-                    ensure!(
-                        (asked || read) && m.features.on(Feature::TerminalTasks),
-                        "{action:?} wrote the hidden sessions"
-                    );
+                    ensure!(asked || read, "{action:?} wrote the hidden sessions");
                     ensure!(hidden.len() <= sessions::MAX_HIDDEN, "{} hidden sessions kept", hidden.len());
                     // A hide takes the card off the list in that step.
                     if let Action::SessionHide { runner, id } = &action {
@@ -7725,6 +7713,7 @@ fn code(sent: &Envelope) -> String {
         "Broken",
         "Skill",
         "SkillName",
+        "Saved",
         "ScreenWindow",
         "Arm",
     ];
@@ -8388,8 +8377,85 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
-/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
+/// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
+/// next step, even a refused one, opened it.
+#[test]
+fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
+    replay(&[
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "zoom".into(),
+            priority: 200,
+            state: State::Cleaned,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::OverlayDismiss.sent_by(Origin::User),
+        Action::TalkModel { model: "claude-haiku-5-5".into() }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
+/// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
+/// then filled it, still listed as waiting.
+#[test]
+fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        slot_make(
+            2,
+            1,
+            "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}",
+        )
+        .sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::SetFeatures { features: Features::all() }.sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Restored tasks dropped an adopted session's task: its pane went empty, but the box missed the
+/// arrival, so the next step, a refused one too, took it in (`place_seen`).
+#[test]
+fn seed_265_a_gone_tasks_pane_emptied_is_seen_by_the_place_box() {
+    let found = Found {
+        runner: "codex".into(),
+        id: "s1".into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: None,
+        last_activity: None,
+        len: None,
+        active: true,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found], day: 0 }.sent_by(Origin::System),
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::SessionAdopt { runner: "codex".into(), id: "s1".into() }.sent_by(Origin::User),
+        restore_tasks("[]", 0).sent_by(Origin::User),
+        Action::ReorderCancel.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
 #[test]
 fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
     replay(&[
@@ -8402,6 +8468,85 @@ fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
     ])
     .unwrap();
 }
+
+/// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
+/// conversation's pane in front: the app kept the keyboard off screen.
+#[test]
+fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::Enter { pane: 2 }.sent_by(Origin::User),
+        set_features(&[
+            "code_city",
+            "city_goto",
+            "routines",
+            "place_box",
+            "comment_anywhere",
+            "task_names",
+            "pane_tabs",
+            "task_summaries",
+            "skills",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
+/// from the chat typed in.
+#[test]
+fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
+    let task = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    replay(&[
+        task("a", 2).sent_by(Origin::User),
+        task("b", 1).sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
 #[test]
 fn seed_1663_a_pages_devtools_are_not_marked() {
     replay(&[
@@ -8541,19 +8686,7 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
         }
         .sent_by(Origin::System),
         Action::NewEmptyTab.sent_by(Origin::User),
-        set_features(&[
-            "decisions",
-            "code_city",
-            "projects",
-            "decision_sources",
-            "city_live_layer",
-            "city_behind",
-            "city_wall_names",
-            "web_panes",
-            "city_goto",
-            "place_box",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["place_box"]).sent_by(Origin::User),
         Action::DictateCancel.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -8821,7 +8954,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["decisions", "code_city"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8833,7 +8966,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["agent_mode", "decisions"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -8854,7 +8987,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["agent_mode", "code_city"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -10572,7 +10705,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["slots", "agent_mode"]).into(),
+        set_features(&[]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10622,7 +10755,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots"]).into(),
+        set_features(&[]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])
@@ -11303,17 +11436,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
-        set_features(&[
-            "session_waits",
-            "projects",
-            "terminal_tasks",
-            "zoom_out",
-            "decision_sources",
-            "city_live_layer",
-            "city_kinds",
-            "ax_mode",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -11365,19 +11488,7 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         .sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
-        set_features(&[
-            "slots",
-            "agent_mode",
-            "decisions",
-            "code_city",
-            "session_waits",
-            "zoom_out",
-            "city_wall_names",
-            "city_kinds",
-            "routines",
-            "place_box",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["routines", "place_box"]).sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
@@ -11446,22 +11557,7 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
-        set_features(&[
-            "slots",
-            "agent_mode",
-            "decisions",
-            "session_waits",
-            "projects",
-            "zoom_out",
-            "decision_sources",
-            "city_live_layer",
-            "review",
-            "city_wall_names",
-            "city_kinds",
-            "web_panes",
-            "place_box",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["place_box"]).sent_by(Origin::System),
         Action::Focus { pane: 3 }.sent_by(Origin::User),
         Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
         Action::SpaceHideAsked {
@@ -11578,7 +11674,61 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["slots", "decisions", "session_waits", "projects", "review", "city_behind", "city_kinds", "web_panes", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+/// Tabs in panes turned off by settings moves the open conversation from its pane to the drawer,
+/// as it was: no overlay opened by the way, so it keeps the keys the user typed with.
+#[test]
+fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes off with the transcript over the left rail and the conversation in its pane: the
+/// conversation wins the drawer. With no keys the transcript moves into the drawer, still shown.
+#[test]
+fn tabs_in_panes_off_moves_the_transcript_into_the_drawer() {
+    let mut run = Run::default();
+    let steps = [
+        Action::ListenFixture.sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.listen.shown && !run.m.drawer_collapsed(), "the transcript left the drawer");
+}
+
+/// As above, the conversation keyed: it keeps the keys in the drawer, and the transcript hides.
+#[test]
+fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
+    let mut run = Run::default();
+    let steps = [
+        Action::ListenFixture.sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
+    assert!(!run.m.listen.shown, "the transcript still shows");
 }

@@ -38,11 +38,11 @@ ottospace            # opens on the Repos list
 | Start empty next time | File ▸ Start Fresh. Otherwise the tabs, splits, the tab on show and the drawer come back after quitting (`restore_layout`), and task agents that were running resume |
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
-| Inspect a web page (DevTools) right / below (`web_panes`, web bundle) | ⌥⌘I / ⌥⌘⇧I on the page; again goes back and forth |
-| Open a web page right / below (`web_panes`, web bundle) | ⌘B / ⌘⇧B, type its address, ↵. ‹ › ↻ in its header, ↗ opens it in your browser; click its address to type another; its profile chip picks whose logins |
+| Inspect a web page (DevTools) right / below (web bundle) | ⌥⌘I / ⌥⌘⇧I on the page; again goes back and forth |
+| Open a web page right / below (web bundle) | ⌘B / ⌘⇧B, type its address, ↵. ‹ › ↻ in its header, ↗ opens it in your browser; click its address to type another; its profile chip picks whose logins |
 | Browse the checkout's files | ⌘⇧X: the File Explorer. `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
-| See a changed file's diff (`review` flag) | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
-| Review a checkout's change (`review` flag) | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file. With `code_city`, its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
+| See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
+| Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file. Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
 | Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
 | Go to a workspace, checkout, task or file | ⌘P then ⌫ (at once from Home): type part of its name, ↵ goes there. Tab or `/` lists its files; ↵ opens one. `>` for commands |
 | Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
@@ -55,19 +55,19 @@ ottospace            # opens on the Repos list
 | Hide the task or workspace on show | ⌘⌃W, or its × on the top row. Its row in Tasks or Workspaces opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
-| Every tab of the workspace at once, as tiles (`zoom_out` flag) | ⌘⇧\\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |
+| Every tab of the workspace at once, as tiles | ⌘⇧\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |
 | Zoomed out: zoom, pan, fit | A pinch, ⌘-scroll or a wheel zooms, two-finger scroll or a drag pans; ⌘= ⌘- ⌘0 |
 | Zoomed out: place a tile, tidy | Drag a tile; T (or Tidy) puts them all back on the grid |
-| See a checkout as a 3D city, the file its agents are at lit (`code_city` flag) | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
+| See a checkout as a 3D city, the file its agents are at lit | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
 | Name a building or district of the city | Point at it |
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
 | Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |
-| See the city behind a terminal, explorer or file viewer (`city_behind` flag) | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
+| See the city behind a terminal, explorer or file viewer | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces, Marks; Projects, Routines and Skills behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
 
 | I want to | Do |
 |---|---|
@@ -85,8 +85,9 @@ ottospace            # opens on the Repos list
 | Fold a repository | Its chevron, or ← / → in list mode |
 | Reorder repositories | Drag a name in Repos, folded or not: a bar shows where it lands, Esc puts it back. Kept in `repos` in the settings |
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
-| See your projects | Set `projects_dir` to your projects folder (the `projects` flag): Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
+| See your projects | Set `projects_dir` to your projects folder: Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
 | See your skills | The `skills` flag: Skills on the rail lists every skill your agents can load, by runner (Agents, Claude, Codex, Claude plugins), the workspace's first. A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |
+| Make an agent of your own | `~/.ottospace/agents/bob.md`: `runner:` and `model:` in its frontmatter, its instructions below. `@bob` in the new-task box starts that runner and model, told them, with the `$skill`s its runner loads |
 | See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked once armed. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions, unless armed with `bypass`); a click shows its latest run. ○ arms a cron routine to fire by itself while ottospace runs (● armed, ◐ file changed: disarm, then arm again); `missed` when ottospace was closed. **Pause** in its header stops every fire (⏸ on the rail; Resume makes up no time); ■ on a working row stops its run. A run's verdict (`$OTTO_VERDICT`) decides: `normal` is done, `critical`/`immediate` need you at P2/P1, none valid needs you (`no verdict`) |
 | Close the bar | × in its header |
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
@@ -103,7 +104,7 @@ ottospace            # opens on the Repos list
 | Give the window back to macOS | Come back to ottospace first, then ⌘W on its pane: the window returns to where it was |
 | Find a window lost off screen | `ottospace rescue` in a terminal, or Developer ▸ Bring All Windows Back |
 
-A new window of a hosted app never splits a pane by itself: it floats over the app's pane at its own size, and the pane's header offers it (`no slot for this window · ◫ split right ⊟ split down ×`). ◫ or ⊟ splits it in that way; × leaves it floating. Cut short in a narrow pane, its words show the whole title and reason on hover. Several group in one chip (`opened 3 windows ▾`); ▾ lists them, windows of one title told apart by size, display or kind, with a small picture. With `slots` on, ⋯ in an app pane's header opens its menu; `Create slot…` keeps it as a slot: it waits for the window you tick (`Waits for: Zoom · window id …`), offers it (Put it here, or ↵), or with Automatic takes it. A pane you put a window in stays when the window closes, a slot waiting for that kind of window (× closes it). Several slots of one app each get a window, the largest pane the largest; ⋯'s Swap and Re-sort by size move them. A dialog or panel is offered too.
+A new window of a hosted app never splits a pane by itself: it floats over the app's pane at its own size, and the pane's header offers it (`no slot for this window · ◫ split right ⊟ split down ×`). ◫ or ⊟ splits it in that way; × leaves it floating. Cut short in a narrow pane, its words show the whole title and reason on hover. Several group in one chip (`opened 3 windows ▾`); ▾ lists them, windows of one title told apart by size, display or kind, with a small picture. ⋯ in an app pane's header opens its menu; `Create slot…` keeps it as a slot: it waits for the window you tick (`Waits for: Zoom · window id …`), offers it (Put it here, or ↵), or with Automatic takes it. A pane you put a window in stays when the window closes, a slot waiting for that kind of window (× closes it). Several slots of one app each get a window, the largest pane the largest; ⋯'s Swap and Re-sort by size move them. A dialog or panel is offered too.
 
 ## Workspaces
 
@@ -180,7 +181,7 @@ Key Counts forgets it.
 | Keep it working, come back later | Snooze in its header (or under the last reply) while its agent runs: off the rail, the agent goes on; under Snoozed in Tasks (`on reply`; mid-turn, under Running); back on the rail at the next thing that needs you (its turn ends, it asks, it exits). Opening its row keeps it snoozed |
 | Switch between running agents | Click its task on the top row, or ⌘⌃1 … ⌘⌃9 |
 | See a task's tabs | Click its row, or ⌘J for the next that needs you: its space |
-| Let tasks see an app pane (the `agent_mode` flag) | Every app pane is at See and act for every task by default (`agent_mode` setting). The robot in the pane's header, or ⌘⌃V, changes one pane: Off, See, See and act (presses come later). Every read is a row in the reading task's chat |
+| Let tasks see an app pane | Every app pane is at See and act for every task by default (`agent_mode` setting). The robot in the pane's header, or ⌘⌃V, changes one pane: Off, See, See and act (presses come later). Every read is a row in the reading task's chat |
 | Transcribe an app pane's audio (macOS 26) | ⌘⌃T starts on the focused app pane, and stops it from anywhere. Any app, in a pane or not: the transcript on the drawer's rail, Transcribe a window… (the app playing sound first). Today's finished ones (a minute or more, a line heard) are listed there, under Earlier today, each a click from read-only. While on: a red dot and Stop in the header of the pane heard (each pane of an app picked), on its workspace and tab, selected or not, and on the drawer's rail (click any for the drawer's lines and the time). The drawer's header shows the level and says Hearing speech, Listening or No sound for 30 s, with Stop, and ⋯ for Pause or Resume (also the palette and the menu bar's dot). Kept as Markdown in `transcripts_dir` (its header names the calendar's meetings on at the start): its path under the header opens it read-only |
 | Dictate | Hold Right ⌥ and talk: the words go into the new-task box, a reply or a terminal, heard on this Mac |
 | Point at something for a task ("this message", "this error") | ⌃⌥⌘Space, from any app: the pane in use freezes as a picture and a draft opens on the right. Drag to circle, ⇧-drag a box, ⌥-drag a line, click to type a note. ↵, type what you want, ↵ starts it (⌘⇧↵ for later). Esc leaves the picture; Esc in the title cancels the draft. The task keeps the pictures and the text under what you circled as its brief: [Capture](reference.md#capture) |
@@ -192,13 +193,13 @@ Key Counts forgets it.
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
 | A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) in a workspace (one you made, or a task's) puts it there, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
-| The next task that needs me | ⌘J: its space and chat |
-| A `claude` or `codex` I typed in a terminal waits on me (`session_waits` flag) | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
-| See terminal agents with my tasks (`terminal_tasks` flag) | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
+| The next task that needs me | ⌘J: its space and chat, once no Decisions card waits |
+| A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
+| See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
 | Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now). It is filed under the project in front; × on its #project leaves it untagged |
-| Go through what waits on me (`decisions` flag) | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task, as with the flag off |
-| Set this week's focus (`decision_sources` flag) | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
-| Sort what agents filed (`decision_sources` flag) | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
+| Go through what waits on me | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task |
+| Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
+| Sort what agents filed | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
 | See what needs me at a glance | Home (⌘⌃1) is the home screen: under its house and name, a list of what goes there (Open an app ⌘E, Terminal ⌘D, New task ⌘N: click a row or press its key; every empty tab or pane shows the same list on the grid (File explorer ⌘⇧X too where it has a checkout), a pane only Open an app and File explorer, and a tab's New task starts there), up to three tasks under Needs you, and a node for each of the first 12 listed tasks. Left to right is the project; within a project the older task is farther; the colour is the state. No node sits under the text, so a small window shows fewer. Hover a node for its title; click a node or a row to open its conversation |
 | See the inbox | Tasks on the rail (an amber dot on its icon while a task needs you): Needs you, Running, Later, Done today, Done (older, folded). Click a heading to fold it, or ⌘⌃E, move to it, ↵ or space. A task waiting on cards lists them under its row (`? question · 2 of 3`, `⚠ Wants to run: …`, `+N more`): click one to answer it in the drawer |
 | See tasks by project | Project in the Tasks header (State goes back): a group a `#project` with a bar of its states, then "no project". Today's work is under the list |

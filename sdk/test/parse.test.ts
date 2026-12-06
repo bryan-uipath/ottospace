@@ -156,8 +156,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
-    filed: null,
-    week_focus: null,
+    filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
+    week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
     home_drawn: { area: [0, 30, 1400, 846], panel: [80, 300, 520, 120], nodes: {}, heading: "Home", lattice_builds: 1, lattice_paints: 2 },
     city: {
@@ -253,6 +253,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       ],
       width: 470,
       collapsed: false,
+      transcript_left: false,
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
@@ -386,12 +387,12 @@ test("the field of each owner parses", () => {
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
 });
 
-test("a web pane parses, and its flag: never a URL", () => {
+test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["web_panes", "routines"]);
+  assert.deepEqual(parsed.state.features, ["routines"]);
 });
 
 test("task_names parses as a flag, and a task's name as its row's words", () => {

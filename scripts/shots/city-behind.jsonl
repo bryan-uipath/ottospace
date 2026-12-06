@@ -1,6 +1,5 @@
-# A tab's city behind its panes (`city_behind`), on its live layer (`city_live_layer`): a terminal at
+# A tab's city behind its panes, on its live layer: a terminal at
 # `opacity` 0.85 and an explorer at it too, the city dimmed under both; at 0.6 (the floor); then opaque (1.0) as today.
-{"env":{"OTTOSPACE_FEATURES":"code_city,city_behind,city_live_layer"}}
 {"write":"home/settings.json","text":"{\"opacity\": 0.85}"}
 {"tree":"repos/app","files":1500}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}

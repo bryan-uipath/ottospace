@@ -14,6 +14,7 @@
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
+use crate::talk::Subject;
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
 pub const WIDE_USERS: &str = "only the user pulls the drawer out or back";
@@ -49,6 +50,7 @@ pub(super) struct Before {
     action: Action,
     sidebar: bool,
     collapsed: bool,
+    paned: Option<Subject>,
     target: Target,
     view: (u32, Owner, Option<PaneId>),
 }
@@ -78,9 +80,23 @@ impl Model {
             action: sent.action.clone(),
             sidebar: self.sidebar.is_some(),
             collapsed: self.drawer_collapsed(),
+            paned: self.paned_talk(),
             target: self.focus_target(),
             view,
         }
+    }
+
+    /// The open conversation, in its pane (`pane_tabs`).
+    pub(crate) fn paned_talk(&self) -> Option<Subject> {
+        let talk = self.talk.as_ref().filter(|talk| talk.open)?;
+        self.talk_pane(&talk.task).map(|_| talk.task.clone())
+    }
+
+    /// Tabs in panes went off and the conversation open in its pane, `was`, is open in the drawer now,
+    /// keys and all (`talk_panes_off`): no overlay opened by the way (seed 55).
+    pub(crate) fn unpaned(&self, was: Option<&Subject>) -> bool {
+        let open = |s: &Subject| self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *s);
+        !self.features.on(crate::features::Feature::PaneTabs) && was.is_some_and(open)
     }
 
     /// A popup over everything (a row's menu, the palette, the picker, the quit question, the key
@@ -97,6 +113,9 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
+        if self.tools_left() {
+            self.listen.shown = false;
+        }
         self.fold_drawer(effects);
     }
 
@@ -156,6 +175,17 @@ impl Model {
 
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
+        // Over the left rail one at a time (`tools_left`), pinned or not: a section opened takes the
+        // transcript's place, the transcript shown an open section's.
+        if self.transcript_left() && self.sidebar.is_some() {
+            match before.sidebar {
+                false => self.listen.shown = false,
+                true => {
+                    self.close_overlay_sidebar();
+                    self.sidebar = None;
+                }
+            }
+        }
         // A client's or a timer's step opens neither by the way (a close that leaves the fresh start's
         // box): only one that asks (a section, the list, a draft; the first launch's Repos).
         // Pinned, it opens by the way neither: the panes would move. But a restore: the user's own.
@@ -164,7 +194,7 @@ impl Model {
                 self.close_overlay_sidebar();
                 self.sidebar = None;
             }
-            if before.collapsed && !self.drawer_collapsed() {
+            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) {
                 self.fold_drawer(effects);
             }
         }

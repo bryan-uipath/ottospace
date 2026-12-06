@@ -7,7 +7,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agents;
-use crate::runner::RunnerId;
 
 /// The most routines listed, and the most files that did not read: a folder is input.
 pub const MAX_ROUTINES: usize = 200;
@@ -55,6 +54,9 @@ pub struct Routine {
     pub next_fire: Option<u64>,
     /// `model`, as written: one or a list, `runner/model@effort` or an alias. Not resolved yet.
     pub model: Option<String>,
+    /// `agent`: a saved agent (`~/.ottospace/agents/<name>.md`) or any `@agent` tag its run starts,
+    /// over `model`.
+    pub agent: Option<String>,
     /// `permission_mode`, if the file names one. None: the runner asks, as for any task.
     pub permission: Option<String>,
     /// What follows the frontmatter: the run's instructions, as written.
@@ -497,21 +499,10 @@ impl Routine {
         self.permission.as_deref() == Some(BYPASS)
     }
 
-    /// The `@agent` tag its run starts (`agents::read` reads it), from `model`'s first candidate:
-    /// `codex/gpt-6-astra@high` → `codex-gpt-6-astra`, `claude/claude-opus-5-5` → `claude-opus-5-5`,
-    /// `claude` → `claude`. A model a tag cannot name (`claude/opus`, an id of Claude's starts
-    /// `claude-`) runs the runner's default; an alias (`investigate`) or none: the default agent.
+    /// The `@agent` tag its run starts (`agents::read` reads it): its `agent`, else its model's
+    /// (`agents::model_tag`); none, the default agent.
     pub fn agent(&self) -> Option<String> {
-        let first = self.model.as_deref()?.split('|').next()?.trim();
-        let first = first.split('@').next().unwrap_or(first);
-        let Some((runner, model)) = first.split_once('/') else {
-            let runner = RunnerId::named(first).map(|r| r.name().to_string());
-            return runner.or_else(|| agents::typed(first).map(|_| first.to_string()));
-        };
-        let runner = RunnerId::named(runner)?;
-        let named = !runner.spec().ids_named || model.starts_with(&format!("{}-", runner.name()));
-        let tag = agents::tag(runner, model);
-        Some(if named && agents::typed(&tag).is_some() { tag } else { runner.name().into() })
+        self.agent.clone().or_else(|| agents::model_tag(None, self.model.as_deref()))
     }
 
     /// What its run is asked after its name: what ottospace says of a run (`by`: `the user`, `its
@@ -589,7 +580,18 @@ mod tests {
         let trigger = Trigger::Cron { pattern: "0 7 * * *".into() };
         let (model, permission, body, hash) = (None, None, "Made up.".into(), "h1".into());
         let file = format!("{name}.md");
-        Routine { name: name.into(), file, trigger, last_due: None, next_fire, model, permission, body, hash }
+        Routine {
+            name: name.into(),
+            file,
+            trigger,
+            last_due: None,
+            next_fire,
+            model,
+            agent: None,
+            permission,
+            body,
+            hash,
+        }
     }
 
     fn event(name: &str) -> Routine {
@@ -692,6 +694,9 @@ mod tests {
         // An alias ottobot's config names, or an unknown runner: the default agent.
         assert_eq!((agent("investigate"), agent("gemini/pro")), (None, None));
         assert_eq!(cron("x", None).agent(), None);
+        // A saved agent, over the model.
+        let bob = Routine { agent: Some("bob".into()), model: Some("codex".into()), ..cron("x", None) };
+        assert_eq!(bob.agent().as_deref(), Some("bob"));
     }
 
     #[test]

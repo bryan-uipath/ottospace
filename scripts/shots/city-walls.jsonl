@@ -1,9 +1,8 @@
-# Top folders named on their plinths, deeper folders and files on labels over them
-# (`city_wall_names`), in the picture.
+# Top folders named on their plinths, deeper folders and files on labels over them,
+# in the picture.
 # code-city's small repository (`app`; city-walls/ is a link to code-city/) and a made-up tree of
 # 2,000 (`big`): at the fitted view, turned, zoomed in three times (the last close, then turned), and
 # mid-drag (`app-turning`: the drag's half-size pictures keep their names).
-{"env":{"OTTOSPACE_FEATURES":"code_city,city_wall_names"}}
 {"tree":"repos/big","files":2000}
 {"cmd":"repo_add","path":"{ROOT}/repos/big"}
 {"until":"repos_bar.1"}

@@ -9,7 +9,6 @@ use std::sync::mpsc::Sender;
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, menu_key};
 use ottospace_core::ax::{Frame, Tree};
-use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -167,16 +166,17 @@ fn colour(level: Level) -> u32 {
 
 impl Workspace {
     /// The robot in an app pane's header: the glyph, the level's word and a caret, in the level's
-    /// colour. None with the flag off, and on any other pane.
+    /// colour. None on any other pane.
     pub(crate) fn agent_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let grant = self.model.agent.panes.get(&pane).copied().filter(|_| self.on(Feature::AgentMode))?;
+        let grant = self.model.agent.panes.get(&pane).copied()?;
         let (shown, colour) = (grant.level, colour(grant.level));
         let open = self.model.agent.menu.is_some_and(|menu| menu.pane == pane);
         let tip = tip(shown);
         let robot = div()
             .id(("agent", pane as usize))
             .relative()
-            .flex_none()
+            // Never less than its glyph and padding.
+            .min_w(px(13. + 8.))
             .flex()
             .items_center()
             .gap_1()
@@ -186,9 +186,14 @@ impl Workspace {
             .text_color(rgb(colour))
             .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(svg().path("icons/robot.svg").size(px(13.)).text_color(rgb(colour)))
-            .child(shown.word())
-            .child("▾")
+            .child(svg().path("icons/robot.svg").size(px(13.)).flex_none().text_color(rgb(colour)))
+            // The word and ▾ give way first, cut where the header is short and gone where it is narrow:
+            // the glyph, its colour, the tooltip and the click stay.
+            .when(!self.header_narrow(pane), |d| {
+                d.child(
+                    div().flex().gap_1().min_w_0().overflow_hidden().whitespace_nowrap().child(shown.word()).child("▾"),
+                )
+            })
             .child(self.controls.mark(robot_control(pane)))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             // The press must not reach the header: an unsteady click would start a drag.
@@ -198,9 +203,9 @@ impl Workspace {
     }
 
     /// The colour of the pane's header line where a task may use it: See's blue, See and act's
-    /// amber. None at Off, or with the flag off.
+    /// amber. None at Off.
     pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<u32> {
-        let grant = self.model.agent.panes.get(&pane).filter(|_| self.on(Feature::AgentMode))?;
+        let grant = self.model.agent.panes.get(&pane)?;
         (grant.level != Level::Off).then(|| colour(grant.level))
     }
 
@@ -368,9 +373,9 @@ impl Workspace {
             .detach();
     }
 
-    /// Still at See or more, the flag on: an answer read before an Off is dropped.
+    /// Still at See or more: an answer read before an Off is dropped.
     fn still_sees(&self, pane: PaneId) -> bool {
-        self.on(Feature::AgentMode) && self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See)
+        self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See)
     }
 
     /// At See and act on a web pane, for the task whose pass asks: a click, typing, a key, a scroll
