@@ -15,10 +15,10 @@ use crate::workbook::{self, History};
 
 /// The `version` of `layout.json` this build reads and writes.
 pub const VERSION: u32 = 1;
-/// The largest file read, as a workbook's.
-pub const MAX_FILE_BYTES: usize = workbook::MAX_FILE_BYTES;
+/// The largest file read.
+pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// The most tabs kept.
-pub const MAX_TABS: usize = 8 * workbook::MAX_TABS;
+pub const MAX_TABS: usize = 256;
 /// The most marks one tab names.
 const MAX_LINKS: usize = 64;
 /// The most folded repositories kept.
@@ -94,12 +94,15 @@ pub struct SavedSpace {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskId>,
-    /// A workbook's id for good (`Workbook::uid`).
+    /// A workbook's id (`Workbook::uid`): a `workbook` space's, or the one bound to a `task` space's task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbook: Option<String>,
-    /// A temporary workspace's name: it has no file, so this one keeps it while it is open.
+    /// That workbook's name. None in an older build's file, for a kept one: named as + names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// That workbook's default worktree (`Workbook::worktree`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     /// Its tab shown last, by place in `tabs`.
@@ -182,9 +185,6 @@ impl Default for Drawer {
 pub struct SavedTab {
     #[serde(flatten)]
     pub tab: TabRecord,
-    /// The workbook's tab it stands for: the workbook's id and the place of the tab in it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workbook: Option<BookLink>,
     /// The marks that stood for it, or for one of its panes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<MarkLink>,
@@ -201,12 +201,6 @@ pub struct SavedTab {
     /// Named by the user: its title is their name, and this the automatic one under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BookLink {
-    pub id: String,
-    pub tab: usize,
 }
 
 /// A mark by its id for good (`Mark::uid`); `pane`: a pane mark's pane, by its id in the tab's record.
@@ -241,6 +235,12 @@ pub fn parse(text: &str) -> Result<Layout, Unread> {
     }
     let mut value: serde_json::Value = serde_json::from_str(text).map_err(|err| Unread::Bad(err.to_string()))?;
     empty_unknown_kinds(&mut value);
+    // A saved workspace's tab an older build linked (`workbook`): saved workspaces are gone.
+    let tabs = value.get_mut("tabs").and_then(serde_json::Value::as_array_mut);
+    tabs.into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_object_mut)
+        .for_each(|tab| drop(tab.remove("workbook")));
     // A removed section's (`apps`) opens none, not an unread file.
     if value.get("section").and_then(serde_json::Value::as_str) == Some("apps") {
         value["section"] = serde_json::Value::Null;
@@ -316,12 +316,9 @@ impl Layout {
             return Some("a space names a workbook by what is not an id");
         }
         self.tabs.iter().find_map(|saved| {
-            let links = saved.marks.len() > MAX_LINKS || !saved.marks.iter().all(|link| plain_uid(&link.id));
-            let book = saved.workbook.as_ref().is_some_and(|book| !workbook::valid_uid(&book.id));
-            match (links, book) {
-                (true, _) => Some("a tab names too many marks, or one that is not an id"),
-                (_, true) => Some("a tab names a workbook by what is not an id"),
-                _ => saved.tab.unsound(),
+            match saved.marks.len() > MAX_LINKS || !saved.marks.iter().all(|link| plain_uid(&link.id)) {
+                true => Some("a tab names too many marks, or one that is not an id"),
+                false => saved.tab.unsound(),
             }
         })
     }
@@ -354,19 +351,23 @@ impl Model {
         // An editor's screen is not history: the Settings pane keeps none.
         let histories: Vec<(PaneId, History)> =
             histories.into_iter().filter(|(pane, _)| Some(*pane) != self.settings_pane).collect();
-        // The row as kept. A session's space is not: its tabs name none. Nor a temporary
+        // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
         let kept = |space: &Space| {
-            let (kind, task, workbook, name) = match &space.of {
-                Owner::Home => ("workspace", None, None, None),
-                Owner::Task { id } => ("task", Some(known(Some(*id))?), None, None),
+            let (kind, task, book) = match &space.of {
+                Owner::Home => ("workspace", None, None),
+                // Its bound workspace with it: back once the task is dismissed.
+                Owner::Task { id } => {
+                    ("task", Some(known(Some(*id))?), self.workbooks.bound_to(*id).and_then(|b| self.workbooks.get(b)))
+                }
                 Owner::Workbook { id } => {
-                    let book = self.workbooks.get(*id).filter(|book| book.closing.is_none())?;
-                    ("workbook", None, Some(book.uid.clone()), Some(book.name.clone()).filter(|_| !book.kept))
+                    ("workbook", None, Some(self.workbooks.get(*id).filter(|book| book.closing.is_none())?))
                 }
                 Owner::Session { .. } | Owner::Decisions => return None,
             };
+            let (workbook, name) = (book.map(|book| book.uid.clone()), book.map(|book| book.name.clone()));
+            let worktree = book.and_then(|book| book.worktree.clone());
             let tasks: Vec<TaskId> = space.joined.iter().copied().filter(|id| known(Some(*id)).is_some()).collect();
             let front = self.front(&space.of).filter(|id| tasks.contains(id));
             let hidden = space.hidden;
@@ -378,6 +379,7 @@ impl Model {
                 task,
                 workbook,
                 name,
+                worktree,
                 hidden,
                 tab: None,
                 tasks,
@@ -422,10 +424,6 @@ impl Model {
             if tab.id == shown {
                 selected = Some(records.len());
             }
-            let book = self
-                .workbooks
-                .entry_of(tab.id)
-                .and_then(|(id, at)| Some(BookLink { id: self.workbooks.get(id)?.uid.clone(), tab: at }));
             let mut marked: Vec<MarkLink> = Vec::new();
             for mark in self.marks.list.iter().filter(|mark| unique(&mark.uid)) {
                 let pane = match (&mark.target, mark.live) {
@@ -446,20 +444,12 @@ impl Model {
             }
             records.push(record);
             let auto = tab.auto.as_deref().map(|title| marks::kept_title(title, 256));
-            links.push((book, marked, settings, space, self.placed.get(&tab.id).copied(), auto));
+            links.push((marked, settings, space, self.placed.get(&tab.id).copied(), auto));
         }
         workbook::fit_history(&mut records);
         let tabs = records.into_iter().zip(links);
         let tabs = tabs
-            .map(|(tab, (workbook, marks, settings, space, placed, auto))| SavedTab {
-                tab,
-                workbook,
-                marks,
-                settings,
-                space,
-                placed,
-                auto,
-            })
+            .map(|(tab, (marks, settings, space, placed, auto))| SavedTab { tab, marks, settings, space, placed, auto })
             .collect();
         let spaces: Vec<SavedSpace> = spaces.into_iter().map(|(.., saved)| saved).collect();
         let drawer = Drawer {
@@ -533,11 +523,11 @@ impl Model {
         self.panes.is_empty() && self.layout.is_none() && self.tabs.iter().all(empty) && self.spaces.len() == 1
     }
 
-    /// Whose a kept space is now: no one's (`Owner::Home`), if its task is gone or its
-    /// workbook not kept.
+    /// Whose a kept space is now: its task's, else its workbook's (a gone task's bound one),
+    /// else no one's (`Owner::Home`).
     fn owner_of(&self, saved: &SavedSpace) -> Owner {
         let task = saved.task.filter(|id| saved.kind == "task" && self.tasks.live(*id).is_some());
-        let book = saved.workbook.as_ref().filter(|_| saved.kind == "workbook");
+        let book = saved.workbook.as_ref().filter(|_| matches!(saved.kind.as_str(), "workbook" | "task"));
         let book = book.and_then(|uid| self.workbooks.list.iter().find(|book| book.uid == *uid));
         match (task, book) {
             (Some(id), _) => Owner::Task { id },
@@ -580,12 +570,26 @@ impl Model {
             self.fill_display = true;
             effects.push(Effect::FillDisplay { on: true });
         }
-        // A temporary workspace that was open: back, as it was, still temporary.
-        for saved in layout.spaces.iter().filter(|saved| saved.kind == "workbook") {
-            if let (Some(uid), Some(name)) = (&saved.workbook, &saved.name) {
-                self.temporary_workspace(uid, name);
+        // Each workspace that was open, with its default worktree; a live task's, bound to it.
+        // Named ones first, so an older file's nameless one takes a name none of them has.
+        let mut saved: Vec<(usize, &SavedSpace)> = layout.spaces.iter().enumerate().collect();
+        saved.sort_by_key(|(_, saved)| saved.name.is_none());
+        let mut books = Vec::new();
+        for (at, saved) in saved.into_iter().filter(|(_, saved)| matches!(saved.kind.as_str(), "workbook" | "task")) {
+            let Some(id) =
+                saved.workbook.as_deref().and_then(|uid| self.restored_workspace(uid, saved.name.as_deref()))
+            else {
+                continue;
+            };
+            books.push((at, id));
+            self.workbooks.set_worktree(id, saved.worktree.clone());
+            let task = saved.task.filter(|task| saved.kind == "task" && self.tasks.live(*task).is_some());
+            if let Some(task) = task.filter(|task| self.workbooks.bound_to(*task).is_none()) {
+                self.workbooks.bind(id, Some(task));
             }
         }
+        books.sort();
+        self.workbooks.arrange(&books.into_iter().map(|(_, id)| id).collect::<Vec<_>>());
         let mut owners: Vec<Owner> = layout.spaces.iter().map(|saved| self.owner_of(saved)).collect();
         // The first space's tabs, by place: all of it that is named, and in a file with no
         // spaces every tab of no live task.
@@ -599,10 +603,6 @@ impl Model {
         let upgraded = layout.tabs.iter().any(|saved| first(saved) && holds(saved));
         let firsts: Vec<bool> = layout.tabs.iter().map(first).collect();
         let upgraded = upgraded.then(|| self.stray_workspace(Some("Workspace".into())));
-        // It held what the user had open before workspaces could be temporary: kept.
-        if let Some(Owner::Workbook { id }) = &upgraded {
-            self.workbook_keep(*id);
-        }
         // Where the first space was on the row: after Home.
         if let Some(of) = &upgraded {
             self.spaces.insert(1, Space::new(of.clone()));
@@ -616,9 +616,8 @@ impl Model {
             _ => saved.space.and_then(|at| owners.get(at).cloned()).unwrap_or_else(|| task_of(model, saved)),
         };
         let of_tab: Vec<Owner> = layout.tabs.iter().enumerate().map(|(at, saved)| of_tab(self, at, saved)).collect();
-        // Nothing may stand for Home's tab (a workbook saved from one, a mark), as on close.
+        // Nothing may stand for Home's tab (a mark), as on close.
         self.marks.forget_tab(HOME_TAB);
-        self.workbooks.forget_tab(HOME_TAB);
         // The upgraded workspace is where the first space was on the row.
         for (owner, saved) in owners.iter_mut().zip(&layout.spaces) {
             if let Some(of) = upgraded.as_ref().filter(|_| saved.kind == "workspace") {
@@ -753,7 +752,7 @@ impl Model {
         }
     }
 
-    /// Marks and workbooks stand again for the tabs and panes they stood for.
+    /// Marks stand again for the tabs and panes they stood for.
     fn restore_links(&mut self, layout: &Layout, built: &[(u32, Vec<PaneId>)]) {
         for (saved, (tab, panes)) in layout.tabs.iter().zip(built) {
             let pane_of = |id: u32| saved.tab.held().iter().position(|pane| pane.id == id).map(|at| panes[at]);
@@ -769,13 +768,6 @@ impl Model {
                     let id = mark.id;
                     self.marks.bind(id, live);
                 }
-            }
-            let Some(link) = &saved.workbook else { continue };
-            if let Some(book) = self.workbooks.list.iter_mut().find(|book| book.uid == link.id)
-                && link.tab < book.tabs.len()
-                && book.live(link.tab).is_none()
-            {
-                book.set_live(link.tab, Some(*tab));
             }
         }
     }
@@ -1082,7 +1074,6 @@ mod tests {
                 stacks,
                 extra: Extra::new(),
             },
-            workbook: None,
             marks: Vec::new(),
             settings: None,
             space: None,
@@ -1132,7 +1123,6 @@ mod tests {
         let mut fresh = Model::default();
         fresh.update(Action::SetFeatures { features: m.features.clone() });
         fresh.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
-        fresh.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let gone = gone.iter().map(|dir| dir.to_string()).collect();
         let restore = Action::RestoreLayout { layout: Box::new(file), gone, home: Some("/Users/me".into()), launch };
         let effects = fresh.update(restore.sent_by(Origin::System));
@@ -1150,38 +1140,101 @@ mod tests {
         m.space_rows().into_iter().map(|row| (m.space_title(&row.of), row.tabs)).collect()
     }
 
-    /// A temporary workspace has no file: `layout.json` keeps its name while it is open, so a
-    /// restart brings it back, still temporary. One the user closed is in neither.
+    /// `layout.json` alone keeps a workspace: its name and default worktree while it is open, so a
+    /// restart brings it back. One the user closed is not kept.
     #[test]
-    fn a_temporary_workspace_open_at_quit_comes_back_and_a_closed_one_never_does() {
+    fn a_workspace_open_at_quit_comes_back_with_its_worktree_and_a_closed_one_never_does() {
         let mut m = Model::default();
         for uid in ["00000000000000a1", "00000000000000a2"] {
             m.update(Action::WorkbookNew { uid: uid.into() });
             m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         }
+        m.workbooks.set_worktree(1, Some("/code/app-2".into()));
         m.update(Action::SpaceHide { index: None });
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
-        let books: Vec<(Option<&str>, Option<&str>)> = file
+        let books: Vec<(Option<&str>, Option<&str>, Option<&str>)> = file
             .spaces
             .iter()
             .filter(|space| space.kind == "workbook")
-            .map(|space| (space.workbook.as_deref(), space.name.as_deref()))
+            .map(|space| (space.workbook.as_deref(), space.name.as_deref(), space.worktree.as_deref()))
             .collect();
-        assert_eq!((books, file.tabs.len()), (vec![(Some("00000000000000a1"), Some("Workspace 2"))], 1));
-        // The next run reads no file of either: the layout alone brings the open one back.
+        let kept = vec![(Some("00000000000000a1"), Some("Workspace 2"), Some("/code/app-2"))];
+        assert_eq!((books, file.tabs.len()), (kept, 1));
         let mut fresh = Model::default();
-        let files: Vec<_> = m.workbooks.stored().cloned().collect();
-        fresh.update(Action::RestoreWorkbooks { workbooks: files }.sent_by(Origin::System));
-        fresh.update(restore(file).sent_by(Origin::System));
-        let names: Vec<(&str, bool)> = fresh.workbooks.list.iter().map(|b| (b.name.as_str(), b.kept)).collect();
+        fresh.update(restore(file.clone()).sent_by(Origin::System));
+        let books: Vec<(&str, Option<&str>)> =
+            fresh.workbooks.list.iter().map(|b| (b.name.as_str(), b.worktree.as_deref())).collect();
         assert_eq!(
-            (names, fresh.space(), fresh.panes.len()),
-            (vec![("Workspace 2", false)], &Owner::Workbook { id: 1 }, 1)
+            (books, fresh.space(), fresh.panes.len()),
+            (vec![("Workspace 2", Some("/code/app-2"))], &Owner::Workbook { id: 1 }, 1)
         );
-        // Kept, its file holds it, and the layout names it as any other.
-        fresh.update(Action::WorkbookKeep { workbook: 1 });
-        let again = fresh.layout_file(&[], &[], 0);
-        assert_eq!(again.spaces.iter().filter_map(|space| space.name.as_deref()).count(), 0);
+        // A worktree that could be no folder reads as none.
+        let mut file = file;
+        file.spaces.iter_mut().for_each(|space| space.worktree = space.worktree.as_ref().map(|_| "relative".into()));
+        let mut fresh = Model::default();
+        fresh.update(restore(file).sent_by(Origin::System));
+        assert_eq!(fresh.workbooks.list.iter().map(|b| b.worktree.clone()).collect::<Vec<_>>(), [None]);
+    }
+
+    /// A workspace bound to a task is kept with the task's space: back after a restart, bound,
+    /// and its tabs back in it once the task is dismissed.
+    #[test]
+    fn a_workspace_bound_to_a_task_comes_back_bound() {
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
+        m.workbook_rename(1, "Workspace 3");
+        m.workbooks.set_worktree(1, Some("/code/app".into()));
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.space(), m.workbooks.bound_to(1)), (&Owner::Task { id: 1 }, Some(1)));
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        let task = file.spaces.iter().find(|space| space.kind == "task");
+        let saved = task.map(|space| (space.workbook.as_deref(), space.name.as_deref(), space.worktree.as_deref()));
+        assert_eq!(saved, Some((Some("00000000000000a1"), Some("Workspace 3"), Some("/code/app"))));
+        let (mut r, _) = restored(&m, file.clone(), &[], false);
+        let book = r.workbooks.list.iter().map(|b| (b.name.as_str(), b.task, b.worktree.as_deref())).next();
+        assert_eq!((book, r.space()), (Some(("Workspace 3", Some(1), Some("/code/app"))), &Owner::Task { id: 1 }));
+        r.update(Action::TaskDismiss { id: 1 });
+        assert_eq!((r.space(), r.workbooks.bound_to(1)), (&Owner::Workbook { id: 1 }, None));
+        // Its task gone by the next run: the space is the workspace's, unbound.
+        let (r, _) = restored(&Model::default(), file, &[], false);
+        assert_eq!((r.space(), r.workbooks.list.first().and_then(|b| b.task)), (&Owner::Workbook { id: 1 }, None));
+    }
+
+    /// An older build's file: a kept workspace's space names it by id alone (its name was in its
+    /// own file, which is not read), and a tab names the saved tab it stood for. It reads; the
+    /// workspace comes back named as + names one, its tabs in it.
+    #[test]
+    fn an_older_files_kept_workspace_comes_back_under_a_free_name() {
+        let mut m = Model::default();
+        for uid in ["00000000000000a1", "00000000000000a2"] {
+            m.update(Action::WorkbookNew { uid: uid.into() });
+            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        }
+        // The named one after the nameless one: its name is never taken from it.
+        m.workbook_rename(1, "ops");
+        m.workbook_rename(2, "Workspace 2");
+        let mut value: serde_json::Value = serde_json::from_str(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        // As an older build wrote it: the kept one with no name, a tab's link, a key it knew.
+        for space in value["spaces"].as_array_mut().unwrap() {
+            if space["workbook"] == "00000000000000a1" {
+                space.as_object_mut().unwrap().remove("name");
+            }
+        }
+        value["tabs"][1]["workbook"] = serde_json::json!({ "id": "00000000000000a2", "tab": 0 });
+        value["tabs"][1]["colour"] = serde_json::json!("red");
+        let file = parse(&value.to_string()).expect("it reads");
+        let extra = &file.tabs[1].tab.extra;
+        assert_eq!((extra.get("workbook"), extra.get("colour")), (None, Some(&serde_json::json!("red"))));
+        let mut fresh = Model::default();
+        fresh.update(restore(file).sent_by(Origin::System));
+        assert_eq!(
+            row(&fresh),
+            [("Home".into(), vec![]), ("Workspace 3".into(), vec![0]), ("Workspace 2".into(), vec![1])]
+        );
+        // A file that does not read is still refused.
+        assert!(matches!(parse(&value.to_string().replace("\"spaces\"", "\"spaces\": 7, \"x\"")), Err(Unread::Bad(_))));
     }
 
     #[test]
@@ -1194,7 +1247,7 @@ mod tests {
         let home = ("Home".to_string(), vec![]);
         assert_eq!(row(&r), [home, ("Workspace".into(), vec![0, 1]), ("fix zoom".into(), vec![2])]);
         let book = &r.workbooks.list[0];
-        assert_eq!((book.name.as_str(), book.tabs.len(), valid(&book.uid), book.kept), ("Workspace", 0, true, true));
+        assert_eq!((book.name.as_str(), valid(&book.uid)), ("Workspace", true));
         // Selected, as it was, with its tab, its split and its terminals.
         assert_eq!((r.space(), r.tabs[r.active].title.as_str()), (&Owner::Workbook { id: book.id }, "notes"));
         assert!(matches!(&r.layout, Some(Node::Split { ratio, .. }) if (ratio - 0.4).abs() < 0.01), "{:?}", r.layout);
@@ -1211,15 +1264,6 @@ mod tests {
         // The task's tab was on show: it is, and the workspace is there beside it.
         let (r, _) = restored(&m, Layout { selected: Some(2), ..file.clone() }, &[], false);
         assert_eq!((r.space(), r.spaces().len()), (&Owner::Task { id: 1 }, 3));
-        // A name taken: the next free one, as + names one.
-        let mut named = Model::default();
-        named.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
-        named.workbooks.list[0].name = "Workspace".into();
-        let (r, _) = restored(&named, file, &[], false);
-        assert_eq!(
-            r.workbooks.list.iter().map(|book| book.name.as_str()).collect::<Vec<_>>(),
-            ["Workspace", "Workspace 2"]
-        );
     }
 
     #[test]
@@ -1250,7 +1294,6 @@ mod tests {
         assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&file));
         // The task gone: its tab is the selected workspace's, and no workspace is made for it.
         let mut gone = Model::default();
-        gone.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         gone.update(restore(Layout { home: false, selected: Some(0), ..file.clone() }).sent_by(Origin::System));
         assert_eq!(row(&gone), [("Home".to_string(), vec![]), ("Workspace 2".into(), vec![0, 1, 2])]);
         // Home on show and no workspace left either: one is made, kept like any other.
@@ -1278,7 +1321,6 @@ mod tests {
                 stacks: Vec::new(),
                 extra: Extra::new(),
             },
-            workbook: None,
             marks: Vec::new(),
             settings: None,
             space: None,

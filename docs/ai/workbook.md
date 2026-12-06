@@ -1,6 +1,10 @@
 # Workbook
 
-Status: stages 1, 2a (several tabs) and 2b (terminal history and command) built. The owner's note (`docs/ideas/1-initial-brainstorm.md`, 7.a.2):
+Status: saving was removed. A workspace is what was here "temporary": closed, it is gone (Undo
+aside); open at quit, `layout.json` brings it back with its name, worktree and task. Nothing reads
+or writes `~/.ottospace/workbooks` any more. The rest of this note is the history.
+
+Formerly: stages 1, 2a (several tabs) and 2b (terminal history and command) built. The owner's note (`docs/ideas/1-initial-brainstorm.md`, 7.a.2):
 "Workbook: Maestro DRI -> tab with dashboards, tab with confluence docs, etc", and later: "we
 should be able to save a tab".
 

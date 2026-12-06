@@ -194,7 +194,6 @@ impl Model {
                 self.active -= usize::from(at < self.active);
                 self.unlinked.iter_mut().for_each(|(_, tabs, _)| tabs.retain(|tab| *tab != id));
                 self.marks.retarget_tab(id, kept_id);
-                self.workbooks.forget_tab(id);
                 folded = true;
             }
         }
@@ -213,6 +212,14 @@ impl Model {
         }
         if self.visual.is_some_and(|id| !shown.contains(&id)) {
             self.leave_visual(effects);
+        }
+        // Tabs in panes: no inspector pane on show (stacked behind, seed 124; not made yet, its
+        // pane's workspace in the background): its rows give the keys back.
+        let on = self.features.on(crate::features::Feature::PaneTabs);
+        let hidden =
+            on && !self.panes.iter().any(|p| matches!(p.kind, Kind::Inspector { .. }) && shown.contains(&p.id));
+        if let Some(inspector) = self.inspector.as_mut().filter(|_| hidden) {
+            inspector.filtering = false;
         }
     }
 

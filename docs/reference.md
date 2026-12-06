@@ -34,11 +34,11 @@ running, and the rest of the design is not built: see the
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
 | Sessions in the Tasks section: the Claude Code and Codex sessions of the listed repositories that are no task's (one you started by hand in a terminal). Under Elsewhere, each row is one line: a dot lit while it works, its title (else its repository) and its runner; hover it for its card (repository, what it does now, model, when last active, its pane). Listed: the last 7 days. A click opens its conversation in the drawer (`claude --resume`, `codex resume`), unless it is at work in another terminal; Track makes a task of one; Hide removes it until the next start | Works today |
 | A task's agent in the right drawer: ↵ in the new-task box, or Start agent in the drawer, starts its agent (`claude` or `codex`, by its `@agent`, else `default_agent`) beside the workspace, which stays as it is. A click on a task only shows its conversation; Resume session goes on with one that ended. See [Flow of a task](#flow-of-a-task) | Works today |
-| Native conversation for Claude Code: the drawer drives `claude -p` (stream-json) and draws the reply itself: markdown (headings, emphasis, lists with their marks on one edge, quotes, tables; inline code in monospace on one box, still code inside bold), code blocks with Copy (a `text` one wraps, no label; any other scrolls across), links that open only on your click (web pages in the browser; files of the task's repository revealed in Finder; a right click for Open link, Copy link), local images of the repository as thumbnails (a click shows one big over the window, ← → through the message's, Open in Pane; ⌘-click a viewer beside), tool calls as compact rows that show what ran (a command in monospace with its description under it, a file relative to the repository, a search's pattern, a fetch's host, a query, a sub-agent's description with its own calls indented under it; a click opens a command whole with what it printed), what the CLI says besides as muted rows (a subtask's end, a call denied by your settings, a notification, a model fallback), a file edit's change as a diff card under its call, a working row while a turn runs (the call it waits on, else a verb that changes every few seconds, `Pondering…`; a soft light sweeps across it while the agent works, still under Reduce Motion), Copy and Copy as Markdown on each message, and a composer (↵ send, ⇧↵ or ⌥↵ new line; it wraps and grows to 8 rows, then scrolls). Permission requests are cards: Allow this one request as shown, or Deny (with a message if you like); a request too long to show is opened in full before Allow is offered. When the agent asks you (`AskUserQuestion`), a question card instead: each question with its options and an Other… row for your own words, several as tabs with a Review; ↵ answers (and goes on, or sends), Esc declines. btw (⌘⇧K, or "btw" at the composer's foot): a side question to the running agent in a column beside the conversation, answered without entering it; "Use as my answer" fills the card's Other… or the composer, unsent. The model at the drawer's foot is a menu of Claude's models: a pick switches the running agent from its next step, mid-turn too, and its resume runs on it (a task keeps it in its `@agent` tag). `Chat \| Terminal` in the header switches to the CLI's own TUI and back on the same session. A session at work in another terminal is watched read-only (what it calls and edits, and your messages and its replies as a chat shows them; "Watching · updates per message" in the header, "Not updating" while its file cannot be read), with Take over once it is idle. Codex stays in a terminal. Text in the transcript selects as in a text field (drag, double-click a word, triple-click a line or paragraph, ⇧-click extends; ⌘A all of it, ⌘C copies, Esc clears), and Copy on hover copies a message, a reply, a code block or a call's input or output. An opened call's input wraps, JSON pretty-printed | Works today |
+| Native conversation for Claude Code: the drawer drives `claude -p` (stream-json) and draws the reply itself: markdown (headings, emphasis, lists with their marks on one edge, quotes, tables; inline code in monospace on one box, still code inside bold), code blocks with Copy (a `text` one wraps, no label; any other scrolls across), links that open only on your click (web pages in the browser; files of the task's repository revealed in Finder; a right click for Open link, Copy link), local images of the repository as thumbnails (a click shows one big over the window, ← → through the message's, Open in Pane; ⌘-click a viewer beside), a run of two or more tool calls as one closed group (its title the first call's description, else how many; a braille dot a call, done green, failed red with how many, a spinner while one runs; only your click or its sneak label opens it), tool calls as compact rows that show what ran (a command in monospace with its description under it, a file relative to the repository, a search's pattern, a fetch's host, a query, a sub-agent's description with its own calls indented under it; a click opens a command whole with what it printed), a background shell or sub-agent as its call's one row, running until its task ends, what the CLI says besides as muted rows (a subtask with no call of its own, a call denied by your settings, a notification, a model fallback), a file edit's change as a diff card under its call, a working row while a turn runs (the call it waits on, else a verb that changes every few seconds, `Pondering…`; a soft light sweeps across it while the agent works, still under Reduce Motion), Copy and Copy as Markdown on each message, and a composer (↵ send, ⇧↵ or ⌥↵ new line; it wraps and grows to 8 rows, then scrolls). Permission requests are cards: Allow this one request as shown, or Deny (with a message if you like); a request too long to show is opened in full before Allow is offered. When the agent asks you (`AskUserQuestion`), a question card instead: each question with its options and an Other… row for your own words, several as tabs with a Review; ↵ answers (and goes on, or sends), Esc declines. btw (⌘⇧K, or "btw" at the composer's foot): a side question to the running agent in a column beside the conversation, answered without entering it; "Use as my answer" fills the card's Other… or the composer, unsent. The model at the drawer's foot is a menu of Claude's models: a pick switches the running agent from its next step, mid-turn too, and its resume runs on it (a task keeps it in its `@agent` tag). `Chat \| Terminal` in the header switches to the CLI's own TUI and back on the same session. A session at work in another terminal is watched read-only (what it calls and edits, and your messages and its replies as a chat shows them; "Watching · updates per message" in the header, "Not updating" while its file cannot be read), with Take over once it is idle. Codex stays in a terminal. Text in the transcript selects as in a text field (drag, double-click a word, triple-click a line or paragraph, ⇧-click extends; ⌘A all of it, ⌘C copies, Esc clears), and Copy on hover copies a message, a reply, a code block or a call's input or output. An opened call's input wraps, JSON pretty-printed | Works today |
 | New task (⌘N), in the drawer: a title line and, if you like, more lines after it (⇧↵ or ⌥↵), with [tags](#tags): `#project`, `>repo`, `@agent`, `/path`, `$skill`, `p1`–`p9`, the agent's picker in its edge (the default agent shown from the start), pickers for project and repository under it, and one line of keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`); the tags show on demand ("?", ⌘/). A `/path` stays in the title the agent reads, and a folder taken from its dropdown is where the agent runs; `$skill` is stored and shown, nothing acts on it yet | Works today |
 | Home screen: under the house and the word Home, what goes there (Open an app ⌘E, Terminal ⌘D, New task ⌘N: each key a cap, as the keymap has it; a row's click does what its key does; a held ⌘ lights its caps), the tasks that need you, and each listed task as a node on a lattice (left to right by project; within a project the older task is farther). A click on a node or a row opens its conversation. A place with nothing in it shows one empty state, the same everywhere (see [Empty places](#empty-places)). With nothing open at all, the drawer shows a new task by itself | Works today |
-| Home: the top row's first item, a house (no word, no ×). It holds no pane: what you open there (a pane, ⌘T, a Repos row) gets a new workspace, selected; ⌘N there gives the task a space of its own. Tabs of nothing (a dismissed task's, a deleted workspace's, a client's) go to the workspace selected last. Its screen is the home screen. ⌘⌃1, or Go to Home (palette, View menu) | Works today |
-| Two rows of tabs: the top row holds Home, then each open task (its badge and title) and workspace (its name; holding one app pane and nothing else, that app's icon, else a small dot). Each says what goes on in it by the Repos dot's rule: a task's badge border breathes slowly while its agent works and is amber while it needs you; a workspace's dot is lit (and breathes) while a session works in its worktree. Under Reduce Motion nothing breathes: lit, and a working badge carries the working dot; under it, the selected one's tabs, when it has more than one. One selection: the drawer shows the selected task's chat. × hides a task or a workspace (nothing stops); its row opens it again. + at the row's end makes a new, empty workspace. A right click on a tab: Rename, Close (as its ×); a double-click on its title, or Rename Tab (palette, File menu), renames it too: the name is typed in the tab, ↵ keeps it, Esc does not, and empty gives the automatic title back. Your name wins over the automatic one from then on and is kept between runs. A right click on a workspace on the top row: Rename (typed in its item), and Keep while it is temporary. The spaces share the row evenly, as a browser's tabs (the selected one keeps room for its title); narrow, only the selected one has its ×; narrower, the others are their icons alone (a task's badge, a workspace's two letters, lit at their corner while work goes on), the title on hover; shorter still, those that do not fit are a count (+3), and the selected one always shows. Drag a tab onto a task to move it there | Works today |
+| Home: the top row's first item, a house (no word, no ×). It holds no pane: what you open there (a pane, ⌘T, a Repos row) gets a new workspace, selected; ⌘N there gives the task a space of its own. Tabs of nothing (a dismissed task's, a client's) go to the workspace selected last. Its screen is the home screen. ⌘⌃1, or Go to Home (palette, View menu) | Works today |
+| Two rows of tabs: the top row holds Home, then each open task (its badge and title) and workspace (its name; holding one app pane and nothing else, that app's icon, else a small dot). Each says what goes on in it by the Repos dot's rule: a task's badge border breathes slowly while its agent works and is amber while it needs you; a workspace's dot is lit (and breathes) while a session works in its worktree. Under Reduce Motion nothing breathes: lit, and a working badge carries the working dot; under it, the selected one's tabs, when it has more than one. One selection: the drawer shows the selected task's chat. × hides a task or a workspace (nothing stops); its row opens it again. + at the row's end makes a new, empty workspace. A right click on a tab: Rename, Close (as its ×); a double-click on its title, or Rename Tab (palette, File menu), renames it too: the name is typed in the tab, ↵ keeps it, Esc does not, and empty gives the automatic title back. Your name wins over the automatic one from then on and is kept between runs. A right click on a workspace on the top row: Rename (typed in its item). The spaces share the row evenly, as a browser's tabs (the selected one keeps room for its title); narrow, only the selected one has its ×; narrower, the others are their icons alone (a task's badge, a workspace's two letters, lit at their corner while work goes on), the title on hover; shorter still, those that do not fit are a count (+3), and the selected one always shows. Drag a tab onto a task to move it there | Works today |
 | Tabs, each with its own split tree | Works today |
 | Pane picker: choose a terminal, a running app, or (once you type) any installed app for a new pane or tab | Works today |
 | Icon rail with a secondary bar | Works today |
@@ -52,7 +52,7 @@ running, and the rest of the design is not built: see the
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
 | Capture (⌃⌥⌘Space, from any app): a frozen picture of the pane in use to circle and write on, collected in a draft in the drawer; the task it becomes has a brief with the pictures, the notes and the text under each annotation (`task_brief`), and its agent is told the brief's path. Kept in `~/.ottospace/materials` | Works today |
-| Workspaces: + on the top row or in the Workspaces section makes a new, empty one, listed there; temporary (its name muted and italic) until it gets a task, a repository, a name or Keep, and then kept between runs. ⌘⇧S saves a tab into one (its splits, each terminal's directory, each app), to open again from the section. Several tabs each: add a tab to one, or save all the tabs on the bar as one. Kept in `~/.ottospace/workbooks`. An app comes back as its window, not on the page or document it showed | Works today |
+| Workspaces: + on the top row makes a new, empty one; × or its last tab closed closes it, with Undo on a toast. One open at quit comes back with the layout, with its name, worktree and task | Works today |
 | Tabs and layout come back after quitting: every tab (with its task and workspace), its splits and sizes, focus, the tab on show, the section and the drawer; terminals start again in their folders with their last lines and an offered command; running apps' windows go back in their panes. See [Restoring the layout](#restoring-the-layout) | Works today |
 | `settings.json`: terminal font, repository directories, tasks folder, apps to offer, window rules | Works today |
 | [Meeting timeline](#meeting-timeline): a calendar feed (`calendar_ics`) as a thin band of the workday above the status bar, a tick for now; a soft pulse as one comes near; a meeting notice on a toast, a notification and a sound when one has started and you are in no call | Works today |
@@ -100,7 +100,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌥⇧←/→/↑/↓ or ⌘⌥⇧H/L/K/J | Resize: move the focused pane's split that way |
 | ⌘⌃= | Even out the splits of the tab |
 | Drag the divider between two panes | Resize those two: every other divider stays where it is, until a pane reaches its least (a tenth of its split) and pushes the next. Double-click evens it out with its row. Esc during the drag puts it back. A hosted app's window is sized once, on release. Yours alone: a client resizes with `resize` |
-| Drag a workspace's row in the Workspaces section, or any space on the top row | Move it there. Any tab but Home goes anywhere after Home; a workspace's tab and its row share one order (the top row shows the open ones in it). A task's or a session's tab of no workspace has no row: it keeps its place on the top row, the workspaces' tabs taking the other places in the list's order, and dragging past it changes no row. A new workspace's tab goes after the one before it in the list, any other new tab last. While carried it is not drawn: the others close up, and a bar shows where it lands. Release drops it, Esc or a release elsewhere puts it back; a press that moves under 4 points is a click. The first drag ends the order by name: it is yours from then on, kept in the workspaces' files, and a new one goes last. A press on a space never moves the window; the top row's empty part still does. Yours alone |
+| Drag any space on the top row | Move it there. Any tab but Home goes anywhere after Home; the workspaces have one order, kept (the top row shows the open ones in it). A task's or a session's tab of no workspace keeps its place on the top row, the workspaces' tabs taking the other places in their order, and dragging past it changes it not. A new workspace's tab goes after the one before it in that order, any other new tab last. While carried it is not drawn: the others close up, and a bar shows where it lands. Release drops it, Esc or a release elsewhere puts it back; a press that moves under 4 points is a click. The first drag ends the order by name: it is yours from then on, kept in the layout, and a new one goes last. A press on a space never moves the window; the top row's empty part still does. Yours alone |
 | ⌘⌃0 | Fit the focused pane to its app's window, when the app refused the pane's size |
 | ⌘⌃←/→/↑/↓ or ⌘⌃H/L/K/J | Swap the focused pane with its neighbour on that side |
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
@@ -121,11 +121,10 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: the first, Home, then each open task and workspace. Not ⌥1…⌥9: ⌥ is Meta in a terminal. With `pane_tabs` (on by default) retired: ⌘P goes to a workspace |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row. With `pane_tabs` retired: ⌘P |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript (`pane_tabs` off: with it there is no drawer's rail) |
-| ⌘⌃W | Hide the selected task or workspace (Hide): it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. Not Home |
+| ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |
 | ⌘⇧\\ | Zoom out to every tab of the workspace or task on show, as tiles on a grid; again, or Esc, back to the tab you came from. Arrows or H J K L select a tile, ↵ or a click goes into it. See [Zoom out](#zoom-out) |
 | ⌘= / ⌘- / ⌘0 | Zoomed out: the canvas nearer, farther, every tile fitted. Elsewhere nothing |
-| ⌘⇧S | Save the tab on show into the [workspace](#workspaces) it is in; in a task's space, as a new one. On a tab that came from one, or was saved into one: update its tab there |
 | ⌘Q | Quit. Asks first while a terminal runs something (a program in front of its shell, or a background or stopped job) or an agent runs ("Quitting ends these:"), or a draft has words ("Not sent yet": an unsent message, the new-task line, a capture, a card's typed answer, a btw question, a message in your editor; never one of only spaces). Click a draft's row to go to it. ↵, Q or ⌘Q again quits; Esc, any other key or any other shortcut cancels and does nothing else |
 | Wheel / trackpad | Scroll a terminal back through its history |
 | ⇧PageUp / ⇧PageDown | Scroll a terminal a page |
@@ -150,7 +149,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | Mark Pane / Mark Tab | Mark the focused pane / the tab on show (Mark Pane in the Pane menu, Mark Tab in the View menu, both in the palette); on one that is marked, take the mark off (the Marks section offers it back for six seconds, and marking it again within them puts the same mark back). The mark is named for the app, the terminal's directory or the tab's title. It records what to open, not a window or a process: a terminal's directory as it is then, an app's bundle id, name and window title, a tab's title, task and split tree. A marked pane or tab shows ◆ and its letter |
 | ⌘' then a letter | Go to the mark with that letter. The status bar shows `GO TO` while it waits; Esc, or a letter of no mark, ends the wait and nothing else happens. If the mark's pane or tab is open, its tab comes forward and the pane takes focus (an app pane is focused, not entered). Else it is opened: a terminal in the recorded directory, the app's window in a pane (the one with the recorded title, else its only window, else its main one; an app that is not running is started), or the tab with its splits. A tab opens with what can be opened: a pane whose directory is gone or whose window could not be hosted is empty and says why, and going to the tab again tries it again |
 | ⌘⌥1 … ⌘⌥9 | Go to one of the first nine marks, in the order of the Marks section |
-| ⌘⌃E | List mode: the bar (Repos, Tasks, Calendar while a feed is set, Workspaces, Marks) takes the keyboard, on the open section, or the first if none is. On a workspace ↵ opens its tabs, space lists them under it, `a` adds the tab on show to it, `r` renames it, `x` deletes it and `u` takes the last delete or update back; on one of its tabs ↵ opens that tab, `r` renames it and `x` takes it out. On a mark `x` removes it, `r` renames it, `m` gives it a letter, ⇧J / ⇧K move it down / up, and `u` puts the last removed mark back. `j`/`k` or arrows move; ↵ opens the row (⇧↵ splits down); in Tasks a heading is a row too, and ↵ or space on it folds or unfolds it; in Repos so is a repository's name: ↵ or space folds or unfolds it, ← folds the selected row's repository and → unfolds it, `a` makes a worktree of it; Tab changes section; on a task `s` snoozes one hour, `h` holds, `x` dismisses, `u` undoes; in Calendar ← and → go a day back and on, `t` to today; Esc or ⌘⌃E leaves |
+| ⌘⌃E | List mode: the bar (Repos, Tasks, Calendar while a feed is set, Marks) takes the keyboard, on the open section, or the first if none is. On a mark `x` removes it, `r` renames it, `m` gives it a letter, ⇧J / ⇧K move it down / up, and `u` puts the last removed mark back. `j`/`k` or arrows move; ↵ opens the row (⇧↵ splits down); in Tasks a heading is a row too, and ↵ or space on it folds or unfolds it; in Repos so is a repository's name: ↵ or space folds or unfolds it, ← folds the selected row's repository and → unfolds it, `a` makes a worktree of it; Tab changes section; on a task `s` snoozes one hour, `h` holds, `x` dismisses, `u` undoes; in Calendar ← and → go a day back and on, `t` to today; Esc or ⌘⌃E leaves |
 | ⌘; or ⌘⌃G | Sneak mode: every control ottospace draws (rail icons, bar rows, tabs and their ×, top-bar buttons, pane headers and their ×, each pane, the drawer's buttons and picks, the top row's spaces and their ×, the home screen's buttons, rows and nodes) gets a short label, home-row letters first. A control whose click a key does too gets no letters: its key shows instead, outlined (the top row's splits ⌘E and ⌘⇧E, its fill and bug buttons, the first nine tabs ⌘1–⌘9, the first nine spaces ⌘⌃1–⌘⌃9 but the selected one, the drawer rail's + ⌘N), until a letter is typed; Home's rows, which show their keys already, get nothing. Type a label and the control does what a click does; a pane's label focuses it, or gives an app pane the keyboard. A × (pane or tab) always has a two-letter label. On a small control (an icon, a ×, a tab, a row, a header: under three labels wide or high) the label sits beside it, touching its edge, and the control gets a thin outline in the label's colour; above or below first, or at the side in a column such as the rail. It stays in the window and in the control's own scroll area or pane, and covers no other small control and no other label; with no room beside it, it takes the control's freest corner. A pane's label stays in its middle. Two-letter labels narrow on the first letter; ⌫ takes it back. Esc, a click, a letter that goes on with no label, or any ⌘ shortcut leaves; the shortcut then runs (⌘C copies, ⌘V pastes). Other keys do nothing. The labels follow what is drawn: if a control moves its label moves, and if it goes its label goes. What happens by itself (a shell exits, an agent files a task) does not end the mode. Starting it hides the accessibility overlay (⌘⌃A). Not ⌃G alone: a terminal needs that key. On a keyboard layout with no Latin letters, the keys type the letters they have under ⌘. From `APP` mode return first. Over the new-task box only your own ⌘; starts it (a socket client's is refused: your keys type its line), and only its own controls get labels (+, ✎, ?, its pickers, this checkout or a new worktree, Start, the tags' caps; and in two letters its ×, and the × of a snapshot, an image, a quick note's pill, its folder or its project); Esc gives its line the keys back. The focused app pane's elements get labels too, in orange (APP mode's colour), always two letters or more so one stray key presses nothing in another app: those its accessibility tree says can be pressed (`AXPress`) or typed in (text fields), enabled, at least 4 points each way where the pane shows them, the innermost of nested ones, at most 150 (nearest the pane's top left). They are placed as ottospace's own are, inside the pane, around ottospace's labels. Their labels start with the letters ottospace's own leave free, 19 two-letter labels to each such letter (e.g. `ta`, `ts`, `td`); the first letter only narrows. Only when those letters run out do they go under a × label's first letter, or take three letters. They appear once the app's tree is read, a moment after ottospace's own, and follow it while the mode is on (read again each second); the status bar says how many, e.g. `12 controls in Calculator`. An orange label presses that element (`AXPress`) and the pane stays parked; a text field's label focuses the field and gives the app the keyboard, so you type there. Before it presses, ottospace finds the element again and checks it is the same (role, enabled, place in its window within 2 points); if not, nothing is pressed and the status bar says the control moved. Sneak sets no value, opens no menu and scrolls nothing in the app, and only your own typed letter presses: a socket client's letter of an orange label is refused. Apps that build their accessibility tree only on request (Electron, Chrome's pages, Spotify) show few elements, and get few labels; with `ax_mode` on, ottospace asks an Electron or Chromium app for its full tree while your sneak mode is on its pane, and turns it off after (below). Entering an app pane raises its window, as a click on the pane does |
 | ⌘⇧C | Visual mode on the terminal (the status bar says `SELECT`): `hjkl`/arrows, `w b e 0 ^ $`, `H M L` move; `v` / `V` select; `y` or ↵ copies and leaves; Esc leaves |
 
@@ -213,7 +212,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| 💬 (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken |
+| Comment button (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
@@ -249,7 +248,7 @@ a click that would put it aside waits too.
   (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
   "↵ will start claude in a new worktree of app on brisk-otter". ↵ puts the task in a new
   workspace at once, named for the task, selected (the one you were in stays as it was; its
-  place on the row is its place in Workspaces), and asks git for a new branch from the repository's HEAD, two words picked
+  place on the row is its place among the workspaces), and asks git for a new branch from the repository's HEAD, two words picked
   when the box opened (`brisk-otter`, another pair if a listed checkout has it), whatever the
   task says (its title stays the task's words), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
@@ -442,7 +441,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    command>`), past two `+N more`. A click opens the drawer on the card with the keyboard in
    it; nothing is answered from the list. A key of a task's file this build does not know is kept as it is.
 12. **The native conversation.** The reply is drawn as it streams: markdown, code blocks (a
-   Copy on each), tool calls as rows (a click shows what the call does, as plain text), a
+   Copy on each), tool calls as rows (a click shows what the call does, as plain text), a run of
+   two or more of them one closed group a click opens, a
    working row with the call it waits on and the time. A call that edits a file (Claude `Edit`,
    `MultiEdit`, `Write`, `NotebookEdit`; Codex's patch) has a diff card under it: the path
    (relative to the repository; a click reveals it in Finder if it is inside), removed and added
@@ -459,8 +459,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    message's pictures, ↵ or Open in Pane opens it in a viewer beside, Esc or a click outside closes;
    ⌘-click opens it beside at once. Only your click opens one. The composer at the bottom: ↵ sends, ⇧↵ or ⌥↵ starts a new line (long lines wrap; it grows
    to 8 rows, then scrolls, and ↑ ↓ move a row), Esc leaves; while a
-   turn runs (or a card waits) ↵ queues the message: queued ones show above the composer (Send
-   now, Edit, ×) and each goes on its own, in order, once the agent is done; a question it asks
+   turn runs (or a card waits) ↵ queues the message: queued ones show above the composer under
+   "Queued" (Edit and × on a message's hover) and each goes on its own, in order, once the agent is
+   done; Send now over them, or ⌘↵ on an empty composer, sends them all as one message (as many as
+   fit 5 images; the rest stay queued); a question it asks
    comes first, and after your Stop they wait for your ↵. ⌘↵ sends now, into the turn (in a session no
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
@@ -508,7 +510,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 ## Command palette
 
 ⌘⇧P, or View ▸ Command Palette…, opens a box with every command of the menu bar that needs no
-argument: its group (Panes, Tabs, Tasks, Workspace, Marks, View, Developer, App), its name and its
+argument: its group (Panes, Tabs, Tasks, Marks, View, Developer, App), its name and its
 key. Type to filter: the letters in order, ignoring case and spaces (`tr` finds Terminal Right);
 a word's first letter and letters side by side rank first, then a group's name (`dev` lists the
 Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as its menu item does, Esc, ⌘⇧P
@@ -930,97 +932,40 @@ unfolds it. A session at work does not unfold it.
 
 ## Workspaces
 
-A workspace is a named set of tabs for a context that comes back, e.g. "Maestro DRI": a tab of
-dashboards, a tab of docs. It is listed in the Workspaces section whether it is open or not, and
-kept between runs. It is not a task: no agent works it and it is never done. (It was called a
-workbook: its folder, its setting and the control socket still say `workbook`.) The first space
-of the top row, "Workspace", is always there and is not listed: the tabs of no task and no other
-workspace.
+A workspace is a named set of tabs for a context, e.g. "Maestro DRI": a tab of dashboards, a tab
+of docs. It is not a task: no agent works it and it is never done. (It was called a workbook:
+its setting and the control socket still say `workbook`.)
 
-- **New**: + on the top row, + in the Workspaces section's header, or `New workspace` in the
-  empty section. Each makes a new, empty workspace, "Workspace 2", "Workspace 3" (the lowest
+- **New**: + on the top row makes a new, empty workspace, "Workspace 2", "Workspace 3" (the lowest
   number no listed workspace has): its space goes after the selected one on the top row, with one empty tab,
-  selected, ready for ⌘E or ⌘D. It never takes or records the tab on show.
-- **Temporary or kept**: a new workspace (from +, or what you opened on Home) is temporary: its
-  name is muted and italic on the top row (selected or not) and in the section, and its tip says "Temporary: closes without
-  saving · ⋯ Keep". It has no file. It is kept from the moment it has a task (↵ on a new task in
-  it), a repository (a Repos click made it, or set its worktree), a name you gave it, a tab saved
-  into it (⌘⇧S), or Keep (its row's …, the … on its item on the top row, File ▸ Keep Workspace,
-  the palette). A kept one never
-  turns temporary again. Workspaces saved before this are kept.
-- **Close**: × on its space (⌘⌃W) takes it off the top row. A kept one: nothing in it stops, it
-  stays listed, and its row opens it again as it was. With its last tab closed it leaves the row
-  too. A temporary one closed (×, ⌘⌃W, its last tab closed or moved away) leaves the list at
-  once: `Workspace closed` shows on a [toast](#toasts) for six seconds with Undo,
-  which brings it back on the row as it was; its terminals and apps run until then, and close
-  when its time is up (× on the bar ends it at once). Each closed one keeps its own Undo: under
-  the others in the Workspaces section it shows, italic, with `Closing` and Undo until its own
-  time is up, whatever the bar says since (another close, a delete, a save). If a terminal in it
-  runs a program, ×, ⌘⌃W and closing its last tab (⌘⇧W, the tab's ×) ask first, as ⌘Q does
-  ("Close this workspace?": ↵ closes it, with its Undo; Esc keeps it). A temporary workspace open when you quit comes back
-  with the [layout](#restoring-the-layout); once closed it never does. Only your own acts keep or close one:
-  a client's `hide_space` or `close_tab` leaves it listed, and no client's step brings a closing
-  one back or changes what its Undo keeps (its `select_tab`, a pane moved into or out of it, a close of its tab or pane: refused).
-- **Save**: ⌘⇧S, or File ▸ Save Tab as Workspace. In a workspace, the tab on show is saved into
-  it; in the first space or a task's, as a new workspace of that tab. It records
-  the tab's splits and their sizes, and each app pane's app (bundle id and name); for each
-  terminal, its directory as it is then, its last 500 lines (`workbook_scrollback_lines`; `0`
-  keeps none; only once you typed in it: a shell left at its prompt keeps none) and the command line of the program in front of its shell, if one runs. No window
-  title, URL or document. A tab with nothing in it is not saved. What is saved is what opens
-  again once its tabs are closed; a tab not saved comes back only with the [layout](#restoring-the-layout).
-- **Add a tab**: `a` on a workspace's row in list mode, or File ▸ Add Tab to
-  Workspace… (it opens the section in list mode: pick the row, `a`). **All tabs**: File ▸ Save All
-  Tabs as Workspace saves every tab on the bar that has something in it, in bar order, as one new
-  workspace (at most 32; with more it saves none and says so). A tab stands for one workspace's tab at most: added to another, it leaves the first.
-- A workspace made by saving a tab is named for the tab (all tabs: "Workspace 2", as a new
-  one), and the section opens with the
-  name selected: type over it, ↵ keeps it, Esc keeps it as it is. No two workspaces share a name
-  (`DRI`, `DRI 2`).
-- **Save again** on a tab that came from a workspace, or was saved into one, updates that tab of
-  it. A toast says what it kept, with Undo, for six seconds.
-- **Open**: click its row, or ⌘⌃E and ↵. Its space comes back on the top row, selected. Each of
-  its saved tabs that is not open opens in a new tab, in order, and the
-  first is selected; a tab of it that is open already is kept, not opened twice. With none saved
-  and none open it gets one empty tab. A workspace of
-  one saved tab opens it under the workspace's name; of several, each tab under its own title. Each
-  terminal starts a new shell in its directory; if the directory is gone it starts in your home
-  folder, and a toast says so. Above its prompt, in grey, are the lines it kept, then
-  `── saved <date> ──`. A command it kept is typed on the prompt, not run: ↵ runs it, or edit or
-  clear it first. The divider names it too (`↵ runs: npm run dev`). The program itself did not
-  survive: this is not session restore. Each app pane gets a window of its app as a tab's mark does: one no
-  pane holds (the only one, else the main one); an app that is not running is started. A pane
-  whose app is not installed, or whose window is in another pane, stays empty and says why. A
-  dot marks the row while its space is on the top row or a tab of it is open, and the tab bar
-  marks its saved tabs with the workspace icon (hover: its name). A row with nothing saved says
-  `no saved tabs`.
-- **Its tabs**: ▸ before a workspace of several saved tabs (space in list mode) lists them under it.
-  Each opens alone (click, ↵), and its … has Rename (its title; `r` in list mode) and Remove (`x` in list mode: out of the
-  workspace; the last one deletes the workspace).
-- **The row**: a click anywhere on it opens the workspace, or selects it if it is open. The
-  pointer on it (or list mode's selection) shows one …: its menu has Rename and Delete, and Keep
-  on a temporary one.
-  In the menu ↓ ↑ move, ↵ takes the item the keys are on; Esc, any other key or a click
-  outside closes it. In list mode `r` and `x` rename and delete with no menu. Deleting leaves the open
-  tabs alone; `Workspace deleted` shows on a [toast](#toasts) for six seconds, with
-  Undo (`u` in list mode) and ×, which ends the offer. Nothing in the section moves.
-- Kept lines and commands can hold secrets a tool printed, or a token in a command line. They
-  stay in your workspace files, plain text with escape sequences taken out, at most 64 KB a
-  terminal and 1 MB a workspace. Credential-shaped text is hidden as `[hidden]` (tokens, `key=`
-  passwords, `user:pass@` URLs, `Authorization:` headers; a private key block is left out), and
-  a command holding any is not kept. This is best effort: a secret of another shape is kept as
-  printed. Set `workbook_scrollback_lines` to `0` and no terminal text is saved at all. The save
-  says what it kept in a toast, and the row says `history` while a workspace holds any;
-  deleting the workspace deletes its file. Never in the control socket's state (it counts them:
-  `lines`, `has_command`).
-- Kept in `~/.ottospace/workbooks`, one file each, readable by you alone. A file there that
-  ottospace cannot read is counted in a toast and left as it is. A build from before
-  workspaces could be empty does not read a file with no saved tab: it counts it and leaves it.
-- Only you make, save, open, rename or delete a workspace: a socket client's key, click or label is
-  refused. The state lists them (`workbooks`: names, tabs and pane kinds, no directories).
+  selected, ready for ⌘E or ⌘D. It never takes the tab on show. A Repos click, a task started on
+  Home and what you open on Home make one too.
+- **Close**: × on its space (⌘⌃W), or its last tab closed or moved away, closes it: it leaves the
+  list at once, and `Workspace closed` shows on a [toast](#toasts) for six seconds with Undo, which
+  brings it back on the row as it was; its terminals and apps run until then, and close when its
+  time is up (× on the toast ends it at once). If a terminal in it runs a program, ×, ⌘⌃W and
+  closing its last tab (⌘⇧W, the tab's ×) ask first, as ⌘Q does ("Close this workspace?": ↵
+  closes it, with its Undo; Esc keeps it). A workspace bound to a task is the task's space: × hides
+  it. Only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
+  client's step brings a closing one back or changes what its Undo keeps (its `select_tab`, a pane
+  moved into or out of it, a close of its tab or pane: refused).
+- **Restart**: a workspace open when you quit comes back with the
+  [layout](#restoring-the-layout), with its name, its default worktree and its task; once closed
+  it never does.
+- **Open**: go-to (⌘P, then ⌫ in a checkout: its files come first) lists the open ones: its name,
+  ↵, and its space is selected.
+- **Its menu**: right click its item on the top row (or its …): Rename (typed in its item). No two
+  workspaces share a name (`DRI`, `DRI 2`). In the menu ↓ ↑ move, ↵ takes the item the keys are
+  on; Esc, any other key or a click outside closes it.
+- Only you make, open or rename a workspace, or undo its close: a socket client's key, click or
+  label is refused. The state lists them (`workbooks`: names, whether open, the task; no
+  directories).
+- Upgrading: a build before this kept workspaces in `~/.ottospace/workbooks`. That folder is left
+  as it is, unread. A kept workspace open at quit comes back as an ordinary one, under a free name
+  ("Workspace 2") when the layout did not record its name.
 
-Not built: bringing an app back on the URL, channel or document it showed, and a workspace
-that belongs to a task or a worktree. Design: [workbook.md](ai/workbook.md),
-[spaces.md](ai/spaces.md).
+Not built: bringing an app back on the URL, channel or document it showed. Design:
+[workbook.md](ai/workbook.md), [spaces.md](ai/spaces.md).
 
 ## Restoring the layout
 
@@ -1034,10 +979,13 @@ written a second after a change and at quit, readable by you alone.
   its badge colour is in the task's file. A tab of a task that is gone or dismissed comes back as
   a tab of no task.
 - **Terminals** start a new shell in the folder they were in (one that is gone: your home folder,
-  and a toast says so). As a [workspace](#workspaces)'s do, they show their last lines in
-  grey above the prompt, and a program that ran in front is typed on the prompt, not run: ↵ runs
-  it. The same setting (`workbook_scrollback_lines`; `0` keeps no terminal text) and the same
-  cleaning apply: escape sequences taken out, credential-shaped text hidden, capped. The program
+  and a toast says so). They show their last lines in grey above the prompt (500,
+  `workbook_scrollback_lines`; `0` keeps no terminal text), then `── saved <date> ──`, and a
+  program that ran in front is typed on the prompt, not run: ↵ runs it. Kept lines are plain
+  text with escape sequences taken out, at most 64 KB a terminal; credential-shaped text is
+  hidden as `[hidden]` (tokens, `key=` passwords, `user:pass@` URLs, `Authorization:` headers; a
+  private key block is left out), and a command holding any is not kept. This is best effort: a
+  secret of another shape is kept as printed. The program
   itself did not survive. The grey lines are kept once: a start in which you typed nothing there
   keeps them as they were; one in which you did adds what it printed below a second divider.
 - **The Settings tab** (Open Settings) is kept as a mark on its pane, never as a command and with
@@ -1046,8 +994,7 @@ written a second after a change and at quit, readable by you alone.
   at once and its pane closes.
 - **App panes** keep the app (bundle id and name), never a window title. A running app's window
   goes back in its pane; an app that is not running is not started: its pane says so and offers
-  `Open <App>`. `restore_apps: true` starts it instead. Opening a workspace starts its apps: you
-  asked for them; a start does not.
+  `Open <App>`. `restore_apps: true` starts it instead.
 - **The drawer** shows the task's conversation again, not running: Resume session in the drawer
   goes on with its session. A task's agent that was running when ottospace quit (not one you stopped) is
   gone on with by itself at the next start (`claude --resume`, `codex resume`), once its session
@@ -1149,7 +1096,7 @@ the way.
   decline from your calendar, so it is usually not in the feed at all; one kept is marked free,
   and `calendar_hide_free: true` leaves every free entry out. The address stays in
   `settings.json`: it is not sent with the feed's request, shown, logged or in the state.
-- **The Calendar section** (its rail cell, second, is there only while `calendar_ics` is set):
+- **The Calendar section** (its rail cell, at the rail's foot under the divider, is there only while `calendar_ics` is set):
   one day drawn as Outlook's day view. Its all-day events sit in a strip at the top; under it
   an hour column (`9`, `10`, `11`…) with a line across at each hour, and each meeting a block as
   tall as it lasts, one point a minute (a 09:00 to 17:00 day is about 480 points), at least 20
@@ -1249,7 +1196,10 @@ with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing)
 (⌘T's) is that tab's empty state: all its rows, and ⌘D or ⌘⇧D puts a terminal in it. A pane smaller than 240 × 160 points shows its row without the lattice. A
 click in an empty pane focuses it. What differs, on purpose: Home has its heading, its tasks and
 its legend; a pane a mark could not fill says why first (and Open *app*, for an app's pane); a
-slot that waits says what for; an app's replaced window offers the new one.
+slot that waits says what for; an app's replaced window offers the new one. A workspace whose task's
+conversation you closed (⌘W) offers it, in New task's place: Reopen conversation (⌘⇧R). With tabs in panes, a
+task's workspace emptied by your close stays on show while its task is pending (not done, snoozed
+or held).
 
 With `place_box`, an empty tab (or ⌘T's empty pane alone in it) keeps the new-task box at its foot
 instead of the New task row, and its city fits above it. Your own arrival there (⌘T, a tab's last
@@ -1567,7 +1517,7 @@ click between two cards goes to the app.
   third card.
 - **One line**: text too long is cut with an ellipsis; point at the card and it shows all of it,
   wrapped (at most eight lines), growing upward, the cards over it moving up meanwhile. A settings
-  problem offers **Open settings**; a meeting with a link, **Join**; a workspace deleted or updated,
+  problem offers **Open settings**; a meeting with a link, **Join**; a workspace closed,
   **Undo** (only your click takes it back).
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step
@@ -1591,7 +1541,7 @@ click between two cards goes to the app.
 | `keys` | warning | the app: a global key not registered | yes |
 | `editor` | information | the app: your editor gave its text back | yes |
 | `meeting` | meeting | the app: a meeting started and you are in no call; × is its Dismiss, Join its link | yes; its title never in the state |
-| `undo` | information | the sender: a workspace you deleted or updated, offered back for six seconds; × ends the offer | no; only you delete one |
+| `undo` | information | the sender: a workspace you closed, offered back for six seconds; × ends the offer | no; only you close one |
 
 A copy's "Copied 3 lines", the mode and the count of tasks that need you stay in the status bar.
 
@@ -1665,7 +1615,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks), `translate_runner` (`claude`, the one that runs with no tools), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
 | `summarize` | Short task names (`task_names` flag): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes). A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its last exchanges and pull request), and `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`) | `claude`, `haiku`, `[]` |
 | `conversation_view` | How the drawer shows a Claude Code conversation: `native` (drawn by ottospace: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick. Codex always shows in a terminal for now | `native` |
-| `workbook_scrollback_lines` | How many of a terminal's last lines a [workspace](#workspaces), and the [restored layout](#restoring-the-layout), keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
+| `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
 | `restore_apps` | At a restore, start an app a pane names that is not running. `false`: its pane waits and offers `Open <App>` | `false` |
 | `tasks_view` | How the Tasks section groups: `state` or `project`. Written when you pick one in the section's header | `state` |
@@ -1714,11 +1664,12 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
-| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
+| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
+| `suggested_reply` | Experimental | off | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -1798,6 +1749,15 @@ name) and when it fires next: `in 3h` for a cron, in local time; `event every 30
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
 
+**New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
+new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
+9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
+routines folder (a `>repo` or folder in the line: there), and its instructions say how (the
+frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the
+routine's, and to ask you when the schedule or the check is unclear). It never arms or runs it: the
+new row is unarmed until your ○. Its conversation's `ottospace context` lists `Routine`. Only you
+open one; a client's + opens nothing.
+
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
@@ -1845,9 +1805,20 @@ never through a link) and removes the file, so a later turn says its own: `norma
 done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
 `immediate` at P1; a missing or invalid verdict needs you, `no verdict` on its row. The row says
 the level while the run needs you, and its hover starts with the last verdict's level and headline,
-as plain text. Only ottospace reads a verdict: a client's is refused. Reports are written, not yet
-opened by ottospace (`$OTTO_MEMORY` and `$OTTO_LEDGER` are not set).
-The run is a task like any other, in Tasks. ottospace reads the
+as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
+(`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
+Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
+it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
+file alone: no other file or web request (a script's WebSocket or WebRTC still connects), its links open in your browser. Without Chromium, HTML opens in your browser.
+A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
+open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
+higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
+`$OTTO_LEDGER` are not set).
+The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
+heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
+rest fold into one row after the fifth, `made-up-ci · and 3 more`;
+a click (or ↵) unfolds them in place, and again folds them. The heading's count and `needs you` count
+every run; ⌘J goes to a shown one. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
@@ -1857,7 +1828,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 
 ### Skills
 
-With `skills` on, Skills on the rail, under Repos, lists the skills your agents can load: each
+With `skills` on, Skills, at the rail's foot under the divider, lists the skills your agents can load: each
 folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for

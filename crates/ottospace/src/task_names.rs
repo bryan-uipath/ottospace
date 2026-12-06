@@ -64,9 +64,14 @@ impl Workspace {
                 summarize_env,
                 Box::new(move |answer| Action::TaskNeeds { id, item, answer }),
             ),
-            Effect::SummarizeTask { id, item, input } => (
+            // The flag as it is now: turned off while queued, not asked.
+            Effect::SummarizeTask { id, item, input, suggest } => (
                 input,
-                ottospace_agents::summarize::brief,
+                if suggest && self.on(Feature::SuggestedReply) {
+                    ottospace_agents::summarize::brief_suggesting
+                } else {
+                    ottospace_agents::summarize::brief
+                },
                 "OTTOSPACE_TASK_SUMMARY",
                 Box::new(move |answer| Action::TaskSummarized { id, item, answer }),
             ),

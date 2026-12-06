@@ -1,5 +1,5 @@
-# Workspaces reordered by drag on the top row, in one order kept. Four kept workspaces, by name at
-# first; each opened by go-to (⌘P). A space carried along the top row (not drawn, a bar where it
+# Workspaces reordered by drag on the top row, in one order kept. Four workspaces from the layout,
+# hidden, by name; each opened by go-to (⌘P). A space carried along the top row (not drawn, a bar where it
 # lands), dropped. Then a task's tab, of no workspace, carried from the row's end to between two
 # workspaces' and dropped: the workspaces' order stays as it was.
 {"until":"workbooks","len":4}
