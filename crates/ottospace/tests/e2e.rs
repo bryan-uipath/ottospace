@@ -313,6 +313,8 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     let before = otto.drawn();
     let at = selected(&before).expect("a workspace selected");
     assert_eq!((before["spaces"].as_array().map(Vec::len), drawn(&before)), (Some(4), vec![0, at]));
+    // The header, not a tab: no × to hide it (⌘⌃W does).
+    assert!(!otto.controls().iter().any(|(id, _)| id.starts_with("space-hide:")), "no ×");
     // The space keys are retired: they select nothing.
     for key in ["cmd-ctrl-]", "cmd-ctrl-[", "cmd-ctrl-1"] {
         assert_eq!(selected(&otto.user_key(key)), Some(at), "{key}");
@@ -2877,6 +2879,26 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let frame = otto.control(&mark);
     assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 1);
     assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 2);
+    drop(otto);
+    // Tabs in panes: the top row's header marks it, after the task's title; its pane says it no more.
+    let tabs_home = user_folder("prs-tabs", &settings);
+    let env = [
+        ("OTTOSPACE_HOME", tabs_home.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "pane_tabs"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("prs-tabs", &env);
+    otto.call(json!({"cmd": "task_new", "line": "review >app-ready"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let top = format!("top-pr:{}", dir("app-ready"));
+    otto.wait_for("the header's pull request", |o| o.control_opt(&top));
+    let ids: Vec<String> = otto.controls().into_iter().map(|(id, _)| id).collect();
+    assert!(!ids.iter().any(|id| id.starts_with("talk-pr:")), "the pane repeats it: {ids:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&tabs_home);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
