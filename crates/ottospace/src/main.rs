@@ -1361,6 +1361,8 @@ struct Workspace {
     drawn_decision: std::cell::Cell<Option<(ottospace_core::model::decisions::On, u32)>>,
     /// Done's removals of a task's own worktree, off the main thread.
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
+    /// The user's locks and unlocks of a worktree, off the main thread: why one failed.
+    locks: (Sender<Result<(), String>>, Receiver<Result<(), String>>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
     /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
@@ -2151,6 +2153,7 @@ impl Workspace {
             tags_repo: None,
             worktrees: std::sync::mpsc::channel(),
             removals: std::sync::mpsc::channel(),
+            locks: std::sync::mpsc::channel(),
             told_day: 0,
             drawn_decision: std::cell::Cell::new(None),
             told: None,
@@ -2374,6 +2377,12 @@ impl Workspace {
         if opens_repos && matches!(action, Action::ToggleSection { section: Section::Repos }) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
+        // A checkout's menu, and its Delete worktree…: read again, a lock taken or let go since counts.
+        let checkout =
+            matches!(&action, Action::RowMenu { row: MenuOf::Row(ottospace_core::list::ListRow::Repo(_)), .. });
+        if checkout || matches!(action, Action::WorktreeDelete { .. }) {
+            self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        }
         // A client's key, click or label at the user's draft, the drawer's ⌘⇧R or →, Done and Later, or a
         // done task's Clear: its reply's `notice` says why it did nothing.
         let said = [
@@ -2433,7 +2442,11 @@ impl Workspace {
         for (side, _) in opened.into_iter().filter(|(_, opened)| *opened && origin != Origin::User) {
             event_log::event("overlay_opened", serde_json::json!({ "side": side, "by": format!("{origin:?}") }));
         }
-        self.fly_after(boxed, entered);
+        let into = effects.iter().find_map(|effect| match effect {
+            Effect::TaskFill(pane) => Some(*pane),
+            _ => None,
+        });
+        self.fly_after(boxed, entered, into);
         if answering.is_some() && self.model.decision_card().is_some_and(|card| Some(card) != answering) {
             if let Some(pane) = self.model.decisions.as_ref().map(|run| run.pane) {
                 self.card_seal_start(pane);
@@ -2549,6 +2562,8 @@ impl Workspace {
                 Effect::SlotSwapped { a, b } => self.swap_hosted(*a, *b),
                 // The log's line is written where the offer was sent (`offer_window`).
                 Effect::Placed { .. } => {}
+                // Played where the step was sent (`fly_after`).
+                Effect::TaskFill(_) => {}
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {
                     if self.model.pane(*id).is_some_and(|p| p.kind == Kind::Terminal) {
@@ -2725,6 +2740,10 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::RoutineVerdictRead { task } => {
+                    let text = self.model.tasks.get(*task).and_then(routines::read_verdict);
+                    agents.push(Action::RoutineVerdict { task: *task, text });
+                }
                 Effect::SaveRoutineArms { kept } => {
                     if let Err(err) = self.routines.save(kept) {
                         self.error = Some(format!("routines.json: {err}"));
@@ -2740,6 +2759,9 @@ impl Workspace {
                         force.clone(),
                         self.removals.0.clone(),
                     );
+                }
+                Effect::LockWorktree { repo, path, lock } => {
+                    worktree::start_lock(repo.clone(), path.clone(), *lock, self.locks.0.clone())
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
@@ -5048,7 +5070,7 @@ impl Workspace {
                 "new_windows_open": self.new_window_asks[0],
                 "new_windows_tell": self.new_window_asks[1],
                 "new_windows_menu_item": self.new_window_asks[2],
-                // File lists the code city read (`code_city`): none with the flag off, none at rest.
+                // File lists the code city read: none at rest.
                 "city_reads": self.city_reads(),
                 // Frames the hovered beam's fade in the code city asked for: none under Reduce Motion.
                 "city_beam_frames": self.city_beam_frames(),
@@ -5079,6 +5101,7 @@ impl Workspace {
                 "seal_frames": self.seals.frames,
                 // Frames the centred new-task box's grow or fade asked for: none at rest or under Reduce Motion.
                 "fly_frames": self.fly.frames,
+                "task_fill_frames": self.fly.fill_frames,
                 // Frames a side overlay's slide in or back asked for: none under Reduce Motion.
                 "overlay_frames": self.slides.frames,
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
@@ -7354,6 +7377,13 @@ impl Workspace {
 
     /// Worktrees git made, or did not: the list is read again; a made one opens, a failure is said.
     fn take_worktrees(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A lock or unlock done: the list read again; a failure said.
+        let locked: Vec<Result<(), String>> = self.locks.1.try_iter().collect();
+        for said in locked {
+            self.error = said.err().or(self.error.take());
+            self.dispatch(Action::SetRepos { repos: repos::scan() }, Origin::System, window, cx);
+            cx.notify();
+        }
         let removed: Vec<worktree::Removed> = self.removals.1.try_iter().collect();
         for worktree::Removed { task, path, kept, changes } in removed {
             self.dispatch(Action::WorktreeRemoved { task, path, kept, changes }, Origin::System, window, cx);

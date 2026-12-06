@@ -198,15 +198,25 @@ pub struct TaskSection {
     pub cards: Vec<crate::sessions::Card>,
 }
 
-/// The listed tasks by project, as the Project view groups them: projects by name (whatever the
-/// case of the letters), then the tasks of no project. In each: needs you, running, later, done;
-/// within those, most urgent first, then oldest first. Every task of `inbox` once.
-pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
+/// The listed tasks by project, as the Project view groups them: by `project_of` (its `#project`,
+/// else its repository's name; whatever the case of the letters), by name, then the tasks of
+/// none. In each: needs you, running, later, done; within those, most urgent first, then oldest
+/// first. Every task of `inbox` once.
+pub fn by_project<'a>(
+    inbox: Vec<(Group, &'a Task)>,
+    project_of: impl Fn(&Task) -> Option<String>,
+) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
-        match groups.iter_mut().find(|(project, _)| *project == task.project) {
+        let project = project_of(task);
+        // `ottospace` and `#Ottospace` are one group, named as its first task says.
+        let same = |p: &Option<String>| match (p, &project) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (a, b) => a == b,
+        };
+        match groups.iter_mut().find(|(p, _)| same(p)) {
             Some((_, tasks)) => tasks.push((group, task)),
-            None => groups.push((task.project.clone(), vec![(group, task)])),
+            None => groups.push((project, vec![(group, task)])),
         }
     }
     let state = |group: Group| Heading::from(group);
@@ -426,6 +436,9 @@ pub struct Task {
     /// The routine it is a run of, by name (`Model::routine_run`). None: no routine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
+    /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::routines::Verdict>,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
@@ -845,6 +858,7 @@ impl Tasks {
             work: Vec::new(),
             colour: Some(colour_for(&self.list)),
             routine: None,
+            verdict: None,
             extra: Default::default(),
         });
         self.next_id
@@ -855,6 +869,17 @@ impl Tasks {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.routine = Some(name.to_string());
         }
+    }
+
+    /// Its run's verdict: `critical` makes it P2, `immediate` P1.
+    pub fn set_verdict(&mut self, id: TaskId, verdict: crate::routines::Verdict) {
+        let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
+        match verdict.level {
+            crate::routines::Level::Critical => task.priority = 2,
+            crate::routines::Level::Immediate => task.priority = 1,
+            _ => {}
+        }
+        task.verdict = Some(verdict);
     }
 
     /// The messages queued in its conversation, kept with it.
@@ -1338,6 +1363,7 @@ mod tests {
             work: Vec::new(),
             colour: None,
             routine: None,
+            verdict: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

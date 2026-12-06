@@ -1,7 +1,6 @@
 # A `claude` another terminal runs (a stand-in `sleep` under its name, its process record busy),
 # listed as a card with the tasks and opened by the user's click: its read-only conversation in the
 # drawer, "Watching" in the header; its tab is its checkout's code city (before #482: the lattice).
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"cmd": "split"}
 {"settle": 1000}
 {"cmd": "wait", "pane": 1, "pattern": "\\$"}

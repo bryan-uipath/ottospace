@@ -106,7 +106,25 @@ impl Model {
     /// else the listed checkout of its folder. `None`: none (the home folder, or a folder outside
     /// the list).
     pub fn task_worktree(&self, id: TaskId) -> Option<&str> {
-        self.task_moved(id).or_else(|| self.checkout_at(self.tasks.get(id)?.dir()?))
+        self.task_checkout(self.tasks.get(id)?)
+    }
+
+    /// `task_worktree` of a task in hand: no lookup by id.
+    fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
+        let moved = task.worktree.as_deref().filter(|path| self.repo_listed(path));
+        moved.or_else(|| self.checkout_at(task.dir()?))
+    }
+
+    /// The Project view's group of a task: its `#project`, else the name of the listed repository
+    /// it works in (a task in a worktree of `ottospace` is in `ottospace`). `None`: neither.
+    pub(crate) fn task_project(&self, task: &crate::tasks::Task) -> Option<String> {
+        if task.project.is_some() {
+            return task.project.clone();
+        }
+        // Its checkout's repository, else the one its worktree was made of (Done removed it).
+        let holding = |at: &str| self.repos.iter().find(|repo| paths(repo).any(|path| path == at));
+        let made = || task.made.as_ref().and_then(|made| holding(&made.repo));
+        self.task_checkout(task).and_then(holding).or_else(made).map(|repo| repo.name.clone())
     }
 
     /// The listed worktree a task's agent moved into, if it did: where it works and starts now.
@@ -498,6 +516,10 @@ impl Model {
     /// (not done, or its agent runs), as Done keeps one (`KEPT_TASK`): an adopted session's agent
     /// may run with no pane of ottospace's.
     pub fn worktree_busy(&self, path: &str) -> Option<&'static str> {
+        // Locked (e.g. by another tool's agent): git refuses to remove it, so never asked.
+        if self.linked_worktree(path).is_some_and(|(_, w)| w.locked) {
+            return Some(crate::repos::LOCKED);
+        }
         if self.terminal_in(path) {
             return Some(crate::repos::TERMINAL_IN);
         }
@@ -554,6 +576,14 @@ impl Model {
         // The question is ottospace's own UI: a live window would cover it.
         self.leave(effects);
         self.confirm = Some(super::Confirm { delete: Some(path), ..super::Confirm::default() });
+    }
+
+    /// Lock worktree or Unlock worktree: git locks or unlocks a listed linked one, if not so already.
+    pub(crate) fn worktree_lock(&mut self, path: String, lock: bool, effects: &mut Vec<Effect>) {
+        let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
+        if worktree.locked != lock {
+            effects.push(Effect::LockWorktree { repo: repo.path.clone(), path, lock });
+        }
     }
 
     /// Yes to "Delete this worktree?": git removes it, without `--force`; its branch stays.

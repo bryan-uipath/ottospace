@@ -1,4 +1,4 @@
-//! Where the code city names its folders and files in the picture (flag `city_wall_names`), as the
+//! Where the code city names its folders and files in the picture, as the
 //! owner's web city settled it (`docs/ai/code-city/wall-names.md`). The top two folder tiers on the
 //! side of their plinth that faces the camera: a name's em a share of its wall's height, grown
 //! toward a size on screen while far (the top tier's more), shrunk to fit its wall. Deeper folders

@@ -65,11 +65,9 @@ macro_rules! commands {
 
             /// The flag it is behind: off, it is not listed, nor is its menu item.
             pub fn feature(self) -> Option<Feature> {
-                match (self, self.group()) {
-                    (Command::CitySpin, _) => Some(Feature::CodeCity),
-                    (Command::ReviewChanges, _) => Some(Feature::Review),
-                    (Command::CommentAnywhere, _) => Some(Feature::CommentAnywhere),
-                    (Command::PauseRoutines, _) => Some(Feature::Routines),
+                match self {
+                    Command::CommentAnywhere => Some(Feature::CommentAnywhere),
+                    Command::PauseRoutines => Some(Feature::Routines),
                     _ => None,
                 }
             }

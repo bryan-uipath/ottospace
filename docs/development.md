@@ -65,7 +65,7 @@ when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chrom
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
-`osi install main --web` installs it (`docs/install.md`).
+`osi install main` installs it (`docs/install.md`).
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.
@@ -275,6 +275,9 @@ whether the regression is real and accepted.
   prerelease. `osi install pr <n>` adds the label.
 - `.github/workflows/scripts.yml`, on pull requests that change `install.sh`, `scripts/osi`,
   `scripts/test-osi.sh` or `scripts/package.sh`: tests the installer.
+- `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
+  is not `type(area): summary` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`,
+  `chore`; see `AGENTS.md`). Not a required check.
 - `.github/workflows/duped.yml`, on pull requests (not docs-only ones) and `merge_group`, on Linux:
   `duped check --base origin/<base>` (a merge group: its `base_sha`) fails when the change adds a helper identical to one
   already there, or an identical file of 10 lines or more. A deliberate copy is acknowledged in

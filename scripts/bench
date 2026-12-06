@@ -25,7 +25,7 @@ temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the us
   cpu_stream_pct       its CPU over 10 s while one terminal prints about 2500 lines a second.
   cpu_hidden_stream_pct, frames_hidden_stream   the same with that terminal's tab not on show: its CPU
                        and the frames drawn (nothing on screen changes).
-  city_2000_ms, city_20000_ms   with `code_city` on, a repository's tab emptied (its terminal
+  city_2000_ms, city_20000_ms   a repository's tab emptied (its terminal
                        closed) to its code city's picture in the state, for a made-up tree of
                        2,000 and 20,000 files (scripts/shot's): read, render and painted.
   motion               the code city moving, at CI's window (1024×674), 2,000 and 20,000 files:
@@ -103,10 +103,7 @@ THRESHOLDS = [
     ("city_2000_ms", 0.25, 100, 0),
     ("city_20000_ms", 0.25, 150, 0),
     # A turn of 9,500 files: not its frames' p99 nor those over 33 ms: an A/A run of one build swung them 30% and more.
-    # Its repeated frames and its pictures' wait held within a few percent.
-    ("spin_9500_wait_p50_ms", 0.25, 3.0, 0),
-    # Frames that showed the picture before (of 240): the turn standing still on screen.
-    ("spin_9500_repeats", None, 24, 24),
+    # Its repeated frames, on the live layer, are held only in a release build (`LIVE_REPEATS`).
     # Key to painted echo: the display's frame is most of it, so a frame's rise.
     ("typing_total_p99_ms", 0.25, 4.0, 0),
     ("typing_busy_total_p99_ms", 0.25, 4.0, 0),
@@ -331,6 +328,7 @@ def city(binary, scratch, files):
     tree = os.path.realpath(os.path.join(scratch, f"city-{files}"))
     if not os.path.isdir(tree):
         shot.made_up_tree(tree, files)
+    # `code_city`: an older build's flag; a newer one has none and skips it.
     inst = launch(binary, {"OTTOSPACE_FEATURES": "code_city", "GIT_CONFIG_GLOBAL": "/dev/null"})
     try:
         inst.ok({"cmd": "repo_add", "path": tree})
@@ -409,6 +407,7 @@ def city_motion(binary, scratch, files):
     tree = os.path.realpath(os.path.join(scratch, f"city-{files}"))
     if not os.path.isdir(tree):
         shot.made_up_tree(tree, files)
+    # `code_city`: an older build's flag; a newer one has none and skips it.
     env = {"OTTOSPACE_FEATURES": "code_city", "GIT_CONFIG_GLOBAL": "/dev/null", "OTTOSPACE_E2E_WINDOW": "1024x674"}
     inst = launch(binary, env)
     last = lambda: max([e.get("ms", 0) for e in trace_events(inst)] or [0])
@@ -454,23 +453,20 @@ SPINS = [(9500, 900, 8)]
 LARGE = [(50000, 6800, 9), (60000, 8160, 9), (200000, 27200, 9), (600000, 81600, 9)]
 
 
-def city_spin(binary, scratch, files, folders, deepest, live=False):
-    """The Developer command's spin of a made-up repository (`shot.made_up_repo`) at CI's window:
-    the app's own numbers (`city.spin.result`) and, from the trace, each stage's median and p95.
-    None: a build with no spin, or no city (too many files)."""
+def city_spin(binary, scratch, files, folders, deepest):
+    """The Developer command's spin of a made-up repository (`shot.made_up_repo`) at CI's window,
+    on the city's live layer: the app's own numbers (`city.spin.result`) and, from the trace, each
+    stage's median and p95. None: a build with no spin, or no city (too many files)."""
     tree = os.path.realpath(os.path.join(scratch, f"repo-{files}"))
     if not os.path.isdir(tree):
         shot.made_up_repo(tree, files, folders, deepest, empty=files > 10000)
-    # `live`: drawn on its live layer (`city_live_layer`); a build with no such flag draws none.
-    features = "code_city,city_live_layer" if live else "code_city"
-    env = {"OTTOSPACE_FEATURES": features, "GIT_CONFIG_GLOBAL": "/dev/null", "OTTOSPACE_E2E_WINDOW": "1024x674"}
+    # The flags an older build needs for its city on its live layer; a newer one has none and skips them.
+    env = {"OTTOSPACE_FEATURES": "code_city,city_live_layer", "GIT_CONFIG_GLOBAL": "/dev/null", "OTTOSPACE_E2E_WINDOW": "1024x674"}
     try:
         inst = launch(binary, env)
     except Failed:
-        # A build that knows no such flag refuses to start: no live path to spin.
-        if live:
-            return None
-        raise
+        # A build that knows no `city_live_layer` refuses to start: no live layer to spin.
+        return None
     last = lambda: max([e.get("ms", 0) for e in trace_events(inst)] or [0])
     try:
         inst.ok({"cmd": "repo_add", "path": tree})
@@ -626,17 +622,15 @@ def bench(sides, args, scratch):
     }
     say(f"code city spun ({MOTION_RUNS} runs a side) ...")
     sizes = SPINS + (LARGE if args.city_large else [])
-    # Each side spun on both paths: the picture painted by GPUI (off) and its live layer (on).
-    spins = {name: {(size[0], live): [] for size in sizes for live in (False, True)} for name in names}
+    spins = {name: {size[0]: [] for size in sizes} for name in names}
     for i in range(MOTION_RUNS):
         for name in order_of(names, i):
             for size in sizes:
-                for live in (False, True):
-                    # A size or path a side drew no city for once (past its limit, no flag) is not tried again.
-                    done = spins[name][(size[0], live)]
-                    if i and done and done[-1] is None:
-                        continue
-                    done.append(city_spin(sides[name], scratch, *size, live=live))
+                # A size a side drew no city for once (past its limit) is not tried again.
+                done = spins[name][size[0]]
+                if i and done and done[-1] is None:
+                    continue
+                done.append(city_spin(sides[name], scratch, *size))
     say("typing ...")
     typed = {name: {kind: typing(sides[name], full, busy) for kind, full, busy in TYPING} for name in names}
     result = {}
@@ -646,21 +640,19 @@ def bench(sides, args, scratch):
         result[name].update({f"city_{files}_ms": stats(runs) for files, runs in cities[name].items()})
         result[name]["motion"] = motion[name]
         spun = {key: [r for r in rs if r] for key, rs in spins[name].items()}
-        result[name]["spin"] = {files: median_of(rs) if rs else None for (files, live), rs in spun.items() if not live}
-        result[name]["spin_live"] = {files: median_of(rs) if rs else None for (files, live), rs in spun.items() if live}
-        if spun.get((9500, False)):
+        result[name]["spin"] = {files: median_of(rs) if rs else None for files, rs in spun.items()}
+        if spun.get(9500):
             result[name]["spin_9500_p99_ms"] = result[name]["spin"][9500]["p99"]
             result[name]["spin_9500_over_33"] = result[name]["spin"][9500]["over_33"]
             result[name]["spin_9500_repeats"] = result[name]["spin"][9500]["repeats"]
-            result[name]["spin_9500_wait_p50_ms"] = result[name]["spin"][9500]["wait_p50"]
         result[name]["typing"] = typed[name]
         for kind, t in typed[name].items():
             if t:
                 pre = "typing" if kind == "idle" else f"typing_{kind}"
                 result[name][f"{pre}_total_p99_ms"] = t["total"]["p99"]
                 result[name][f"{pre}_app_p99_ms"] = t["app"]["p99"]
-        if spun.get((9500, True)):
-            result[name]["spin_live_9500_repeats"] = result[name]["spin_live"][9500]["repeats"]
+        if spun.get(9500):
+            result[name]["spin_live_9500_repeats"] = result[name]["spin"][9500]["repeats"]
         result[name]["release"] = args.release
     return result, sorted(held)
 
@@ -688,7 +680,6 @@ ROWS = [
     ("spin_9500_p99_ms", "code city spun, 9,500 files: frames' p99 (ms)"),
     ("spin_9500_over_33", "  frames over 33 ms"),
     ("spin_9500_repeats", "  frames that repeated the picture before"),
-    ("spin_9500_wait_p50_ms", "  a new picture's wait, made to painted, p50 (ms)"),
     ("typing_total_p99_ms", "typing at a prompt: key to painted echo, p99 (ms)"),
     ("typing_app_p99_ms", "  the app's own share, p99 (ms)"),
     ("typing_busy_total_p99_ms", "  beside a busy pane: key to painted, p99 (ms)"),
@@ -765,14 +756,13 @@ def spin_table(result):
     """The spins, each side and size: the app's frames, then each stage per picture."""
     f = lambda v, d=1: "—" if v is None else f"{v:.{d}f}"
     lines = ["", f"Code city spun once round (240 steps, a step a frame), at 1024×674, the median of {MOTION_RUNS} runs a side "
-             "on both paths: the picture painted by GPUI as an image, and the city's live layer (`city_live_layer`) "
+             "on the city's live layer "
              "(frame: from one frame to the next; repeated: frames with no new picture since the frame before (a new image "
              "painted, or a present on the layer); wait: a new picture from made to painted (the image path's); shown: a step's "
              "picture from its place asking to it shown (painted, or presented); render: each picture on its thread; CPU frame: render to paint on the main thread; upload: a new picture into GPUI's atlas):", "",
-             "| side, path | files | frames | mean | p50 | p95 | p99 | max | over 16.7 | over 33 | repeated | wait p50 / p95 / max | shown p50 / p95 / p99 | render p50 / p95 | CPU frame p50 / p95 | pictures | boxes / textures / GPU (p95) / copy out (p95) / image (ms) | upload p50 / p95 |",
+             "| side | files | frames | mean | p50 | p95 | p99 | max | over 16.7 | over 33 | repeated | wait p50 / p95 / max | shown p50 / p95 / p99 | render p50 / p95 | CPU frame p50 / p95 | pictures | boxes / textures / GPU (p95) / copy out (p95) / image (ms) | upload p50 / p95 |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    rows = [(f"{name}, {path}", files, m) for name, side in result.items()
-            for path, key in (("image", "spin"), ("live layer", "spin_live")) for files, m in (side.get(key) or {}).items()]
+    rows = [(name, files, m) for name, side in result.items() for files, m in (side.get("spin") or {}).items()]
     for name, files, m in rows:
             if m is None:
                 lines.append(f"| {name} | {files:,} | no city or no spin |" + " |" * 15)

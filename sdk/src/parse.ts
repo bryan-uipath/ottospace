@@ -205,6 +205,8 @@ import type {
   TaskSection,
   SessionCard,
   TaskState,
+  Verdict,
+  VerdictLevel,
   TasksBar,
   Terminal,
   StyledSpan,
@@ -788,6 +790,23 @@ function task(value: unknown, at: string): Task {
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
+    ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
+  };
+}
+
+const verdictLevel = oneOf(["normal", "critical", "immediate", "unassessed"] as const, "a verdict's level");
+
+function verdict(value: unknown, at: string): Verdict {
+  const o = fields(value, at);
+  const text = (key: "incident_key" | "headline" | "summary" | "action") =>
+    o[key] === undefined ? {} : { [key]: str(o[key], `${at}.${key}`) };
+  return {
+    level: verdictLevel(o.level, `${at}.level`),
+    ...text("incident_key"),
+    ...text("headline"),
+    ...text("summary"),
+    ...(o.evidence === undefined ? {} : { evidence: list(str)(o.evidence, `${at}.evidence`) }),
+    ...text("action"),
   };
 }
 
@@ -1807,9 +1826,11 @@ function skillRow(value: unknown, at: string): SkillRow {
   };
 }
 
-function routineRun(value: unknown, at: string): { task: number; state: TaskState } {
+function routineRun(value: unknown, at: string): { task: number; state: TaskState; level: VerdictLevel | null } {
   const o = fields(value, at);
-  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`) };
+  // Absent from a build before verdicts: none.
+  const level = o.level === undefined ? null : orNull(verdictLevel)(o.level, `${at}.level`);
+  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`), level };
 }
 
 function projectRow(value: unknown, at: string): ProjectRow {
@@ -1828,7 +1849,7 @@ function inboxRow(value: unknown, at: string): InboxRow {
   return { ...task(value, at), group: group(fields(value, at).group, `${at}.group`) };
 }
 
-function worktree(value: unknown, at: string): Worktree {
+function checkout(value: unknown, at: string): Omit<Worktree, "locked"> {
   const o = fields(value, at);
   return {
     name: str(o.name, `${at}.name`),
@@ -1837,8 +1858,12 @@ function worktree(value: unknown, at: string): Worktree {
   };
 }
 
+function worktree(value: unknown, at: string): Worktree {
+  return { ...checkout(value, at), locked: bool(fields(value, at).locked, `${at}.locked`) };
+}
+
 function repo(value: unknown, at: string): Repo {
-  return { ...worktree(value, at), worktrees: list(worktree)(fields(value, at).worktrees, `${at}.worktrees`) };
+  return { ...checkout(value, at), worktrees: list(worktree)(fields(value, at).worktrees, `${at}.worktrees`) };
 }
 
 function repoDirs(value: unknown, at: string): RepoDirs {
@@ -1925,9 +1950,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
-  if (value === "code_city" || value === "city_live_layer") return value;
   if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
@@ -2228,7 +2251,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
+      "rename", "keep", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",

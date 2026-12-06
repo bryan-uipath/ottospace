@@ -306,6 +306,17 @@ impl Model {
         self.set_aside(id, effects);
     }
 
+    /// A routine run whose verdict is `normal`: done, its agent stopped, off the rail, with no
+    /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
+    /// away, its space would move the drawer on (`follow_space`) under the user.
+    pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.tasks.set_state(id, State::Done);
+        if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
+            self.set_aside(id, effects);
+        }
+    }
+
     /// Done would close the task's workspace: the one made for it (with its own worktree,
     /// `Task::made`, or one git still makes), no other task there not done.
     fn done_closes(&self, id: TaskId) -> bool {
@@ -971,6 +982,7 @@ mod tests {
             name: "swift-robin".into(),
             path: path.to_string(),
             branch: Some("swift-robin".into()),
+            locked: false,
         };
         let worktrees = worktrees.iter().map(tree).collect();
         vec![crate::repos::Repo {
@@ -1701,7 +1713,7 @@ mod tests {
         let m = worktree_menu(WORKTREE);
         assert_eq!(
             m.row_menu().map(|(_, items)| items.to_vec()),
-            Some(vec![Item::DeleteWorktree, Item::ExplorerHere, Item::Review])
+            Some(vec![Item::DeleteWorktree, Item::LockWorktree, Item::ExplorerHere, Item::Review])
         );
         assert_eq!(Item::DeleteWorktree.label(), "Delete worktree…");
         assert_eq!(m.row_menu_action(Some(0)), Some(Action::WorktreeDelete { path: WORKTREE.into() }));
@@ -1799,6 +1811,43 @@ mod tests {
             (effects, m.confirm.is_none()),
             (vec![Effect::Notice { text: crate::repos::TERMINAL_IN.into() }], true)
         );
+    }
+
+    /// `worktree_menu`'s, its worktree locked or not, its menu opened again.
+    fn locked_menu(locked: bool) -> Model {
+        let mut m = worktree_menu(WORKTREE);
+        let mut repos = m.repos.clone();
+        repos.iter_mut().flat_map(|r| r.worktrees.iter_mut()).for_each(|w| w.locked = locked && w.path == WORKTREE);
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::RowMenuClose);
+        let row = crate::list::ListRow::Repo(WORKTREE.into());
+        m.update(Action::RowMenu { row: row.into(), dots: None, keys: false });
+        m
+    }
+
+    #[test]
+    fn a_locked_worktree_is_not_asked_about_and_the_item_says_why() {
+        let mut m = locked_menu(true);
+        assert_eq!(m.row_menu_why(0), Some(crate::repos::LOCKED));
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::LOCKED.into() }], true));
+    }
+
+    #[test]
+    fn lock_and_unlock_ask_git_and_only_the_user_does() {
+        use crate::row_menu::Item;
+        let mut m = locked_menu(false);
+        assert_eq!(m.row_menu().map(|(_, items)| items[1]), Some(Item::LockWorktree));
+        let lock = Effect::LockWorktree { repo: "/code/app".into(), path: WORKTREE.into(), lock: true };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![lock]);
+        let mut m = locked_menu(true);
+        assert_eq!(m.row_menu().map(|(_, items)| items[1]), Some(Item::UnlockWorktree));
+        let unlock = Effect::LockWorktree { repo: "/code/app".into(), path: WORKTREE.into(), lock: false };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![unlock]);
+        // Already so, or a client's: nothing.
+        assert!(m.update(Action::WorktreeLock { path: WORKTREE.into(), lock: true }).is_empty());
+        let theirs = Action::WorktreeLock { path: WORKTREE.into(), lock: false };
+        assert_eq!(m.refusal(&theirs, Origin::Socket), Some(crate::repos::LOCK_USERS));
     }
 
     #[test]

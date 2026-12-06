@@ -779,7 +779,8 @@ impl Gen<'_> {
         let branch = |g: &mut Self| g.rng.maybe(|rng| rng.pick(&["main", "fix/zoom"]).to_string());
         // A sub-agent's worktree may be listed too.
         let path = |g: &mut Self| if g.rng.one_in(3) { g.name(CWDS) } else { g.name(DIRS) };
-        let worktree = |g: &mut Self| Worktree { name: g.name(REPOS), path: path(g), branch: branch(g) };
+        let worktree =
+            |g: &mut Self| Worktree { name: g.name(REPOS), path: path(g), branch: branch(g), locked: g.rng.one_in(4) };
         let repo = |g: &mut Self| Repo {
             name: g.name(REPOS),
             path: g.name(DIRS),
@@ -876,6 +877,13 @@ impl Gen<'_> {
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
+            verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
+                level: {
+                    use crate::routines::Level as L;
+                    self.rng.pick(&[L::Normal, L::Critical, L::Immediate, L::Unassessed])
+                },
+                ..crate::routines::Verdict::unassessed()
+            }),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -2359,6 +2367,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
+    |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -2450,6 +2459,17 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
+    |g| {
+        let text = g.rng.pick(&[
+            None,
+            Some(r#"{"level":"normal","headline":"all green"}"#),
+            Some(r#"{"severity":"critical","summary":"Red. Again."}"#),
+            Some(r#"{"level":"immediate","evidence":["5xx 9% vs 0.1%"]}"#),
+            Some(r#"{"level":"later"}"#),
+            Some("not json"),
+        ]);
+        Action::RoutineVerdict { task: g.task(), text: text.map(String::from) }
+    },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -3350,19 +3370,18 @@ fn check(m: &Model) -> Result<(), String> {
     // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
-    // A city only with its flag, only on an empty place, only of a listed checkout; never Home's.
+    // A city only on an empty place, only of a listed checkout; never Home's.
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
-        ensure!(m.features.on(Feature::CodeCity), "a city with its flag off");
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
         let tab = match at {
             crate::model::city::At::Tab(id) => Some(id),
             crate::model::city::At::Pane(pane) => m.tab_of(pane),
         };
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
-        // Go-to lights a city only with its flag, while it lists that city's files, its best at most.
+        // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
-        let listing = m.features.on(Feature::CityGoto) && m.goto_folder() == Some(city.dir);
+        let listing = m.goto_folder() == Some(city.dir);
         ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
         ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
@@ -5094,6 +5113,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
+        let paned_was = m.paned_talk();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5150,7 +5170,8 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref());
+            ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
         // and a section gone (its flag off, no feed) closes it.
@@ -5553,12 +5574,15 @@ impl Run {
         // Only the user changes what the drawer's rail has selected: after another's step in the
         // same space, an item still on the rail stays selected, unless a new-task box or the
         // editor took the drawer from the transcript.
+        // Nor tabs in panes off moving the keyed conversation into the drawer: it hides the transcript.
+        let keyed_unpaned = m.unpaned(paned_was.as_ref()) && m.talk.as_ref().is_some_and(|talk| talk.keys);
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
             && m.rail().contains(item)
             && m.compose.is_none()
             && m.editing.is_none()
+            && !keyed_unpaned
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -6402,6 +6426,16 @@ impl Run {
                     let users = origin == Origin::User;
                     ensure!(users && listen_before.as_ref() == Some(id), "{origin:?}'s {action:?} paused or resumed")
                 }
+                // Grows into a task's conversation just put in a pane: new, or an empty place it filled.
+                Effect::TaskFill(pane) => {
+                    let conv = matches!(
+                        m.pane(*pane).map(|p| &p.kind),
+                        Some(Kind::Conversation { subject: Subject::Task(_) })
+                    );
+                    let held =
+                        kinds_before.iter().any(|(id, kind)| id == pane && matches!(kind, Kind::Conversation { .. }));
+                    ensure!(conv && !held, "{origin:?}'s {action:?} grew into pane {pane}");
+                }
                 Effect::Opened(pane) => {
                     ensure!(m.pane(*pane).is_some(), "pane {pane} was opened and is not there");
                     self.shell.panes.retain(|id| id != pane);
@@ -6631,7 +6665,13 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    ensure!(user && m.agent_runs(task), "{origin:?} stops the agent of {task:?}, or none runs");
+                    // Or a run's own `normal` verdict, read by ottospace: it is done.
+                    let done = origin == Origin::System
+                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task);
+                    ensure!(
+                        (user || done) && m.agent_runs(task),
+                        "{origin:?} stops the agent of {task:?}, or none runs"
+                    );
                 }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
@@ -6712,6 +6752,11 @@ impl Run {
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
+                }
+                // A verdict is read for a routine run whose turn just ended, needing the user.
+                Effect::RoutineVerdictRead { task } => {
+                    let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
+                    ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -6889,6 +6934,11 @@ impl Run {
                         && !deleting_before.iter().any(|d| d.path == *path)
                         && m.removing(path).is_none();
                     ensure!(yes && linked && free && repo != path, "{origin:?}'s {action:?} deleted {path}");
+                }
+                // Only the user locks or unlocks, a listed linked worktree not so already.
+                Effect::LockWorktree { repo, path, lock } => {
+                    let linked = m.linked_worktree(path).is_some_and(|(of, w)| of.path == *repo && w.locked != *lock);
+                    ensure!(user && linked, "{origin:?}'s {action:?} locked {path}: {lock}");
                 }
                 Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());
@@ -7315,7 +7365,8 @@ const BASES: &[(&str, Setup)] = &[
         "tasks",
         &[
             |_| {
-                let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+                let worktree =
+                    Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
                 let app = Repo {
                     name: "app".into(),
                     path: "/code/app".into(),
@@ -8628,8 +8679,7 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
         }
         .sent_by(Origin::System),
         Action::NewEmptyTab.sent_by(Origin::User),
-        set_features(&["code_city", "city_live_layer", "city_behind", "city_wall_names", "city_goto", "place_box"])
-            .sent_by(Origin::User),
+        set_features(&["place_box"]).sent_by(Origin::User),
         Action::DictateCancel.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -8897,7 +8947,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["code_city"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8926,11 +8976,16 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
                 name: "app".into(),
                 path: "/code/app".into(),
                 branch: Some("main".into()),
-                worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }],
+                worktrees: vec![Worktree {
+                    name: "app-2".into(),
+                    path: "/code/app-2".into(),
+                    branch: None,
+                    locked: false,
+                }],
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["code_city"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -9097,12 +9152,12 @@ fn seed_83240_a_refused_inspector_filter_changes_nothing() {
 #[test]
 fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
     replay(&[
-        Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }] }] }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false }] }] }.sent_by(Origin::User),
         Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
-        Action::WorktreeAdded { repo: "relative".into(), path: "/code/app".into(), asked: "/code/app-2".into(), fresh: true, repos: vec![Repo { name: "canvas".into(), path: "relative".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "/code/app".into(), branch: None }] }, Repo { name: "app".into(), path: "/tmp".into(), branch: Some("main".into()), worktrees: vec![] }, Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "canvas".into(), path: "/Users/me/My Notes".into(), branch: None }, Worktree { name: "$#".into(), path: "İ#".into(), branch: Some("fix/zoom".into()) }] }] }.sent_by(Origin::System),
+        Action::WorktreeAdded { repo: "relative".into(), path: "/code/app".into(), asked: "/code/app-2".into(), fresh: true, repos: vec![Repo { name: "canvas".into(), path: "relative".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "/code/app".into(), branch: None, locked: false }] }, Repo { name: "app".into(), path: "/tmp".into(), branch: Some("main".into()), worktrees: vec![] }, Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "canvas".into(), path: "/Users/me/My Notes".into(), branch: None, locked: false }, Worktree { name: "$#".into(), path: "İ#".into(), branch: Some("fix/zoom".into()), locked: false }] }] }.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -9175,7 +9230,7 @@ fn dismissing_a_closed_workspaces_offer_closes_no_pane_itself() {
 /// rule took only a joined workspace as sharing its repository (seed 1664).
 #[test]
 fn a_task_that_makes_a_workspace_its_own_shares_its_default() {
-    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo { name: "app".into(), path: "".into(), branch: None, worktrees: vec![tree("$", "/code/app-2")] };
     replay(&[
         Action::WorktreeAdded {
@@ -10140,7 +10195,7 @@ fn seed_356_a_task_that_takes_over_a_workspace_works_in_its_default() {
                 name: "2048".into(),
                 path: "ß.İ".into(),
                 branch: None,
-                worktrees: vec![Worktree { name: "canvas".into(), path: "/tmp".into(), branch: None }],
+                worktrees: vec![Worktree { name: "canvas".into(), path: "/tmp".into(), branch: None, locked: false }],
             }],
         }
         .sent_by(Origin::Socket),
@@ -10316,6 +10371,7 @@ fn seed_977_no_pane_is_dropped_into_a_closing_workspace() {
         name: name.into(),
         path: path.into(),
         branch: branch.map(Into::into),
+        locked: false,
     };
     let repos = vec![
         Repo {
@@ -10421,7 +10477,7 @@ fn seed_4049_no_pane_is_dropped_out_of_a_closing_workspace() {
         branch: Some("main".into()),
         worktrees,
     };
-    let wt = Worktree { name: "canvas".into(), path: "@z".into(), branch: Some("fix/zoom".into()) };
+    let wt = Worktree { name: "canvas".into(), path: "@z".into(), branch: Some("fix/zoom".into()), locked: false };
     let repos = vec![repo("Ottospace", "/code/canvas", vec![]), repo("Ottospace", "İ>y", vec![wt])];
     replay(&[
         Action::Open { kind: app(1, "w1"), axis: Axis::Right, beside: None }.into(),
@@ -10552,8 +10608,12 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
         sub_files: Vec::new(),
     };
     let work = r#"{"runner":"claude","session":"s2","clock":{"ms":0,"last":1,"day":6001,"day_ms":0},"tokens":[],"context":null,"window":null}"#;
-    let worktree =
-        |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: Some("main".into()) };
+    let worktree = |name: &str, path: &str| Worktree {
+        name: name.into(),
+        path: path.into(),
+        branch: Some("main".into()),
+        locked: false,
+    };
     let repo = Repo {
         name: "".into(),
         path: "/tmp".into(),
@@ -10576,7 +10636,8 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
 #[test]
 fn seed_28003_a_stray_tab_goes_to_a_bound_workspaces_task() {
     let task = r#"[{"id":7,"title":"fix","state":"parked","priority":0,"snoozed_until":null,"dismissed":false,"project":null,"repo":null,"agent":null,"paths":[],"resolved":[],"skills":[],"created":null,"session":null,"title_generated":false,"materials":[],"refs":[]}]"#;
-    let worktree = Worktree { name: "canvas".into(), path: "/code/canvas".into(), branch: Some("main".into()) };
+    let worktree =
+        Worktree { name: "canvas".into(), path: "/code/canvas".into(), branch: Some("main".into()), locked: false };
     let repo =
         Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![worktree] };
     replay(&[
@@ -10943,8 +11004,13 @@ fn seed_47160_a_delete_question_is_about_its_worktree() {
                     path: "/tmp".into(),
                     branch: Some("fix/zoom".into()),
                     worktrees: vec![
-                        Worktree { name: "My Project".into(), path: "/Users/me/My Notes".into(), branch: None },
-                        Worktree { name: "2048".into(), path: "/code/app-2".into(), branch: None },
+                        Worktree {
+                            name: "My Project".into(),
+                            path: "/Users/me/My Notes".into(),
+                            branch: None,
+                            locked: false,
+                        },
+                        Worktree { name: "2048".into(), path: "/code/app-2".into(), branch: None, locked: false },
                     ],
                 },
                 Repo {
@@ -10955,6 +11021,7 @@ fn seed_47160_a_delete_question_is_about_its_worktree() {
                         name: "My Project".into(),
                         path: "".into(),
                         branch: Some("main".into()),
+                        locked: false,
                     }],
                 },
             ],
@@ -10984,7 +11051,12 @@ fn seed_42535_a_drafts_task_starts_where_the_user_is() {
                 name: "canvas".into(),
                 path: notes(),
                 branch: None,
-                worktrees: vec![Worktree { name: "Ottospace".into(), path: "/pp1/p".into(), branch: None }],
+                worktrees: vec![Worktree {
+                    name: "Ottospace".into(),
+                    path: "/pp1/p".into(),
+                    branch: None,
+                    locked: false,
+                }],
             }],
         }
         .sent_by(Origin::System),
@@ -11044,7 +11116,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
 /// Go to's ↵ on a checkout: its Repos row's click selects the space made for it.
 #[test]
 fn seed_240_go_tos_choice_selects_the_places_tab() {
-    let worktree = Worktree { name: "My Project".into(), path: "/code/app-2".into(), branch: None };
+    let worktree = Worktree { name: "My Project".into(), path: "/code/app-2".into(), branch: None, locked: false };
     let repos =
         vec![Repo { name: "canvas".into(), path: "/code/app-2".into(), branch: None, worktrees: vec![worktree] }];
     replay(&[
@@ -11066,8 +11138,12 @@ mod done_worktree_races {
     const WT: &str = "/home/.ottospace/worktrees/app/swift-robin";
 
     fn app(trees: &[&str]) -> Vec<crate::repos::Repo> {
-        let tree =
-            |p: &&str| Worktree { name: "swift-robin".into(), path: p.to_string(), branch: Some("swift-robin".into()) };
+        let tree = |p: &&str| Worktree {
+            name: "swift-robin".into(),
+            path: p.to_string(),
+            branch: Some("swift-robin".into()),
+            locked: false,
+        };
         let worktrees = trees.iter().map(tree).collect();
         vec![crate::repos::Repo {
             name: "app".into(),
@@ -11162,6 +11238,7 @@ fn seed_2900_a_click_on_an_explorer_in_a_hidden_tab_does_nothing() {
                     name: "My Project".into(),
                     path: "/code/app/.claude/worktrees/agent-x".into(),
                     branch: None,
+                    locked: false,
                 }],
             }],
         }
@@ -11379,7 +11456,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
-        set_features(&["city_live_layer", "city_kinds", "ax_mode"]).sent_by(Origin::User),
+        set_features(&["ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -11431,7 +11508,7 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         .sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
-        set_features(&["code_city", "city_wall_names", "city_kinds", "routines", "place_box"]).sent_by(Origin::User),
+        set_features(&["routines", "place_box"]).sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
@@ -11500,8 +11577,7 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
-        set_features(&["city_live_layer", "review", "city_wall_names", "city_kinds", "place_box"])
-            .sent_by(Origin::System),
+        set_features(&["place_box"]).sent_by(Origin::System),
         Action::Focus { pane: 3 }.sent_by(Origin::User),
         Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
         Action::SpaceHideAsked {
@@ -11617,7 +11693,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["review", "city_behind", "city_kinds", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -11633,12 +11709,65 @@ fn seed_1104_a_later_line_put_aside_and_taken_back_in_one_step() {
             beside: None,
         }
         .sent_by(Origin::User),
-        set_features(&["code_city", "city_live_layer", "review", "city_behind", "routines", "place_box", "ax_mode"])
-            .sent_by(Origin::User),
+        set_features(&["routines", "place_box", "ax_mode"]).sent_by(Origin::User),
         Action::OpenCompose { text: ">app\t$deploy\tzoom\t@claude".into() }.sent_by(Origin::User),
         Action::TabEdit { tab: None }.sent_by(Origin::User),
         Action::OpenCompose { text: "##x#".into() }.sent_by(Origin::User),
         Action::WorkbookNew { uid: "00000000000000a2".into() }.sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+/// Tabs in panes turned off by settings moves the open conversation from its pane to the drawer,
+/// as it was: no overlay opened by the way, so it keeps the keys the user typed with.
+#[test]
+fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes off with the transcript over the left rail and the conversation in its pane: the
+/// conversation wins the drawer. With no keys the transcript moves into the drawer, still shown.
+#[test]
+fn tabs_in_panes_off_moves_the_transcript_into_the_drawer() {
+    let mut run = Run::default();
+    let steps = [
+        Action::ListenFixture.sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.listen.shown && !run.m.drawer_collapsed(), "the transcript left the drawer");
+}
+
+/// As above, the conversation keyed: it keeps the keys in the drawer, and the transcript hides.
+#[test]
+fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
+    let mut run = Run::default();
+    let steps = [
+        Action::ListenFixture.sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
+    assert!(!run.m.listen.shown, "the transcript still shows");
 }

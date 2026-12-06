@@ -1,8 +1,7 @@
-# The code city's pitch (`code_city`), for the owner to pick the default: the fitted view (38° down),
+# The code city's pitch, for the owner to pick the default: the fitted view (38° down),
 # then turned by the user's vertical drag to 52°, 30° and 24° (0.4° a point, the first eighth of a
 # small drag is the click's slop), each from Reset view. code-city's small repository (`app`;
 # city-pitch/ is a link to code-city/) and a made-up tree of 2,000 (`big`), each a repository's tab, the new-task drawer folded (⌘⇧R).
-{"env":{"OTTOSPACE_FEATURES":"code_city"}}
 {"tree":"repos/big","files":2000}
 {"cmd":"repo_add","path":"{ROOT}/repos/big"}
 {"until":"repos_bar.1"}
