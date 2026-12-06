@@ -3672,8 +3672,12 @@ fn check(m: &Model) -> Result<(), String> {
         let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
         let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
         ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
-        // And the conversation open has its pane in the tab on show.
-        let open = m.talk.as_ref().filter(|talk| talk.open && !matches!(m.space(), Owner::Home | Owner::Decisions));
+        // And the conversation open has its pane in the tab on show, once no picture is annotated.
+        let annotating = m.annotated().is_some();
+        let open = m
+            .talk
+            .as_ref()
+            .filter(|talk| talk.open && !annotating && !matches!(m.space(), Owner::Home | Owner::Decisions));
         ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
     }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
@@ -8524,25 +8528,40 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
 }
 
 /// Pane tabs turned on while a capture was annotated: the conversation's pane was stacked over the
-/// picture's pane, hiding it.
+/// picture's pane, hiding it. Now the pane waits for the annotation's end.
 #[test]
 fn seed_50_pane_tabs_on_keeps_the_annotated_pane_on_show() {
-    replay(&[
+    let capture = || Action::CaptureStart {
+        pane: None,
+        draft: "d1".into(),
+        word: "k3f9a2c41b7d".into(),
+        facts: vec![],
+        images: true,
+    };
+    let steps = [
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
             .sent_by(Origin::User),
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::CaptureStart {
-            pane: None,
-            draft: "d1".into(),
-            word: "k3f9a2c41b7d".into(),
-            facts: vec![],
-            images: true,
-        }
-        .sent_by(Origin::User),
+        capture().sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::User),
-    ])
-    .unwrap();
+        capture().sent_by(Origin::User),
+        Action::AnnotateLeave { title: false }.sent_by(Origin::User),
+    ];
+    replay(&steps).unwrap();
+
+    let mut m = Model::default();
+    for sent in &steps[..5] {
+        m.update(sent.clone());
+    }
+    // The annotated pane stays focused and on show, and the capture key takes it again.
+    let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+    assert_eq!((m.focused, shown), (Some(1), vec![1]));
+    let effects = m.update(steps[5].clone());
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Snapshot { pane: 1, .. })), "{effects:?}");
+    // Annotation over, the conversation has its pane.
+    m.update(steps[6].clone());
+    assert!(m.talk_pane(&Subject::Task(1)).is_some());
 }
 
 /// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys

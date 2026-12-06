@@ -43,14 +43,13 @@ impl Model {
             }
             return;
         }
-        if !talk.open {
+        // While a picture is annotated its pane keeps the show and the focus: the pane comes after (seed 50).
+        if !talk.open || self.annotated().is_some() {
             return;
         }
         let kind = Kind::Conversation { subject: talk.task };
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
-        // Not stacked over a picture being annotated: it stays on show (seed 50).
-        let annotated = self.annotated().and_then(|material| material.pane);
-        let at = self.focused.filter(|id| shown.contains(id) && annotated != Some(*id));
+        let at = self.focused.filter(|id| shown.contains(id));
         // An empty pane on show (a workbook's kept conversation comes back as one): the focused first.
         // Not one a mark's pane waits to fill (seed 1497).
         let empty = |id: &PaneId| {
