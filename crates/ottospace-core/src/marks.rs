@@ -1299,17 +1299,15 @@ impl Model {
                         effects.push(Effect::Opened(pane));
                     }
                 }
-                // A web page's again (`PaneRecord::web`), while web panes are on; else empty, saying so.
-                (RecordKind::Empty, None) => match empty.record.web() {
-                    Some(url) if self.features.on(crate::features::Feature::WebPanes) => {
-                        if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
-                            let profile = empty.record.web_profile();
-                            open.kind = Kind::Web { url, profile };
-                        }
+                // A web page's again (`PaneRecord::web`).
+                (RecordKind::Empty, None) => {
+                    if let Some(url) = empty.record.web()
+                        && let Some(open) = self.panes.iter_mut().find(|open| open.id == pane)
+                    {
+                        let profile = empty.record.web_profile();
+                        open.kind = Kind::Web { url, profile };
                     }
-                    Some(_) => self.unfilled(pane, "web panes are off".into()),
-                    None => {}
-                },
+                }
             }
         }
         effects.extend(hosts);
@@ -2159,11 +2157,18 @@ mod tests {
         m.update(Action::ListDismiss);
         assert_eq!((names(&m), m.list), (vec!["a!", "c"], Some(0)));
         // On a row that is no mark, ⇧J only moves the selection.
-        m.update(Action::ToggleSection { section: crate::Section::Apps });
-        m.update(Action::SetApps { names: vec!["x".into(), "y".into()] });
+        let worktree = crate::repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let app = crate::repos::Repo {
+            name: "app".into(),
+            path: "/code/app".into(),
+            branch: None,
+            worktrees: vec![worktree],
+        };
+        m.update(Action::SetRepos { repos: vec![app] });
+        m.update(Action::ToggleSection { section: crate::Section::Repos });
         m.update(Action::ListReorder { delta: 1 });
         m.update(Action::ListMarkEdit { field: Field::Name });
-        assert_eq!((m.list, m.mode()), (Some(1), Mode::List));
+        assert_eq!((m.list, m.mode()), (Some(2), Mode::List));
     }
 
     #[test]

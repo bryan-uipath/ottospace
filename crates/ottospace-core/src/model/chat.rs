@@ -350,7 +350,7 @@ impl Model {
                 let task = self.tasks.get(*id)?;
                 match &task.session {
                     Some(link) => RunnerId::named(&link.runner),
-                    None => agents::read(task.agent.as_deref().unwrap_or(self.default_agent()), &self.models).runner,
+                    None => self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner,
                 }
             }
         }
@@ -374,7 +374,7 @@ impl Model {
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 let runner = RunnerId::named(&task.session.as_ref()?.runner)?;
-                let tagged = agents::read(task.agent.as_deref()?, &self.models);
+                let tagged = self.agent(task.agent.as_deref()?);
                 tagged.model.filter(|_| tagged.runner == Some(runner))
             }
         }
@@ -1345,7 +1345,7 @@ impl Model {
     /// its runner takes them. Asked at the paste, and again when the box files.
     pub(super) fn box_takes_images(&self) -> bool {
         let agent = self.compose_plan().map(|plan| plan.agent).unwrap_or_default();
-        agents::read(&agent, &self.models).runner.is_some_and(|runner| {
+        self.agent(&agent).runner.is_some_and(|runner| {
             let structured = &runner.spec().structured;
             structured.images && structured.status == Status::Verified && self.conversation_view == View::Native
         })

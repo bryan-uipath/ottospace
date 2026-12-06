@@ -424,7 +424,7 @@ export class Client {
   sessionAdopt(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {
     return this.snapshot({ cmd: "session_adopt", ...args });
   }
-  /** Stops listing a session until the app starts again. */
+  /** Stops listing a session and its card, until it asks again in a new turn; kept across restarts. */
   sessionHide(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {
     return this.snapshot({ cmd: "session_hide", ...args });
   }
@@ -663,14 +663,14 @@ export class Client {
     return this.snapshot({ cmd: "window_fixture", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`, `slots` flag): what a look at an app's windows found, as if read.
+   * For tests (`OTTOSPACE_E2E`): what a look at an app's windows found, as if read.
    * Rejects outside a test run: only ottospace reports windows.
    */
   slotWindows(args: { look: SlotLook }): Promise<Snapshot> {
     return this.snapshot({ cmd: "slot_windows", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`, `slots` flag): the slot dialog's Keep, as the user's act. Rejects
+   * For tests (`OTTOSPACE_E2E`): the slot dialog's Keep, as the user's act. Rejects
    * outside a test run: only the user makes a slot.
    */
   slotMake(args: { pane: number; slot: SlotRecord }): Promise<Snapshot> {
@@ -723,8 +723,8 @@ export class Client {
     return this.snapshot({ cmd: "modifier_flags", ...args });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key
-   * (the `dictation` flag). Rejects outside a test run.
+   * For tests (`OTTOSPACE_E2E`): Right Option alone, down or up, as the user's: dictation's key.
+   * Rejects outside a test run.
    */
   optionKey(args: { down: boolean; at?: number; shift?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });

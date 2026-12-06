@@ -8,7 +8,6 @@ pub mod ax_tree;
 pub mod capture;
 pub mod context_menu;
 pub mod display;
-pub mod dock;
 pub mod hotkey;
 pub mod icon;
 pub mod image;

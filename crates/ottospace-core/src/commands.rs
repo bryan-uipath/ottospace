@@ -66,21 +66,10 @@ macro_rules! commands {
             /// The flag it is behind: off, it is not listed, nor is its menu item.
             pub fn feature(self) -> Option<Feature> {
                 match (self, self.group()) {
-                    (_, Group::Marks) => Some(Feature::Marks),
-                    (Command::Transcribe | Command::PauseTranscript, _) => Some(Feature::Transcripts),
-                    (Command::NewWebPage | Command::NewWebPageBelow | Command::WebTools | Command::WebToolsBelow, _) => {
-                        Some(Feature::WebPanes)
-                    }
-                    (Command::ZoomOut, _) => Some(Feature::ZoomOut),
-                    (Command::Decisions, _) => Some(Feature::Decisions),
-                    (Command::WeekFocus, _) => Some(Feature::DecisionSources),
                     (Command::CitySpin, _) => Some(Feature::CodeCity),
                     (Command::ReviewChanges, _) => Some(Feature::Review),
                     (Command::CommentAnywhere, _) => Some(Feature::CommentAnywhere),
                     (Command::PauseRoutines, _) => Some(Feature::Routines),
-                    (Command::AgentMenu | Command::AgentOff | Command::AgentSee | Command::AgentAct, _) => {
-                        Some(Feature::AgentMode)
-                    }
                     _ => None,
                 }
             }

@@ -58,12 +58,13 @@ open target/web/ottospace.app
 `CEF_PATH` names another folder of CEF 156's binaries (an Intel Mac needs one: the download is
 Apple silicon's). Quit an installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
-A dev build with `--features web`: Chromium (CEF) draws web panes (`web_panes` flag). Its framework
+A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
 cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
 when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
-with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days.
+with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
+of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
 `osi install main --web` installs it (`docs/install.md`).
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from

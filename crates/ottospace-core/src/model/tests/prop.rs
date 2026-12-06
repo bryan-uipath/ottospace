@@ -611,12 +611,6 @@ impl Gen<'_> {
         Subject::Session { runner, id }
     }
 
-    /// The bundle of an app of the pool, or a path that is no app's.
-    fn app_path(&mut self) -> String {
-        let name = self.name(APPS);
-        if self.rng.one_in(6) { "/tmp/Evil.app".to_string() } else { format!("/Applications/{name}.app") }
-    }
-
     fn delta(&mut self) -> i32 {
         self.rng.pick(&[1, -1, 1, -1, 2, -3, 0, i32::MAX, i32::MIN])
     }
@@ -1235,7 +1229,7 @@ const MAKERS: &[Make] = &[
     |g| Action::Enter { pane: g.pane() },
     |_| Action::Leave,
     |g| {
-        let section = g.rng.pick(&[Section::Apps, Section::Workbook, Section::Tasks, Section::Repos, Section::Marks]);
+        let section = g.rng.pick(&[Section::Workbook, Section::Tasks, Section::Repos, Section::Marks]);
         Action::ToggleSection { section }
     },
     |_| Action::CloseSidebar,
@@ -1644,7 +1638,6 @@ const MAKERS: &[Make] = &[
         Action::SessionClick { runner, id }
     },
     |g| Action::SessionsRange { range: g.rng.pick(&sessions::Range::EVERY) },
-    |g| Action::SetApps { names: g.names(APPS, 4) },
     |_| Action::FocusList,
     |_| Action::LeaveList,
     |g| Action::ListMove { delta: g.delta() },
@@ -1715,31 +1708,6 @@ const MAKERS: &[Make] = &[
         Action::PaneDrop { pane: g.pane(), paths, unreadable: g.rng.below(2) }
     },
     |g| Action::TalkDrop { paths: vec![g.text()], unreadable: 0 },
-    // The Apps section: what the settings, the Dock and the scan say, and the user's pins.
-    |g| {
-        let entry = |g: &mut Gen| {
-            let name = g.name(APPS);
-            let found =
-                g.rng.coin().then(|| Installed { path: format!("/Applications/{name}.app"), name: name.clone() });
-            crate::apps::Entry { text: name, app: found }
-        };
-        let pinned = (0..g.rng.below(3)).map(|_| entry(g)).collect();
-        let hidden = (0..g.rng.below(2)).map(|_| entry(g)).collect();
-        Action::SetAppSettings { pinned, hidden, suggest: !g.rng.one_in(4) }
-    },
-    |g| {
-        let app = |g: &mut Gen| {
-            let name = g.name(APPS);
-            Installed { path: format!("/Applications/{name}.app"), name }
-        };
-        Action::SetDock { apps: (0..g.rng.below(4)).map(|_| app(g)).collect() }
-    },
-    |g| Action::AppPin { path: g.app_path() },
-    |g| Action::AppHide { path: g.app_path() },
-    |_| Action::AppsUndo,
-    |_| Action::ListPin,
-    |g| Action::AppsToggle { group: if g.rng.coin() { crate::apps::Group::More } else { crate::apps::Group::All } },
-    |g| Action::AppsFilter { on: g.rng.coin() },
     |g| {
         // As the shell does: only what `marks::parse` lets through.
         let kept: Vec<Mark> = (0..g.rng.below(4)).map(|_| g.kept_mark()).collect();
@@ -2433,6 +2401,7 @@ const MAKERS: &[Make] = &[
             last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
+            agent: g.rng.coin().then(|| g.text()),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
             // Two versions of a file: an arm of one is changed by the other.
@@ -2457,6 +2426,18 @@ const MAKERS: &[Make] = &[
         };
         let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
         Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
+    },
+    |g| {
+        // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let saved = (0..g.rng.below(3))
+            .map(|_| {
+                let (name, runner, model) =
+                    (g.name(AGENTS), g.rng.pick(&[None, Some("claude"), Some("codex")]), g.rng.pick(&models));
+                crate::agents::Saved::new(name, runner, model, &g.text())
+            })
+            .collect();
+        Action::SetSavedAgents { saved }
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
@@ -2971,7 +2952,7 @@ fn check_selected(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Zoomed out: with its flag, on tabs of the space on show (never Home's), no app live over it.
+/// Zoomed out: on tabs of the space on show (never Home's), no app live over it.
 fn check_zoom(m: &Model) -> Result<(), String> {
     // A placed tile is a tab's, at a snapped, finite corner.
     for (id, at) in &m.placed {
@@ -2979,7 +2960,6 @@ fn check_zoom(m: &Model) -> Result<(), String> {
         ensure!(crate::model::canvas::snapped(*at) == Some(*at), "tab {id} placed at {at:?}");
     }
     let Some(zoom) = &m.zoom else { return Ok(()) };
-    ensure!(m.features.on(Feature::ZoomOut), "zoomed out with the flag off");
     let tabs = m.zoom_tabs();
     ensure!(tabs.contains(&zoom.from) && tabs.contains(&zoom.selected), "zoomed out on {zoom:?}, tiles {tabs:?}");
     ensure!(m.live.is_none(), "zoomed out, live {:?}", m.live);
@@ -3037,14 +3017,8 @@ fn drawn(material: &crate::capture::Material) -> Vec<crate::capture::Shape> {
     marks.shapes.iter().cloned().chain(typed).collect()
 }
 
-/// A waiting session counts once, as a task's or by itself; with its flag off, not at all.
+/// Agents in a terminal are part of the working count.
 fn check_waits(m: &Model) -> Result<(), String> {
-    let (all, free) = (m.agents().needs_you, m.waits_unadopted().count());
-    ensure!(all >= free, "needs you {all}, fewer than the {free} waits");
-    ensure!(m.panes_read() || free == 0, "{free} waits counted with the flags off");
-    let adopted = m.waits_unadopted().filter(|(at, _)| m.tasks.adopted(&at.runner, &at.id)).count();
-    ensure!(adopted == 0, "{adopted} waits of a task's session counted besides its task");
-    // Agents in a terminal are part of the working count, never a task's nor one that waits.
     let agents = m.agents();
     let running = crate::tasks::Segments::of(&m.tasks.inbox()).running;
     ensure!(
@@ -3053,24 +3027,14 @@ fn check_waits(m: &Model) -> Result<(), String> {
         agents.working,
         agents.in_terminal
     );
-    let twice = m
-        .in_terminal()
-        .iter()
-        .filter(|s| {
-            m.tasks.adopted(&s.runner, &s.id)
-                || m.waits_unadopted().any(|(at, _)| (&at.runner, &at.id) == (&s.runner, &s.id))
-        })
-        .count();
-    ensure!(twice == 0, "{twice} agents in a terminal counted twice");
     Ok(())
 }
 
-/// Terminal sessions' cards (`terminal_tasks`): none with the flag off; each once, never a task's
-/// or a hidden one, never also an Elsewhere row; counted as their state says, an ended one nowhere.
+/// Terminal sessions' cards: each once, never a task's or a hidden one, never also an Elsewhere
+/// row; counted as their state says, an ended one nowhere.
 fn check_cards(m: &Model) -> Result<(), String> {
     use crate::sessions::CardState;
     let cards = m.session_cards();
-    ensure!(m.features.on(Feature::TerminalTasks) || cards.is_empty(), "{} cards with the flag off", cards.len());
     let keys: Vec<(&str, &str)> = cards.iter().map(|c| (c.row.runner.as_str(), c.row.id.as_str())).collect();
     ensure!(unique(&keys), "a session twice among the cards: {keys:?}");
     for (runner, id) in &keys {
@@ -3093,10 +3057,8 @@ fn check_cards(m: &Model) -> Result<(), String> {
     let tasks = m.tasks.needs_you() - m.snoozed_needing();
     ensure!(m.needs_you() == tasks + count(CardState::NeedsYou), "needs you is not tasks + cards");
     ensure!(m.agents().needs_you >= tasks, "the status bar counts {} of {tasks} tasks", m.agents().needs_you);
-    if m.features.on(Feature::TerminalTasks) {
-        let agents = m.agents();
-        ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
-    }
+    let agents = m.agents();
+    ensure!(agents.in_terminal == count(CardState::Running), "in a terminal {} of cards", agents.in_terminal);
     let ended = cards.iter().filter(|c| c.state == CardState::Ended);
     ensure!(
         ended.clone().all(|c| c.row.pane.is_none() && c.row.waits_for.is_none()),
@@ -3106,11 +3068,11 @@ fn check_cards(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Decisions: none with the flag off; while open, its card is the queue's first, the queue not
+/// Decisions: while open, its card is the queue's first, the queue not
 /// empty, its one card pane in its one tab, "at of of" its title; closed, nothing of it is left.
 fn check_decisions(m: &Model) -> Result<(), String> {
-    // The rank: every open, sorted (or trusted) decision once and no triage item, with the flag;
-    // the focus tier never inverted.
+    // The rank: every open, sorted (or trusted) decision once and no triage item; the focus tier
+    // never inverted.
     {
         use crate::filed::Triage;
         use crate::rank::Card;
@@ -3118,9 +3080,8 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         let mut filed: Vec<u64> =
             ranked.iter().filter_map(|e| if let Card::Filed(id) = e.card { Some(id) } else { None }).collect();
         filed.sort_unstable();
-        let on = m.features.on(Feature::DecisionSources);
         let want: Vec<u64> =
-            m.filed.list.iter().filter(|d| on && d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
+            m.filed.list.iter().filter(|d| d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
         ensure!(filed == want, "ranked filed {filed:?}, open and sorted {want:?}");
         ensure!(ranked.windows(2).all(|w| w[0].why.tier() <= w[1].why.tier()), "a focus tier inverted");
     }
@@ -3131,7 +3092,6 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         ensure!(!m.spaces.iter().any(|s| s.of == Owner::Decisions), "a Decisions space with no run");
         return Ok(());
     };
-    ensure!(m.features.on(Feature::Decisions), "Decisions open with its flag off");
     let queue = m.decision_queue();
     ensure!(run.queue == queue, "the run's queue {:?} is not the queue {queue:?}", run.queue);
     // Held while the person types to its task in the drawer: it moves on at their next step.
@@ -3146,7 +3106,6 @@ fn check_decisions(m: &Model) -> Result<(), String> {
         ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
     } else if let Some(sort) = &run.sort {
         ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
-        ensure!(m.features.on(Feature::DecisionSources), "triage on show with its flag off");
         let waits = |id: u64| m.filed.get(id).is_some_and(|d| d.to_sort(m.now));
         ensure!(sort.item.is_none_or(waits), "triage shows item {:?}, which waits for nothing", sort.item);
         let all_sorted = sort.item.is_none() && !sort.undo.is_empty();
@@ -3192,7 +3151,6 @@ fn check_focus(m: &Model) -> Result<(), String> {
         ensure!(once && edit.ticked.len() <= crate::focus::MAX_AREAS, "ticked {:?}", edit.ticked);
         ensure!(edit.ticked.iter().all(|r| *r < edit.count) && edit.count == edit.rows.len(), "ticks past the rows");
         ensure!(edit.cursor < edit.count.max(1), "cursor {} of {}", edit.cursor, edit.count);
-        ensure!(m.features.on(Feature::DecisionSources), "the editor open with its flag off");
     }
     Ok(())
 }
@@ -3314,9 +3272,8 @@ fn check(m: &Model) -> Result<(), String> {
     }
     ensure!(m.copy_asks.values().all(|ask| !ask.too_large || ask.text.is_empty()), "a refused ask holds its text");
     check_waits(m)?;
-    // A dictation on has its flag on; one that keeps its words, its box open.
+    // A dictation that keeps its words has its box open.
     if let Some(on) = &m.dictation {
-        ensure!(m.features.on(Feature::Dictation), "dictation {:?} on with its flag off", on.id);
         ensure!(!on.keep || m.dictate_open(&on.target), "dictation {:?} into {:?}, closed", on.id, on.target);
     }
     check_cards(m)?;
@@ -3400,26 +3357,8 @@ fn check(m: &Model) -> Result<(), String> {
     let scored =
         |used: &crate::key_use::Use| used.score.is_finite() && (0.0..=crate::key_use::MOST).contains(&used.score);
     ensure!(m.key_use.uses().all(|(_, used)| scored(&used)), "key counts out of range: {:?}", m.key_use);
-    // A feature that is off is absent: no section, rail cell, wait, filter or command of it.
-    let shown = |section| m.sidebar == Some(section) || m.rail_focus == Some(zones::RailFocus::Left(section));
-    if !m.features.on(Feature::Marks) {
-        ensure!(!shown(Section::Marks), "the Marks section with marks off");
-        let waits = !matches!(
-            m.mark_input,
-            None | Some(
-                MarkInput::Workbook { .. }
-                    | MarkInput::Tab { .. }
-                    | MarkInput::Worktree { .. }
-                    | MarkInput::Address { .. }
-            )
-        );
-        ensure!(!waits, "a mark waits with marks off: {:?}", m.mark_input);
-        let listed = m.palette.iter().flat_map(Palette::matches).any(|c| c.feature() == Some(Feature::Marks));
-        ensure!(!listed, "the palette lists a mark command with marks off");
-    }
-    // Agent mode: every app pane has a grant, and only it, the flag on or off. One above Off is to
-    // a task that works in the pane's workspace; a pane in no task's is Off. Off, no menu is open.
-    ensure!(m.features.on(Feature::AgentMode) || m.agent.menu.is_none(), "the agent menu open with its flag off");
+    // Agent mode: every app pane has a grant, and only it. One above Off is to a task that works
+    // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
     // A city only with its flag, only on an empty place, only of a listed checkout; never Home's.
@@ -3457,11 +3396,9 @@ fn check(m: &Model) -> Result<(), String> {
             apps.iter().all(|id| known.contains(id)) && known.len() == apps.len(),
             "grants {known:?} for app panes {apps:?}"
         );
-        // Every app pane is at the user's pick, else the default, for every task; Off with the flag off.
-        let on = m.features.on(Feature::AgentMode);
+        // Every app pane is at the user's pick, else the default, for every task.
         for (pane, grant) in &m.agent.panes {
             let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default);
-            let want = if on { want } else { crate::agent_mode::Level::Off };
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
@@ -3470,10 +3407,6 @@ fn check(m: &Model) -> Result<(), String> {
         let waits =
             |pane: &PaneId| m.pane(*pane).is_some_and(|pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. }));
         ensure!(m.agent.restored.keys().all(waits), "a kept level waits on a pane that is not empty or a slot");
-    }
-    if !m.features.on(Feature::AppsSection) {
-        ensure!(!shown(Section::Apps), "the Apps section with it off");
-        ensure!(!m.app_lists.filtering, "the Apps filter has the keyboard with the section off");
     }
     ensure!(m.sections().iter().all(|s| s.feature().is_none_or(|f| m.features.on(f))), "a rail cell of a feature off");
     // The key reference lists every binding that is on once: in its group, or known.
@@ -3555,10 +3488,9 @@ fn check(m: &Model) -> Result<(), String> {
     }
     let chats: Vec<String> = m.chats.iter().map(|chat| format!("{:?}", chat.subject)).collect();
     ensure!(unique(&chats), "two transcripts for one conversation: {chats:?}");
-    // A transcript on is of the flag on and a pane that is there; its rows are bounded; it is
+    // A transcript on is of a pane that is there; its rows are bounded; it is
     // paused with the time it paused. The drawer shows one only while it is on.
     if let Some(on) = &m.listen.on {
-        ensure!(m.features.on(Feature::Transcripts), "a transcript on with the flag off");
         let source = match on.source {
             crate::listen::Source::Pane(pane) => m.pane(pane).is_some(),
             crate::listen::Source::App { pid } => m.listen.apps.iter().any(|app| app.pid == pid),
@@ -3614,10 +3546,9 @@ fn check(m: &Model) -> Result<(), String> {
             || matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. }))),
         "marked {marked:?}, not of {source:?}"
     );
-    // A grey mark of a lost stream is of a pane that is there, with none on, the flag on.
+    // A grey mark of a lost stream is of a pane that is there, with none on.
     if let Some(lost) = m.listen.lost {
         ensure!(m.pane(lost).is_some() && m.listen.on.is_none(), "a lost mark on {lost} with {:?}", m.listen.on);
-        ensure!(m.features.on(Feature::Transcripts), "a lost mark with the flag off");
     }
     ensure!(!m.listen.shown || !m.listen_hidden(), "the transcript over what has the keyboard in the drawer");
     // Tabs, their trees and the panes.
@@ -3833,10 +3764,8 @@ fn check(m: &Model) -> Result<(), String> {
     // there is none. It has the keyboard in their modes only, and not under the key reference.
     // A mark's name being typed is a text field too, before either.
     let renaming = m.mark_input.as_ref().and_then(MarkInput::text);
-    // Else a note being typed on a capture, unless the draft's title has the keyboard; else the
-    // Apps section's filter, while it has the keyboard and no box does.
+    // Else a note being typed on a capture, unless the draft's title has the keyboard.
     let note = m.note().filter(|_| !m.compose_keys());
-    let apps = m.app_lists.filtering && !m.compose_modal() && !m.compose_keys();
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
@@ -3852,9 +3781,8 @@ fn check(m: &Model) -> Result<(), String> {
             m.inspector.as_ref().is_some_and(|i| i.filtering && std::ptr::eq(field, &i.filter))
         }
         (Some(("note", field)), None, None, Some(note), _) => std::ptr::eq(field, note),
-        (Some(("apps", field)), None, None, None, _) => apps && std::ptr::eq(field, &m.app_lists.filter),
-        (Some(("compose", field)), None, None, None, Some(line)) => !apps && std::ptr::eq(field, line),
-        (None, None, None, None, None) => !apps,
+        (Some(("compose", field)), None, None, None, Some(line)) => std::ptr::eq(field, line),
+        (None, None, None, None, None) => true,
         _ => false,
     };
     ensure!(whose, "the open text field is {:?}; it is not the open box's", m.open_field().map(|(of, _)| of));
@@ -3869,7 +3797,6 @@ fn check(m: &Model) -> Result<(), String> {
             // A bug report's comment, over any capture's note.
             Mode::Annotate if m.bug.is_some() => m.bug.as_ref().and_then(crate::bug::Report::comment).is_some(),
             Mode::Annotate => m.note().is_some(),
-            Mode::List => m.app_lists.filtering,
             // A native conversation's composer, while no card has the keys.
             Mode::Talk => m.talk_typing() || m.btw_typing(),
             _ => false,
@@ -4175,27 +4102,9 @@ fn check(m: &Model) -> Result<(), String> {
         Some(Moved::MarkRemoved) => {
             ensure!(m.marks.removed().is_some(), "a removed mark is offered back and there is none")
         }
-        Some(moved) if moved.of_apps() => {
-            ensure!(m.app_lists.can_undo(), "a pin is offered back and there is none")
-        }
         Some(_) => ensure!(m.tasks.can_undo(), "a task move is offered back and there is none"),
         None => {}
     }
-    // The Apps section: an app is one bundle, listed once, and never while it runs. The filter
-    // has the keyboard only in list mode there, with "All apps" unfolded.
-    let bar = m.apps_bar();
-    let listed: Vec<&String> = bar.not_running.iter().chain(&bar.all).map(|row| &row.path).collect();
-    ensure!(unique(&listed), "an app is listed twice: {listed:?}");
-    ensure!(listed.iter().all(|path| !m.installed.1.contains(path)), "a running app is listed as not running");
-    ensure!(bar.all_open || bar.all.is_empty(), "apps show under a folded heading");
-    let filtering = m.app_lists.filtering;
-    ensure!(
-        !filtering || (bar.all_open && m.list.is_some() && m.sidebar == Some(Section::Apps)),
-        "the Apps filter has the keyboard out of its place: {:?} {:?}",
-        m.sidebar,
-        m.list
-    );
-
     // Marks.
     let list = &m.marks.list;
     let mark_ids: Vec<MarkId> = list.iter().map(|mark| mark.id).collect();
@@ -4267,11 +4176,11 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
             }
-            // A pane's ⋯: on show, an app pane or a slot, `slots` on.
+            // A pane's ⋯: on show, an app pane or a slot.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
                 let kind = m.pane(*id).map(|pane| &pane.kind);
-                shown && m.features.on(Feature::Slots) && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
+                shown && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
             }
         };
         ensure!(listed, "a menu of {:?}, which is not listed", menu.row);
@@ -4516,9 +4425,6 @@ fn closed_with(m: &Model, action: &Action, closing_was: &[(u32, Vec<(PaneId, boo
 /// hidden tab offers nothing.
 fn check_slots(m: &Model) -> Result<(), String> {
     use crate::marks::same_app;
-    if !m.features.on(Feature::Slots) {
-        ensure!(m.slots.is_empty(), "slots with the flag off");
-    }
     for pane in &m.panes {
         let slot = m.slots.get(&pane.id);
         match &pane.kind {
@@ -4933,12 +4839,7 @@ impl Run {
             m.confirm.as_ref().map(|confirm| confirm.running.iter().map(|r| r.pane).collect());
         let (mark_input, marks, removed) = (m.mark_input.clone(), m.marks.list.clone(), m.marks.removed().cloned());
         let rows = m.picker.iter().flat_map(|picker| picker.matches());
-        let offered: Vec<String> = m.apps.iter().cloned().chain(rows.map(|row| row.label().to_string())).collect();
-        // What a pin, an unpin or a hide may name, and the apps the section's rows start.
-        let apps_before = m.apps_bar();
-        let app_rows: Vec<String> =
-            apps_before.not_running.iter().chain(&apps_before.all).map(|row| row.name.clone()).collect();
-        let offered: Vec<String> = offered.into_iter().chain(app_rows).collect();
+        let offered: Vec<String> = rows.map(|row| row.label().to_string()).collect();
         // The second step's windows, by app and id: only one of them is hosted.
         let window_rows: Vec<(String, u32)> = m
             .picker
@@ -5132,9 +5033,6 @@ impl Run {
 
         // An action of a feature that is off changes nothing at all, whoever sent it.
         let gated = m.disabled(&action).map(|_| format!("{m:?}"));
-        let off_before = |feature| !m.features.on(feature);
-        let (marks_off, apps_off) = (off_before(Feature::Marks), off_before(Feature::AppsSection));
-        let stored = serde_json::to_string(&m.marks.list).unwrap_or_default();
         let listed_flags: Vec<(Feature, bool)> =
             m.palette.iter().flat_map(|p| p.feature_matches()).map(|c| (c.feature, c.on)).collect();
         let key_use = m.key_use.clone();
@@ -5277,7 +5175,7 @@ impl Run {
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
-        let zooms = action.feature() == Some(Feature::ZoomOut);
+        let zooms = action.zooms();
         ensure!(!zooms || made(m) == made_before, "{action:?} changed the tabs or panes");
         ensure!(zoom_before.is_some() || m.zoom.is_none() || origin == Origin::User, "{origin:?} zoomed out");
         if let (Some(was), None, true, Origin::User) = (&zoom_before, &m.zoom, zooms, origin) {
@@ -5338,10 +5236,9 @@ impl Run {
                 ensure!(!twice, "{action:?} filled slot {id} with window {window}, which another pane holds");
             }
         }
-        // A pane the user put a standard window in never goes because the window did (slots on).
+        // A pane the user put a standard window in never goes because the window did.
         if let Action::WindowGone { pane, .. } = &action
             && origin == Origin::System
-            && m.features.on(Feature::Slots)
             && placed_before.contains(pane)
         {
             ensure!(!was_managed || m.pane(*pane).is_some(), "{action:?} closed the user's pane {pane}");
@@ -5360,7 +5257,7 @@ impl Run {
             let now = m.slots.get(id);
             // Cleared, or gone with its pane: never by a client. A workspace the user closed goes
             // with its panes when its Undo runs out, at any `Tick`.
-            let gone = now.is_none() && m.features.on(Feature::Slots) && !closed_with(m, &action, &closing_was, *id);
+            let gone = now.is_none() && !closed_with(m, &action, &closing_was, *id);
             ensure!(!gone || origin != Origin::Socket, "{origin:?}'s {action:?} cleared slot {id}");
             ensure!(!gone || m.pane(*id).is_none() || users, "{origin:?}'s {action:?} cleared slot {id}");
             // A window of its own app keeps it a slot: only Clear makes it an app pane (an app's quit then closed it).
@@ -5490,7 +5387,6 @@ impl Run {
                     | Action::MarkGo { .. }
                     | Action::WorkbookOpen { .. }
                     | Action::WorkbookAddTab { .. }
-                    | Action::AppsFilter { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
                     | Action::TabEdit { .. }
@@ -5533,19 +5429,6 @@ impl Run {
                 effects.is_empty() && format!("{m:?}") == *before,
                 "{action:?} of a feature that is off did something"
             );
-        }
-        // Of a feature that stays off nothing changes and nothing is asked for: marks are kept as
-        // stored (a restore reads them), and no pin is written.
-        if marks_off && !m.features.on(Feature::Marks) {
-            let restores = matches!(action, Action::RestoreMarks { .. });
-            let kept = serde_json::to_string(&m.marks.list).unwrap_or_default() == stored;
-            ensure!(restores || kept, "{action:?} changed the marks while they are off");
-            let for_mark = effects.iter().any(|e| matches!(e, Effect::HostWindow { mark: Some(_), .. }));
-            ensure!(!for_mark, "{action:?} hosted a window for a mark while marks are off");
-        }
-        if apps_off && !m.features.on(Feature::AppsSection) {
-            let pins = effects.iter().any(|e| matches!(e, Effect::SaveApps { .. }));
-            ensure!(!pins, "{action:?} wrote a pin with the Apps section off");
         }
         let acts = |e: &Effect| {
             matches!(
@@ -6246,8 +6129,7 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
-            // Marks turned off take a mark's wait with them; an action of a feature off ends none.
-            let gone = gone || (!m.features.on(Feature::Marks) && matches!(action, Action::SetFeatures { .. }));
+            // An action of a feature off ends none.
             let kept =
                 if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };
             ensure!(kept, "a mark's wait: {mark_input:?} before, {:?} after", m.mark_input);
@@ -6661,7 +6543,7 @@ impl Run {
                     );
                     self.shell.visual = None;
                 }
-                Effect::HostApp { name, .. } | Effect::LaunchApp { name, .. } => {
+                Effect::LaunchApp { name, .. } => {
                     ensure!(offered.contains(name), "an app that was not offered is hosted: {name:?}")
                 }
                 // The picker's second step: an app it listed, then one of the windows it listed, in no pane.
@@ -6755,7 +6637,7 @@ impl Run {
                     let task = subject.task().unwrap_or_default();
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
-                        agents::Start::New(launch) => launch.command(uuid, None, true, None),
+                        agents::Start::New(launch) => launch.command(uuid, None, None),
                         agents::Start::Resume { runner, session, model } => {
                             agents::resume(*runner, session, model.as_deref(), Vec::new())
                         }
@@ -6866,7 +6748,7 @@ impl Run {
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
-                // The hidden sessions' own file: written only for a hide or an unhide, with the flag on.
+                // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
                     // Or a read that ended a hide (it worked and asked again): the read decides, as
                     // the hide's own rule says, whoever sent it (no request of a client is a read).
@@ -6875,26 +6757,13 @@ impl Run {
                         action,
                         Action::SetSessions { .. } | Action::SessionsInPanes { .. } | Action::Tick { .. }
                     );
-                    ensure!(
-                        (asked || read) && m.features.on(Feature::TerminalTasks),
-                        "{action:?} wrote the hidden sessions"
-                    );
+                    ensure!(asked || read, "{action:?} wrote the hidden sessions");
                     ensure!(hidden.len() <= sessions::MAX_HIDDEN, "{} hidden sessions kept", hidden.len());
                     // A hide takes the card off the list in that step.
                     if let Action::SessionHide { runner, id } = &action {
                         let shown = m.drawn_cards().iter().any(|c| (&c.row.runner, &c.row.id) == (runner, id));
                         ensure!(!shown, "{action:?} left its card on the list");
                     }
-                }
-                Effect::SaveApps { changes } => {
-                    // The settings file is the user's: no client's action writes it.
-                    ensure!(user, "{origin:?} wrote the settings: {changes:?}");
-                    ensure!(!changes.is_empty(), "the settings are written for no change");
-                    let keys = changes.iter().all(|change| matches!(change.key, "apps" | "apps_hidden"));
-                    ensure!(
-                        keys && changes.iter().all(|change| !change.text.is_empty()),
-                        "a change names no list or no app: {changes:?}"
-                    );
                 }
                 // The folder picker and a clone: only the user's choice; a cancel, only of the clone on its way.
                 Effect::PickRepoFolder => {
@@ -7647,7 +7516,6 @@ const MODES: &[(Mode, Setup)] = &[
     (
         Mode::List,
         &[
-            |_| Action::SetApps { names: vec!["Slack".into(), "Safari".into()] },
             |_| Action::Leave,
             // From a closed sidebar: ⌘L on an open one's list would leave it.
             |_| Action::LeaveList,
@@ -7822,6 +7690,7 @@ fn code(sent: &Envelope) -> String {
         "Broken",
         "Skill",
         "SkillName",
+        "Saved",
         "ScreenWindow",
         "Arm",
     ];
@@ -7846,7 +7715,6 @@ fn code(sent: &Envelope) -> String {
         ("edit", "Edit"),
         ("to", "Motion"),
         ("items", "PickItem"),
-        ("group", "crate::apps::Group"),
         ("missing", "Need"),
         ("target", "Pointed"),
         ("tool", "Tool"),
@@ -8486,6 +8354,175 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
+/// next step, even a refused one, opened it.
+#[test]
+fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
+    replay(&[
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "zoom".into(),
+            priority: 200,
+            state: State::Cleaned,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::OverlayDismiss.sent_by(Origin::User),
+        Action::TalkModel { model: "claude-haiku-5-5".into() }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
+/// then filled it, still listed as waiting.
+#[test]
+fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        slot_make(
+            2,
+            1,
+            "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}",
+        )
+        .sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::SetFeatures { features: Features::all() }.sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Restored tasks dropped an adopted session's task: its pane went empty, but the box missed the
+/// arrival, so the next step, a refused one too, took it in (`place_seen`).
+#[test]
+fn seed_265_a_gone_tasks_pane_emptied_is_seen_by_the_place_box() {
+    let found = Found {
+        runner: "codex".into(),
+        id: "s1".into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: None,
+        last_activity: None,
+        len: None,
+        active: true,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found], day: 0 }.sent_by(Origin::System),
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::SessionAdopt { runner: "codex".into(), id: "s1".into() }.sent_by(Origin::User),
+        restore_tasks("[]", 0).sent_by(Origin::User),
+        Action::ReorderCancel.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
+#[test]
+fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
+/// conversation's pane in front: the app kept the keyboard off screen.
+#[test]
+fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::Enter { pane: 2 }.sent_by(Origin::User),
+        set_features(&[
+            "code_city",
+            "city_goto",
+            "routines",
+            "place_box",
+            "comment_anywhere",
+            "task_names",
+            "pane_tabs",
+            "task_summaries",
+            "skills",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
+/// from the chat typed in.
+#[test]
+fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
+    let task = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    replay(&[
+        task("a", 2).sent_by(Origin::User),
+        task("b", 1).sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
 #[test]
 fn seed_1663_a_pages_devtools_are_not_marked() {
@@ -8626,22 +8663,8 @@ fn seed_1372_a_refused_step_opens_no_box_at_an_empty_place() {
         }
         .sent_by(Origin::System),
         Action::NewEmptyTab.sent_by(Origin::User),
-        set_features(&[
-            "marks",
-            "decisions",
-            "code_city",
-            "projects",
-            "decision_sources",
-            "city_live_layer",
-            "city_behind",
-            "city_wall_names",
-            "web_panes",
-            "city_goto",
-            "dictation",
-            "system_usage",
-            "place_box",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["code_city", "city_live_layer", "city_behind", "city_wall_names", "city_goto", "place_box"])
+            .sent_by(Origin::User),
         Action::DictateCancel.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -8909,7 +8932,7 @@ fn seed_255_a_picker_step_is_one_step() {
 #[test]
 fn seed_50_the_quick_box_waits_for_the_palette() {
     replay(&[
-        set_features(&["marks", "transcripts", "decisions", "code_city"]).sent_by(Origin::System),
+        set_features(&["code_city"]).sent_by(Origin::System),
         Action::PaletteFeatures.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: None }.into(),
     ])
@@ -8921,7 +8944,7 @@ fn seed_50_the_quick_box_waits_for_the_palette() {
 fn seed_249_the_quick_box_waits_for_visual_mode() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        set_features(&["transcripts", "agent_mode", "decisions"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::ToggleVisual.into(),
         Action::QuickOpen { now: u64::MAX, word: "w0rdw0rdw0rd".into(), transcript: Some("/t/today.md".into()) }.into(),
     ])
@@ -8942,7 +8965,7 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
             }],
         }
         .sent_by(Origin::User),
-        set_features(&["agent_mode", "code_city"]).sent_by(Origin::User),
+        set_features(&["code_city"]).sent_by(Origin::User),
         Action::FocusList.sent_by(Origin::User),
         Action::SetHeads { heads: vec![("/code/app".into(), 80), ("/code/app-2".into(), 240)], at: 988, calm: true }
             .sent_by(Origin::System),
@@ -9251,7 +9274,7 @@ fn a_clients_flags_are_refused() {
         Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
         by(Origin::System, Action::ListenFixture),
         Action::ListenToggle { id: "t1".into(), at: 0 }.into(),
-        set_features(&["marks"]).sent_by(Origin::Socket),
+        set_features(&["routines"]).sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -9451,8 +9474,7 @@ fn a_tab_of_a_task_that_is_not_restored_is_a_tab_of_no_task() {
 #[test]
 fn a_list_move_by_any_i32_does_not_overflow() {
     replay(&[
-        Action::SetApps { names: vec!["Slack".into(), "Safari".into()] }.into(),
-        Action::ToggleSection { section: Section::Apps }.into(),
+        Action::ToggleSection { section: Section::Workbook }.into(),
         Action::FocusList.into(),
         Action::ListMove { delta: 1 }.into(),
         by(Origin::Socket, Action::ListMove { delta: i32::MAX }),
@@ -9659,44 +9681,6 @@ fn the_new_task_box_keeps_its_line_under_the_key_reference() {
     check(&m).unwrap();
 }
 
-/// Found by the random run: an app with no name was pinned, and the settings told to hold `""`.
-#[test]
-fn an_app_with_no_name_is_not_pinned() {
-    let app = |name: &str| Installed { name: name.into(), path: format!("/Applications/{name}.app") };
-    replay(&[
-        Action::SetAppSettings { pinned: vec![], hidden: vec![], suggest: true }.sent_by(Origin::User),
-        Action::SetInstalled { apps: vec![app("Slides"), app("")], running: vec![] }.sent_by(Origin::User),
-        Action::SetDock { apps: vec![app("")] }.sent_by(Origin::User),
-        Action::AppPin { path: "/Applications/.app".into() }.sent_by(Origin::User),
-        Action::AppHide { path: "/Applications/.app".into() }.sent_by(Origin::User),
-    ])
-    .unwrap();
-    // Nor is an empty line of the settings unpinned: it names nothing, also once the scan is in.
-    let empty = crate::apps::Entry { text: "".into(), app: Some(app("")) };
-    replay(&[
-        Action::SetInstalled { apps: vec![app("")], running: vec![] }.sent_by(Origin::System),
-        Action::SetAppSettings { pinned: vec![empty], hidden: vec![], suggest: true }.sent_by(Origin::System),
-        Action::AppPin { path: "/Applications/.app".into() }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// Found by the random run: a pin of an app the settings name already wrote them for no change.
-#[test]
-fn a_pin_of_an_app_the_settings_name_already_writes_nothing() {
-    let sketch = Installed { name: "Sketch".into(), path: "/Applications/Sketch.app".into() };
-    let named = crate::apps::Entry { text: "Sketch".into(), app: None };
-    let mut m = Model::default();
-    m.update(Action::SetAppSettings { pinned: vec![named], hidden: vec![], suggest: true });
-    assert!(m.apps_bar().not_running.is_empty(), "no scan yet: the line names no app found");
-    m.update(Action::SetInstalled { apps: vec![sketch.clone()], running: vec![] });
-    assert_eq!(m.apps_bar().not_running.len(), 1, "the scan came in: it is the pinned app");
-    // Pinned already: a pin unpins it, and that is one line off the file.
-    let effects = m.update(Action::AppPin { path: sketch.path.clone() });
-    assert!(matches!(&effects[..], [Effect::SaveApps { changes }] if changes.len() == 1 && !changes[0].add));
-    check(&m).unwrap();
-}
-
 /// Found by the long random run: thirteen panes in a row, evened out, and one closed. The
 /// ratios `Equalize` gave thirteen left a side of twelve less than its least share.
 #[test]
@@ -9719,23 +9703,6 @@ fn a_pane_closed_from_a_long_even_row_leaves_every_side_its_share() {
         Action::Close { pane: None }.sent_by(Origin::Socket),
     ])
     .unwrap();
-}
-
-/// Found by the random run once the Apps filter and a mark's wait met: a jump to a mark asked
-/// for while the filter was typed in left the filter with the keyboard, in the mark's mode.
-#[test]
-fn a_mark_that_waits_for_a_letter_is_over_the_apps_filter() {
-    let mut m = Model::default();
-    m.update(Action::ToggleSection { section: Section::Apps });
-    m.update(Action::AppsFilter { on: true });
-    assert_eq!(m.field().map(|(of, _)| of), Some("apps"));
-    m.update(Action::MarkPrefix.sent_by(Origin::Socket));
-    assert_eq!((m.mode(), m.field().map(|(of, _)| of)), (Mode::Mark, None));
-    check(&m).unwrap();
-    // Found by the long run: an edit then ends the wait, and types nothing into the filter under it.
-    m.update(Action::FieldEdit { edit: Edit::Insert("x".into()) });
-    assert_eq!((m.mode(), m.field().map(|(of, field)| (of, field.text()))), (Mode::List, Some(("apps", ""))));
-    check(&m).unwrap();
 }
 
 /// Found by the long random run: a repository whose name holds a control character was
@@ -9813,18 +9780,6 @@ fn add_and_start_from_the_bar_waits_where_opening_a_task_waits() {
         Action::Focus { pane: 1 }.into(),
         Action::ToggleVisual.into(),
         Action::ComposeSubmit { open: true }.into(),
-    ])
-    .unwrap();
-}
-
-/// → from the Apps list left the filter with the keyboard and no list.
-#[test]
-fn the_apps_filter_keeps_its_keys_when_focus_moves() {
-    replay(&[
-        Action::FocusDir { dir: Dir::Left }.sent_by(Origin::User),
-        Action::FocusDir { dir: Dir::Right }.sent_by(Origin::User),
-        Action::AppsFilter { on: true }.sent_by(Origin::User),
-        Action::FocusDir { dir: Dir::Right }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -9950,7 +9905,7 @@ fn a_restored_drawer_task_is_on_the_rail_once() {
     .unwrap();
 }
 
-/// Seed 1209: marks turned off under the open palette took rows from under its highlight.
+/// Seed 1209: a feature turned off under the open palette took rows from under its highlight.
 #[test]
 fn the_palettes_highlight_stays_on_a_row_when_a_feature_goes() {
     replay(&[
@@ -9959,12 +9914,6 @@ fn the_palettes_highlight_stays_on_a_row_when_a_feature_goes() {
         by(Origin::System, set_features(&[])),
     ])
     .unwrap();
-}
-
-/// Seed 603: marks turned off while the jump prefix waited for a letter.
-#[test]
-fn marks_turned_off_take_the_jumps_wait_with_them() {
-    replay(&[Action::MarkPrefix.into(), by(Origin::System, set_features(&[]))]).unwrap();
 }
 
 /// Seed 29399: a dismissal taken back put the task's tab back in its space, and the drawer's
@@ -10615,30 +10564,6 @@ fn seed_158804_a_clients_dismissal_leaves_the_new_task_box() {
     .unwrap();
 }
 
-/// The user's level for an app pane was written into its tab's mark while marks were off: they
-/// stay as stored (seed 7205).
-#[test]
-fn seed_7205_a_level_leaves_the_marks_while_they_are_off() {
-    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
-    let slides =
-        Kind::App { window: 0, title: "deck".into(), bundle: Some("com.safari".into()), name: "Slides".into() };
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: none() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: none() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
-        Action::SpaceOpen { space: Owner::Task { id: 3 } }.into(),
-        split(Axis::Down, Kind::Terminal),
-        split(Axis::Right, Kind::Terminal),
-        by(Origin::Socket, Action::Split { axis: Axis::Down, kind: Kind::Terminal }),
-        Action::Adopt { kind: slides, beside: None, seen: None }.into(),
-        Action::MarkToggle { of: MarkOf::Tab(None), uid: "u4".into(), cwds: vec![(4, "/tmp".into())] }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
-        Action::AgentLevel { pane: Some(4), level: Level::Act }.into(),
-    ])
-    .unwrap();
-}
-
 /// A failed worktree's answer carries the repositories read again, as `SetRepos` does: a task
 /// follows its agent to where its session said. The check let only `SetRepos` and `WorktreeAdded`
 /// move one (seeds 53188 and 146342).
@@ -10758,7 +10683,7 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
         Action::ComposeEnter.into(),
         Action::NewTab.into(),
         Action::SelectTab { index: 2 }.into(),
-        set_features(&["apps_section", "transcripts", "slots", "agent_mode"]).into(),
+        set_features(&[]).into(),
         by(
             Origin::System,
             Action::Open {
@@ -10771,25 +10696,12 @@ fn seed_4313_an_editor_on_a_sent_box_keeps_no_drawer_open() {
     .unwrap();
 }
 
-/// The sidebar overlay closed on a repository chosen from it, after the Apps filter was settled:
-/// the filter kept the keyboard in a section no longer shown. It goes with the overlay.
-#[test]
-fn seed_13416_the_apps_filter_goes_with_the_sidebar_overlay() {
-    replay(&[
-        set_features(&["apps_section", "slots", "agent_mode"]).into(),
-        Action::FocusList.into(),
-        Action::AppsFilter { on: true }.into(),
-        Action::OpenRepo { path: "relative".into(), axis: Axis::Right }.into(),
-    ])
-    .unwrap();
-}
-
 /// The sidebar overlay opened over a viewer with `g` typed: its list took the keyboard after the
 /// step settled the viewers, so the count stayed. It is dropped.
 #[test]
 fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard() {
     replay(&[
-        set_features(&["marks", "transcripts"]).into(),
+        set_features(&[]).into(),
         by(
             Origin::Socket,
             Action::OpenFile {
@@ -10821,7 +10733,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
             ],
         }
         .into(),
-        set_features(&["slots"]).into(),
+        set_features(&[]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
     ])
@@ -11502,19 +11414,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
-        set_features(&[
-            "apps_section",
-            "transcripts",
-            "session_waits",
-            "projects",
-            "terminal_tasks",
-            "zoom_out",
-            "decision_sources",
-            "city_live_layer",
-            "city_kinds",
-            "ax_mode",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["city_live_layer", "city_kinds", "ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -11566,23 +11466,7 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
         .sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
-        set_features(&[
-            "apps_section",
-            "transcripts",
-            "slots",
-            "agent_mode",
-            "decisions",
-            "code_city",
-            "session_waits",
-            "zoom_out",
-            "city_wall_names",
-            "city_kinds",
-            "dictation",
-            "system_usage",
-            "routines",
-            "place_box",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["code_city", "city_wall_names", "city_kinds", "routines", "place_box"]).sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
@@ -11651,26 +11535,8 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
-        set_features(&[
-            "marks",
-            "apps_section",
-            "transcripts",
-            "slots",
-            "agent_mode",
-            "decisions",
-            "session_waits",
-            "projects",
-            "zoom_out",
-            "decision_sources",
-            "city_live_layer",
-            "review",
-            "city_wall_names",
-            "city_kinds",
-            "web_panes",
-            "system_usage",
-            "place_box",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["city_live_layer", "review", "city_wall_names", "city_kinds", "place_box"])
+            .sent_by(Origin::System),
         Action::Focus { pane: 3 }.sent_by(Origin::User),
         Action::OpenCompose { text: "#/pß @ p0 $".into() }.sent_by(Origin::User),
         Action::SpaceHideAsked {
@@ -11787,7 +11653,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["marks", "apps_section", "slots", "decisions", "session_waits", "projects", "review", "city_behind", "city_kinds", "web_panes", "dictation", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["review", "city_behind", "city_kinds", "place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }

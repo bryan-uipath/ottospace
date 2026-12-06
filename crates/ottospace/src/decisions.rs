@@ -1,4 +1,4 @@
-//! The Decisions card pane (`decisions` flag): the task, why it is first, the ask card as the
+//! The Decisions card pane: the task, why it is first, the ask card as the
 //! drawer draws it, and Skip and Later. Its keys are the core's (`Model::decision_key`). The
 //! conversation is the drawer's: ⌘L talks the card over.
 

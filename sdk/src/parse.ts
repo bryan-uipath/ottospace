@@ -185,8 +185,6 @@ import type {
   RepoDirs,
   CheckoutRow,
   PullRequest,
-  AppsBar,
-  ClosedApp,
   Sneak,
   SneakApp,
   SneakTarget,
@@ -318,7 +316,7 @@ function mode(value: unknown, at: string): Mode {
 }
 
 function section(value: unknown, at: string): Section {
-  if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
+  if (value === "workbook" || value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   if (value === "skills") return value;
   throw wrong(at, "a section", value);
@@ -1013,7 +1011,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
     name: str(o.name, "name"),
     tabs: list(tab)(o.tabs, "tabs"),
     elsewhere: list(pane)(o.elsewhere, "elsewhere"),
-    agent_mode: bool(o.agent_mode, "agent_mode"),
+    ...(o.agent_mode === undefined ? {} : { agent_mode: bool(o.agent_mode, "agent_mode") }),
   };
 }
 
@@ -1763,31 +1761,6 @@ function pullRequest(value: unknown, at: string): PullRequest {
   };
 }
 
-function closedApp(value: unknown, at: string): ClosedApp {
-  const o = fields(value, at);
-  return {
-    name: str(o.name, `${at}.name`),
-    path: str(o.path, `${at}.path`),
-    pinned: bool(o.pinned, `${at}.pinned`),
-    suggested: bool(o.suggested, `${at}.suggested`),
-  };
-}
-
-function appsBar(value: unknown, at: string): AppsBar {
-  const o = fields(value, at);
-  return {
-    not_running: list(closedApp)(o.not_running, `${at}.not_running`),
-    more: num(o.more, `${at}.more`),
-    more_open: bool(o.more_open, `${at}.more_open`),
-    all_count: num(o.all_count, `${at}.all_count`),
-    all_open: bool(o.all_open, `${at}.all_open`),
-    all: list(closedApp)(o.all, `${at}.all`),
-    filter: str(o.filter, `${at}.filter`),
-    filtering: bool(o.filtering, `${at}.filtering`),
-    undo: orNull(str)(o.undo, `${at}.undo`),
-  };
-}
-
 function projectsBar(value: unknown, at: string): ProjectsBar {
   const o = fields(value, at);
   return { on: bool(o.on, `${at}.on`), rows: list(projectRow)(o.rows, `${at}.rows`) };
@@ -1881,6 +1854,7 @@ function repoDirs(value: unknown, at: string): RepoDirs {
 function pickItem(value: unknown, at: string): PickItem {
   const o = fields(value, at);
   if (o.type === "terminal") return { type: "terminal" };
+  if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
@@ -1902,9 +1876,9 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "apps", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot"];
+  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
-    throw wrong(`${at}.of`, "compose, picker, apps, mark, workbook, note or talk", o.of);
+    throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
   return {
     of: o.of as Field["of"],
@@ -1952,11 +1926,10 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
   if (value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
-  if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
+  if (value === "code_city" || value === "city_live_layer") return value;
+  if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3108,16 +3081,15 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
-    // Absent from an older build's reply: no focus.
+    // Null from an older build with `decision_sources` off; absent from an older one still: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),
     home: orNull(home)(o.home, "home"),
     home_drawn: homeDrawn(o.home_drawn, "home_drawn"),
     city: orNull(cityDrawn)(o.city, "city"),
     // Absent from an older build's reply.
     typing: o.typing === undefined ? null : orNull(typingState)(o.typing, "typing"),
-    closed_apps: list(str)(o.closed_apps, "closed_apps"),
-    apps_bar: appsBar(o.apps_bar, "apps_bar"),
     apps: list(appEntry)(o.apps, "apps"),
     ax_overlay: orNull(axOverlay)(o.ax_overlay, "ax_overlay"),
     sneak: orNull(sneak)(o.sneak, "sneak"),
