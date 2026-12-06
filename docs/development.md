@@ -51,11 +51,11 @@ and its own identity.
 
 ```sh
 brew install cmake ninja
-scripts/web-bundle      # first run downloads CEF 156 (~135 MB) into ~/.cache/ottospace/cef-156
+scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158
 open target/web/ottospace.app
 ```
 
-`CEF_PATH` names another folder of CEF 156's binaries (an Intel Mac needs one: the download is
+`CEF_PATH` names another folder of CEF 158's binaries (an Intel Mac needs one: the download is
 Apple silicon's). Quit an installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
