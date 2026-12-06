@@ -7456,7 +7456,8 @@ impl Workspace {
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
         let listed = self.model.sidebar == Some(Section::Repos);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
-        let chat = talk.and_then(|subject| self.chat_checkout(&subject));
+        // Tabs in panes: else the header's checkout (`header_where`), its mark.
+        let chat = talk.and_then(|subject| self.chat_checkout(&subject)).or_else(|| self.header_checkout());
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
         let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
@@ -9077,7 +9078,8 @@ impl Workspace {
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { top: true, .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
-        let (mut context, mut pr) = header.then(|| self.header_where(&selected, cx)).unwrap_or_default();
+        let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
+        let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -9218,6 +9220,13 @@ impl Workspace {
                 }
                 _ => None,
             };
+            // The header's … goes to the row's right (`tail`), by its + and split buttons.
+            let dots = if on && header {
+                tail.borrow_mut().extend(dots.map(IntoElement::into_any_element));
+                None
+            } else {
+                dots
+            };
             let to = of.clone();
             // A workspace's name typed in its item (its right click's Rename).
             let book = match of {
@@ -9255,8 +9264,8 @@ impl Workspace {
                 .flex_none()
                 // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
                 .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
-                // The header fills the row: its menu and the + at its right, by the split buttons.
-                .when(on && header, |d| d.flex_1().min_w_0())
+                // The header's title gives way first.
+                .when(on && header, |d| d.flex_shrink().min_w_0())
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
@@ -9290,8 +9299,6 @@ impl Workspace {
                     }
                 }))
                 .children(on.then(|| context.take()).flatten())
-                .when(on && header, |d| d.child(div().flex_1()))
-                .children(on.then(|| pr.take()).flatten())
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9406,7 +9413,6 @@ impl Workspace {
                     .relative()
                     .flex_shrink()
                     .min_w_0()
-                    .when(header, |d| d.flex_1())
                     .h_full()
                     .flex()
                     .overflow_hidden()
@@ -9435,6 +9441,10 @@ impl Workspace {
                         }
                     })),
             )
+            // Blank title bar the window is moved by, then the header's pull request and menu.
+            .when(header, |d| d.child(div().flex_1().h_full()))
+            .children(pr.take())
+            .children(tail.take())
             .children(more)
             // The header's own controls, then the row's: a rule between.
             .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
@@ -9457,17 +9467,23 @@ impl Workspace {
         row
     }
 
-    /// The header's context (`pane_tabs`): after the title, the workspace's checkout, repository ›
-    /// worktree, quiet, whole on hover; at the right, its pull request. None outside a listed checkout.
-    fn header_where(&self, of: &Owner, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
-        // A task's: its conversation's checkout (`chat_checkout`), as its pane's header says.
-        let checkout = match of {
+    /// The checkout the header (`pane_tabs`) shows: a task's, its conversation's (`chat_checkout`);
+    /// a workspace's, its worktree. None with the flag off or outside a listed checkout.
+    fn header_checkout(&self) -> Option<String> {
+        match self.model.space() {
+            _ if !self.on(Feature::PaneTabs) => None,
             Owner::Task { id } => self.chat_checkout(&ottospace_core::talk::Subject::Task(*id)),
             other => self.model.space_worktree(other).map(String::from),
-        };
-        let Some(checkout) = checkout else { return (None, None) };
+        }
+    }
+
+    /// The header's context (`pane_tabs`): after the title, its checkout, repository › worktree,
+    /// quiet, whole on hover; and, for the right, its pull request.
+    fn header_where(&self, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
+        let Some(checkout) = self.header_checkout() else { return (None, None) };
         let checkout = checkout.as_str();
-        let place = self.model.where_at(checkout, None);
+        let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+        let place = self.model.where_at(checkout, home.as_deref());
         let tip: SharedString = place.full.clone().into();
         let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
         let mut names = [place.repo, place.worktree].into_iter().flatten();

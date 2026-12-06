@@ -846,19 +846,22 @@ impl Workspace {
     /// workspace selected.
     fn header_says_where(&self, subject: &Subject) -> bool {
         let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
-        self.on(ottospace_core::features::Feature::PaneTabs) && task.is_some() && self.chat_checkout(subject).is_some()
+        task.is_some() && self.header_checkout().is_some()
     }
 
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),
     /// quiet; the folder gives way first, each part whole on hover. Then its checkout's pull request.
+    /// Repository › worktree and the pull request go while the header says them (`header_says_where`).
     fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dir = self.agent_dir(subject)?;
-        let pr = self.chat_checkout(subject).and_then(|checkout| self.pr_marker("talk-pr", &checkout, cx));
+        let said = self.header_says_where(subject);
+        let pr = self.chat_checkout(subject).filter(|_| !said).and_then(|c| self.pr_marker("talk-pr", &c, cx));
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
         let tip: gpui::SharedString = place.full.clone().into();
         let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
-        let names = [place.repo, place.worktree].into_iter().flatten().map(|name| div().flex_none().child(name));
+        let names = [place.repo, place.worktree].into_iter().flatten().filter(|_| !said);
+        let names = names.map(|name| div().flex_none().child(name));
         let mut parts: Vec<AnyElement> = Vec::new();
         for part in names
             .map(IntoElement::into_any_element)
@@ -869,11 +872,15 @@ impl Workspace {
             }
             parts.push(part);
         }
+        let watch = self.watch_chip(subject);
+        if parts.is_empty() && pr.is_none() && watch.is_none() {
+            return None;
+        }
         let row = div().id("talk-where").h(px(18.)).flex().items_center().gap_1().min_w_0().text_xs();
         let pr = pr.map(|(marker, _)| marker.flex_none());
         // The place gives way to the pull request: a long branch never pushes it out of sight.
         let place = div().min_w_0().overflow_hidden().flex().items_center().gap_1().children(parts);
-        let row = row.text_color(rgb(theme::MUTED)).child(place).children(pr).children(self.watch_chip(subject));
+        let row = row.text_color(rgb(theme::MUTED)).child(place).children(pr).children(watch);
         Some(row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))))
     }
 
@@ -1002,8 +1009,7 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .relative()
             .child(title_row)
-            // Tabs in panes: the workspace's header already says where its task works.
-            .children(self.talk_where(subject, cx).filter(|_| !self.header_says_where(subject)))
+            .children(self.talk_where(subject, cx))
             .children(lights)
             .child(controls)
             .children((!covered).then(|| self.context_bar(subject)).flatten());
