@@ -395,6 +395,14 @@ test("a web pane parses: never a URL", () => {
   assert.deepEqual(parsed.state.features, ["routines"]);
 });
 
+test("an inspector pane parses: the pane it reads", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const panes = [{ id: 2, kind: { type: "inspector", of: 1 } }];
+  const parsed = snapshot({ ...reply, state: { ...state, panes } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, { type: "inspector", of: 1 });
+});
+
 test("task_names parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;

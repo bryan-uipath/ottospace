@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use super::rail::RailItem;
-use super::{Action, Effect, Model, Section};
+use super::{Action, Effect, Kind, Model, Section};
 use crate::layout::{Dir, Node};
 use crate::model::PaneId;
 
@@ -70,7 +70,14 @@ impl Model {
             Some(RailFocus::Left(section)) => Target::Rail(section),
             Some(RailFocus::Right(item)) => Target::DrawerRail(item),
             None if self.list.is_some() => Target::List(self.list.unwrap_or_default()),
-            None if self.inspector.as_ref().is_some_and(|inspector| inspector.filtering) => Target::Inspector,
+            // The inspector in its pane (`pane_tabs`) is that pane's, as a conversation's below.
+            None if self.inspector.as_ref().is_some_and(|inspector| inspector.filtering) => {
+                match self.panes.iter().find(|p| matches!(p.kind, Kind::Inspector { .. })).filter(|_| self.tools_left())
+                {
+                    Some(pane) => Target::Pane(pane.id),
+                    None => Target::Inspector,
+                }
+            }
             // A conversation in its pane (`pane_tabs`) is that pane's: its neighbours lie by the layout.
             None if let Some(id) =
                 self.talk.as_ref().filter(|talk| talk.keys).and_then(|talk| self.talk_pane(&talk.task)) =>

@@ -145,7 +145,10 @@ impl Model {
         if !self.rail_items_of(self.space()).contains(&item) {
             return;
         }
-        self.inspector = None;
+        // In a pane (`pane_tabs`) the inspector was in no item's place.
+        if !self.tools_left() {
+            self.inspector = None;
+        }
         if self.compose_host() == Some(super::Host::Drawer) {
             self.put_compose_aside();
         }

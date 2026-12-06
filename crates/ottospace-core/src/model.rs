@@ -3002,6 +3002,7 @@ impl Action {
                     | Kind::Web { .. }
                     | Kind::WebTools { .. }
                     | Kind::Conversation { .. }
+                    | Kind::Inspector { .. }
             )
         )
     }
@@ -6892,13 +6893,17 @@ impl Model {
         }
         // The inspector's filter gives the keyboard back on the user's other moves.
         // ← and → leave it by the zones (`zones`), which know it had the keyboard.
-        let own_filter = matches!(
-            action,
-            Action::InspectorFilter { .. }
-                | Action::InspectorMove { .. }
-                | Action::FocusDir { dir: Dir::Left | Dir::Right }
-        ) || (matches!(action, Action::FieldEdit { .. })
-            && self.field().is_some_and(|(of, _)| of == "inspector"));
+        // In its pane (`pane_tabs`), a row's click or fold keeps the filter: the pane is focused.
+        let in_pane =
+            self.tools_left() && matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
+        let own_filter = in_pane
+            || matches!(
+                action,
+                Action::InspectorFilter { .. }
+                    | Action::InspectorMove { .. }
+                    | Action::FocusDir { dir: Dir::Left | Dir::Right }
+            )
+            || (matches!(action, Action::FieldEdit { .. }) && self.field().is_some_and(|(of, _)| of == "inspector"));
         if let Some(inspector) = self.inspector.as_mut().filter(|_| user && !own_filter) {
             inspector.filtering = false;
         }
@@ -13025,10 +13030,15 @@ impl Model {
         }
         self.focused = Some(id);
         self.talk_pane_focused(id, effects);
-        // The user's focus on the inspector's pane: its rows take the keys.
+        // The user's focus on the inspector's pane: its rows take the keys; on another, they go.
         let inspecting = matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Inspector { .. }));
-        if let Some(inspector) = self.inspector.as_mut().filter(|_| self.by_user && inspecting) {
-            inspector.filtering = true;
+        let in_panes = self.tools_left();
+        if let Some(inspector) = self.inspector.as_mut() {
+            if self.by_user && inspecting {
+                inspector.filtering = true;
+            } else if in_panes && !inspecting {
+                inspector.filtering = false;
+            }
         }
     }
 

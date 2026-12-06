@@ -304,7 +304,9 @@ export type PaneKind =
   /** A web page, read-only. Never its URL. */
   | { type: "web" }
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
-  | { type: "web_tools"; of: number };
+  | { type: "web_tools"; of: number }
+  /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
+  | { type: "inspector"; of: number };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =

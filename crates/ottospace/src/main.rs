@@ -8741,7 +8741,8 @@ impl Workspace {
             })
         } else if let Kind::Inspector { .. } = &pane.kind {
             // The inspector in its pane (`pane_tabs`), as wide as the pane was last drawn.
-            let width = self.cells.get(&id).map_or(360., |c| f32::from(c.get().size.width));
+            // Its first frame has no bounds yet (zero): the drawer's width until it has.
+            let width = self.cells.get(&id).map(|c| f32::from(c.get().size.width)).filter(|w| *w > 1.).unwrap_or(360.);
             self.render_inspector(width, cx).unwrap_or_else(|| div().into_any_element())
         } else if let Kind::WebTools { of } = &pane.kind {
             match self.model.pane(*of) {

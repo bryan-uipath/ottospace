@@ -18,15 +18,19 @@ impl Model {
                 _ => None,
             })
             .collect();
-        // Another pane's inspector, or none open: its pane goes.
+        // Another pane's inspector, or none open: its pane goes. The inspector stays (moved, or
+        // the flag off: the drawer's again); only the user's close of its pane closes it.
+        let kept = self.inspector.take();
         for (id, _) in shown.iter().filter(|(_, at)| Some(*at) != of) {
             self.close_pane(*id, effects);
         }
-        let of = of.filter(|_| self.inspector.is_some());
-        let Some(of) = of.filter(|of| !shown.iter().any(|(_, at)| at == of)) else { return };
-        // The inspector stays open: closing the old pane closed it.
-        let id = self.add(Kind::Inspector { of }, Some(of), Axis::Right);
-        effects.push(Effect::Opened(id));
+        self.inspector = kept;
+        let new = of.filter(|of| !shown.iter().any(|(_, at)| at == of));
+        // Beside its pane, in the layout on show: a background workspace's waits until shown.
+        let on_show = |of: &PaneId| self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(of));
+        let Some(of) = new.filter(on_show) else { return };
+        // As any new pane: a live app gives the keyboard back (`open`).
+        let id = self.open(Kind::Inspector { of }, Axis::Right, Some(of), effects);
         // Focused, its rows take the keys, as the drawer's did.
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.focused == Some(id)) {
             inspector.filtering = true;
@@ -37,6 +41,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use crate::features::{Feature, Features};
+    use crate::layout::Dir;
     use crate::model::{Action, Axis, Kind, Model, PaneId};
 
     fn inspectors(m: &Model) -> Vec<(PaneId, PaneId)> {
@@ -73,5 +78,43 @@ mod tests {
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         m.update(Action::InspectorMove { delta: 1 });
         assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Inspector { .. })));
+        assert!(m.inspector.is_some(), "the flag off moves it to the drawer, open");
+    }
+
+    /// Its pane follows the inspector (moved, never closed by it), takes no keys from a live app,
+    /// and is a pane to ← and →; a client's split makes no second.
+    #[test]
+    fn with_tabs_in_panes_the_inspector_pane_follows_its_inspector_and_the_keys() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let app = |window| Kind::App { window, title: "t".into(), bundle: None, name: "Chat".into() };
+        m.update(Action::Open { kind: app(7), axis: Axis::Right, beside: None });
+        let a = m.focused.unwrap_or_default();
+        m.update(Action::Open { kind: app(8), axis: Axis::Right, beside: None });
+        let b = m.focused.unwrap_or_default();
+        // Live in A: the new pane takes the keyboard back.
+        m.update(Action::Enter { pane: a });
+        m.update(Action::InspectorOpen { pane: a, app: "Chat".into() });
+        assert_eq!(m.live, None);
+        let shown = inspectors(&m);
+        let pane = shown.first().map(|(id, _)| *id).unwrap_or_default();
+        assert_eq!(shown, [(pane, a)]);
+        assert!(m.inspector.as_ref().is_some_and(|i| i.filtering));
+        // ← from its filter: A, the filter's keys given back.
+        m.update(Action::FocusDir { dir: Dir::Left });
+        assert_eq!(m.focused, Some(a));
+        assert!(m.inspector.as_ref().is_some_and(|i| !i.filtering));
+        // Back on it: a row's click keeps the filter's keys.
+        m.update(Action::FocusDir { dir: Dir::Right });
+        assert_eq!(m.focused, Some(pane));
+        m.update(Action::InspectorSelect { path: Some(vec![]) });
+        assert!(m.inspector.as_ref().is_some_and(|i| i.filtering));
+        // Moved to B: its pane with it, the inspector open.
+        m.update(Action::InspectorOpen { pane: b, app: "Chat".into() });
+        assert!(m.inspector.is_some());
+        assert_eq!(inspectors(&m).iter().map(|(_, of)| *of).collect::<Vec<_>>(), [b]);
+        // A split of its kind makes no second.
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Inspector { of: b } });
+        assert_eq!(inspectors(&m).len(), 1);
     }
 }
