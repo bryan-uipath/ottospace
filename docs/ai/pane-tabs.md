@@ -256,8 +256,5 @@ never an origin of its own.
 
 ## Open questions
 
-- **The drawer's other surfaces.** A capture's draft (the capture key's pictures, collected in
-  the drawer before they are filed as a task) and the accessibility inspector (Developer: a
-  hosted app's tree) show in the drawer today. Proposed: the draft goes into the new-task box,
-  as ✎'s captures already do (`capture.md`, `Collection::boxed`); the inspector is a tab of the
-  focused stack.
+- **The drawer's other surface.** The accessibility inspector (Developer: a hosted app's tree)
+  shows in the drawer today (a capture's draft is the box's, 7b). Proposed: a pane of its own.
