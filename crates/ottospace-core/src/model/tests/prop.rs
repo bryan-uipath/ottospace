@@ -6449,6 +6449,16 @@ impl Run {
                     let users = origin == Origin::User;
                     ensure!(users && listen_before.as_ref() == Some(id), "{origin:?}'s {action:?} paused or resumed")
                 }
+                // Grows into a task's conversation just put in a pane: new, or an empty place it filled.
+                Effect::TaskFill(pane) => {
+                    let conv = matches!(
+                        m.pane(*pane).map(|p| &p.kind),
+                        Some(Kind::Conversation { subject: Subject::Task(_) })
+                    );
+                    let held =
+                        kinds_before.iter().any(|(id, kind)| id == pane && matches!(kind, Kind::Conversation { .. }));
+                    ensure!(conv && !held, "{origin:?}'s {action:?} grew into pane {pane}");
+                }
                 Effect::Opened(pane) => {
                     ensure!(m.pane(*pane).is_some(), "pane {pane} was opened and is not there");
                     self.shell.panes.retain(|id| id != pane);
