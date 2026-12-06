@@ -106,7 +106,7 @@ impl Skills {
 }
 
 /// Whether `runner` loads the skills of `group`'s folders (`RunnerSpec::skills`). None: a saved
-/// agent, whose runner is unknown, may load any.
+/// agent whose file names no runner, which starts nothing: any.
 pub fn loads(runner: Option<crate::runner::RunnerId>, group: Group) -> bool {
     runner.is_none_or(|runner| runner.spec().skills.contains(&group))
 }
@@ -120,7 +120,7 @@ impl crate::model::Model {
 
     /// The runner `agent` starts, none named: the default's. None: a saved agent.
     pub fn agent_runner(&self, agent: Option<&str>) -> Option<crate::runner::RunnerId> {
-        crate::agents::read(agent.unwrap_or(self.default_agent()), &self.models).runner
+        self.agent(agent.unwrap_or(self.default_agent())).runner
     }
 
     /// The folder whose skills the section lists as the workspace's: the shown tab's checkout,
@@ -218,14 +218,18 @@ mod tests {
         let (claude, codex) = (Some(RunnerId::Claude), Some(RunnerId::Codex));
         assert!(loads(claude, Group::Claude) && loads(claude, Group::Plugins) && !loads(claude, Group::Agents));
         assert!(loads(codex, Group::Codex) && loads(codex, Group::Agents) && !loads(codex, Group::Claude));
-        // A saved agent's runner is unknown: any skill.
+        // A saved agent with no runner starts nothing: any skill.
         assert!(loads(None, Group::Codex));
         // Claude's `tidy`, Codex's `notes`, the shared `review`; read before the box ever opened.
         let skill = |name: &str, runner| crate::compose::SkillName { name: name.into(), runner };
         let skills = vec![skill("tidy", Group::Claude), skill("notes", Group::Codex), skill("review", Group::Agents)];
-        let names = crate::compose::Names { agents: vec!["claude".into(), "codex".into()], skills };
+        let agents = vec!["claude".into(), "codex".into(), "bob".into()];
+        let names = crate::compose::Names { agents, skills };
         let known = crate::compose::Known { names, ..Default::default() };
         let mut m = Model::default();
+        // A saved agent's runner is its file's.
+        let bob = crate::agents::Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob.");
+        m.update(Action::SetSavedAgents { saved: vec![bob] }.sent_by(crate::model::Origin::System));
         let file = |m: &mut Model, line: &str| {
             m.update(Action::TaskFromLine { line: line.into(), known: known.clone(), open: false });
             let task = m.tasks.list.last().expect("filed");
@@ -235,6 +239,7 @@ mod tests {
         assert_eq!(file(&mut m, "fix @codex $tidy"), ("fix $tidy".into(), vec![]));
         assert_eq!(file(&mut m, "fix @codex $review"), ("fix".into(), vec!["review".into()]));
         assert_eq!(file(&mut m, "fix $tidy"), ("fix".into(), vec!["tidy".into()]), "no agent: the default's");
+        assert_eq!(file(&mut m, "fix @bob $tidy $review"), ("fix $tidy".into(), vec!["review".into()]));
         // The box offers its runner's, at once when the line's agent changes.
         let names = Some(known.names.clone());
         m.update(Action::OpenCompose { text: "fix $".into() });
@@ -244,6 +249,10 @@ mod tests {
         assert_eq!(offered(&m), Some(vec!["tidy".to_string()]));
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "fix @codex $".into() } });
         assert_eq!((m.compose_runner(), offered(&m)), (codex, Some(vec!["notes".to_string(), "review".to_string()])));
+        // `@`'s row says what a saved agent starts.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "fix @bo".into() } });
+        let detail = m.dropdown().and_then(|menu| menu.rows.into_iter().next()).map(|row| row.detail);
+        assert_eq!(detail.as_deref(), Some("saved agent · codex gpt-6-astra"));
     }
 
     #[test]

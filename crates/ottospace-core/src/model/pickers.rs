@@ -97,7 +97,7 @@ impl Model {
                 let default = self.default_agent();
                 let detail = |name: &str| match name.eq_ignore_ascii_case(default) {
                     true => "default".into(),
-                    false => agents::kind(name),
+                    false => self.agent_kind(name),
                 };
                 names.into_iter().map(|name| row("agent", name.clone(), detail(&name))).collect()
             }
