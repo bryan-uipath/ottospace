@@ -539,8 +539,8 @@ builders; the binary was read, never run), and fixed in
 
 | Line | Fields read | Row |
 |---|---|---|
-| `system.task_started` | `tool_use_id`, `description` | none when its sub-agent call has a row (the `Agent` row reads "Started a subtask: <description>"); else "Started a subtask: <description>" (a background shell, say) |
-| `system.task_notification` | `status` (`completed`, `failed`, `stopped`/`killed`), `summary`, `tool_use_id` | "Subtask done: <summary>" (failed, stopped, ended); the task runs while one started by `tool_use_id` has not ended |
+| `system.task_started` | `tool_use_id`, `description` | none when its call has a row (a sub-agent's, a background shell's): that row runs until the task ends; else "Started a subtask: <description>" |
+| `system.task_notification` | `status` (`completed`, `failed`, `stopped`/`killed`), `summary`, `tool_use_id` | when its call has a row, the row is done, or failed, and only a completed one says nothing; else, and for a failure or a stop, "Subtask done: <summary>" (failed, stopped, ended). A task still running when its process ends: failed. The task runs while one started by `tool_use_id` has not ended |
 | `system.permission_denied` | `tool_name`, `decision_reason_type` | "Denied: <tool> by your settings" (`rule`, `subcommandResults`), "by the permission mode", "by auto mode", "by a hook", …; none for `permissionPromptTool` (the user's own Deny here, already a notice) |
 | `system.permission_check_status` | none | none: its `status` is `checking` or `done`, a check under way; what it decided comes as `permission_denied` or as a `can_use_tool` request (the card, then "You allowed/denied …") |
 | `system.notification` | `text` | "Claude Code: <text>" |

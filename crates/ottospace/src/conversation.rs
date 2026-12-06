@@ -1351,8 +1351,8 @@ impl Workspace {
                     .children(streaming.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("…")));
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
-            Entry::Tool { parent, tool, label, detail, state, diff, gist, output, .. } => {
-                let (glyph, color) = match state {
+            Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
+                let (glyph, color) = match state.with(*task) {
                     Call::Running => ("●", theme::PRIMARY),
                     Call::Done => ("✓", theme::PICK),
                     Call::Failed => ("✕", theme::ERROR),
