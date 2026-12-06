@@ -7,6 +7,7 @@ use crate::ax::Frame;
 use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Shape, Shot, Source};
 use crate::complete::Enter;
 use crate::edit::Field;
+use crate::features::Feature;
 use crate::model::comment::ScreenWindow;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
 use crate::tasks::{MAX_TITLE, TaskId};
@@ -179,6 +180,13 @@ impl Model {
         let source = target.and_then(|id| self.source_of(self.pane(id)?, &facts));
         // The box's ✎: the draft is the box's, which stays as it was (where it goes, a quick note).
         let pen = std::mem::take(&mut self.compose_pen);
+        // Tabs in panes: no drawer holds a draft. The capture key's is the box's, as ✎'s, the box
+        // opening centred if it is closed.
+        let key = !pen && self.features.on(Feature::PaneTabs) && self.capture.is_none();
+        if key && self.compose.is_none() {
+            self.open_box(String::new(), false, effects);
+        }
+        let pen = pen || key;
         // The box's line becomes the draft's title, unless someone else wrote in it: then it
         // starts empty, the ✎'s box still the box it was.
         if self.compose.is_none() || (self.capture.is_none() && self.compose_theirs) {
@@ -1109,6 +1117,25 @@ mod tests {
             Effect::CaptureKept { brief, .. } => Some(brief.as_ref()),
             _ => None,
         })
+    }
+
+    /// Tabs in panes: the capture key's draft is the box's, as ✎'s: the box opens centred, no bar
+    /// opens, ↵ after marking is the box with the capture a pill. The flag off: the bar's, as before.
+    #[test]
+    fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
+        use crate::features::Features;
+        let mut m = terminal_and_app();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        start(&mut m, None);
+        assert_eq!((m.pen_marking(), m.bar_draft().is_some()), (true, false));
+        drag(&mut m, [0.2, 0.2], [0.4, 0.5]);
+        m.update(Action::AnnotateLeave { title: true });
+        assert_eq!((m.mode(), m.pen_marking(), m.compose_centred()), (Mode::Compose, false, true));
+        assert_eq!(bar(&m).materials.len(), 1);
+        let mut m = terminal_and_app();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        start(&mut m, None);
+        assert!(m.bar_draft().is_some() && !m.pen_marking());
     }
 
     /// ✎ tucks the box away and marks up the pane in use; ↵ is the box again, centred, the line
