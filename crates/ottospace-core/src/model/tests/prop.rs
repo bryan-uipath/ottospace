@@ -4908,6 +4908,8 @@ impl Run {
         let box_folder = m.compose_folder().map(String::from);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
+        // A draft started now, tabs in panes: it is the box's, never the drawer's.
+        let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
         let owned_before: Vec<(PaneId, u32)> = m
             .panes
@@ -6265,6 +6267,11 @@ impl Run {
                 | Action::Fill { .. }
                 | Action::NewEmptyTab
                 | Action::PickerChoose { .. }
+        );
+        let pane_tabs = m.features.on(crate::features::Feature::PaneTabs);
+        ensure!(
+            !(undrafted && pane_tabs && m.bar_draft().is_some()),
+            "{origin:?}'s {action:?} put a draft in the drawer"
         );
         for pane in m.panes.iter().filter(|p| unnamed && p.kind == Kind::Terminal) {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {

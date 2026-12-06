@@ -7470,6 +7470,30 @@ fn the_boxs_pen_captures_a_pane_and_comes_back_to_the_box() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Tabs in panes (`pane_tabs`): the capture key's draft is the new-task box's, as ✎'s: no bar
+/// opens; ↵ after marking is the box, centred, the capture a pill.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
+    let home = user_folder("capture-boxed", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "pane_tabs")];
+    let otto = Otto::launch_with("capture-boxed", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "echo marker-$((40+2))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^marker-42$", "timeout_ms": 40000}));
+    let marking = otto.call(json!({"cmd": "capture_start"}));
+    assert_eq!(marking["mode"], "annotate", "{marking}");
+    let state = pictured(&otto);
+    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
+    let picture = rect(&state["capture"]["picture"]);
+    otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
+    let back = otto.user_key("enter");
+    let materials = back["state"]["capture"]["materials"].as_array().map_or(0, Vec::len);
+    assert_eq!((&back["mode"], &back["compose_centred"], materials), (&json!("compose"), &json!(true), 1));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// 💬 (comment anywhere): the user's click starts it; the pointer over a window of another app
 /// outlines the block under it, ↑ widens it, ↓ narrows it back; a click takes it as the box's
 /// pill, a window's whose title never reaches the state. ↵ files the task, the block's text
