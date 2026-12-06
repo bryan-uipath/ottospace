@@ -15,6 +15,7 @@ import type {
   AgentDial,
   ChatSelection,
   ChatSummary,
+  ChatSuggestion,
   ChatWorking,
   AgentLine,
   Btw,
@@ -1589,6 +1590,12 @@ function chatSummary(value: unknown, at: string): ChatSummary {
     artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
     open: bool(o.open, `${at}.open`),
     links: num(o.links, `${at}.links`),
+    suggestion: orNull((value: unknown, at: string): ChatSuggestion => {
+      const s = fields(value, at);
+      const kind = oneOf(["reply", "choices"] as const, "a suggestion's kind")(s.kind, `${at}.kind`);
+      if (kind === "reply") return { kind };
+      return { kind, count: num(s.count, `${at}.count`), recommended: orNull(num)(s.recommended, `${at}.recommended`) };
+    })(o.suggestion, `${at}.suggestion`),
   };
 }
 
@@ -1981,7 +1988,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply") return value;
   if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }

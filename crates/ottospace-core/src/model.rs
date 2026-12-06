@@ -3624,6 +3624,7 @@ impl Action {
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
+            Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
                 Some(Feature::AxMode)
@@ -4453,10 +4454,12 @@ pub enum Effect {
     },
     /// Ask the summarizer for task `id`'s brief at its reply keyed `item` (`task_summaries`): `input`
     /// is ready to send, fenced (`Model::brief_input`). `TaskSummarized` with the answer.
+    /// `suggest`: ask for a suggested reply too (`suggested_reply`).
     SummarizeTask {
         id: TaskId,
         item: u64,
         input: String,
+        suggest: bool,
     },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
