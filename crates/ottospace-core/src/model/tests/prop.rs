@@ -8379,21 +8379,7 @@ fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {
         .sent_by(Origin::User),
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
-        set_features(&[
-            "agent_mode",
-            "session_waits",
-            "projects",
-            "terminal_tasks",
-            "city_live_layer",
-            "review",
-            "city_kinds",
-            "routines",
-            "place_box",
-            "comment_anywhere",
-            "pane_tabs",
-            "skills",
-        ])
-        .sent_by(Origin::System),
+        Action::SetFeatures { features: Features::all().with(Feature::Slots, false) }.sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
