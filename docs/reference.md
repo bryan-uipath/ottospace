@@ -52,7 +52,7 @@ running, and the rest of the design is not built: see the
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
 | Capture (⌃⌥⌘Space, from any app): a frozen picture of the pane in use to circle and write on, collected in a draft in the drawer; the task it becomes has a brief with the pictures, the notes and the text under each annotation (`task_brief`), and its agent is told the brief's path. Kept in `~/.ottospace/materials` | Works today |
-| Workspaces: + on the top row or in the Workspaces section makes a new, empty one, listed there; temporary (its name muted and italic) until it gets a task, a repository, a name or Keep, and then kept between runs. ⌘⇧S saves a tab into one (its splits, each terminal's directory, each app), to open again from the section. Several tabs each: add a tab to one, or save all the tabs on the bar as one. Kept in `~/.ottospace/workbooks`. An app comes back as its window, not on the page or document it showed | Works today |
+| Workspaces: + on the top row makes a new, empty one; temporary (its name muted and italic) until it gets a task, a repository, a name or Keep, and then kept between runs. ⌘⇧S saves a tab into one (its splits, each terminal's directory, each app), to open again by go-to (⌘P). Several tabs each: save all the tabs on the bar as one. Kept in `~/.ottospace/workbooks`. An app comes back as its window, not on the page or document it showed | Works today |
 | Tabs and layout come back after quitting: every tab (with its task and workspace), its splits and sizes, focus, the tab on show, the section and the drawer; terminals start again in their folders with their last lines and an offered command; running apps' windows go back in their panes. See [Restoring the layout](#restoring-the-layout) | Works today |
 | `settings.json`: terminal font, repository directories, tasks folder, apps to offer, window rules | Works today |
 | [Meeting timeline](#meeting-timeline): a calendar feed (`calendar_ics`) as a thin band of the workday above the status bar, a tick for now; a soft pulse as one comes near; a meeting notice on a toast, a notification and a sound when one has started and you are in no call | Works today |
@@ -100,7 +100,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌥⇧←/→/↑/↓ or ⌘⌥⇧H/L/K/J | Resize: move the focused pane's split that way |
 | ⌘⌃= | Even out the splits of the tab |
 | Drag the divider between two panes | Resize those two: every other divider stays where it is, until a pane reaches its least (a tenth of its split) and pushes the next. Double-click evens it out with its row. Esc during the drag puts it back. A hosted app's window is sized once, on release. Yours alone: a client resizes with `resize` |
-| Drag a workspace's row in the Workspaces section, or any space on the top row | Move it there. Any tab but Home goes anywhere after Home; a workspace's tab and its row share one order (the top row shows the open ones in it). A task's or a session's tab of no workspace has no row: it keeps its place on the top row, the workspaces' tabs taking the other places in the list's order, and dragging past it changes no row. A new workspace's tab goes after the one before it in the list, any other new tab last. While carried it is not drawn: the others close up, and a bar shows where it lands. Release drops it, Esc or a release elsewhere puts it back; a press that moves under 4 points is a click. The first drag ends the order by name: it is yours from then on, kept in the workspaces' files, and a new one goes last. A press on a space never moves the window; the top row's empty part still does. Yours alone |
+| Drag any space on the top row | Move it there. Any tab but Home goes anywhere after Home; the workspaces have one order, kept (the top row shows the open ones in it). A task's or a session's tab of no workspace keeps its place on the top row, the workspaces' tabs taking the other places in their order, and dragging past it changes it not. A new workspace's tab goes after the one before it in that order, any other new tab last. While carried it is not drawn: the others close up, and a bar shows where it lands. Release drops it, Esc or a release elsewhere puts it back; a press that moves under 4 points is a click. The first drag ends the order by name: it is yours from then on, kept in the workspaces' files, and a new one goes last. A press on a space never moves the window; the top row's empty part still does. Yours alone |
 | ⌘⌃0 | Fit the focused pane to its app's window, when the app refused the pane's size |
 | ⌘⌃←/→/↑/↓ or ⌘⌃H/L/K/J | Swap the focused pane with its neighbour on that side |
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
@@ -121,7 +121,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: the first, Home, then each open task and workspace. Not ⌥1…⌥9: ⌥ is Meta in a terminal |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript |
-| ⌘⌃W | Hide the selected task or workspace (Hide): it leaves the top row and nothing in it stops; its row in Tasks or Workspaces opens it again. Not Home |
+| ⌘⌃W | Hide the selected task or workspace (Hide): it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. Not Home |
 | ⌘⇧W | Close the tab and its panes |
 | ⌘⇧\\ | Zoom out to every tab of the workspace or task on show, as tiles on a grid; again, or Esc, back to the tab you came from. Arrows or H J K L select a tile, ↵ or a click goes into it. See [Zoom out](#zoom-out) |
 | ⌘= / ⌘- / ⌘0 | Zoomed out: the canvas nearer, farther, every tile fitted. Elsewhere nothing |
@@ -150,7 +150,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | Mark Pane / Mark Tab | Mark the focused pane / the tab on show (Mark Pane in the Pane menu, Mark Tab in the View menu, both in the palette); on one that is marked, take the mark off (the Marks section offers it back for six seconds, and marking it again within them puts the same mark back). The mark is named for the app, the terminal's directory or the tab's title. It records what to open, not a window or a process: a terminal's directory as it is then, an app's bundle id, name and window title, a tab's title, task and split tree. A marked pane or tab shows ◆ and its letter |
 | ⌘' then a letter | Go to the mark with that letter. The status bar shows `GO TO` while it waits; Esc, or a letter of no mark, ends the wait and nothing else happens. If the mark's pane or tab is open, its tab comes forward and the pane takes focus (an app pane is focused, not entered). Else it is opened: a terminal in the recorded directory, the app's window in a pane (the one with the recorded title, else its only window, else its main one; an app that is not running is started), or the tab with its splits. A tab opens with what can be opened: a pane whose directory is gone or whose window could not be hosted is empty and says why, and going to the tab again tries it again |
 | ⌘⌥1 … ⌘⌥9 | Go to one of the first nine marks, in the order of the Marks section |
-| ⌘⌃E | List mode: the bar (Repos, Tasks, Calendar while a feed is set, Workspaces, Marks) takes the keyboard, on the open section, or the first if none is. On a workspace ↵ opens its tabs, space lists them under it, `a` adds the tab on show to it, `r` renames it, `x` deletes it and `u` takes the last delete or update back; on one of its tabs ↵ opens that tab, `r` renames it and `x` takes it out. On a mark `x` removes it, `r` renames it, `m` gives it a letter, ⇧J / ⇧K move it down / up, and `u` puts the last removed mark back. `j`/`k` or arrows move; ↵ opens the row (⇧↵ splits down); in Tasks a heading is a row too, and ↵ or space on it folds or unfolds it; in Repos so is a repository's name: ↵ or space folds or unfolds it, ← folds the selected row's repository and → unfolds it, `a` makes a worktree of it; Tab changes section; on a task `s` snoozes one hour, `h` holds, `x` dismisses, `u` undoes; in Calendar ← and → go a day back and on, `t` to today; Esc or ⌘⌃E leaves |
+| ⌘⌃E | List mode: the bar (Repos, Tasks, Calendar while a feed is set, Marks) takes the keyboard, on the open section, or the first if none is. On a mark `x` removes it, `r` renames it, `m` gives it a letter, ⇧J / ⇧K move it down / up, and `u` puts the last removed mark back. `j`/`k` or arrows move; ↵ opens the row (⇧↵ splits down); in Tasks a heading is a row too, and ↵ or space on it folds or unfolds it; in Repos so is a repository's name: ↵ or space folds or unfolds it, ← folds the selected row's repository and → unfolds it, `a` makes a worktree of it; Tab changes section; on a task `s` snoozes one hour, `h` holds, `x` dismisses, `u` undoes; in Calendar ← and → go a day back and on, `t` to today; Esc or ⌘⌃E leaves |
 | ⌘; or ⌘⌃G | Sneak mode: every control ottospace draws (rail icons, bar rows, tabs and their ×, top-bar buttons, pane headers and their ×, each pane, the drawer's buttons and picks, the top row's spaces and their ×, the home screen's buttons, rows and nodes) gets a short label, home-row letters first. A control whose click a key does too gets no letters: its key shows instead, outlined (the top row's splits ⌘E and ⌘⇧E, its fill and bug buttons, the first nine tabs ⌘1–⌘9, the first nine spaces ⌘⌃1–⌘⌃9 but the selected one, the drawer rail's + ⌘N), until a letter is typed; Home's rows, which show their keys already, get nothing. Type a label and the control does what a click does; a pane's label focuses it, or gives an app pane the keyboard. A × (pane or tab) always has a two-letter label. On a small control (an icon, a ×, a tab, a row, a header: under three labels wide or high) the label sits beside it, touching its edge, and the control gets a thin outline in the label's colour; above or below first, or at the side in a column such as the rail. It stays in the window and in the control's own scroll area or pane, and covers no other small control and no other label; with no room beside it, it takes the control's freest corner. A pane's label stays in its middle. Two-letter labels narrow on the first letter; ⌫ takes it back. Esc, a click, a letter that goes on with no label, or any ⌘ shortcut leaves; the shortcut then runs (⌘C copies, ⌘V pastes). Other keys do nothing. The labels follow what is drawn: if a control moves its label moves, and if it goes its label goes. What happens by itself (a shell exits, an agent files a task) does not end the mode. Starting it hides the accessibility overlay (⌘⌃A). Not ⌃G alone: a terminal needs that key. On a keyboard layout with no Latin letters, the keys type the letters they have under ⌘. From `APP` mode return first. Over the new-task box only your own ⌘; starts it (a socket client's is refused: your keys type its line), and only its own controls get labels (+, ✎, ?, its pickers, this checkout or a new worktree, Start, the tags' caps; and in two letters its ×, and the × of a snapshot, an image, a quick note's pill, its folder or its project); Esc gives its line the keys back. The focused app pane's elements get labels too, in orange (APP mode's colour), always two letters or more so one stray key presses nothing in another app: those its accessibility tree says can be pressed (`AXPress`) or typed in (text fields), enabled, at least 4 points each way where the pane shows them, the innermost of nested ones, at most 150 (nearest the pane's top left). They are placed as ottospace's own are, inside the pane, around ottospace's labels. Their labels start with the letters ottospace's own leave free, 19 two-letter labels to each such letter (e.g. `ta`, `ts`, `td`); the first letter only narrows. Only when those letters run out do they go under a × label's first letter, or take three letters. They appear once the app's tree is read, a moment after ottospace's own, and follow it while the mode is on (read again each second); the status bar says how many, e.g. `12 controls in Calculator`. An orange label presses that element (`AXPress`) and the pane stays parked; a text field's label focuses the field and gives the app the keyboard, so you type there. Before it presses, ottospace finds the element again and checks it is the same (role, enabled, place in its window within 2 points); if not, nothing is pressed and the status bar says the control moved. Sneak sets no value, opens no menu and scrolls nothing in the app, and only your own typed letter presses: a socket client's letter of an orange label is refused. Apps that build their accessibility tree only on request (Electron, Chrome's pages, Spotify) show few elements, and get few labels; with `ax_mode` on, ottospace asks an Electron or Chromium app for its full tree while your sneak mode is on its pane, and turns it off after (below). Entering an app pane raises its window, as a click on the pane does |
 | ⌘⇧C | Visual mode on the terminal (the status bar says `SELECT`): `hjkl`/arrows, `w b e 0 ^ $`, `H M L` move; `v` / `V` select; `y` or ↵ copies and leaves; Esc leaves |
 
@@ -249,7 +249,7 @@ a click that would put it aside waits too.
   (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
   "↵ will start claude in a new worktree of app on brisk-otter". ↵ puts the task in a new
   workspace at once, named for the task, selected (the one you were in stays as it was; its
-  place on the row is its place in Workspaces), and asks git for a new branch from the repository's HEAD, two words picked
+  place on the row is its place among the workspaces), and asks git for a new branch from the repository's HEAD, two words picked
   when the box opened (`brisk-otter`, another pair if a listed checkout has it), whatever the
   task says (its title stays the task's words), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
@@ -931,31 +931,28 @@ unfolds it. A session at work does not unfold it.
 ## Workspaces
 
 A workspace is a named set of tabs for a context that comes back, e.g. "Maestro DRI": a tab of
-dashboards, a tab of docs. It is listed in the Workspaces section whether it is open or not, and
-kept between runs. It is not a task: no agent works it and it is never done. (It was called a
+dashboards, a tab of docs. Go-to (⌘P) lists it whether it is open or not, and it is kept between
+runs. It is not a task: no agent works it and it is never done. (It was called a
 workbook: its folder, its setting and the control socket still say `workbook`.) The first space
 of the top row, "Workspace", is always there and is not listed: the tabs of no task and no other
 workspace.
 
-- **New**: + on the top row, + in the Workspaces section's header, or `New workspace` in the
-  empty section. Each makes a new, empty workspace, "Workspace 2", "Workspace 3" (the lowest
+- **New**: + on the top row makes a new, empty workspace, "Workspace 2", "Workspace 3" (the lowest
   number no listed workspace has): its space goes after the selected one on the top row, with one empty tab,
   selected, ready for ⌘E or ⌘D. It never takes or records the tab on show.
 - **Temporary or kept**: a new workspace (from +, or what you opened on Home) is temporary: its
-  name is muted and italic on the top row (selected or not) and in the section, and its tip says "Temporary: closes without
+  name is muted and italic on the top row (selected or not), and its tip says "Temporary: closes without
   saving · ⋯ Keep". It has no file. It is kept from the moment it has a task (↵ on a new task in
   it), a repository (a Repos click made it, or set its worktree), a name you gave it, a tab saved
-  into it (⌘⇧S), or Keep (its row's …, the … on its item on the top row, File ▸ Keep Workspace,
+  into it (⌘⇧S), or Keep (the … on its item on the top row, File ▸ Keep Workspace,
   the palette). A kept one never
   turns temporary again. Workspaces saved before this are kept.
 - **Close**: × on its space (⌘⌃W) takes it off the top row. A kept one: nothing in it stops, it
-  stays listed, and its row opens it again as it was. With its last tab closed it leaves the row
+  stays listed, and go-to (⌘P) opens it again as it was. With its last tab closed it leaves the row
   too. A temporary one closed (×, ⌘⌃W, its last tab closed or moved away) leaves the list at
   once: `Workspace closed` shows on a [toast](#toasts) for six seconds with Undo,
   which brings it back on the row as it was; its terminals and apps run until then, and close
-  when its time is up (× on the bar ends it at once). Each closed one keeps its own Undo: under
-  the others in the Workspaces section it shows, italic, with `Closing` and Undo until its own
-  time is up, whatever the bar says since (another close, a delete, a save). If a terminal in it
+  when its time is up (× on the bar ends it at once). If a terminal in it
   runs a program, ×, ⌘⌃W and closing its last tab (⌘⇧W, the tab's ×) ask first, as ⌘Q does
   ("Close this workspace?": ↵ closes it, with its Undo; Esc keeps it). A temporary workspace open when you quit comes back
   with the [layout](#restoring-the-layout); once closed it never does. Only your own acts keep or close one:
@@ -968,17 +965,15 @@ workspace.
   keeps none; only once you typed in it: a shell left at its prompt keeps none) and the command line of the program in front of its shell, if one runs. No window
   title, URL or document. A tab with nothing in it is not saved. What is saved is what opens
   again once its tabs are closed; a tab not saved comes back only with the [layout](#restoring-the-layout).
-- **Add a tab**: `a` on a workspace's row in list mode, or File ▸ Add Tab to
-  Workspace… (it opens the section in list mode: pick the row, `a`). **All tabs**: File ▸ Save All
-  Tabs as Workspace saves every tab on the bar that has something in it, in bar order, as one new
-  workspace (at most 32; with more it saves none and says so). A tab stands for one workspace's tab at most: added to another, it leaves the first.
+- **All tabs**: File ▸ Save All Tabs as Workspace saves every tab on the bar that has something
+  in it, in bar order, as one new workspace (at most 32; with more it saves none and says so). A
+  tab stands for one workspace's tab at most: saved into another, it leaves the first.
 - A workspace made by saving a tab is named for the tab (all tabs: "Workspace 2", as a new
-  one), and the section opens with the
-  name selected: type over it, ↵ keeps it, Esc keeps it as it is. No two workspaces share a name
-  (`DRI`, `DRI 2`).
+  one). Rename it from its item on the top row (right click ▸ Rename). No two workspaces share a
+  name (`DRI`, `DRI 2`).
 - **Save again** on a tab that came from a workspace, or was saved into one, updates that tab of
   it. A toast says what it kept, with Undo, for six seconds.
-- **Open**: click its row, or ⌘⌃E and ↵. Its space comes back on the top row, selected. Each of
+- **Open**: go-to (⌘P, then ⌫ in a checkout: its files come first), its name, ↵. Its space comes back on the top row, selected. Each of
   its saved tabs that is not open opens in a new tab, in order, and the
   first is selected; a tab of it that is open already is kept, not opened twice. With none saved
   and none open it gets one empty tab. A workspace of
@@ -989,28 +984,18 @@ workspace.
   clear it first. The divider names it too (`↵ runs: npm run dev`). The program itself did not
   survive: this is not session restore. Each app pane gets a window of its app as a tab's mark does: one no
   pane holds (the only one, else the main one); an app that is not running is started. A pane
-  whose app is not installed, or whose window is in another pane, stays empty and says why. A
-  dot marks the row while its space is on the top row or a tab of it is open, and the tab bar
-  marks its saved tabs with the workspace icon (hover: its name). A row with nothing saved says
-  `no saved tabs`.
-- **Its tabs**: ▸ before a workspace of several saved tabs (space in list mode) lists them under it.
-  Each opens alone (click, ↵), and its … has Rename (its title; `r` in list mode) and Remove (`x` in list mode: out of the
-  workspace; the last one deletes the workspace).
-- **The row**: a click anywhere on it opens the workspace, or selects it if it is open. The
-  pointer on it (or list mode's selection) shows one …: its menu has Rename and Delete, and Keep
-  on a temporary one.
-  In the menu ↓ ↑ move, ↵ takes the item the keys are on; Esc, any other key or a click
-  outside closes it. In list mode `r` and `x` rename and delete with no menu. Deleting leaves the open
-  tabs alone; `Workspace deleted` shows on a [toast](#toasts) for six seconds, with
-  Undo (`u` in list mode) and ×, which ends the offer. Nothing in the section moves.
+  whose app is not installed, or whose window is in another pane, stays empty and says why. The
+  tab bar marks its saved tabs with the workspace icon (hover: its name).
+- **Its menu**: right click its item on the top row (or its …): Rename, and Keep on a temporary
+  one. In the menu ↓ ↑ move, ↵ takes the item the keys are on; Esc, any other key or a click
+  outside closes it.
 - Kept lines and commands can hold secrets a tool printed, or a token in a command line. They
   stay in your workspace files, plain text with escape sequences taken out, at most 64 KB a
   terminal and 1 MB a workspace. Credential-shaped text is hidden as `[hidden]` (tokens, `key=`
   passwords, `user:pass@` URLs, `Authorization:` headers; a private key block is left out), and
   a command holding any is not kept. This is best effort: a secret of another shape is kept as
   printed. Set `workbook_scrollback_lines` to `0` and no terminal text is saved at all. The save
-  says what it kept in a toast, and the row says `history` while a workspace holds any;
-  deleting the workspace deletes its file. Never in the control socket's state (it counts them:
+  says what it kept in a toast. Never in the control socket's state (it counts them:
   `lines`, `has_command`).
 - Kept in `~/.ottospace/workbooks`, one file each, readable by you alone. A file there that
   ottospace cannot read is counted in a toast and left as it is. A build from before
@@ -1845,9 +1830,18 @@ never through a link) and removes the file, so a later turn says its own: `norma
 done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
 `immediate` at P1; a missing or invalid verdict needs you, `no verdict` on its row. The row says
 the level while the run needs you, and its hover starts with the last verdict's level and headline,
-as plain text. Only ottospace reads a verdict: a client's is refused. Reports are written, not yet
-opened by ottospace (`$OTTO_MEMORY` and `$OTTO_LEDGER` are not set).
-The run is a task like any other, in Tasks. ottospace reads the
+as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
+(`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
+Markdown in a viewer beside the focused pane (the same viewer next time), HTML in your browser.
+A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
+open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
+higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
+`$OTTO_LEDGER` are not set).
+The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
+heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
+rest fold into one row after the fifth, `made-up-ci · and 3 more`;
+a click (or ↵) unfolds them in place, and again folds them. The heading's count and `needs you` count
+every run; ⌘J goes to a shown one. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a

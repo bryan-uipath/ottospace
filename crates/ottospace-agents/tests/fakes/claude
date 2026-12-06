@@ -45,6 +45,10 @@ if [ -n "$FAKE_VERDICT" ] && [ -n "$OTTO_VERDICT" ]; then
   printf '%s\n' "$OTTO_VERDICT" >"$FAKE_DIR/otto_verdict"
   cp "$FAKE_VERDICT" "$OTTO_VERDICT"
 fi
+# `$FAKE_REPORT` / `$FAKE_REPORT_MD` naming a file that is there: copied to `$OTTO_REPORT` /
+# `$OTTO_REPORT_MD`, as a run's agent writes its report.
+[ -f "$FAKE_REPORT" ] && [ -n "$OTTO_REPORT" ] && cp "$FAKE_REPORT" "$OTTO_REPORT"
+[ -f "$FAKE_REPORT_MD" ] && [ -n "$OTTO_REPORT_MD" ] && cp "$FAKE_REPORT_MD" "$OTTO_REPORT_MD"
 # `$FAKE_SAY_PASS` set: it runs `env` (a text line of the stream, on the screen in the terminal
 # view: the pass file's path, never the pass), then prints the file itself in both cases, as an
 # agent that `cat`s it would, and writes the pass to `pass` and the `env` line to `env`.

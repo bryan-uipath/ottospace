@@ -28,7 +28,7 @@ use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Armed, Broken, MAX_ROUTINES, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
@@ -269,12 +269,11 @@ impl Gen<'_> {
         self.rng.coin().then(|| self.rng.pick(&[0, 1, 2, 5, usize::MAX]))
     }
 
-    /// What a reorder drag carries: a workbook's row, a space, a repository or a project, there or not.
+    /// What a reorder drag carries: a space, a repository or a project, there or not.
     fn reorder_item(&mut self) -> ReorderItem {
-        match self.rng.below(4) {
-            0 => ReorderItem::Workbook { id: self.workbook() },
+        match self.rng.below(3) {
             1 => ReorderItem::Repo { path: self.repo_path() },
-            2 => ReorderItem::Project { path: self.project_path() },
+            0 => ReorderItem::Project { path: self.project_path() },
             _ => {
                 let shown: Vec<Owner> = self.m.shown_spaces().iter().map(|space| space.of.clone()).collect();
                 let of = if self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
@@ -320,9 +319,9 @@ impl Gen<'_> {
         }
     }
 
-    /// A row for `RowMenu`: mostly a workbook's or one of its tabs', listed or not; or the transcript's header.
+    /// A row for `RowMenu`: mostly a workspace's item on the top row, there or not; or another's.
     fn menu_row(&mut self) -> MenuOf {
-        match self.rng.below(11) {
+        match self.rng.below(10) {
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
@@ -330,12 +329,10 @@ impl Gen<'_> {
             ),
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
-            1 => ListRow::WorkbookTab(self.workbook(), self.rng.below(3)).into(),
             2 => MenuOf::Transcript,
-            3 => MenuOf::Space(self.workbook()),
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
-            _ => ListRow::Workbook(self.workbook()).into(),
+            _ => MenuOf::Space(self.workbook()),
         }
     }
 
@@ -887,6 +884,7 @@ impl Gen<'_> {
                 },
                 ..crate::routines::Verdict::unassessed()
             }),
+            report: self.rng.one_in(4).then(|| self.rng.pick(&[Report::Html, Report::Markdown])),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -1237,7 +1235,7 @@ const MAKERS: &[Make] = &[
     |g| Action::Enter { pane: g.pane() },
     |_| Action::Leave,
     |g| {
-        let section = g.rng.pick(&[Section::Workbook, Section::Tasks, Section::Repos, Section::Marks]);
+        let section = g.rng.pick(&[Section::Tasks, Section::Repos, Section::Marks]);
         Action::ToggleSection { section }
     },
     |_| Action::CloseSidebar,
@@ -1455,7 +1453,18 @@ const MAKERS: &[Make] = &[
         Action::SetHeads { heads, at: g.rng.below(2_000) as u64, calm: g.rng.coin() }
     },
     |g| {
-        let tasks = (0..g.rng.below(4)).map(|_| g.kept_task()).collect();
+        let mut tasks: Vec<Task> = (0..g.rng.below(4)).map(|_| g.kept_task()).collect();
+        // Now and then a routine's backlog of open runs, past its cap of five.
+        if g.rng.one_in(3) {
+            let routine = format!("routine-{}", g.rng.below(2));
+            for id in 50..57 {
+                let mut run = g.kept_task();
+                (run.id, run.routine) = (id, Some(routine.clone()));
+                run.state = g.rng.pick(&[State::NeedsYou, State::NeedsYou, State::Running]);
+                (run.snoozed_until, run.dismissed, run.priority) = (None, false, 0);
+                tasks.push(run);
+            }
+        }
         Action::RestoreTasks { tasks, floor: g.rng.pick(&[0, 5, tasks::MAX_ID, u32::MAX]) }
     },
     |g| Action::TaskAdd {
@@ -2078,7 +2087,6 @@ const MAKERS: &[Make] = &[
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookSave { uid: g.rng.pick(BOOK_UIDS).to_string(), cwds: g.read(DIRS), histories: g.histories() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
-    |g| Action::WorkbookAddTab { workbook: g.workbook(), cwds: g.read(DIRS), histories: g.histories() },
     |g| Action::WorkbookSaveAll {
         uid: g.rng.pick(BOOK_UIDS).to_string(),
         cwds: g.read(DIRS),
@@ -2088,7 +2096,6 @@ const MAKERS: &[Make] = &[
     |g| Action::WorkbookEdit { workbook: g.workbook(), tab: g.book_tab() },
     |g| Action::TabEdit { tab: g.rng.coin().then(|| g.tab_id()) },
     |g| Action::WorkbookRemove { workbook: g.workbook(), tab: g.book_tab() },
-    |g| Action::WorkbookFold { workbook: g.workbook() },
     |g| Action::WorkbookKeep { workbook: g.workbook() },
     |g| Action::RowMenu { row: g.menu_row(), dots: g.dots(), keys: g.rng.coin() },
     |g| Action::RowMenuDrawn { dots: g.dots() },
@@ -2096,7 +2103,6 @@ const MAKERS: &[Make] = &[
     |g| Action::RowMenuChoose { index: g.rng.coin().then(|| g.rng.below(3)) },
     |_| Action::RowMenuClose,
     |_| Action::WorkbookUndo,
-    |g| Action::WorkbookReopen { workbook: g.workbook() },
     |g| Action::SetAgents {
         claude: g.names(AGENTS, 2),
         codex: Vec::new(),
@@ -2450,6 +2456,8 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -2472,9 +2480,12 @@ const MAKERS: &[Make] = &[
             Some(r#"{"severity":"critical","summary":"Red. Again."}"#),
             Some(r#"{"level":"immediate","evidence":["5xx 9% vs 0.1%"]}"#),
             Some(r#"{"level":"later"}"#),
+            Some(r#"{"level":"critical","incident_key":"main-red"}"#),
+            Some(r#"{"level":"normal","incident_key":"main-red"}"#),
             Some("not json"),
         ]);
-        Action::RoutineVerdict { task: g.task(), text: text.map(String::from) }
+        let report = g.rng.pick(&[None, Some(Report::Html), Some(Report::Markdown)]);
+        Action::RoutineVerdict { task: g.task(), text: text.map(String::from), report }
     },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -2872,7 +2883,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::WorkbookOpen { .. }
             // A closed temporary workspace's Undo: it is back, selected.
             | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. }
             | Action::ListUndo
             | Action::ListChoose { .. }
             // Go to's ↵: a place's own row's step.
@@ -2897,6 +2907,64 @@ fn selects_tab(action: &Action) -> bool {
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
+/// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
+/// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
+/// Routines off: none folded.
+fn check_run_folds(m: &Model) -> Result<(), String> {
+    if !m.features.on(Feature::Routines) {
+        let none = |view| m.task_list_rows(view, false).iter().all(|row| !matches!(row, ListRow::RunFold(_)));
+        ensure!(none(TasksView::State) && none(TasksView::Project), "a fold row with routines off");
+        return Ok(());
+    }
+    let open = |id: TaskId| {
+        let task = m.tasks.get(id);
+        let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
+        task.is_some_and(|t| t.undone() && t.snoozed_until.is_none() && group.is_some() && !m.snoozed(id))
+    };
+    let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));
+    for view in [TasksView::State, TasksView::Project] {
+        let (rows, all) = (m.task_list_rows(view, false), m.task_list_rows(view, true));
+        // Each group's rows, as drawn (folded: none) and with nothing folded.
+        let groups = |rows: &[ListRow]| {
+            let mut out: Vec<(ListRow, Vec<ListRow>)> = Vec::new();
+            for row in rows {
+                match out.last_mut() {
+                    _ if head(row) => out.push((row.clone(), Vec::new())),
+                    Some((_, rows)) => rows.push(row.clone()),
+                    None => {}
+                }
+            }
+            out
+        };
+        let drawn = groups(&rows);
+        for (heading, every) in groups(&all) {
+            let shown = drawn.iter().find(|(h, _)| *h == heading).map(|(_, r)| r.clone()).unwrap_or_default();
+            if shown.is_empty() {
+                continue; // folded
+            }
+            for row in &every {
+                let ListRow::Task(id) = row else { continue };
+                let Some(name) = m.tasks.get(*id).and_then(|t| t.routine.clone()).filter(|_| open(*id)) else {
+                    continue;
+                };
+                let of = |row: &ListRow| matches!(row, ListRow::Task(i) if open(*i) && m.tasks.get(*i).is_some_and(|t| routine_of(t, &name)));
+                let listed = shown.iter().filter(|r| of(r)).count();
+                let cap =
+                    if m.runs_unfolded.contains(&name.to_lowercase()) { usize::MAX } else { crate::routines::OPEN_CAP };
+                ensure!(listed <= cap, "{view:?}: {listed} open runs of {name} under {heading:?}");
+                if !shown.contains(row) {
+                    let fold = shown
+                        .iter()
+                        .any(|r| matches!(r, ListRow::RunFold(f) if f.to_lowercase() == name.to_lowercase()));
+                    ensure!(fold, "{view:?}: run {id} of {name} folded away with no fold row under {heading:?}");
+                    ensure!(m.tasks_view != view || m.next_task() != Some(*id), "⌘J lands on run {id}, folded away");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
     ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
@@ -3067,7 +3135,8 @@ fn check_cards(m: &Model) -> Result<(), String> {
     // List mode walks what is drawn: each heading, its tasks, then its cards.
     if drawn {
         let sections = m.task_sections(m.now);
-        let drawn: usize = sections.iter().map(|s| 1 + s.rows.len() + s.cards.len()).sum();
+        let folds = |s: &tasks::TaskSection| s.rows.iter().filter(|r| r.fold.is_some()).count();
+        let drawn: usize = sections.iter().map(|s| 1 + s.rows.len() + folds(s) + s.cards.len()).sum();
         let bar = m.sessions_bar();
         let elsewhere = if bar.total > 0 { 1 + bar.rows.len() } else { 0 };
         let rows = m.task_list_rows(TasksView::State, false).len();
@@ -3251,10 +3320,6 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     ensure!(books.is_sorted(), "the row's workspaces are not in the list's order: {books:?}");
     let Some(Reorder { item, to }) = m.reorder() else { return Ok(()) };
     let len = match item {
-        ReorderItem::Workbook { id } => {
-            ensure!(m.workbooks.listed().any(|book| book.id == *id), "a drag carries workbook {id}, not listed");
-            m.workbooks.listed().count()
-        }
         ReorderItem::Space { of } => {
             let shown = m.shown_spaces().iter().any(|space| space.of == *of);
             ensure!(shown && *of != Owner::Home && *to >= 1, "a drag carries space {of:?} to {to}");
@@ -3278,6 +3343,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    check_run_folds(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -4621,9 +4687,11 @@ fn check_views(m: &Model) -> Result<(), String> {
         let bar = group.bar;
         let open = bar.needs_you + bar.running + bar.later;
         ensure!(bar.done == group.done, "the bar of {:?} counts {} done of {}", group.project, bar.done, group.done);
+        // A routine's runs past its cap are counted, folded into the row after its fifth.
+        let hidden: usize = group.rows.iter().filter_map(|r| r.fold.as_ref().filter(|f| !f.open)).map(|f| f.more).sum();
         ensure!(
-            group.folded || group.rows.len() == open,
-            "{:?} lists {} open of {open}",
+            group.folded || group.rows.len() + hidden == open,
+            "{:?} lists {} open of {open}, {hidden} folded",
             group.project,
             group.rows.len()
         );
@@ -4761,7 +4829,6 @@ fn check_state(m: &Model) -> Result<(), String> {
     let _ = (m.keyboard_terminal(), m.due(m.now), m.followed_sessions(), m.compose_read(), m.needs());
     let _ = (m.workbook_rows(), m.workbook_save_refusal(), m.workbook_of_tab(), m.workbooks.offered());
     let _: Vec<Vec<String>> = m.workbooks.list.iter().map(|book| m.workbook_gone(book.id, None)).collect();
-    let _: Vec<Option<String>> = m.workbooks.list.iter().map(|book| m.workbook_add_refusal(book.id)).collect();
     let _ = m.workbook_save_all_refusal();
     // A terminal's saved history is kept, and never shown in the state: the rows count it only.
     let rows = serde_json::to_string(&m.workbook_rows()).unwrap_or_default();
@@ -5427,7 +5494,6 @@ impl Run {
                     | Action::RepoClick { .. }
                     | Action::MarkGo { .. }
                     | Action::WorkbookOpen { .. }
-                    | Action::WorkbookAddTab { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
                     | Action::TabEdit { .. }
@@ -5589,14 +5655,8 @@ impl Run {
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
-            let undone = matches!(
-                action,
-                Action::TaskUndo
-                    | Action::ListUndo
-                    | Action::WorkbookUndo
-                    | Action::WorkbookReopen { .. }
-                    | Action::DoneUndo
-            );
+            let undone =
+                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
             ensure!(
@@ -5684,14 +5744,8 @@ impl Run {
                 action,
                 Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
             );
-            let undone = matches!(
-                action,
-                Action::TaskUndo
-                    | Action::ListUndo
-                    | Action::WorkbookUndo
-                    | Action::WorkbookReopen { .. }
-                    | Action::DoneUndo
-            );
+            let undone =
+                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
                 "{origin:?}'s {action:?} bound a workspace"
@@ -6715,9 +6769,24 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    // Or a run's own `normal` verdict, read by ottospace: it is done.
+                    // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
+                    // alert speaks for it); or its `normal` clears an earlier run on its key.
+                    let key = |t: TaskId| m.tasks.get(t).and_then(|t| Some(t.verdict.as_ref()?.incident_key.clone()));
+                    let routine = |t: TaskId| m.tasks.get(t).and_then(|t| t.routine.as_ref().map(|r| r.to_lowercase()));
+                    let cleared = |t: TaskId| match task {
+                        Subject::Task(other) => {
+                            let keyed = key(t).is_some_and(|k| !k.is_empty()) && key(*other) == key(t);
+                            keyed && routine(*other).is_some() && routine(*other) == routine(t)
+                        }
+                        _ => false,
+                    };
+                    let normal = |text: &Option<String>| {
+                        text.as_deref()
+                            .and_then(crate::routines::Verdict::read)
+                            .is_some_and(|v| v.level == crate::routines::Level::Normal)
+                    };
                     let done = origin == Origin::System
-                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task);
+                        && matches!(&action, Action::RoutineVerdict { task: t, text, .. } if Subject::Task(*t) == *task || (normal(text) && cleared(*t)));
                     ensure!(
                         (user || done) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"
@@ -6807,6 +6876,12 @@ impl Run {
                 Effect::RoutineVerdictRead { task } => {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
                     ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
+                }
+                // A report is opened by the user's ask alone, the one its run wrote.
+                Effect::OpenReport { task, report } => {
+                    let asked = origin == Origin::User && matches!(action, Action::RoutineReport { .. });
+                    let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
+                    ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -7808,6 +7883,7 @@ fn code(sent: &Envelope) -> String {
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
+        ("report", "Report"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -8419,6 +8495,50 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A ⌘E pick into a waiting slot was still pending when the slot filled; the next pane opened (an
+/// explorer) took that pick as its own and ended the filled slot.
+#[test]
+fn seed_825_a_slot_filled_before_its_pick_opens_stays_a_slot() {
+    let look = |windows: &str| {
+        slot_windows(&format!(
+            "{{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{windows}],\"displays\":[{{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}}],\"frontmost\":null}}"
+        ))
+    };
+    let mut run = Run::default();
+    let steps = [
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.into(),
+        slot_make(1, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").into(),
+        Action::SlotGiveBack { pane: 1 }.into(),
+        look("").sent_by(Origin::System),
+        look("{\"pid\":0,\"window\":2,\"title\":\"w2\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}").sent_by(Origin::System),
+        Action::SetRepos { repos: vec![Repo { name: "Notes".into(), path: "/Users/me/My Notes".into(), branch: None, worktrees: vec![] }] }.sent_by(Origin::System),
+        Action::OpenPicker { axis: Axis::Right, new_tab: false, items: vec![PickItem::Window { app: "app".into(), window: 1, title: "w1".into(), pane: None, frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, subrole: "".into() }] }.sent_by(Origin::System),
+        // Its host is pending (`HostPicked`) when the slot's own window fills it.
+        Action::PickerChoose { index: Some(0) }.into(),
+        slot_hosted(1, "{\"type\":\"app\",\"window\":2,\"title\":\"w2\",\"name\":\"app\"}").sent_by(Origin::System),
+        Action::ExplorerOpen { root: Some("/Users/me/My Notes".into()), axis: Axis::Right }.into(),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    // Still the slot, its window in it; the explorer beside it.
+    assert!(run.m.slots.contains_key(&1), "the slot ended");
+    assert!(matches!(run.m.pane(1).map(|p| &p.kind), Some(Kind::App { window: 2, .. })), "the slot lost its window");
+}
+
+/// Tabs in panes turned on stacked the open conversation's new pane over the picture being
+/// annotated: annotate mode stayed on, its picture hidden.
+#[test]
+fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
+    replay(&[
+        // After the restore, tabs in panes is off.
+        restore_layout("{\"version\":1,\"selected\":0,\"tabs\":[{\"title\":\"Tab 1\",\"focused\":1,\"layout\":{\"leaf\":1},\"panes\":[{\"id\":1,\"kind\":{\"type\":\"terminal\"}}]}]}", "[]", "\"/code/app\"", false).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
+            .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
 /// next step, even a refused one, opened it.
@@ -9640,7 +9760,7 @@ fn a_tab_of_a_task_that_is_not_restored_is_a_tab_of_no_task() {
 #[test]
 fn a_list_move_by_any_i32_does_not_overflow() {
     replay(&[
-        Action::ToggleSection { section: Section::Workbook }.into(),
+        Action::ToggleSection { section: Section::Tasks }.into(),
         Action::FocusList.into(),
         Action::ListMove { delta: 1 }.into(),
         by(Origin::Socket, Action::ListMove { delta: i32::MAX }),
@@ -10641,7 +10761,7 @@ fn seed_4049_no_pane_is_dropped_out_of_a_closing_workspace() {
         by(Origin::Socket, Action::Split { axis: Axis::Right, kind: Kind::Empty }),
         Action::SpaceHide { index: None }.into(),
         Action::OpenRepo { path: "İ>y".into(), axis: Axis::Right }.into(),
-        Action::WorkbookReopen { workbook: 1 }.into(),
+        Action::WorkbookUndo.into(),
         Action::SpaceOpen { space: Owner::Workbook { id: 2 } }.into(),
         by(Origin::System, Action::RepoClick { path: "/code/canvas".into(), axis: Axis::Right }),
         Action::SpaceHide { index: None }.into(),
@@ -11747,7 +11867,6 @@ fn seed_1559_closing_the_sidebar_overlay_back_to_the_chat_hides_the_transcript()
     replay(&[
         Action::Open { kind: Kind::File { path: "/w/app/README.md".into() }, axis: Axis::Down, beside: None }.sent_by(Origin::Socket),
         Action::TaskFromLine { line: "deploy\t>Ottospace\t#x/pİ/".into(), known: Known { names: Names { agents: vec![], skills: vec!["code-review".into(), "$s\u{202e}abc\u{1b}[31m\u{1b}[31m".into()] }, paths: vec![], entries: vec!["qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(), "".into(), "/src/".into()] }, open: true }.sent_by(Origin::User),
-        Action::WorkbookAddTab { workbook: 1, cwds: vec![(3, "relative".into()), (7, "/code/canvas".into())], histories: vec![(6, History { lines: vec!["SAVEDHISTORY-0 '".into()], command: Some("SAVEDHISTORY />y\u{202e}abc$".into()), saved: 18446744073709551615 })] }.sent_by(Origin::User),
         Action::ListenToggle { id: "t2".into(), at: 60000 }.sent_by(Origin::User),
         Action::LeaveList.sent_by(Origin::User),
     ])
@@ -11841,6 +11960,26 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
         set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// With the box at an empty place's foot: the user's later line put aside over the one kept, and
+/// taken back by the new workspace's empty place in the same step. The check took it for a loss.
+#[test]
+fn seed_1104_a_later_line_put_aside_and_taken_back_in_one_step() {
+    replay(&[
+        Action::Open {
+            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        set_features(&["routines", "place_box", "ax_mode"]).sent_by(Origin::User),
+        Action::OpenCompose { text: ">app\t$deploy\tzoom\t@claude".into() }.sent_by(Origin::User),
+        Action::TabEdit { tab: None }.sent_by(Origin::User),
+        Action::OpenCompose { text: "##x#".into() }.sent_by(Origin::User),
+        Action::WorkbookNew { uid: "00000000000000a2".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

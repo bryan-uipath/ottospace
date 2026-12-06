@@ -38,8 +38,7 @@ impl Model {
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
     pub(super) fn place_box_gives_way(&self, action: &Action) -> bool {
-        let only_bar =
-            matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar | Action::WorkbookAddTab { .. });
+        let only_bar = matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar);
         let fills = matches!(action, Action::OpenPicker { .. } | Action::ExplorerOpen { .. });
         (action.for_panes() && !only_bar) || fills
     }
@@ -170,12 +169,12 @@ mod tests {
         assert!(!m.drawer_open && !m.talk.as_ref().is_some_and(|talk| talk.open));
     }
 
-    /// Adding the tab to a workbook changes only the bar: the box keeps its line.
+    /// Closing the bar changes only the bar: the box keeps its line.
     #[test]
     fn a_bar_only_action_keeps_the_line() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
         typed(&mut m, "keep");
-        assert_eq!(m.beside_box(&Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: vec![] }), Some(false));
+        assert_eq!(m.beside_box(&Action::CloseSidebar), Some(false));
     }
 }

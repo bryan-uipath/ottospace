@@ -2,7 +2,6 @@
 
 use crate::marks::MarkId;
 use crate::tasks::{Heading, TaskId};
-use crate::workbook::WorkbookId;
 
 /// What a row of the secondary bar stands for.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +13,8 @@ pub enum ListRow {
     /// A group's folder over the repositories it holds, by path. Opening it folds or unfolds them.
     RepoGroup(String),
     Task(TaskId),
+    /// The fold row of a routine's open runs past the cap, by the routine's name. Opening it folds or unfolds them.
+    RunFold(String),
     /// A heading of the Tasks section. Opening it folds or unfolds it.
     Heading(Heading),
     /// A project of the Project view (`None`: no project), and its "Done" line. Opening one folds or unfolds it.
@@ -22,9 +23,6 @@ pub enum ListRow {
     /// A session no task has adopted, by runner and id.
     Session(String, String),
     Mark(MarkId),
-    Workbook(WorkbookId),
-    /// A tab of an unfolded workbook, by its place in the workbook.
-    WorkbookTab(WorkbookId, usize),
     /// A meeting of the Calendar section, by its id. Opening it joins it.
     Meeting(u64),
     /// A project of the Projects section, by its path.

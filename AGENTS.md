@@ -176,6 +176,7 @@ Design note: `docs/ai/attention/plan.md`.
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
+  `counts.report_opens` (test runs only) counts the HTML reports the user's ▤ opened (`Effect::OpenReport`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
   of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
@@ -574,10 +575,17 @@ Design note: `docs/ai/attention/plan.md`.
   A stacked pull request lands after its base, retargeted to `main`. A conflict it may resolve is
   trivial: one side adds what the other left alone (keep both), a union that is plain, or a name the
   base added that the pull request retires; it builds what it touched, pushes the merge (never a
-  force-push) and notes each resolution in the body. On red, or any other conflict, it removes the
+  force-push) and notes each resolution in the body. A title `pr-title.yml` fails it rewrites as
+  `type(area): summary`, keeping its words. On red, or any other conflict, it removes the
   label and says why in a comment, never fixing code. A pull request no lander has taken, or one a
   lander sent back, is its author's to validate and merge, as above: the author removes the label
   first.
+- **Dependabot's pull requests** are the lander's too, with no xreview, evidence or smoke run: it
+  merges one once its checks are green and what Linux CI does not build is built. A GitHub Action:
+  its checks alone. A crate the shell or `ottospace-mac` uses: `cargo build -p ottospace --locked`
+  and `cargo test -p ottospace --bins` on it merged with `main`, said in a comment. `cef`: only with
+  `scripts/web-bundle`'s archive name and SHA-1 moved to that CEF version; Dependabot's alone waits
+  for a person. It never pushes to Dependabot's branch.
 - The lander also removes merged worktrees: a branch whose pull request merged at the worktree's
   head, clean, not locked, not in use by a process or a live session; `git worktree remove` and
   `git branch -d`, never forced.
@@ -653,7 +661,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
 - `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
-  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds what
+  is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`. `--release` builds what
   `build-web.yml` and `release.yml` zip.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 

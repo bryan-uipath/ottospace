@@ -638,7 +638,6 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
-    Workbook,
     Tasks,
     Repos,
     Marks,
@@ -658,12 +657,7 @@ impl Section {
         match self {
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
-            Section::Projects
-            | Section::Marks
-            | Section::Workbook
-            | Section::Tasks
-            | Section::Repos
-            | Section::Calendar => None,
+            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
 }
@@ -726,8 +720,7 @@ pub enum Action {
         pane: PaneId,
         axis: Axis,
     },
-    /// The user carries a row of the Workspaces section, a space's item on the top row, or a
-    /// repository's name in the Repos section, over place `to` among them: a drag starts or goes on (`Model::reorder`). The user's alone.
+    /// The user carries a space's item on the top row, or a repository's name in the Repos section, over place `to` among them: a drag starts or goes on (`Model::reorder`). The user's alone.
     ReorderOver {
         item: reorder::ReorderItem,
         to: usize,
@@ -1929,17 +1922,11 @@ pub enum Action {
         cwds: Vec<(PaneId, String)>,
         histories: Vec<(PaneId, History)>,
     },
-    /// + on the top row or in the section: a new workbook of no tab, "Workspace 2" (the lowest
+    /// + on the top row: a new workbook of no tab, "Workspace 2" (the lowest
     /// number free), its space after the selected one with one empty tab, selected. It takes
     /// and records no tab. `uid`: its file's name, made up by the shell.
     WorkbookNew {
         uid: String,
-    },
-    /// Add the tab on show to a workbook, or update it there.
-    WorkbookAddTab {
-        workbook: WorkbookId,
-        cwds: Vec<(PaneId, String)>,
-        histories: Vec<(PaneId, History)>,
     },
     /// Save the tabs on the bar as one new workbook.
     WorkbookSaveAll {
@@ -1972,10 +1959,6 @@ pub enum Action {
         workbook: WorkbookId,
         tab: Option<usize>,
     },
-    /// List a workbook's tabs under its row, or stop.
-    WorkbookFold {
-        workbook: WorkbookId,
-    },
     /// Keep a temporary workspace: its file is written, and closing it no longer discards it.
     /// The user's alone.
     WorkbookKeep {
@@ -1983,11 +1966,6 @@ pub enum Action {
     },
     /// Take the last delete or update of a workbook back, or a temporary one's close.
     WorkbookUndo,
-    /// The user's Undo on a closing temporary workspace's row: back on the row, selected, as it was.
-    /// Each closing one keeps its own until its time is up, whatever the toast offers since.
-    WorkbookReopen {
-        workbook: WorkbookId,
-    },
     /// … on a row of the bar: its menu (`row_menu`). On the row whose menu is open: close it.
     /// `dots`: where the … is drawn. `keys`: a key or a label opened it, so the keys are on its
     /// first item; a click's are on none.
@@ -2500,6 +2478,15 @@ pub enum Action {
     RoutineOpen {
         name: String,
     },
+    /// Unfold the open runs of the routine `name` past `crate::routines::OPEN_CAP`, or fold them again.
+    RoutineFold {
+        name: String,
+    },
+    /// Open the report the routine `name`'s latest run that wrote one wrote (`Task::report`), done
+    /// or not. Only the user's.
+    RoutineReport {
+        name: String,
+    },
     /// Arm the listed cron routine `name` as its file is now (`on`): it fires by itself while the
     /// file stays so. Or disarm it. Only the user's.
     RoutineArm {
@@ -2524,10 +2511,12 @@ pub enum Action {
     /// may, to arm a file of its own). The arms in memory are written back. The shell's alone.
     RoutineArmsChanged,
     /// Routine run `task`'s turn ended (`Effect::RoutineVerdictRead`): its `$OTTO_VERDICT` file's
-    /// text (none: no file, or too large). The core reads it (`Model::routine_verdict`). The shell's alone.
+    /// text (none: no file, or too large), and the report found in its folder. The core reads it
+    /// (`Model::routine_verdict`). The shell's alone.
     RoutineVerdict {
         task: TaskId,
         text: Option<String>,
+        report: Option<crate::routines::Report>,
     },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
@@ -3080,6 +3069,7 @@ impl Action {
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineOpen { .. }
+                | Action::RoutineReport { .. }
                 | Action::ViewerEdit { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
@@ -3107,7 +3097,6 @@ impl Action {
                 | Action::CaptureBack
                 | Action::WorkbookSave { .. }
                 | Action::WorkbookNew { .. }
-                | Action::WorkbookAddTab { .. }
                 | Action::WorkbookSaveAll { .. }
                 | Action::WorkbookOpen { .. }
                 | Action::WorkbookEdit { .. }
@@ -3313,6 +3302,7 @@ impl Action {
             | Action::ComposeComplete
             | Action::ComposeSubmit { .. }
             | Action::ToggleGroup { .. }
+            | Action::RoutineFold { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
             | Action::SessionWork { .. }
@@ -3400,10 +3390,8 @@ impl Action {
             | Action::SettingsRead { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookAddTab { .. }
             | Action::WorkbookOpen { .. }
             | Action::WorkbookRemove { .. }
-            | Action::WorkbookFold { .. }
             | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
@@ -3411,7 +3399,6 @@ impl Action {
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
             | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. }
             | Action::QuickPill { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -3548,6 +3535,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineReport { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -3655,6 +3643,8 @@ impl Action {
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineReport { .. }
+            | Action::RoutineFold { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -3702,7 +3692,6 @@ impl Action {
                 section:
                     Section::Projects
                     | Section::Marks
-                            | Section::Workbook
                     | Section::Tasks
                     | Section::Repos
                     | Section::Calendar,
@@ -4018,13 +4007,11 @@ impl Action {
             | Action::UnfilledOpen { .. }
             | Action::WorkbookSave { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookAddTab { .. }
             | Action::WorkbookSaveAll { .. }
             | Action::WorkbookOpen { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
             | Action::WorkbookRemove { .. }
-            | Action::WorkbookFold { .. }
             | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
@@ -4032,7 +4019,6 @@ impl Action {
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
             | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. }
             | Action::SetAgents { .. }
             | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
@@ -4158,6 +4144,19 @@ impl From<Action> for Envelope {
 }
 
 /// Where a listed task goes in the Tasks section.
+/// The runs a routine's cap folds away, and each fold row after the run it follows (`Model::run_folds`).
+#[derive(Default)]
+struct RunFolds {
+    hidden: Vec<TaskId>,
+    rows: Vec<(TaskId, tasks::RunFold)>,
+}
+
+impl RunFolds {
+    fn fold(&self, id: TaskId) -> Option<tasks::RunFold> {
+        self.rows.iter().find(|(after, _)| *after == id).map(|(_, fold)| fold.clone())
+    }
+}
+
 struct TaskPlace<'a> {
     heading: Heading,
     group: tasks::Group,
@@ -4423,6 +4422,12 @@ pub enum Effect {
     /// most `routines::MAX_VERDICT` bytes, opened plain, and answer `RoutineVerdict`.
     RoutineVerdictRead {
         task: TaskId,
+    },
+    /// Open run `task`'s report, re-checked as `RoutineVerdictRead` reads: Markdown in a viewer
+    /// beside the focused pane (`OpenFile`, as the user's), HTML in the browser.
+    OpenReport {
+        task: TaskId,
+        report: crate::routines::Report,
     },
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
@@ -5093,6 +5098,9 @@ pub struct Model {
     /// Projects of the Project view that are folded, and those whose "Done" line is open.
     pub folded_projects: Vec<Option<String>>,
     pub open_done: Vec<Option<String>>,
+    /// Routines whose open runs past `crate::routines::OPEN_CAP` are unfolded, by lower-case name. Not kept between runs.
+    #[serde(skip)]
+    pub runs_unfolded: Vec<String>,
     /// The offer to take back a snooze, hold or dismiss made with the mouse, while it shows.
     /// In the snapshot it is `tasks_bar.undo`: `notice` there is the status bar's.
     #[serde(skip)]
@@ -5551,6 +5559,7 @@ impl Default for Model {
             tasks_view: TasksView::State,
             folded_projects: Vec::new(),
             open_done: Vec::new(),
+            runs_unfolded: Vec::new(),
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
@@ -6046,6 +6055,7 @@ impl Model {
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineReport { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
@@ -6113,7 +6123,6 @@ impl Model {
             Action::SpaceOpen { space: Owner::Workbook { .. } }
             | Action::WorkbookSave { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookAddTab { .. }
             | Action::WorkbookSaveAll { .. }
             | Action::WorkbookOpen { .. }
             | Action::WorkbookEdit { .. }
@@ -6123,15 +6132,9 @@ impl Model {
             | Action::RowMenuMove { .. }
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
-            | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. } => Some(workbook::USERS_ALONE),
+            | Action::WorkbookUndo => Some(workbook::USERS_ALONE),
             // Only the shell says where the menu's … is drawn.
             Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
-            Action::ListChoose { .. } | Action::ListDismiss | Action::ListUndo | Action::ListMarkEdit { .. }
-                if self.sidebar == Some(Section::Workbook) =>
-            {
-                Some(workbook::USERS_ALONE)
-            }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -6618,7 +6621,7 @@ impl Model {
             return Some(true);
         }
         match action {
-            Action::ToggleSection { .. } | Action::CloseSidebar | Action::WorkbookAddTab { .. } => Some(false),
+            Action::ToggleSection { .. } | Action::CloseSidebar => Some(false),
             // The user's editor has the line: there is none to put aside until it is back.
             _ if self.edits_compose() => None,
             // A change of space keeps the box open, pinned where it was opened (`compose_space`).
@@ -6773,6 +6776,10 @@ impl Model {
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         self.settle_talk_pane(&mut effects);
+        // Its pane may now hide the picture being annotated, which ends the markup (seed 296).
+        if self.annotated().is_some() {
+            self.settle_capture(&mut effects);
+        }
         self.settle_place_box(origin, &mut effects);
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
@@ -8103,6 +8110,15 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
+            // Only a routine with a run is unfolded: a made-up name keeps nothing.
+            Action::RoutineFold { name } => {
+                let key = name.to_lowercase();
+                match self.runs_unfolded.iter().position(|n| *n == key) {
+                    Some(at) => drop(self.runs_unfolded.remove(at)),
+                    None if self.tasks.list.iter().any(|t| routine_of(t, &name)) => self.runs_unfolded.push(key),
+                    None => {}
+                }
+            }
             Action::ToggleGroup { heading } => {
                 let open = !self.collapsed.contains(&heading);
                 self.collapsed.retain(|h| *h != heading);
@@ -8173,6 +8189,8 @@ impl Model {
                 }
                 // The selection stays on the heading: the same key unfolds it again.
                 Some(ListRow::Heading(heading)) => self.act(Action::ToggleGroup { heading }, effects),
+                // The selection follows the fold row (`update`): unfolded, it moves past the runs it shows.
+                Some(ListRow::RunFold(name)) => self.act(Action::RoutineFold { name }, effects),
                 Some(ListRow::Project(project)) => self.act(Action::ToggleProject { project, done: false }, effects),
                 Some(ListRow::ProjectDone(project)) => self.act(Action::ToggleProject { project, done: true }, effects),
                 // The user's ↵ is a click: its conversation. A client's: the pane it runs in, if known.
@@ -8185,8 +8203,6 @@ impl Model {
                     }
                 }
                 Some(ListRow::Mark(id)) => self.mark_go(id, axis, effects),
-                Some(ListRow::Workbook(id)) => self.workbook_open(id, None, self.home.clone(), effects),
-                Some(ListRow::WorkbookTab(id, at)) => self.workbook_open(id, Some(at), self.home.clone(), effects),
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
@@ -8217,10 +8233,6 @@ impl Model {
                 // On a mark's row the same key removes the mark.
                 if let Some(id) = self.selected_mark() {
                     self.mark_remove(id);
-                }
-                // On a workbook's row it deletes the workbook; on one of its tabs, that tab.
-                if let Some((id, tab)) = self.selected_workbook() {
-                    self.workbook_remove(id, tab);
                 }
             }
             Action::OpenPicker { axis, new_tab, items } => {
@@ -8737,7 +8749,6 @@ impl Model {
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
             Action::MarkUndo => self.mark_undo(),
             Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
-            Action::ListUndo if self.sidebar == Some(Section::Workbook) => self.workbook_undo(effects),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
@@ -8780,10 +8791,6 @@ impl Model {
                 if let Some(id) = self.selected_mark() {
                     self.mark_edit(id, field);
                 }
-                // A workbook has a name and no letter, and so has each of its tabs.
-                if let Some((id, tab)) = self.selected_workbook().filter(|_| field == marks::Field::Name) {
-                    self.workbook_edit(id, tab);
-                }
             }
             Action::RestoreWorkbooks { workbooks } => self.restore_workbooks(workbooks),
             Action::RestoreLayout { layout, gone, home, launch } => {
@@ -8819,9 +8826,6 @@ impl Model {
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookSave { uid, cwds, histories } => self.workbook_save(uid, (&cwds, &histories), effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
-            Action::WorkbookAddTab { workbook, cwds, histories } => {
-                self.workbook_add_tab(workbook, (&cwds, &histories))
-            }
             Action::WorkbookSaveAll { uid, cwds, histories } => {
                 self.workbook_save_all(uid, (&cwds, &histories), effects)
             }
@@ -8829,7 +8833,6 @@ impl Model {
             Action::WorkbookEdit { workbook, tab } => self.workbook_edit(workbook, tab),
             Action::TabEdit { tab } => self.tab_edit(tab),
             Action::WorkbookRemove { workbook, tab } => self.workbook_remove(workbook, tab),
-            Action::WorkbookFold { workbook } => self.workbook_fold(workbook),
             Action::WorkbookKeep { workbook } => self.workbook_keep(workbook),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             Action::RowMenuDrawn { dots } => self.row_menu_drawn(dots),
@@ -8837,7 +8840,6 @@ impl Model {
             Action::RowMenuChoose { index } => self.row_menu_choose(index, effects),
             Action::RowMenuClose => self.row_menu = None,
             Action::WorkbookUndo => self.workbook_undo(effects),
-            Action::WorkbookReopen { workbook } => self.workbook_reopen(workbook, effects),
             Action::ListReorder { delta } => match self.selected_mark() {
                 // The selection goes with the mark.
                 Some(id) => {
@@ -9304,7 +9306,9 @@ impl Model {
             }
             // The shell's read alone: a key or click of the user's is none.
             Action::RoutineVerdict { .. } if self.by_user => {}
-            Action::RoutineVerdict { task, text } => self.routine_verdict(task, text.as_deref(), effects),
+            Action::RoutineVerdict { task, text, report } => {
+                self.routine_verdict(task, text.as_deref(), report, effects)
+            }
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
@@ -9312,6 +9316,15 @@ impl Model {
                     self.talk_to(Subject::Task(id), false, effects);
                 }
             }
+            // A done run's too: reading its report takes nothing up again.
+            // A viewer of it in the focused tab already: focused, not a second one.
+            Action::RoutineReport { name } => match self.routine_report(&name) {
+                Some((task, report)) => match self.report_viewer(task, report) {
+                    Some(id) => self.focus(id, effects),
+                    None => effects.push(Effect::OpenReport { task, report }),
+                },
+                None => {}
+            },
             Action::SetCalendar { on, notify, links_only, hide_free, colors } => {
                 (self.calendar.on, self.calendar.notify, self.calendar.links_only) = (on, notify, links_only);
                 self.calendar.options(hide_free, colors);
@@ -10841,18 +10854,78 @@ impl Model {
     /// Run `id`'s verdict file as its turn ended, kept on it (`Task::verdict`): `normal`, done and
     /// out of the inbox; `critical` or `immediate`, it needs the user at P2 or P1; none valid, it
     /// needs the user, unassessed. Only while it still needs the user and was not put away.
-    fn routine_verdict(&mut self, id: TaskId, text: Option<&str>, effects: &mut Vec<Effect>) {
+    fn routine_verdict(
+        &mut self,
+        id: TaskId,
+        text: Option<&str>,
+        report: Option<crate::routines::Report>,
+        effects: &mut Vec<Effect>,
+    ) {
         use crate::routines::{Level, Verdict};
         let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
         if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
             return;
         }
-        let verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
-        let normal = verdict.level == Level::Normal;
-        self.tasks.set_verdict(id, verdict);
+        self.tasks.set_report(id, report);
+        // A later turn that wrote none (a reply to the user) says nothing new: its verdict stays.
+        if text.is_none() && self.tasks.get(id).is_some_and(|t| t.verdict.is_some()) {
+            return;
+        }
+        let mut verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
+        let (level, normal) = (verdict.level, verdict.level == Level::Normal);
+        let earlier = self.open_incident(id, &verdict.incident_key);
+        self.tasks.set_verdict(id, verdict.clone());
         if normal {
+            // `normal` on the key clears it: not a run the user is at work in.
+            for (prev, _) in earlier {
+                if !self.run_at_work(prev) {
+                    self.verdict_done(prev, effects);
+                }
+            }
+            self.verdict_done(id, effects);
+        } else if let Some(&(prev, before)) = earlier.first() {
+            // One open task a key, the first: it says the highest level since, put away as the
+            // user left it unless higher; this run is done.
+            match level.rank().cmp(&before.rank()) {
+                std::cmp::Ordering::Greater => self.bring_back(prev),
+                std::cmp::Ordering::Less => verdict.level = before,
+                std::cmp::Ordering::Equal => {}
+            }
+            self.tasks.set_verdict(prev, verdict);
             self.verdict_done(id, effects);
         }
+    }
+
+    /// Run `id`'s agent runs, or a start or resume of it is on its way.
+    fn run_at_work(&self, id: TaskId) -> bool {
+        let run = Subject::Task(id);
+        self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
+    }
+
+    /// Run `prev`, put away (snoozed, dismissed, held, Later), back in the inbox: a higher level.
+    fn bring_back(&mut self, prev: TaskId) {
+        self.finish.snoozed.retain(|snooze| snooze.task != prev);
+        self.finish.away.retain(|task| *task != prev);
+        self.tasks.show(prev);
+        if self.tasks.get(prev).is_some_and(|t| t.state == State::Parked) {
+            self.tasks.set_state(prev, State::NeedsYou);
+        }
+    }
+
+    /// The open runs of run `id`'s routine on incident `key` (none: no key), oldest first, with
+    /// their levels.
+    fn open_incident(&self, id: TaskId, key: &str) -> Vec<(TaskId, crate::routines::Level)> {
+        let routine = self.tasks.get(id).and_then(|t| t.routine.clone()).filter(|_| !key.is_empty());
+        let Some(routine) = routine else { return Vec::new() };
+        let same = |t: &&Task| {
+            // Put away (dismissed, snoozed, held), still open.
+            let open = !matches!(t.state, State::Done | State::Cleaned);
+            t.id != id && open && routine_of(t, &routine)
+        };
+        let keyed = |t: &Task| Some((t.id, t.verdict.as_ref().filter(|v| v.incident_key == key)?.level));
+        let mut runs: Vec<_> = self.tasks.list.iter().filter(same).filter_map(keyed).collect();
+        runs.sort_unstable_by_key(|(id, _)| *id);
+        runs
     }
 
     /// `routines.json` as the model holds it.
@@ -10943,10 +11016,7 @@ impl Model {
     /// A run of the routine `name` can be stopped: its agent runs, or a resume of it is on its way.
     /// Its row offers ■ then, ▶ otherwise.
     pub fn routine_stoppable(&self, name: &str) -> bool {
-        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
-            let run = Subject::Task(task.id);
-            self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&task.id)
-        })
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| self.run_at_work(task.id))
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -10954,11 +11024,26 @@ impl Model {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
     }
 
+    /// The routine `name`'s latest run that wrote a report, and which: one at work hides none.
+    pub fn routine_report(&self, name: &str) -> Option<(TaskId, crate::routines::Report)> {
+        let runs = self.tasks.list.iter().filter(|task| routine_of(task, name));
+        runs.filter_map(|task| Some((task.id, task.report?))).max_by_key(|(id, _)| *id)
+    }
+
+    /// A viewer in the focused tab of run `task`'s Markdown report (`<runs>/<run_folder>/report.md`).
+    fn report_viewer(&self, task: TaskId, report: crate::routines::Report) -> Option<PaneId> {
+        let run = self.tasks.get(task).filter(|_| report == crate::routines::Report::Markdown)?;
+        let file = format!("/{}/report.md", crate::routines::run_folder(run));
+        let tab = self.tab_of(self.focused?)?;
+        let shows = |pane: &&Pane| matches!(&pane.kind, Kind::File { path } if path.ends_with(&file));
+        self.panes.iter().filter(shows).map(|pane| pane.id).find(|id| self.tab_of(*id) == Some(tab))
+    }
+
     /// The routine `name`'s latest run, as its row says it.
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
         let run = |task: &Task| {
             let level = task.verdict.as_ref().map(|verdict| verdict.level);
-            crate::routines::Run { task: task.id, state: task.state, level }
+            crate::routines::Run { task: task.id, state: task.state, level, report: task.report }
         };
         self.routine_last(name).map(run)
     }
@@ -11407,6 +11492,55 @@ impl Model {
         places
     }
 
+    /// The cap of open runs per routine and group (a heading or project) over tasks in drawn order,
+    /// `Some(group)` while open: the runs folded away, and each fold row with the run it follows
+    /// (the last shown, in the same group). None with routines off: every task shows.
+    fn run_folds<'a>(&self, order: impl IntoIterator<Item = (Option<usize>, &'a Task)>) -> RunFolds {
+        let mut runs: Vec<((usize, String), &str, Vec<TaskId>)> = Vec::new();
+        if !self.features.on(Feature::Routines) {
+            return RunFolds::default();
+        }
+        for (group, task) in order {
+            let (Some(group), Some(name)) = (group, task.routine.as_deref()) else { continue };
+            let key = (group, name.to_lowercase());
+            match runs.iter_mut().find(|(k, ..)| *k == key) {
+                Some((.., ids)) => ids.push(task.id),
+                None => runs.push((key, name, vec![task.id])),
+            }
+        }
+        let mut folds = RunFolds::default();
+        for ((_, key), name, ids) in runs.into_iter().filter(|(.., ids)| ids.len() > crate::routines::OPEN_CAP) {
+            let open = self.runs_unfolded.contains(&key);
+            let more = ids.len() - crate::routines::OPEN_CAP;
+            if !open {
+                folds.hidden.extend(&ids[crate::routines::OPEN_CAP..]);
+            }
+            let after = if open { ids[ids.len() - 1] } else { ids[crate::routines::OPEN_CAP - 1] };
+            folds.rows.push((after, tasks::RunFold { routine: name.to_string(), more, open }));
+        }
+        folds
+    }
+
+    /// A State view place counts toward its routine's cap under its heading: Needs you or Running, not snoozed.
+    fn run_folds_of(&self, places: &[TaskPlace]) -> RunFolds {
+        let open = |p: &TaskPlace| {
+            let counts = matches!(p.heading, Heading::NeedsYou | Heading::Running) && !self.snoozed(p.task.id);
+            counts.then_some(p.heading as usize)
+        };
+        self.run_folds(places.iter().map(|p| (open(p), p.task)))
+    }
+
+    /// The runs folded away in the view on show (`next_task` skips them).
+    pub(crate) fn runs_hidden(&self) -> Vec<TaskId> {
+        match self.tasks_view {
+            TasksView::State => self.run_folds_of(&self.task_places()).hidden,
+            TasksView::Project => {
+                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
+                self.project_folds(&groups).hidden
+            }
+        }
+    }
+
     /// How many tabs and panes a task's space has.
     fn task_open(&self, id: TaskId) -> (usize, usize) {
         let panes = self.tab_panes();
@@ -11447,25 +11581,41 @@ impl Model {
         });
         let pending: Vec<tasks::Pending> = pending.collect();
         let needs = self.needs_line(task.id).is_some();
-        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, worktree, pending, more, needs }
+        TaskRow {
+            live,
+            thinking,
+            shimmer,
+            id: task.id,
+            group,
+            current,
+            fact,
+            worktree,
+            pending,
+            more,
+            needs,
+            fold: None,
+        }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Snoozed, Later (captured and
     /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
         let mut sections: Vec<TaskSection> = Vec::new();
-        for TaskPlace { heading, group, task } in self.task_places() {
+        let places = self.task_places();
+        let folds = self.run_folds_of(&places);
+        for TaskPlace { heading, group, task } in places {
             if sections.last().is_none_or(|s| s.heading != heading) {
                 let collapsed = self.collapsed.contains(&heading);
                 sections.push(TaskSection { heading, count: 0, collapsed, rows: Vec::new(), cards: Vec::new() });
             }
             let Some(section) = sections.last_mut() else { continue };
             section.count += 1;
-            if !section.collapsed {
+            if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
                     row.fact = Some(tasks::back(task.snoozed_until, now));
                 }
+                row.fold = folds.fold(task.id);
                 section.rows.push(row);
             }
         }
@@ -11503,11 +11653,17 @@ impl Model {
     /// then the tasks of neither (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
     pub fn project_groups(&self, now: u64) -> Vec<ProjectGroup> {
         let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
-        let row = |(group, task): &(tasks::Group, &Task)| self.task_row(task, *group, now);
+        let folds = self.project_folds(&groups);
+        let row = |(group, task): &(tasks::Group, &Task)| {
+            let mut row = self.task_row(task, *group, now);
+            row.fold = folds.fold(task.id);
+            row
+        };
         groups
             .into_iter()
             .map(|(project, places)| {
-                let (done, open): (Vec<_>, Vec<_>) = places.iter().partition(|(g, _)| *g == tasks::Group::Done);
+                let shown = places.iter().filter(|(_, task)| !folds.hidden.contains(&task.id));
+                let (done, open): (Vec<_>, Vec<_>) = shown.partition(|(g, _)| *g == tasks::Group::Done);
                 let folded = self.folded_projects.contains(&project);
                 let done_open = self.open_done.contains(&project);
                 ProjectGroup {
@@ -11521,6 +11677,15 @@ impl Model {
                 }
             })
             .collect()
+    }
+
+    /// The Project view's cap, within each project: a run counts while it needs you or runs, not snoozed.
+    fn project_folds(&self, groups: &[(Option<String>, Vec<(tasks::Group, &Task)>)]) -> RunFolds {
+        let open = |(group, task): &(tasks::Group, &Task)| {
+            matches!(group, tasks::Group::NeedsYou | tasks::Group::Running) && !self.snoozed(task.id)
+        };
+        let places = groups.iter().enumerate().flat_map(|(at, (_, places))| places.iter().map(move |p| (at, p)));
+        self.run_folds(places.map(|(at, p)| (open(p).then_some(at), p.1)))
     }
 
     /// The footer of the Tasks section: of the day that started at `day` (the shell's local
@@ -12154,17 +12319,6 @@ impl Model {
                 self.routines.ordered().into_iter().map(row).collect()
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
-            // Each workbook, and the tabs of an unfolded one under it.
-            Some(Section::Workbook) => {
-                let mut rows = Vec::new();
-                for book in self.workbooks.listed() {
-                    rows.push(ListRow::Workbook(book.id));
-                    if self.workbooks.unfolded(book.id) {
-                        rows.extend((0..book.tabs.len()).map(|at| ListRow::WorkbookTab(book.id, at)));
-                    }
-                }
-                rows
-            }
             None => Vec::new(),
         }
     }
@@ -12179,12 +12333,15 @@ impl Model {
         let mut rows: Vec<ListRow> = Vec::new();
         match view {
             TasksView::State => {
-                for place in self.task_places() {
+                let places = self.task_places();
+                let folds = if unfolded { RunFolds::default() } else { self.run_folds_of(&places) };
+                for place in &places {
                     if rows.iter().all(|row| *row != ListRow::Heading(place.heading)) {
                         rows.push(ListRow::Heading(place.heading));
                     }
-                    if !collapsed(&place.heading) {
+                    if !collapsed(&place.heading) && !folds.hidden.contains(&place.task.id) {
                         rows.push(ListRow::Task(place.task.id));
+                        rows.extend(folds.fold(place.task.id).map(|fold| ListRow::RunFold(fold.routine)));
                     }
                 }
                 // Each terminal session after the tasks of its heading, as `task_sections` draws it.
@@ -12205,13 +12362,18 @@ impl Model {
                 }
             }
             TasksView::Project => {
-                for (project, places) in tasks::by_project(self.tasks.inbox(), |task| self.task_project(task)) {
+                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
+                let folds = if unfolded { RunFolds::default() } else { self.project_folds(&groups) };
+                for (project, places) in groups {
                     rows.push(ListRow::Project(project.clone()));
                     if folded(&project) {
                         continue;
                     }
                     let done = |(group, _): &&(tasks::Group, &Task)| *group == tasks::Group::Done;
-                    rows.extend(places.iter().filter(|p| !done(p)).map(|(_, task)| ListRow::Task(task.id)));
+                    for (_, task) in places.iter().filter(|p| !done(p) && !folds.hidden.contains(&p.1.id)) {
+                        rows.push(ListRow::Task(task.id));
+                        rows.extend(folds.fold(task.id).map(|fold| ListRow::RunFold(fold.routine)));
+                    }
                     if places.iter().any(|p| done(&p)) {
                         rows.push(ListRow::ProjectDone(project.clone()));
                         if done_open(&project) {
@@ -12246,8 +12408,9 @@ impl Model {
         self.leave_visual(effects);
         let target = beside.or(self.focused);
         // What the user picked into a slot that waits: its pane takes it, and the slot ends unless
-        // it is a window of the slot's own app.
-        if let Some(slot) = self.slot_pick.take().filter(|slot| self.by_user && target == Some(*slot)) {
+        // it is a window of the slot's own app. One filled meanwhile waits no more: the pick is stale.
+        let pick = self.slot_pick.take().filter(|slot| self.by_user && target == Some(*slot));
+        if let Some(slot) = pick.filter(|slot| self.pane(*slot).is_some_and(|p| matches!(p.kind, Kind::Slot { .. }))) {
             self.slot_picked(slot, &kind);
         }
         let empty = target.filter(|t| self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
@@ -13627,14 +13790,12 @@ mod tests {
         Action::UnfilledOpen { .. },
         Action::WorkbookSave { .. },
         Action::WorkbookNew { .. },
-        Action::WorkbookAddTab { .. },
         Action::WorkbookSaveAll { .. },
         Action::WorkbookOpen { .. },
         Action::WorkbookEdit { .. },
         Action::TabEdit { .. },
         Action::WorkbookRemove { .. },
         Action::WorkbookUndo,
-        Action::WorkbookReopen { .. },
         Action::SetAgents { .. },
         Action::TaskTalk { .. },
         Action::TaskCard { .. },
@@ -13677,6 +13838,8 @@ mod tests {
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
+        Action::RoutineReport { .. },
+        Action::RoutineFold { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
@@ -13756,7 +13919,6 @@ mod tests {
         Action::EditorOpen,
         Action::EditorKeys { .. },
         Action::EditorDone { .. },
-        Action::WorkbookFold { .. },
         Action::WorkbookKeep { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
@@ -13853,7 +14015,7 @@ mod tests {
             Action::DividerDrag { pane: 1, axis: Right, ratio: 0.3 },
             Action::DividerHold { pane: 1, axis: Right },
             Action::DividerEven { pane: 1, axis: Right },
-            Action::ReorderOver { item: reorder::ReorderItem::Workbook { id: 1 }, to: 0 },
+            Action::ReorderOver { item: reorder::ReorderItem::Space { of: Owner::Workbook { id: 1 } }, to: 0 },
             Action::ReorderDrop,
             Action::ReorderCancel,
             Action::SwapDir { dir: Dir::Left },
@@ -13861,7 +14023,7 @@ mod tests {
             Action::Equalize,
             Action::Enter { pane: 1 },
             Action::Leave,
-            Action::ToggleSection { section: Section::Workbook },
+            Action::ToggleSection { section: Section::Tasks },
             Action::CloseSidebar,
             Action::OpenPicker { axis: Right, new_tab: false, items: Vec::new() },
             Action::NewTab,
@@ -14129,21 +14291,18 @@ mod tests {
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookSave { uid: text(), cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookNew { uid: text() },
-            Action::WorkbookAddTab { workbook: 1, cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookSaveAll { uid: text(), cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookOpen { workbook: 1, tab: None, home: None },
             Action::WorkbookEdit { workbook: 1, tab: None },
             Action::TabEdit { tab: None },
             Action::WorkbookRemove { workbook: 1, tab: None },
-            Action::WorkbookFold { workbook: 1 },
             Action::WorkbookKeep { workbook: 1 },
-            Action::RowMenu { row: ListRow::Workbook(1).into(), dots: None, keys: true },
+            Action::RowMenu { row: ListRow::Task(1).into(), dots: None, keys: true },
             Action::RowMenuDrawn { dots: None },
             Action::RowMenuMove { delta: 1 },
             Action::RowMenuChoose { index: None },
             Action::RowMenuClose,
             Action::WorkbookUndo,
-            Action::WorkbookReopen { workbook: 1 },
             Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: None, shows: View::Native },
             Action::TaskTalk { id: 1 },
             Action::TaskCard { id: 1, ticket: Some(1) },
@@ -14186,12 +14345,14 @@ mod tests {
             Action::SetSavedAgents { saved: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineReport { name: "ci".into() },
+            Action::RoutineFold { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::RoutineArmsChanged,
-            Action::RoutineVerdict { task: 1, text: None },
+            Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14503,14 +14664,12 @@ mod tests {
             action,
             Action::WorkbookSave { .. }
                 | Action::WorkbookNew { .. }
-                | Action::WorkbookAddTab { .. }
                 | Action::WorkbookSaveAll { .. }
                 | Action::WorkbookOpen { .. }
                 | Action::WorkbookEdit { .. }
                 | Action::WorkbookRemove { .. }
                 | Action::WorkbookKeep { .. }
                 | Action::WorkbookUndo
-                | Action::WorkbookReopen { .. }
                 | Action::RowMenu { .. }
                 | Action::RowMenuMove { .. }
                 | Action::RowMenuChoose { .. }
@@ -14925,6 +15084,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
+                    | Action::RoutineReport { .. }
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
@@ -15340,11 +15500,11 @@ mod tests {
     fn rail_buttons_switch_sections_and_the_open_one_closes_the_bar() {
         let mut m = Model::default();
         assert_eq!(m.sidebar, None);
-        m.update(Action::ToggleSection { section: Section::Workbook });
-        assert_eq!(m.sidebar, Some(Section::Workbook));
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(m.sidebar, Some(Section::Tasks));
-        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::ToggleSection { section: Section::Marks });
+        assert_eq!(m.sidebar, Some(Section::Marks));
+        m.update(Action::ToggleSection { section: Section::Marks });
         assert_eq!(m.sidebar, None);
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::CloseSidebar);
@@ -15356,7 +15516,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Enter { pane: 1 });
-        assert_eq!(m.update(Action::ToggleSection { section: Section::Workbook }), [Effect::Parked(1)]);
+        assert_eq!(m.update(Action::ToggleSection { section: Section::Tasks }), [Effect::Parked(1)]);
         // The user's opening gives its list the keyboard.
         assert_eq!(m.mode(), Mode::List);
     }
@@ -15449,7 +15609,7 @@ mod tests {
             Action::Split { axis: Right, kind: Kind::Terminal },
             Action::FocusDir { dir: Dir::Left },
             Action::Enter { pane: 1 },
-            Action::ToggleSection { section: Section::Workbook },
+            Action::ToggleSection { section: Section::Tasks },
         ] {
             assert_eq!(m.update(action), []);
         }
@@ -23338,6 +23498,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
+                    | Action::RoutineReport { .. }
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),

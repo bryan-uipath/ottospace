@@ -2,7 +2,7 @@
 //! has none: a right click opens its menu at the pointer). What it offers, what a key does and
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
-use gpui::{Context, ElementId, MouseButton, MouseDownEvent, Stateful, Window, div, prelude::*, px, rems, rgb};
+use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, rgb};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::row_menu::{MenuOf, menu_key};
@@ -26,8 +26,6 @@ fn item_control(index: usize) -> String {
 /// The control that opens a menu: its … (the transcript header's ⋯).
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
-        MenuOf::Row(ListRow::Workbook(id)) => Some(format!("workbook-menu:{id}")),
-        MenuOf::Row(ListRow::WorkbookTab(id, at)) => Some(format!("workbook-tab-menu:{id}:{at}")),
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
         MenuOf::Transcript => Some("listen-menu".into()),
         MenuOf::ReposAdd => Some("bar:add".into()),
@@ -43,32 +41,6 @@ fn dots_control(row: &MenuOf) -> Option<String> {
 }
 
 impl Workspace {
-    /// The … of `row`: shown while `shown` (the pointer is on its row, list mode's selection is,
-    /// or its menu is open), there for a label always.
-    pub(crate) fn row_dots(&self, row: ListRow, shown: bool, cx: &Context<Self>) -> Option<Stateful<gpui::Div>> {
-        let row = MenuOf::Row(row);
-        let control = dots_control(&row)?;
-        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == row);
-        let dots = div()
-            .id(ElementId::Name(control.clone().into()))
-            .absolute()
-            .right(px(6.))
-            .bottom(px(4.))
-            .px_1()
-            .rounded_sm()
-            .text_color(rgb(theme::TEXT))
-            .opacity(if shown { 1. } else { 0. })
-            .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
-            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-            .child("…")
-            .child(self.controls.mark(control))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation(); // not a click on the row
-                this.open_row_menu(row.clone(), false, window, cx);
-            }));
-        Some(dots)
-    }
-
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
         let MenuOf::Space(id) = row else { return None };
@@ -138,9 +110,6 @@ impl Workspace {
     /// Tells the core where the open menu's … is painted now: moved or gone, the menu closes
     /// rather than hang under another row. Every tick, and before a key or a press is the menu's.
     pub(crate) fn sync_row_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // A row gone from under the pointer (deleted, folded away) is hovered no more.
-        let listed = self.model.list_rows();
-        self.row_hovered = self.row_hovered.take().filter(|row| listed.contains(row));
         let Some((menu, _)) = self.model.row_menu() else { return };
         let dots = self.dots_at(&menu.row);
         if dots != menu.dots {
@@ -276,10 +245,9 @@ impl Workspace {
     /// each item with where it was drawn.
     pub(crate) fn row_menu_json(&self) -> serde_json::Value {
         let Some((menu, items)) = self.model.row_menu() else { return serde_json::Value::Null };
-        let (workbook, tab) = match menu.row {
-            MenuOf::Row(ListRow::Workbook(id)) | MenuOf::Space(id) => (Some(id), None),
-            MenuOf::Row(ListRow::WorkbookTab(id, at)) => (Some(id), Some(at)),
-            _ => (None, None),
+        let workbook = match menu.row {
+            MenuOf::Space(id) => Some(id),
+            _ => None,
         };
         let (transcript, space) = (menu.row == MenuOf::Transcript, matches!(menu.row, MenuOf::Space(_)));
         let open_tab = match menu.row {
@@ -311,7 +279,7 @@ impl Workspace {
         };
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
-            "workbook": workbook, "tab": tab, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
+            "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer,
             "selected": menu.selected, "items": items
         })
