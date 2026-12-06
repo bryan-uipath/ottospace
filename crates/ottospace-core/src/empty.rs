@@ -77,7 +77,7 @@ pub const CITY_LEAST: (f32, f32) = (320., 220.);
 pub enum Backdrop {
     None,
     Lattice,
-    /// The city of the place's folder (`Model::city_at`), with the `code_city` flag.
+    /// The city of the place's folder (`Model::city_at`).
     City,
 }
 
@@ -93,8 +93,8 @@ pub const ALL: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::
 /// `ALL` but the explorer: a place with no checkout.
 const NO_FOLDER: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::NewTask];
 
-/// What `surface`, `size` points wide and tall, shows; `city`: it has a city (a folder, and the
-/// flag on: `Model::city_at`); `folder`: it has a checkout Repos lists (`Model::empty_folder`). A
+/// What `surface`, `size` points wide and tall, shows; `city`: it has a city (a folder:
+/// `Model::city_at`); `folder`: it has a checkout Repos lists (`Model::empty_folder`). A
 /// hint only where its action fills that place: beside a pane ⌘D splits it and ⌘N fills
 /// nothing, so a pane among others shows ⌘E and ⌘⇧X (the explorer opens in an empty pane), and
 /// one alone in its tab all, as the tab would. ⌘⇧X only with a checkout. Home has no folder, so never a city nor an explorer.

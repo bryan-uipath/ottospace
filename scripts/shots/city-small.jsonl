@@ -1,7 +1,6 @@
 # A folder drawn small (`city_draw`): a made-up tree of 400 files (`notes`, its folders m0 to m5),
 # then `city_draw` drawing `m3` small in every checkout: a quarter of its ground, its files low and muted. city-small/ is a link to code-city/. A repository's tab, the
 # new-task drawer folded (⌘⇧R).
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/notes", "files": 400}
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
 {"until": "repos_bar.1"}

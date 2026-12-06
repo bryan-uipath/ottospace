@@ -106,7 +106,25 @@ impl Model {
     /// else the listed checkout of its folder. `None`: none (the home folder, or a folder outside
     /// the list).
     pub fn task_worktree(&self, id: TaskId) -> Option<&str> {
-        self.task_moved(id).or_else(|| self.checkout_at(self.tasks.get(id)?.dir()?))
+        self.task_checkout(self.tasks.get(id)?)
+    }
+
+    /// `task_worktree` of a task in hand: no lookup by id.
+    fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
+        let moved = task.worktree.as_deref().filter(|path| self.repo_listed(path));
+        moved.or_else(|| self.checkout_at(task.dir()?))
+    }
+
+    /// The Project view's group of a task: its `#project`, else the name of the listed repository
+    /// it works in (a task in a worktree of `ottospace` is in `ottospace`). `None`: neither.
+    pub(crate) fn task_project(&self, task: &crate::tasks::Task) -> Option<String> {
+        if task.project.is_some() {
+            return task.project.clone();
+        }
+        // Its checkout's repository, else the one its worktree was made of (Done removed it).
+        let holding = |at: &str| self.repos.iter().find(|repo| paths(repo).any(|path| path == at));
+        let made = || task.made.as_ref().and_then(|made| holding(&made.repo));
+        self.task_checkout(task).and_then(holding).or_else(made).map(|repo| repo.name.clone())
     }
 
     /// The listed worktree a task's agent moved into, if it did: where it works and starts now.

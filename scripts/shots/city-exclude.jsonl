@@ -3,7 +3,6 @@
 # it; the base, which leaves none out, has 502), then `city_exclude` leaving out `m3` in every checkout and `m1/core` in this one (380
 # places): what stays keeps its colours. city-exclude/ is a link to code-city/ (its settings list
 # `app`). A repository's tab, the new-task drawer folded (⌘⇧R).
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/notes", "files": 400}
 {"write": "repos/notes/node_modules/left-pad/index.js", "text": "x\n"}
 {"write": "repos/notes/node_modules/left-pad/package.json", "text": "x\n"}

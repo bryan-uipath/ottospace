@@ -222,7 +222,7 @@ Design note: `docs/ai/attention/plan.md`.
     `p50`, `p95`, `p99`, `max` in ms: `key_write`, `write_echo`, `echo_taken`, `taken_painted`,
     `app` (the app's own share), `total`; `hz` the display's refresh). Null outside a test run.
     `scripts/bench`'s typing. Outside a test run only the user's command types into the window.
-  - `city_under` (`"pane"`, `"opacity"`): with `city_live_layer`, that terminal pane's folder's city
+  - `city_under` (`"pane"`, `"opacity"`): that terminal pane's folder's city
     drawn on its live layer under it, the pane's background at `opacity` over it (the
     `city-under` shot: text over the city); `"pane": null` ends it. Outside a test run the city
     behind panes is not built.
@@ -270,35 +270,34 @@ Design note: `docs/ai/attention/plan.md`.
     while it shows) were drawn; never the words. Null outside a test run.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
-  - State field `city`: the code city of the first empty place on show that draws one (`code_city`):
+  - State field `city`: the code city of the first empty place on show that draws one:
     `on` (`"tab"` or `{"pane": id}`), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,
     `picture` (its size in pixels), `bounds` and `scale` (where it was painted), `lit` (each lit
     building's rect), `lit_tops` (the middle of each one's top), `labels`, `failed` (why there is
     no picture), `reads`, `renders`, `paints`, `render_us`, `hovered` (the beam of the box under
     the user's pointer: `file`, `lit`, a file's `beam` its foot and dot `[x0, y0, x1, y1]`, a folder's `outline`
-    (its top face's four corners), `beacon` its label's rect, `kind` a capped file's kind (`city_kinds`); null with none), `names` (each name drawn by
-    `city_labels`: its `tier`, `wall`, `folder` or `file`, and its `rect`; never the name; with
-    `city_wall_names` every one is the renderer's, `plinth`: a top folder's on its plinth, others on
+    (its top face's four corners), `beacon` its label's rect, `kind` a capped file's kind (`city_kinds`); null with none), `names` (each name drawn: its
+    `tier`, `wall`, `folder` or `file`, and its `rect`; never the name; every one is the renderer's, `plinth`: a top folder's on its plinth, others on
     labels over their boxes, its `rect` (a plinth's em box, a label's pill) and `hidden`, a standing box in
     front of what it names: a plinth's name is hidden by a solid one, dimmed by glass; a label is drawn on top, dimmed), `spots` (a point
     over an outer district's own ground, `folder`, and over a building, `file`, for a test's pointer), `lit_beams` (each lit building's beam drawn, as `beam`), `glass` (its buildings see-through:
     `developer.city_opaque` off), `lower` (how far below the picture's middle the fitted city's is,
     a share of its height: `developer.city_frame`), `folder_colors` (how many `city_folder_colors` the
-    picture's colours had), `kinds` (with `city_kinds`: how many buildings drawn each kind's roof cap, `code`,
-    `test`, `docs`, `config`, `data`; never a path), `changes` (with `review`, the changes layer: `listed`
+    picture's colours had), `kinds` (how many buildings drawn each kind's roof cap, `code`,
+    `test`, `docs`, `config`, `data`; never a path), `changes` (the changes layer: `listed`
     and `lit`, the change's files and the buildings lit, each by `added`, `modified`, `renamed`,
     `removed`; `glows`, closed boxes glowing for a change; `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
     task has), `rect`, `cone` (it shines on a building), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
-    tab's panes, `city_behind`: each pane that lets it show, `pane` and `opacity`; null in front), `goto` (with
-    `city_goto`, ⌘P's matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
+    tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `goto` (⌘P's
+    matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
     beam, `beams`, and the highlighted one's, `selected`; null with none lit), `spin` (`running`, and the last
     spin's `result`: `steps`, `done`, `frames`, each frame's time from the one before as `mean`, `p50`,
     `p95`, `p99`, `max`, `over_16`, `over_33` (ms), `repeats` (frames with no new picture since the
-    frame before: no new image painted, or with `city_live_layer` no present on the live layer), a
+    frame before: no new image painted, or no present on the live layer), a
     new picture from made to painted `wait_p50`, `wait_p95`, `wait_max` (0 on the live layer), a step's
     picture from its place asking to it shown (painted, or presented) `shown_p50`, `shown_p95`,
     `shown_p99`, each picture's render `render_p50`, `render_p95`, `live`, the pictures made for its place `made`, its place's paints `paints`, the new
@@ -498,7 +497,7 @@ Design note: `docs/ai/attention/plan.md`.
   the regression is real and accepted. Nightly and by hand on `main`: the JSON alone, for trends.
   With the label `pr-bench-large` as well, it also spins the code city of 50,000 to 600,000 made-up
   files (`--city-large`). With `pr-bench-release`, both sides are built in release (`--release`), as the app
-  ships; its spins also hold the live layer (`city_live_layer`) to a few repeated frames at 9,500 files.
+  ships; its spins also hold the live layer to a few repeated frames at 9,500 files.
 - `.github/workflows/duped.yml`, on pull requests (not docs-only ones), on `ubuntu-latest`:
   `duped check --base origin/<base>` (a merge group: its `base_sha`; the release binary, pinned by version and checksum) fails on an
   added helper identical to one already there, or an identical file of 10 lines or more. A deliberate
@@ -515,7 +514,8 @@ Design note: `docs/ai/attention/plan.md`.
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
-- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh`, GitHub Release.
+- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
+  named as `main-latest`'s: `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
@@ -576,16 +576,18 @@ Design note: `docs/ai/attention/plan.md`.
 
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
-- `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+- `osi` reads the asset names, the `main-latest` tag, the workflow file names, the artifact names
+  and the labels: the web build's (the default) `build-web.yml`, the web zip, `osi`, `BUILD-web`,
+  `SHA256SUMS-web` and `pr-build-web`; `--lite`'s `build.yml`, the tarball and `pr-build`.
   Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
-- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
-  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
-  update and rollback leave it alone, uninstall removes it.
+- The web build installs `ottospace.app` into `~/Applications` and the command `ottospace`, a script
+  that runs the app's binary in place. `--lite`: the bare binary (`--app` adds its app). The record
+  says the `kind`; update follows it (a record without one is lite). An install of the web build
+  removes the `ottospace Web.app` / `ottospace-web` pair osi 4 installed (`install/web`).
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).
-- Each build's tarball carries `scripts/osi`; an install replaces the installed `osi` with it
+- Each build carries `scripts/osi` (the tarball; beside the web zip); an install replaces the installed `osi` with it
   when its `OSI_VERSION` is higher. **Bump `OSI_VERSION` in `scripts/osi` on every change to it**,
   or installs will not deliver the change.
 - Test with `scripts/test-osi.sh`: fixture builds, a temp `HOME`, no network. Never run
@@ -642,7 +644,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds what
-  `build-web.yml` zips; not in a release.
+  `build-web.yml` and `release.yml` zip.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs

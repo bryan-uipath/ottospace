@@ -2736,6 +2736,10 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::RoutineVerdictRead { task } => {
+                    let text = self.model.tasks.get(*task).and_then(routines::read_verdict);
+                    agents.push(Action::RoutineVerdict { task: *task, text });
+                }
                 Effect::SaveRoutineArms { kept } => {
                     if let Err(err) = self.routines.save(kept) {
                         self.error = Some(format!("routines.json: {err}"));
@@ -5059,7 +5063,7 @@ impl Workspace {
                 "new_windows_open": self.new_window_asks[0],
                 "new_windows_tell": self.new_window_asks[1],
                 "new_windows_menu_item": self.new_window_asks[2],
-                // File lists the code city read (`code_city`): none with the flag off, none at rest.
+                // File lists the code city read: none at rest.
                 "city_reads": self.city_reads(),
                 // Frames the hovered beam's fade in the code city asked for: none under Reduce Motion.
                 "city_beam_frames": self.city_beam_frames(),

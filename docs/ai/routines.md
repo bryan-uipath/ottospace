@@ -61,7 +61,8 @@ Slices, each behind the `routines` flag, each shippable:
 | 3a. Arming and scheduled fires | Built | |
 | 3b. `bypassPermissions` honoured, arms written back | Built | |
 | 3c. Pause all, Stop | Built | |
-| 4. Verdicts and reports | Planned | |
+| 4a. Verdicts | Built | |
+| 4b. Reports opened, incident keys, five-open cap | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -172,7 +173,23 @@ Known gaps, none blocking:
 | Shown | Armed rows say `paused` (`paused · needs you` over a run's state), their hover too; the rail's cell shows ⏸; the state's `routines_bar.paused` |
 | Stop | `Action::RoutineStop { name }` (the user's alone): `TaskStop` for each of its runs (an agent's end, or a resume still on its way); the task stays. The row's ▶ is ■ while `Model::routine_stoppable` (an agent runs or resumes), so after a Stop ▶ is back. Sneak labels: `bar:pause`, `routine-stop:<row>` |
 
-### Next: slice 4, verdicts and reports
+**Slice 4a: verdicts.**
+
+| Rule | As built |
+|---|---|
+| Files | A routine run's agent (both launches: native and terminal) gets `$OTTO_VERDICT`, `$OTTO_REPORT`, `$OTTO_REPORT_MD` in `<home>/runs/<routines::run_folder>` (task number and filing time; 0700). A new session removes what an earlier start left; a resume keeps them. The preamble (`Routine::instructions`) asks for them in ottobot's words |
+| Read | `Model::settle_verdicts`: a routine run that went from running to needing the user in a step, where its turn's end is known (its native agent idle, no card or sub-agent waiting; or no agent of it running), gets `Effect::RoutineVerdictRead`; the shell reads at most 64 KB, plain, no link (its folder and `runs` not links either), removes the file (each turn's end reads its own), and answers `Action::RoutineVerdict { task, text }` (the shell's alone) |
+| Parse | `routines::Verdict::read`, ottobot's `Verdict::parse`: `level` (or `severity`, `verdict`), nulls as missing, the summary's first sentence for a missing headline (79 characters, then …), `immediate` with no evidence is `critical`. Kept on the task (`Task::verdict`) |
+| What it does | `normal`: done (`verdict_done`: its agent stopped, off the rail, no Undo; a conversation on show stays open, the run on the rail as done until the user moves on). `critical`: P2, `immediate`: P1, still needing the user. None valid: `Level::Unassessed`, needing the user. Only while it still needs the user and was not put away |
+| Shown | The row says `immediate`, `critical` or `no verdict` in place of `needs you`; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
+| Terminal view | A terminal agent's quiet cannot be told from a permission prompt: its verdict is read when it exits, not at each turn's end |
+
+### Next: slice 4b, reports and alerts
+
+- Reports: markdown in a viewer pane; HTML in a web pane under a `reports` profile with no logins,
+  only the run's own checked path; the browser in a build without web panes.
+- Incident keys (one open task per key), at most five open a routine, a higher level bringing back
+  a dismissed or snoozed run.
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).
