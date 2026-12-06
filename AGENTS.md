@@ -514,7 +514,8 @@ Design note: `docs/ai/attention/plan.md`.
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
-- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh`, GitHub Release.
+- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
+  named as `main-latest`'s: `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
@@ -575,16 +576,18 @@ Design note: `docs/ai/attention/plan.md`.
 
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
-- `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+- `osi` reads the asset names, the `main-latest` tag, the workflow file names, the artifact names
+  and the labels: the web build's (the default) `build-web.yml`, the web zip, `osi`, `BUILD-web`,
+  `SHA256SUMS-web` and `pr-build-web`; `--lite`'s `build.yml`, the tarball and `pr-build`.
   Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
-- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
-  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
-  update and rollback leave it alone, uninstall removes it.
+- The web build installs `ottospace.app` into `~/Applications` and the command `ottospace`, a script
+  that runs the app's binary in place. `--lite`: the bare binary (`--app` adds its app). The record
+  says the `kind`; update follows it (a record without one is lite). An install of the web build
+  removes the `ottospace Web.app` / `ottospace-web` pair osi 4 installed (`install/web`).
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).
-- Each build's tarball carries `scripts/osi`; an install replaces the installed `osi` with it
+- Each build carries `scripts/osi` (the tarball; beside the web zip); an install replaces the installed `osi` with it
   when its `OSI_VERSION` is higher. **Bump `OSI_VERSION` in `scripts/osi` on every change to it**,
   or installs will not deliver the change.
 - Test with `scripts/test-osi.sh`: fixture builds, a temp `HOME`, no network. Never run
@@ -641,7 +644,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-156`. `--release` builds what
-  `build-web.yml` zips; not in a release.
+  `build-web.yml` and `release.yml` zip.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs
