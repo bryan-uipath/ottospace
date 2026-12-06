@@ -567,6 +567,13 @@ mod tests {
         assert!(m.compose_centred());
         m.update(Action::EditorOpen);
         assert!(m.edits_compose() && m.compose_centred());
+        // With the box in an empty place too: a client's and the editor's are centred, never at its foot.
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(m.box_place().is_some() && m.compose_centred() && !m.compose_placed(), "{:?}", m.box_place());
         let mut m = Model::default();
         m.update(Action::SetFeatures { features });
         assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());

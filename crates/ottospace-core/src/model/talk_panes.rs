@@ -29,15 +29,16 @@ impl Model {
         if *self.space() == Owner::Decisions && card.is_none() {
             return;
         }
+        // Before a gone task's pane empties: in Decisions it is the next card's (its task deleted).
+        if card.is_some() {
+            self.settle_card_talk(effects);
+        }
         // A task gone: its conversation's pane is an empty place.
         for pane in &mut self.panes {
             if matches!(&pane.kind, Kind::Conversation { subject: Subject::Task(id) } if self.tasks.get(*id).is_none())
             {
                 pane.kind = Kind::Empty;
             }
-        }
-        if card.is_some() {
-            self.settle_card_talk(effects);
         }
         let Some(talk) = self.talk.clone() else { return };
         if let Some(id) = self.talk_pane(&talk.task) {
@@ -69,7 +70,8 @@ impl Model {
         };
         let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
         let id = match (at, empty) {
-            _ if let Some(card) = card => self.open(kind, Axis::Right, Some(card), effects),
+            // `add`, not `open`: `open` leaves the conversation, taking back the keys ⌘L gave it.
+            _ if let Some(card) = card => self.add(kind, Some(card), Axis::Right),
             // Its empty state gives way, as ⌘D's terminal fills it.
             (_, Some(at)) => {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
@@ -112,28 +114,38 @@ impl Model {
     /// conversation is open (nothing moves), else it closes.
     fn settle_card_talk(&mut self, effects: &mut Vec<Effect>) {
         let talk = self.talk.clone().filter(|talk| talk.open);
+        let of = |m: &Model, id: &PaneId| match m.pane(*id).map(|p| &p.kind) {
+            Some(Kind::Conversation { subject }) => Some(subject.clone()),
+            _ => None,
+        };
         let stale: Vec<PaneId> = self
-            .with_stacked(self.leaves_of(self.active))
+            .talk_panes_of(self.active)
             .into_iter()
-            .filter(|id| {
-                matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject })
-                    if talk.as_ref().is_none_or(|talk| talk.task != *subject))
-            })
+            .filter(|id| talk.as_ref().is_none_or(|talk| of(self, id).as_ref() != Some(&talk.task)))
             .collect();
-        for id in stale {
-            match &talk {
-                Some(talk) if self.talk_pane(&talk.task).is_none() => {
-                    if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
-                        pane.kind = Kind::Conversation { subject: talk.task.clone() };
-                    }
-                }
-                _ => {
-                    let kept = self.talk.clone();
-                    self.close_pane(id, effects);
-                    self.talk = kept;
+        match talk {
+            Some(talk) if self.talk_pane(&talk.task).is_none() => {
+                for pane in self.panes.iter_mut().filter(|p| stale.contains(&p.id)) {
+                    pane.kind = Kind::Conversation { subject: talk.task.clone() };
                 }
             }
+            _ => self.close_talk_panes(stale, effects),
         }
+    }
+
+    /// The conversation panes of tab `at`, kept behind or not.
+    pub(crate) fn talk_panes_of(&self, at: usize) -> Vec<PaneId> {
+        let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
+        self.with_stacked(self.leaves_of(at)).into_iter().filter(talk).collect()
+    }
+
+    /// Closes conversation panes as views only: the shown conversation stays as it was.
+    pub(crate) fn close_talk_panes(&mut self, ids: Vec<PaneId>, effects: &mut Vec<Effect>) {
+        let kept = self.talk.clone();
+        for id in ids {
+            self.close_pane(id, effects);
+        }
+        self.talk = kept;
     }
 
     /// Its pane takes the focus: visual mode (a terminal's, behind or beside it) ends.
@@ -197,12 +209,8 @@ impl Model {
 
     /// `pane_tabs` turned off: conversations leave their panes for the drawer, as they were.
     pub(crate) fn talk_panes_off(&mut self, effects: &mut Vec<Effect>) {
-        let talk = self.talk.clone();
         let held: Vec<PaneId> =
             self.panes.iter().filter(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id).collect();
-        for id in held {
-            self.close_pane(id, effects);
-        }
-        self.talk = talk;
+        self.close_talk_panes(held, effects);
     }
 }

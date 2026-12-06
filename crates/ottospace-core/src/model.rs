@@ -8088,8 +8088,9 @@ impl Model {
             Action::SessionOpen { runner, id } => {
                 let pane = self.session(&runner, &id).and_then(|s| self.found_pane(s));
                 self.talk_to(Subject::Session { runner, id }, false, effects);
-                // It runs in a terminal of the tab on show: that one is focused too.
-                if let Some(pane) = pane {
+                // It runs in a terminal of the tab on show: that one is focused too. Not one left behind (its own space opened).
+                let shown = self.tabs.get(self.active).map(|tab| tab.id);
+                if let Some(pane) = pane.filter(|pane| self.tab_of(*pane) == shown) {
                     self.focus(pane, effects);
                 }
             }
@@ -9907,6 +9908,10 @@ impl Model {
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
         } else if !card {
+            // A session `talk_to` let in (a hidden one's card) though no list has it: its space may be made.
+            if paneless && matches!(subject, Subject::Session { .. }) {
+                self.add_space(&self.subject_space(&subject));
+            }
             self.open_space(self.subject_space(&subject), effects);
             self.glance = None;
         }
@@ -21055,6 +21060,15 @@ mod tests {
         let shown = Subject::Session { runner: "claude".into(), id: "h".into() };
         assert!(m.glance.is_none() && *m.space() == Owner::of(&shown), "{:?}", m.space());
         assert!(m.talk_pane(&shown).is_some(), "its conversation a pane");
+        // A hidden one, its agent still in a city: no list has it, its space is made all the same.
+        let mut m = cards_model(now);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
+        m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "h".into() });
+        assert!(*m.space() == Owner::of(&shown) && m.talk_pane(&shown).is_some(), "{:?}", m.space());
     }
 
     /// What ends a session looked at in place, besides another space: a client tracking it (the
