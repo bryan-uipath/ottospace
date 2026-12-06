@@ -9077,7 +9077,7 @@ impl Workspace {
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { top: true, .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
-        let mut context = header.then(|| self.header_where(&selected, cx)).flatten();
+        let (mut context, mut pr) = header.then(|| self.header_where(&selected, cx)).unwrap_or_default();
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -9291,6 +9291,7 @@ impl Workspace {
                 }))
                 .children(context.take().filter(|_| on))
                 .when(on && header, |d| d.child(div().flex_1()))
+                .children(pr.take().filter(|_| on))
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9435,6 +9436,8 @@ impl Workspace {
                     })),
             )
             .children(more)
+            // The header's own controls, then the row's: a rule between.
+            .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
             .child(new_space)
             .children(chip)
             .child(self.render_top_buttons(cx));
@@ -9454,24 +9457,25 @@ impl Workspace {
         row
     }
 
-    /// The header's context (`pane_tabs`): the workspace's checkout, repository › worktree, quiet,
-    /// whole on hover, then its pull request. None outside a listed checkout.
-    fn header_where(&self, of: &Owner, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The header's context (`pane_tabs`): after the title, the workspace's checkout, repository ›
+    /// worktree, quiet, whole on hover; at the right, its pull request. None outside a listed checkout.
+    fn header_where(&self, of: &Owner, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
         let checkout = match of {
             Owner::Task { id } => self.model.task_worktree(*id),
             other => self.model.space_worktree(other),
-        }?;
+        };
+        let Some(checkout) = checkout else { return (None, None) };
         let place = self.model.where_at(checkout, None);
         let tip: SharedString = place.full.clone().into();
-        let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
-        let mut names = [place.repo, place.worktree].into_iter().flatten();
-        let first = names.next()?;
-        let parts = std::iter::once(div().child(first)).chain(names.flat_map(|n| [sep(), div().child(n)]));
-        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none());
-        let place = div().id("top-where").min_w_0().overflow_hidden().flex().items_center().gap_1().children(parts);
+        let sep = |c: &'static str| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child(c);
+        let names: Vec<String> = [place.repo, place.worktree].into_iter().flatten().collect();
+        let parts =
+            names.into_iter().enumerate().flat_map(|(i, n)| [sep(if i == 0 { "·" } else { "›" }), div().child(n)]);
+        let place = div().id("top-where").flex_shrink().min_w_0().overflow_hidden().flex().items_center().gap_1();
+        let place = place.pl_2().text_xs().text_color(rgb(theme::MUTED)).children(parts);
         let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
-        let row = div().flex_shrink().min_w_0().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
-        Some(row.child(place).children(pr).into_any_element())
+        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
+        (Some(place.into_any_element()), pr)
     }
 
     /// New tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
