@@ -8408,21 +8408,24 @@ fn seed_825_a_slot_filled_before_its_pick_opens_stays_a_slot() {
             "{{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{windows}],\"displays\":[{{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}}],\"frontmost\":null}}"
         ))
     };
-    replay(&[
-        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+    let mut run = Run::default();
+    let steps = [
         Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.into(),
-        slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").into(),
-        Action::SlotGiveBack { pane: 2 }.into(),
+        slot_make(1, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").into(),
+        Action::SlotGiveBack { pane: 1 }.into(),
         look("").sent_by(Origin::System),
         look("{\"pid\":0,\"window\":2,\"title\":\"w2\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}").sent_by(Origin::System),
         Action::SetRepos { repos: vec![Repo { name: "Notes".into(), path: "/Users/me/My Notes".into(), branch: None, worktrees: vec![] }] }.sent_by(Origin::System),
         Action::OpenPicker { axis: Axis::Right, new_tab: false, items: vec![PickItem::Window { app: "app".into(), window: 1, title: "w1".into(), pane: None, frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, subrole: "".into() }] }.sent_by(Origin::System),
         // Its host is pending (`HostPicked`) when the slot's own window fills it.
         Action::PickerChoose { index: Some(0) }.into(),
-        slot_hosted(2, "{\"type\":\"app\",\"window\":2,\"title\":\"w2\",\"name\":\"app\"}").sent_by(Origin::System),
+        slot_hosted(1, "{\"type\":\"app\",\"window\":2,\"title\":\"w2\",\"name\":\"app\"}").sent_by(Origin::System),
         Action::ExplorerOpen { root: Some("/Users/me/My Notes".into()), axis: Axis::Right }.into(),
-    ])
-    .unwrap();
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    // Still the slot, its window in it; the explorer beside it.
+    assert!(run.m.slots.contains_key(&1), "the slot ended");
+    assert!(matches!(run.m.pane(1).map(|p| &p.kind), Some(Kind::App { window: 2, .. })), "the slot lost its window");
 }
 
 /// Tabs in panes turned on stacked the open conversation's new pane over the picture being
