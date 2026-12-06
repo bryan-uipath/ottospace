@@ -253,6 +253,3 @@ never an origin of its own.
      `settle_inspector_pane`), not a tab of it: a tab would hide the app it outlines. Focused, its
      rows take the keys; closing its pane closes it; the drawer never shows it under the flag.
    - 7c: the flag on by default. 7d: the old top-row tabs and the drawer deleted.
-
-## Open questions
-
