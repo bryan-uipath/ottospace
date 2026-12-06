@@ -96,6 +96,9 @@ impl Model {
 
     /// Whether `action` closes the shown conversation's pane: a pane close or a tab close.
     pub(super) fn closes_talk_pane(&self, action: &Action) -> bool {
+        if !matches!(action, Action::Close { .. } | Action::CloseTab { .. }) {
+            return false;
+        }
         let Some(id) = self.talk.as_ref().and_then(|talk| self.talk_pane(&talk.task)) else { return false };
         match action {
             Action::Close { pane } => pane.or(self.focused) == Some(id),
