@@ -384,6 +384,7 @@ impl Workspace {
                 }
                 None
             }
+            ("routines-empty", "add") => Some(Action::RoutineNew),
             ("repos-empty", "add") => {
                 self.row_menu_act(Action::RepoPickFolder, window, cx);
                 None

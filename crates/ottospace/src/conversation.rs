@@ -971,8 +971,11 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let routine = added
+                .authoring
+                .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
             let rows = div().flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
-            rows.children(brief).children(skills).children(folder)
+            rows.children(brief).children(skills).children(folder).children(routine)
         });
         div().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }

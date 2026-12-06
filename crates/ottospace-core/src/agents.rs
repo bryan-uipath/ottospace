@@ -505,12 +505,16 @@ pub struct Added {
     /// The skills its `$skill` tags asked for, in the first message.
     pub skills: Vec<String>,
     pub folder: Option<String>,
+    /// It writes a new routine: told how in its instructions (`routines::authoring`).
+    pub authoring: bool,
 }
 
 impl Added {
-    /// How many rows the dot's list has: the guidance, the server, the brief, the folder.
+    /// How many rows the dot's list has: the guidance, the server, the brief, the folder, how to
+    /// write a routine.
     pub fn count(&self) -> usize {
-        [self.guidance.is_some(), !self.tools.is_empty(), self.briefed, !self.skills.is_empty(), self.folder.is_some()]
+        let (guidance, tools, skills) = (self.guidance.is_some(), !self.tools.is_empty(), !self.skills.is_empty());
+        [guidance, tools, self.briefed, skills, self.folder.is_some(), self.authoring]
             .into_iter()
             .filter(|row| *row)
             .count()
@@ -534,7 +538,7 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
         Via::Nowhere => None,
     };
     let (tools, skills): (&'static [&'static str], _) = (if tools { &MCP_TOOLS } else { &[] }, launch.skills.clone());
-    Added { guidance, via, tools, briefed, skills, folder }
+    Added { guidance, via, tools, briefed, skills, folder, authoring: false }
 }
 
 /// What ottospace adds to a task's agent's run (`Launch::command`, a native start): its guidance

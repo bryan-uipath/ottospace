@@ -33,6 +33,8 @@ pub fn tag_color(mark: char) -> u32 {
     }
 }
 
+/// Over a new routine's line (the Routines section's +).
+const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
     /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
@@ -634,7 +636,7 @@ impl Workspace {
             .flex()
             .items_center()
             .text_base()
-            .child(self.render_field_of("compose", if quick { "Jot it down" } else { "What needs doing?" }, cx))
+            .child(self.render_field_of("compose", self.compose_placeholder(quick), cx))
             .children(menu);
         let attached = self.attachments(cx);
         let attached =
@@ -754,6 +756,15 @@ impl Workspace {
     /// The drawer in its new-task state, `width` points wide: one-click picks for where and who,
     /// what ↵ will do when not the default, and the box at the bottom. With the box closed (nothing
     /// open yet, `Model::welcome`) a click on its line opens it.
+    /// The line's placeholder: a quick note's, a new routine's (when, and what), or a task's.
+    fn compose_placeholder(&self, quick: bool) -> &'static str {
+        match (quick, self.model.compose_routine) {
+            (true, _) => "Jot it down",
+            (_, true) => "When, and what? e.g. weekdays 9am: check CI on main",
+            _ => "What needs doing?",
+        }
+    }
+
     pub fn render_new_task(&self, width: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let open = self.model.compose.is_some();
         let close = div()
@@ -780,7 +791,10 @@ impl Workspace {
             .justify_between()
             .border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child("NEW TASK"))
+            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child(match self.model.compose_routine {
+                true => "NEW ROUTINE",
+                false => "NEW TASK",
+            }))
             .children(open.then_some(close));
         div()
             .id("new-task-drawer")
@@ -855,12 +869,16 @@ impl Workspace {
                 .child(self.controls.mark_key("drawer:new_task", new_task_key(cx)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
         });
+        // A routine's line: who writes its file, and that nothing fires until the user arms it.
+        let routine = (open && self.model.compose_routine)
+            .then(|| div().text_xs().text_color(rgb(theme::COMPOSE)).child(ROUTINE_SAYS));
         div()
             .flex()
             .flex_col()
             .gap_3()
             .p_3()
             .children(pinned)
+            .children(routine)
             .children(open.then(|| self.new_task_content(cx)))
             .children(idle)
     }

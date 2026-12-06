@@ -2487,6 +2487,9 @@ pub enum Action {
     PageOpen {
         page: web::Page,
     },
+    /// The Routines section's +: the new-task box, its line a new routine's (`compose_routine`).
+    /// Filed, an agent writes the routine's file. Only the user's.
+    RoutineNew,
     /// Open the report the routine `name`'s latest run that wrote one wrote (`Task::report`), done
     /// or not. Only the user's.
     RoutineReport {
@@ -3138,6 +3141,7 @@ impl Action {
             | Action::PaletteFeatures
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
+            | Action::RoutineNew
             | Action::QuickOpen { .. }
             | Action::ToggleKeys
             | Action::QuickLookOpen { .. }
@@ -3650,6 +3654,7 @@ impl Action {
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
@@ -5066,6 +5071,9 @@ pub struct Model {
     /// The tags' sheet shows under the box ("?", ⌘/).
     #[serde(skip)]
     compose_sheet: bool,
+    /// The box's line is a new routine's (`RoutineNew`): its task's agent writes the file.
+    #[serde(skip)]
+    pub compose_routine: bool,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
@@ -5550,6 +5558,7 @@ impl Default for Model {
             compose_worktree: true,
             compose_seed: 0,
             compose_sheet: false,
+            compose_routine: false,
             compose_picker: None,
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -6062,6 +6071,7 @@ impl Model {
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -6499,6 +6509,7 @@ impl Model {
         match action {
             Action::FieldEdit { .. } => self.field().is_some_and(|(of, _)| matches!(of, "compose" | "note")),
             Action::OpenCompose { .. }
+            | Action::RoutineNew
             | Action::CloseCompose
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
@@ -6585,7 +6596,10 @@ impl Model {
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
         // The draft's title or a picture taking the keyboard is the box opening, in the bar.
-        let opens = matches!(action, Action::OpenCompose { .. } | Action::CaptureTitle | Action::CaptureEdit { .. });
+        let opens = matches!(
+            action,
+            Action::OpenCompose { .. } | Action::RoutineNew | Action::CaptureTitle | Action::CaptureEdit { .. }
+        );
         // ⌘⇧N opens the box as ⌘N does; over an open one it makes an empty one the note
         // (`quick_open`), but not under the palette or the picker.
         let quick = matches!(action, Action::QuickOpen { .. });
@@ -6975,6 +6989,7 @@ impl Model {
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
                     | Action::OpenCompose { .. }
+                    | Action::RoutineNew
                     | Action::QuickOpen { .. }
                     | Action::ToggleKeys
                     | Action::ToggleVisual
@@ -7874,8 +7889,14 @@ impl Model {
                 let untitled = self.draft(&line).title.is_empty();
                 let named = self.capture_title().filter(|_| untitled);
                 // A new worktree only by the user's own ↵ that starts it.
-                let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
+                // A routine's file is written in the routines folder: no worktree.
+                let routine = self.compose_routine;
+                let worktree =
+                    self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user && !routine);
                 if let Some(id) = self.file_titled(&line, None, named) {
+                    if routine {
+                        self.routine_draft(id);
+                    }
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);
@@ -9318,6 +9339,12 @@ impl Model {
                 }
             }
             Action::PageOpen { page } => self.page_open(page, effects),
+            // Written where the routines are read: none known (another ottospace has them), no box.
+            Action::RoutineNew if self.routines.dir.is_none() => {}
+            Action::RoutineNew => {
+                self.open_box(String::new(), false, effects);
+                self.compose_routine = true;
+            }
             // A done run's too: reading its report takes nothing up again.
             // A viewer of it in the focused tab already: focused, not a second one.
             Action::RoutineReport { name } => match self.routine_report(&name) {
@@ -9559,12 +9586,21 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
-                        // Its `$skill` tags, asked for in its first message.
+                        // Its `$skill` tags, asked for in its first message; a routine's draft names them
+                        // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
+                        let authoring = self.routine_authoring(task);
+                        let skills = if authoring.is_some() { Vec::new() } else { skills };
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
                         let bypass = self.routine_bypasses(task);
-                        let launch = launch.map(|launch| agents::Launch { skills, body, images, bypass, ..launch });
+                        let launch = launch.map(|launch| {
+                            let instructions = match (launch.instructions.clone(), authoring) {
+                                (Some(saved), Some(guide)) => Some(format!("{guide}\n\n{saved}")),
+                                (saved, guide) => guide.or(saved),
+                            };
+                            agents::Launch { skills, body, images, bypass, instructions, ..launch }
+                        });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
                         launch.map(|launch| (agents::Start::New(launch), dir))
@@ -9572,6 +9608,14 @@ impl Model {
                 }
             }
         }
+    }
+
+    /// What a routine's draft's agent is told of writing one (`routines::authoring`): `None` for
+    /// another task, or with no routines folder known.
+    fn routine_authoring(&self, task: &Task) -> Option<String> {
+        let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
+        let taken: Vec<&str> = self.routines.listed.iter().map(|routine| routine.name.as_str()).collect();
+        Some(crate::routines::authoring(dir, &taken, &task.skills))
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
@@ -9927,7 +9971,8 @@ impl Model {
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
         let added = match &start {
             agents::Start::New(launch) if subject.task().is_some() => {
-                Some(agents::added(launch, true, brief.is_some(), cwd.clone()))
+                let authoring = subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.routine_draft);
+                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone()) })
             }
             _ => None,
         };
@@ -10153,6 +10198,7 @@ impl Model {
         (self.path_shown, self.compose_folder, self.compose_worktree) = (None, None, true);
         (self.compose_centred, self.quick, self.compose_sheet) = (false, None, false);
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
+        self.compose_routine = false;
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word
@@ -10940,6 +10986,15 @@ impl Model {
     }
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
+    /// A task filed from the box's routine line: its agent writes the routine's file
+    /// (`routines::authoring`), in the routines folder unless the line names a repository or folder.
+    fn routine_draft(&mut self, id: TaskId) {
+        self.tasks.set_routine_draft(id);
+        if self.tasks.get(id).is_some_and(|task| task.dir().is_none()) {
+            self.tasks.set_folder(id, self.routines.dir.clone());
+        }
+    }
+
     fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
         let id = self.file(routine.name.clone(), 3, State::Captured);
         self.tasks.set_routine(id, &routine.name);
@@ -13834,6 +13889,7 @@ mod tests {
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
+        Action::RoutineNew,
         Action::RoutineReport { .. },
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
@@ -14342,6 +14398,7 @@ mod tests {
             Action::SetSavedAgents { saved: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineNew,
             Action::RoutineReport { name: "ci".into() },
             Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
@@ -15082,6 +15139,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
+                    | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
                     | Action::RoutineArm { .. }
@@ -23497,6 +23555,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
+                    | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
                     | Action::RoutineArm { .. }
