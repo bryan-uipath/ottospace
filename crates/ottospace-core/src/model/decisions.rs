@@ -212,10 +212,12 @@ impl Model {
         self.focus.area_of(task.project.as_deref(), repo)
     }
 
-    /// The task ⌘J opens: the first under Needs you, in focus first; never a snoozed one.
+    /// The task ⌘J opens: the first under Needs you, in focus first; never a snoozed one, nor a
+    /// run its routine's cap folds away (`routines::OPEN_CAP`).
     pub fn next_task(&self) -> Option<TaskId> {
+        let hidden = self.run_folds_of(&self.task_places()).hidden;
         let needs = |(group, task): &(crate::tasks::Group, &crate::tasks::Task)| {
-            *group == crate::tasks::Group::NeedsYou && !self.snoozed(task.id)
+            *group == crate::tasks::Group::NeedsYou && !self.snoozed(task.id) && !hidden.contains(&task.id)
         };
         self.task_inbox().into_iter().find(needs).map(|(_, task)| task.id)
     }

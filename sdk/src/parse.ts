@@ -202,6 +202,7 @@ import type {
   TaskNewReply,
   TaskReply,
   TaskRow,
+  RunFold,
   TaskSection,
   SessionCard,
   TaskState,
@@ -492,7 +493,13 @@ function taskRow(value: unknown, at: string): TaskRow {
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
     needs: bool(o.needs, `${at}.needs`),
+    ...(o.fold === undefined ? {} : { fold: runFold(o.fold, `${at}.fold`) }),
   };
+}
+
+function runFold(value: unknown, at: string): RunFold {
+  const o = fields(value, at);
+  return { routine: str(o.routine, `${at}.routine`), more: num(o.more, `${at}.more`), open: bool(o.open, `${at}.open`) };
 }
 
 function pending(value: unknown, at: string): TaskRow["pending"][number] {

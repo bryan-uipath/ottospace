@@ -152,6 +152,20 @@ pub struct TaskRow {
     /// A line under it says what its agent's last reply needs (`Model::needs_line`, `task_names`):
     /// while it needs you and no card waits. Its words are drawn only.
     pub needs: bool,
+    /// The fold row drawn under it: its routine's open runs past `routines::OPEN_CAP`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold: Option<RunFold>,
+}
+
+/// A routine's open runs past the cap, as the row after its last shown run says them: `and 3 more`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RunFold {
+    /// The routine's name, as its runs have it.
+    pub routine: String,
+    /// The runs past the cap.
+    pub more: usize,
+    /// Unfolded: every run shows, and the row folds them again.
+    pub open: bool,
 }
 
 /// The most lines a task's waiting cards take under it; the rest are `+N more`.

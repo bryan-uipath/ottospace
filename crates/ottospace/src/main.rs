@@ -51,7 +51,7 @@ use ottospace_core::scrollbar::{Extent, key_step};
 use ottospace_core::settings::Installed;
 use ottospace_core::sneak::{SneakKey, sneak_key};
 use ottospace_core::tasks::{
-    Assign, Group, Heading, MAX_TITLE, PENDING_LINES, Pending, RowAction, State, Task, TaskId, TaskRow,
+    Assign, Group, Heading, MAX_TITLE, PENDING_LINES, Pending, RowAction, RunFold, State, Task, TaskId, TaskRow,
 };
 use ottospace_core::terminal::{
     Button, CellPoint, Pointer, VisualKey, cell_at, clears_selection, edge_scroll, press, press_is_the_programs,
@@ -7685,6 +7685,24 @@ impl Workspace {
         }
     }
 
+    /// The row after a routine's last shown run: `ci · and 3 more`, or once unfolded `ci · show five`.
+    /// A click (list mode's ↵) unfolds or folds them in place.
+    pub(crate) fn run_fold_row(&self, fold: &RunFold, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let said = if fold.open { "show five".to_string() } else { format!("and {} more", fold.more) };
+        let name = fold.routine.clone();
+        list_row(ElementId::Name(format!("run-fold:{name}").into()), selected)
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(div().flex_none().size(px(8.)).child(ui::fold_mark(fold.open).size_full()))
+            .child(cut_text(format!("{name} · {said}")).flex_1())
+            .child(self.controls.mark(format!("run-fold:{name}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::RoutineFold { name: name.clone() }, this.input, window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     /// A click on a heading of the Tasks section folds or unfolds it.
     pub(crate) fn click_heading(&mut self, heading: Heading, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::ToggleGroup { heading }, self.input, window, cx);
@@ -7922,6 +7940,10 @@ impl Workspace {
                     group.push(self.task_row(task, row, self.model.list == Some(listed), cx));
                 }
                 listed += 1;
+                if let Some(fold) = &row.fold {
+                    group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
+                    listed += 1;
+                }
             }
             // The terminal sessions under it, after its tasks (`terminal_tasks`).
             for card in &section.cards {

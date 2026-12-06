@@ -23814,6 +23814,48 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
+    // Eight open runs of a made-up routine, kept from a run before, and one other task: the Tasks
+    // section lists five runs and `made-up-ci · and 3 more`; a click unfolds them in place.
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("run-fold", &settings.to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    for id in 1..=9 {
+        let (title, routine) =
+            if id == 1 { ("made-up other", Value::Null) } else { ("made-up-ci", json!("made-up-ci")) };
+        let task = json!({"id": id, "title": title, "state": "needs_you", "routine": routine});
+        std::fs::write(home.join(format!("tasks/{id}.json")), task.to_string()).unwrap();
+    }
+    let otto = Otto::launch_with("run-fold", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let section = |o: &Otto| o.call(json!({"cmd": "state"}))["tasks_bar"]["sections"][0].clone();
+    let read = otto.wait_for("the inbox read", |o| Some(section(o)).filter(|s| s["count"] == 9));
+    let rows = read["rows"].as_array().cloned().unwrap_or_default();
+    assert_eq!(rows.len(), 6, "{read}");
+    assert_eq!(rows[5]["fold"], json!({"routine": "made-up-ci", "more": 3, "open": false}), "{read}");
+    assert!(rows[..5].iter().all(|row| row["fold"].is_null()), "{read}");
+    // The fold row, clicked: all eight runs, the fold row after the last saying it folds them.
+    let last = std::cell::Cell::new(None);
+    let fold = otto.wait_for("the fold row at rest", |o| {
+        let now = o.control_opt("run-fold:made-up-ci")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(fold);
+    let unfolded = otto.wait_for("unfolded", |o| {
+        let rows = section(o)["rows"].as_array().cloned()?;
+        (rows.len() == 9).then_some(rows)
+    });
+    assert_eq!(unfolded[8]["fold"], json!({"routine": "made-up-ci", "more": 3, "open": true}));
+    // Its sneak label folds them back.
+    let (_, labels) = sneak(&otto);
+    otto.user_key(&letters(&labels["run-fold:made-up-ci"]));
+    otto.wait_for("folded again", |o| (section(o)["rows"].as_array()?.len() == 6).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
     // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
     // a command: the run asks by default, so it needs the user.

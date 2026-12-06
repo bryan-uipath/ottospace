@@ -2452,6 +2452,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -2902,6 +2903,32 @@ fn selects_tab(action: &Action) -> bool {
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
+/// A routine lists at most `OPEN_CAP` open runs unless unfolded; a run folded away has its
+/// routine's fold row, and ⌘J never lands on one.
+fn check_run_folds(m: &Model) -> Result<(), String> {
+    let rows = m.task_list_rows(TasksView::State, true);
+    let open = |task: &Task| task.group().is_some_and(|g| g <= tasks::Group::Running) && !m.snoozed(task.id);
+    let open = |task: &&Task| task.undone() && task.snoozed_until.is_none() && open(task);
+    for task in m.tasks.list.iter().filter(open) {
+        let Some(name) = task.routine.as_deref() else { continue };
+        let key = name.to_lowercase();
+        let of = |id: &TaskId| {
+            m.tasks
+                .get(*id)
+                .is_some_and(|t| open(&t) && t.routine.as_deref().map(str::to_lowercase) == Some(key.clone()))
+        };
+        let shown = rows.iter().filter(|row| matches!(row, ListRow::Task(id) if of(id))).count();
+        let cap = if m.runs_unfolded.contains(&key) { usize::MAX } else { crate::routines::OPEN_CAP };
+        ensure!(shown <= cap, "{shown} open runs of {name} listed");
+        if !rows.contains(&ListRow::Task(task.id)) {
+            let fold = rows.iter().any(|row| matches!(row, ListRow::RunFold(r) if r.to_lowercase() == key));
+            ensure!(fold, "run {} of {name} folded away with no fold row", task.id);
+            ensure!(m.next_task() != Some(task.id), "⌘J lands on run {}, folded away", task.id);
+        }
+    }
+    Ok(())
+}
+
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
     ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
@@ -3283,6 +3310,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    check_run_folds(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
