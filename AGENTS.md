@@ -160,9 +160,7 @@ Design note: `docs/ai/attention/plan.md`.
   Accessibility and Screen Recording for the terminal. Use it for anything that moves, parks,
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
-  An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
-  paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
-  never reads the user's Dock.
+  An E2E run that names none lists none, and never starts an app.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
@@ -194,7 +192,7 @@ Design note: `docs/ai/attention/plan.md`.
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
     code city's pan).
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
+    client is refused (sneak mode, a mark's wait, the quit question, opening
     the sidebar overlay).
     Every key and pointer event a client sends is otherwise the client's. Zoom-out (`zoom_out`)
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
@@ -481,8 +479,9 @@ Design note: `docs/ai/attention/plan.md`.
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
   `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
-  `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days, never
-  published. A workflow of its own, so its result never touches `build.yml`'s, which osi reads.
+  `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. On
+  `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:
+  not build.yml's). A workflow of its own, so its result never touches `build.yml`'s.
   CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;
@@ -562,9 +561,16 @@ Design note: `docs/ai/attention/plan.md`.
   body, with no judgment call waiting, its last push over 15 minutes old. It says so in a comment,
   runs the smoke set on the latest commit (unless the body has that commit's summary), and
   squash-merges that commit while it merges cleanly, its checks are green and main is not red.
-  A stacked pull request lands after its base. On red or a conflict it removes the label and says
-  why in a comment, never fixing. A pull request no lander has taken, or one a lander sent back, is
-  its author's to validate and merge, as above: the author removes the label first.
+  A stacked pull request lands after its base, retargeted to `main`. A conflict it may resolve is
+  trivial: one side adds what the other left alone (keep both), a union that is plain, or a name the
+  base added that the pull request retires; it builds what it touched, pushes the merge (never a
+  force-push) and notes each resolution in the body. On red, or any other conflict, it removes the
+  label and says why in a comment, never fixing code. A pull request no lander has taken, or one a
+  lander sent back, is its author's to validate and merge, as above: the author removes the label
+  first.
+- The lander also removes merged worktrees: a branch whose pull request merged at the worktree's
+  head, clean, not locked, not in use by a process or a live session; `git worktree remove` and
+  `git branch -d`, never forced.
 
 ## Install scripts
 

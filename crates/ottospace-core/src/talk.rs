@@ -14,7 +14,7 @@ pub const MAX_WIDTH: f32 = 1600.;
 
 /// Whose a conversation is: a task's, or a session's that no task owns, by runner and id.
 /// Drawn as the task's id, or as `{"runner": "claude", "id": "<uuid>"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Subject {
     Task(TaskId),

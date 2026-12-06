@@ -940,10 +940,14 @@ impl Model {
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
             // A Decisions card ends with its run, a review list is read again from Repos, a web page
-            // (for now) ends with the app, its DevTools with its page: nothing to keep.
-            Kind::Empty | Kind::Decision | Kind::Review { .. } | Kind::Web { .. } | Kind::WebTools { .. } => {
-                RecordKind::Empty
-            }
+            // (for now) ends with the app, its DevTools with its page, a conversation comes back with
+            // the drawer's (`settle_talk_pane`): nothing to keep.
+            Kind::Empty
+            | Kind::Decision
+            | Kind::Review { .. }
+            | Kind::Web { .. }
+            | Kind::WebTools { .. }
+            | Kind::Conversation { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -985,6 +989,9 @@ impl Model {
                 }
                 if pane.kind == Kind::Decision {
                     return Err("a Decisions card ends with its run: nothing to mark".into());
+                }
+                if let Kind::Conversation { .. } = pane.kind {
+                    return Err("a conversation is opened from Tasks again: nothing to mark".into());
                 }
                 if matches!(pane.kind, Kind::Review { .. }) {
                     return Err("a review list is opened from Repos again: nothing to mark".into());
@@ -2152,11 +2159,18 @@ mod tests {
         m.update(Action::ListDismiss);
         assert_eq!((names(&m), m.list), (vec!["a!", "c"], Some(0)));
         // On a row that is no mark, ⇧J only moves the selection.
-        m.update(Action::ToggleSection { section: crate::Section::Apps });
-        m.update(Action::SetApps { names: vec!["x".into(), "y".into()] });
+        let worktree = crate::repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let app = crate::repos::Repo {
+            name: "app".into(),
+            path: "/code/app".into(),
+            branch: None,
+            worktrees: vec![worktree],
+        };
+        m.update(Action::SetRepos { repos: vec![app] });
+        m.update(Action::ToggleSection { section: crate::Section::Repos });
         m.update(Action::ListReorder { delta: 1 });
         m.update(Action::ListMarkEdit { field: Field::Name });
-        assert_eq!((m.list, m.mode()), (Some(1), Mode::List));
+        assert_eq!((m.list, m.mode()), (Some(2), Mode::List));
     }
 
     #[test]

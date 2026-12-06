@@ -135,8 +135,6 @@ impl Model {
         if left {
             (self.list, self.rail_focus) = (None, None);
         }
-        // The Apps filter's keyboard goes with its section: this may run after the step settled it.
-        self.settle_app_filter();
     }
 
     /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them.
@@ -461,19 +459,6 @@ mod tests {
         // Nor does a client's step open it again.
         m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::Socket));
         assert!(m.drawer_collapsed());
-    }
-
-    /// The Apps filter has the keyboard in the sidebar: closed by a click outside or a row chosen, it gives it up.
-    #[test]
-    fn the_apps_filter_goes_with_the_sidebar() {
-        for close in [Action::OverlayDismiss, Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right }] {
-            let mut m = workspace();
-            m.update(Action::ToggleSection { section: Section::Apps });
-            m.update(Action::AppsFilter { on: true });
-            assert!(m.app_lists.filtering, "{close:?}");
-            m.update(close.clone());
-            assert_eq!((m.sidebar, m.app_lists.filtering, m.field()), (None, false, None), "{close:?}");
-        }
     }
 
     /// `g` typed in a viewer, then the sidebar opened: its list has the keyboard, the count goes.
