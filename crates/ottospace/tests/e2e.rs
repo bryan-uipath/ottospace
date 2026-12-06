@@ -17357,15 +17357,17 @@ fn a_terminal_opened_on_home_is_in_a_new_workspace_and_home_holds_none() {
     let second = otto.user_key("cmd-d");
     assert_eq!(workspace_names(&second), ["Workspace 2"]);
     assert_eq!((top_row(&second), pane_ids(&second)), (vec![home(false), book(true, json!([0]))], vec![2]));
-    // A client's close of its last tab: off the row, Home on show, and still listed: only the
-    // user discards a workspace.
+    // A client's close of its last tab: off the row and discarded, no Undo offered (#780), Home on show.
     let closed = otto.call(json!({"cmd": "close_tab"}));
-    assert_eq!((top_row(&closed), pane_ids(&closed), workspace_names(&closed).len()), (vec![home(true)], vec![], 1));
-    assert!(closed["home"].is_object(), "{closed}");
-    // ⌘T on Home: a workspace with one tab of an empty pane; ⌘⌃1 is Home.
+    assert_eq!((top_row(&closed), pane_ids(&closed), workspace_names(&closed).len()), (vec![home(true)], vec![], 0));
+    assert!(closed["home"].is_object() && closed["workbook_offer"].is_null(), "{closed}");
+    // ⌘T on Home: a workspace with one tab of an empty pane, the number free again; ⌘⌃1 is Home.
     let tab = otto.user_key("cmd-t");
     let empty = json!({"leaf": 3});
-    assert_eq!((top_row(&tab).len(), &tab["state"]["layout"], workspace_names(&tab).len()), (2, &empty, 2));
+    assert_eq!(
+        (top_row(&tab).len(), &tab["state"]["layout"], workspace_names(&tab)),
+        (2, &empty, vec!["Workspace 2".to_string()])
+    );
     assert!(tab["home"].is_null(), "a workspace is not Home: {tab}");
     let back = otto.user_key("cmd-ctrl-1");
     assert!(back["home"].is_object() && top_row(&back)[0].1, "{back}");
@@ -23500,6 +23502,86 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
     assert!(sent.contains(&format!("<reply>{reply}</reply>")), "{sent}");
 }
 
+/// With `suggested_reply`, the brief's suggestion: ghost text in the empty composer that the
+/// user's ⇥ takes, never sent; then, asked again, choices that ⌥2 or a click takes. Never its words.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_option_digit() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130005""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Fixed. Merge, or wait for review?"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("suggest", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // The stand-in answers a free reply first, then choices.
+    let (count, brief) = (root.join("count"), root.join("brief"));
+    let reply = r#"{"status":"Made-up fix done","reply":"Merge it once CI is green"}"#;
+    let choices = r#"{"status":"Made-up fix done","choices":["Close it on focus","Both","Keep the first frame"],"recommended":0}"#;
+    let body = format!(
+        "#!/bin/sh\ncat > /dev/null\nn=$(cat '{c}' 2>/dev/null || echo 0); echo $((n+1)) > '{c}'\n\
+         if [ \"$n\" = 0 ]; then echo '{reply}'; else echo '{choices}'; fi\n",
+        c = count.display()
+    );
+    std::fs::write(&brief, body).unwrap();
+    std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries,suggested_reply".into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("suggest", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let chat = |reply: &Value| reply["drawer"]["native"]["chats"]["1"].clone();
+    let now = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let suggests = |o: &Otto, kind: Value| {
+        let what = format!("the suggestion {kind}");
+        o.wait_for(&what, |o| Some(now(o)).filter(|s| chat(s)["summary"]["suggestion"] == kind))
+    };
+    let ghost = suggests(&otto, json!({"kind": "reply"}));
+    let entries = chat(&ghost)["transcript"]["entries"].as_array().map(Vec::len);
+    assert!(!ghost.to_string().contains("CI is green"), "its words in the state");
+    // A client's ⇥ takes nothing; the user's fills the composer, sends nothing, and the ghost goes.
+    otto.call(json!({"cmd": "key", "keys": "tab"}));
+    assert_eq!(chat(&now(&otto))["draft_chars"], 0, "a client's tab");
+    let took = otto.user_key("tab");
+    assert_eq!(chat(&took)["draft_chars"], "Merge it once CI is green".len(), "{}", chat(&took));
+    assert_eq!(chat(&took)["summary"]["suggestion"], Value::Null);
+    assert_eq!(chat(&took)["transcript"]["entries"].as_array().map(Vec::len), entries, "sent");
+    assert!(!took.to_string().contains("CI is green"), "its words in the state");
+    // Emptied, it shows again; typing hides it.
+    otto.user_key("cmd-a backspace");
+    suggests(&otto, json!({"kind": "reply"}));
+    assert_eq!(chat(&otto.user_key("x"))["summary"]["suggestion"], Value::Null);
+    otto.user_key("backspace");
+    // Asked again: choices over the composer, the first recommended; ⌥2 or a click takes one.
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    otto.user_click(middle(otto.control("talk:brief-refresh")));
+    suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
+    // ⇥ is the field's as before, never a choice.
+    let tabbed = chat(&otto.user_key("tab"))["draft_chars"].clone();
+    assert!(tabbed != 0 && tabbed != "Close it on focus".len(), "⇥ took a choice: {tabbed}");
+    otto.user_key("cmd-a backspace");
+    suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
+    assert_eq!(chat(&otto.user_key("alt-2"))["draft_chars"], "Both".len());
+    otto.user_key("cmd-a backspace");
+    suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
+    otto.click(middle(otto.control("talk:suggest:0")), 1);
+    assert_eq!(chat(&now(&otto))["draft_chars"], 0, "a client's click");
+    otto.user_click(middle(otto.control("talk:suggest:0")));
+    let chose = now(&otto);
+    assert_eq!(chat(&chose)["draft_chars"], "Close it on focus".len());
+    assert!(!chose.to_string().contains("Close it on focus"), "its words in the state");
+    // A chip's sneak label, typed by the user, is its click.
+    otto.user_key("cmd-a backspace");
+    suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:suggest:2").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    let typed = otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
+    assert_eq!(chat(&typed)["draft_chars"], "Keep the first frame".len());
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {
@@ -23549,7 +23631,11 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     // The row takes its place at once and keeps its height: the transcript does not move as the brief lands.
     assert_eq!(texts(&state), texts(&pending), "the transcript moved");
     assert_eq!(shown["group"], "needs_you", "{shown}");
-    assert_eq!(summary(&state), json!({"state": "ready", "artifacts": ["pr"], "open": false, "links": 1}), "{state}");
+    assert_eq!(
+        summary(&state),
+        json!({"state": "ready", "artifacts": ["pr"], "open": false, "links": 1, "suggestion": null}),
+        "{state}"
+    );
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
     assert!(!state.to_string().contains("Made-up fix done"), "the brief's words in the state");
     // One call, the task fenced: its title and the reply.

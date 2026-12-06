@@ -90,7 +90,12 @@ export interface ChatSummary {
   open: boolean;
   /** How many of its links are checked, on the hosts the settings allow now: drawn as links. */
   links: number;
+  /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
+  suggestion: ChatSuggestion | null;
 }
+
+/** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
+export type ChatSuggestion = { kind: "reply" } | { kind: "choices"; count: number; recommended: number | null };
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
 export interface ChatSelection {
@@ -196,7 +201,8 @@ export type Feature =
   | "task_summaries"
   | "routines"
   | "place_box"
-  | "skills";
+  | "skills"
+  | "suggested_reply";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
