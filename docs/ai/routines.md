@@ -197,9 +197,9 @@ Known gaps, none blocking:
 
 | Rule | As built |
 |---|---|
-| One open a key | A verdict with an `incident_key` (`Model::open_incident`): each open run of its routine on that key (not done or cleaned; dismissed or snoozed counts) goes to done (`verdict_done`), and this run carries the alert: its conversation, report and verdict. Another key, or none, stands apart |
-| Put away | The run that takes over is put away as the one before it was (`Tasks::hide_as`: snoozed, dismissed), unless its level is higher (`Level::rank`: normal, unassessed, critical, immediate): then it is back in the inbox. Not the user's move: nothing to undo |
-| Cleared | `normal` on the key: the open run and this one both done |
+| One open a key | A verdict with an `incident_key` (`Model::open_incident`): the latest open run of its routine on that key (not done or cleaned; put away counts) says it: it takes the new verdict (headline, priority), and this run is done (`verdict_done`). Its put-away state (snoozed, dismissed, held, Later) is the user's and stays. Another key, or none, stands apart. ▤ opens the newest report either way |
+| Higher | A level above the open run's (`Level::rank`: normal, unassessed, critical, immediate) brings it back (`Model::bring_back`): no longer snoozed, dismissed, held or Later; an undo of the user's put-away goes |
+| Cleared | `normal` on the key: the open run done too, unless the user's turn runs in it |
 
 ### Next: slice 4b-3
 

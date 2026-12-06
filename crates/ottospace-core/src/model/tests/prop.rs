@@ -6683,15 +6683,19 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    // Or a run's own `normal` verdict, read by ottospace: it is done. Or an earlier run
-                    // of its routine whose incident it takes over.
-                    let routine = |id: TaskId| m.tasks.get(id).and_then(|t| t.routine.clone());
-                    let over = |t: TaskId| match task {
-                        Subject::Task(other) => routine(*other).is_some() && routine(*other) == routine(t),
+                    // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
+                    // alert speaks for it); or its `normal` clears an earlier run on its key.
+                    let key = |t: TaskId| m.tasks.get(t).and_then(|t| Some(t.verdict.as_ref()?.incident_key.clone()));
+                    let routine = |t: TaskId| m.tasks.get(t).and_then(|t| t.routine.as_ref().map(|r| r.to_lowercase()));
+                    let cleared = |t: TaskId| match task {
+                        Subject::Task(other) => {
+                            let keyed = key(t).is_some_and(|k| !k.is_empty()) && key(*other) == key(t);
+                            keyed && routine(*other).is_some() && routine(*other) == routine(t)
+                        }
                         _ => false,
                     };
                     let done = origin == Origin::System
-                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task || over(*t));
+                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task || cleared(*t));
                     ensure!(
                         (user || done) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"

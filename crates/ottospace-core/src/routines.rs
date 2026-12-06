@@ -1114,7 +1114,7 @@ mod tests {
     }
 
     #[test]
-    fn a_later_run_on_an_incident_takes_it_over_and_only_a_higher_level_brings_it_back() {
+    fn a_later_run_on_an_incident_updates_its_task_and_only_a_higher_level_brings_it_back() {
         use crate::model::{Action, Model, Origin};
         use crate::tasks::State;
         let mut m = Model::default();
@@ -1128,28 +1128,29 @@ mod tests {
             m.update(read.sent_by(Origin::System));
             id
         };
-        let state = |m: &Model, id| m.tasks.get(id).map(|t| (t.state, t.dismissed));
-        let red = r#"{"level":"critical","incident_key":"main-red"}"#;
-        let first = run(&mut m, red);
-        assert_eq!(state(&m, first), Some((State::NeedsYou, false)));
-        // The user puts it away; the same level again: one open task, still put away.
+        let state = |m: &Model, id| m.tasks.get(id).map(|t| (t.state, t.dismissed, t.priority));
+        let first = run(&mut m, r#"{"level":"critical","incident_key":"main-red"}"#);
+        assert_eq!(state(&m, first), Some((State::NeedsYou, false, 2)));
+        // Put away; the same level again: the first says it, still put away; the later run done.
         m.tasks.dismiss(first);
-        let second = run(&mut m, red);
-        assert_eq!(state(&m, first), Some((State::Done, true)));
-        assert_eq!(state(&m, second), Some((State::NeedsYou, true)));
-        // Snoozed, then higher: back in the inbox.
-        m.tasks.snooze(second, u64::MAX);
-        let third = run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
+        let second = run(&mut m, r#"{"level":"critical","incident_key":"main-red","headline":"again"}"#);
         assert_eq!(state(&m, second).map(|s| s.0), Some(State::Done));
-        let shown = m.tasks.get(third).map(|t| (t.state, t.dismissed, t.snoozed_until));
-        assert_eq!(shown, Some((State::NeedsYou, false, None)));
+        assert_eq!(state(&m, first), Some((State::NeedsYou, true, 2)));
+        assert_eq!(
+            m.tasks.get(first).map(|t| t.verdict.as_ref().map(|v| v.headline.clone())),
+            Some(Some("again".into()))
+        );
+        // Held too; higher: back in the inbox, at P1.
+        m.tasks.hold(first);
+        let third = run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
+        assert_eq!(state(&m, third).map(|s| s.0), Some(State::Done));
+        assert_eq!(state(&m, first), Some((State::NeedsYou, false, 1)));
         // Another key, or none, stands apart.
         let other = run(&mut m, r#"{"level":"critical","incident_key":"flaky"}"#);
         let keyless = run(&mut m, r#"{"level":"critical"}"#);
-        assert_eq!(state(&m, third).map(|s| s.0), Some(State::NeedsYou));
-        // `normal` on the key closes it.
+        // `normal` on the key clears it.
         let green = run(&mut m, r#"{"level":"normal","incident_key":"main-red"}"#);
-        assert_eq!([third, green].map(|id| state(&m, id).map(|s| s.0)), [Some(State::Done); 2]);
+        assert_eq!([first, green].map(|id| state(&m, id).map(|s| s.0)), [Some(State::Done); 2]);
         assert_eq!([other, keyless].map(|id| state(&m, id).map(|s| s.0)), [Some(State::NeedsYou); 2]);
     }
 

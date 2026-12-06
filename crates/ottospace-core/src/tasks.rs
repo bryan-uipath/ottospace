@@ -1076,12 +1076,17 @@ impl Tasks {
         }
     }
 
-    /// Task `id` hidden as task `from` is (snoozed, dismissed), or shown if it is not: a run that
-    /// takes over an alert the user put away. Not the user's move: nothing to undo.
-    pub fn hide_as(&mut self, id: TaskId, from: TaskId) {
-        let Some(hidden) = self.get(from).map(|t| (t.snoozed_until, t.dismissed)) else { return };
+    /// Task `id` no longer snoozed or dismissed: a run's alert that came back higher. Not the
+    /// user's move: their undo of it goes.
+    pub fn show(&mut self, id: TaskId) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
-            (task.snoozed_until, task.dismissed) = hidden;
+            (task.snoozed_until, task.dismissed) = (None, false);
+        }
+        let undone = self.undo.as_ref().map(|u| match u {
+            Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id } => *id,
+        });
+        if undone == Some(id) {
+            self.undo = None;
         }
     }
 

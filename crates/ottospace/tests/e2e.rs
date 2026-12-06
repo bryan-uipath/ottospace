@@ -23707,7 +23707,7 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
         (o.call(json!({"cmd": "state"}))["counts"]["report_opens"] == 1).then_some(())
     });
 
-    // An incident key: a later run on it takes it over, the earlier one done; one open task.
+    // An incident key: one open task, the earlier run's; the later run on it updates it, done.
     let stop = || {
         show();
         let last = std::cell::Cell::new(None);
@@ -23730,7 +23730,7 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
         |id: &Value| list.as_array().and_then(|l| l.iter().find(|t| t["id"] == *id)).map(|t| t["state"].clone());
     assert_eq!(
         (state(&earlier), state(&row["run"]["task"])),
-        (Some(json!("done")), Some(json!("needs_you"))),
+        (Some(json!("needs_you")), Some(json!("done"))),
         "{list}"
     );
     drop(otto);

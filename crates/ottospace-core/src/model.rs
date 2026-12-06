@@ -10850,32 +10850,52 @@ impl Model {
         let verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
         let (level, normal) = (verdict.level, verdict.level == Level::Normal);
         let earlier = self.open_incident(id, &verdict.incident_key);
-        self.tasks.set_verdict(id, verdict);
+        self.tasks.set_verdict(id, verdict.clone());
         self.tasks.set_report(id, report);
-        // One open task a key: this run takes over its alert, put away as it was unless higher.
-        for (prev, prev_level) in earlier {
-            if !normal && level.rank() <= prev_level.rank() {
-                self.tasks.hide_as(id, prev);
+        match earlier {
+            // `normal` on the key clears it: not while the user's turn runs in it.
+            Some((prev, _)) if normal => {
+                if !self.works(&Subject::Task(prev)) {
+                    self.verdict_done(prev, effects);
+                }
             }
-            self.verdict_done(prev, effects);
+            // One open task a key: the earlier one says it, put away as the user left it unless
+            // higher; this run is done.
+            Some((prev, before)) => {
+                if level.rank() > before.rank() {
+                    self.bring_back(prev);
+                }
+                self.tasks.set_verdict(prev, verdict);
+                self.verdict_done(id, effects);
+                return;
+            }
+            None => {}
         }
         if normal {
             self.verdict_done(id, effects);
         }
     }
 
-    /// The open runs of run `id`'s routine with incident `key` (none: no key), newest last, with
-    /// their levels.
-    fn open_incident(&self, id: TaskId, key: &str) -> Vec<(TaskId, crate::routines::Level)> {
-        let routine = self.tasks.get(id).and_then(|t| t.routine.clone());
-        let Some(routine) = routine.filter(|_| !key.is_empty()) else { return Vec::new() };
+    /// Run `prev`, put away (snoozed, dismissed, held, Later), back in the inbox: a higher level.
+    fn bring_back(&mut self, prev: TaskId) {
+        self.finish.snoozed.retain(|snooze| snooze.task != prev);
+        self.finish.away.retain(|task| *task != prev);
+        self.tasks.show(prev);
+        if self.tasks.get(prev).is_some_and(|t| t.state == State::Parked) {
+            self.tasks.set_state(prev, State::NeedsYou);
+        }
+    }
+
+    /// The latest open run of run `id`'s routine on incident `key` (none: no key), with its level.
+    fn open_incident(&self, id: TaskId, key: &str) -> Option<(TaskId, crate::routines::Level)> {
+        let routine = self.tasks.get(id)?.routine.clone().filter(|_| !key.is_empty())?;
         let same = |t: &&Task| {
-            // Dismissed or snoozed, still open: put away, not done.
+            // Put away (dismissed, snoozed, held), still open.
             let open = !matches!(t.state, State::Done | State::Cleaned);
-            t.id != id && open && t.routine.as_deref() == Some(routine.as_str())
+            t.id != id && open && routine_of(t, &routine)
         };
         let keyed = |t: &Task| Some((t.id, t.verdict.as_ref().filter(|v| v.incident_key == key)?.level));
-        self.tasks.list.iter().filter(same).filter_map(keyed).collect()
+        self.tasks.list.iter().filter(same).filter_map(keyed).max_by_key(|(id, _)| *id)
     }
 
     /// `routines.json` as the model holds it.
