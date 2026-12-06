@@ -370,7 +370,7 @@ fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
         What::Words { user: false, text } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
             let context = usage.map(|usage| usage.input.saturating_add(usage.output));
-            let usage = Event::Usage { context, window: *window, cost_micro_usd: None };
+            let usage = Event::Usage { context, window: *window, cost_micro_usd: None, output: None };
             let started = model.clone().map(|model| Event::Started { session: None, model: Some(model), mode: None });
             started.into_iter().chain([usage]).collect()
         }
@@ -2184,7 +2184,6 @@ impl Workspace {
     fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
         let turn = chat.transcript.turn.as_ref()?;
         let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let secs = now.saturating_sub(turn.since) / 1000;
         let said: gpui::SharedString = working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()).into();
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
@@ -2200,7 +2199,7 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
-                .child(div().flex_1().child(format!("· {}:{:02}", secs / 60, secs % 60)))
+                .child(div().flex_1().child(working::clock(turn.since, now, turn.tokens)))
                 .children(next),
         )
     }
@@ -2358,7 +2357,7 @@ impl Workspace {
         let verb = working::waits_on(turn.tool.as_deref())
             .is_none()
             .then(|| working::verb(turn.since, crate::now_ms(), crate::dial::calm()));
-        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject) })
+        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens })
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
@@ -3299,7 +3298,9 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::AutoDenied { tool, label, reason, detail } => {
             Event::AutoDenied { tool, label, reason: reason.into(), detail: text(&detail) }
         }
-        Said::Usage { context, window, cost_micro_usd } => Event::Usage { context, window, cost_micro_usd },
+        Said::Usage { context, window, cost_micro_usd, output } => {
+            Event::Usage { context, window, cost_micro_usd, output }
+        }
         Said::Compaction => Event::Compaction,
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },

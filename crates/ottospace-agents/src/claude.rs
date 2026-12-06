@@ -94,6 +94,103 @@ pub struct Claude {
     sides: Vec<u64>,
     /// Model changes sent and not answered yet, by their request id: `ottospace-3`.
     models: Vec<String>,
+    /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
+    tally: Tally,
+}
+
+/// A turn's model messages, for its output tokens. Each counts its usage's `output_tokens`; while
+/// it streams, at least its streamed chars over 4 (an estimate its final usage corrects).
+#[derive(Debug, Default)]
+struct Tally {
+    messages: Vec<Message>,
+    /// Messages dropped past `MOST_MESSAGES`, their count kept.
+    spent: u64,
+    /// The total last said.
+    said: Option<u64>,
+}
+
+#[derive(Debug)]
+struct Message {
+    id: String,
+    /// The sub-agent's call that streams it (`parent_tool_use_id`): its deltas name no message.
+    parent: Option<String>,
+    usage: u64,
+    chars: u64,
+    /// Its `message_delta` came: `usage` is final.
+    done: bool,
+}
+
+/// Messages a turn keeps apart; older ones fold into `Tally::spent`.
+const MOST_MESSAGES: usize = 64;
+
+impl Message {
+    fn tokens(&self) -> u64 {
+        if self.done { self.usage } else { self.usage.max(self.chars / 4) }
+    }
+}
+
+impl Tally {
+    /// Reads one record; the turn's new total, if it changed.
+    fn read(&mut self, record: &Value) -> Option<u64> {
+        let parent = opaque(&record["parent_tool_use_id"]);
+        let usage = |usage: &Value| usage["output_tokens"].as_u64();
+        let event = &record["event"];
+        match (record["type"].as_str(), event["type"].as_str()) {
+            (Some("stream_event"), Some("message_start")) => {
+                // A stream its agent left unfinished (an API retry) estimates nothing more.
+                if let Some(left) = self.streaming(&parent) {
+                    left.chars = 0;
+                }
+                self.message(&event["message"]["id"], parent, usage(&event["message"]["usage"]))
+            }
+            (Some("assistant"), _) => {
+                self.message(&record["message"]["id"], parent, usage(&record["message"]["usage"]))
+            }
+            (Some("stream_event"), Some("content_block_delta")) => {
+                let delta = &event["delta"];
+                let text = ["text", "thinking", "partial_json"].iter().find_map(|key| delta[*key].as_str());
+                if let (Some(text), Some(message)) = (text, self.streaming(&parent)) {
+                    message.chars = message.chars.saturating_add(text.chars().count() as u64);
+                }
+            }
+            (Some("stream_event"), Some("message_delta")) => {
+                if let (Some(n), Some(message)) = (usage(&event["usage"]), self.streaming(&parent)) {
+                    (message.usage, message.done) = (message.usage.max(n), true);
+                }
+            }
+            _ => {}
+        }
+        let total = self.messages.iter().map(Message::tokens).fold(self.spent, u64::saturating_add);
+        // Nothing said until a count: a message with no usage yet is no `0 tokens`.
+        let counted = total > 0;
+        (counted && self.said != Some(total)).then(|| *self.said.insert(total))
+    }
+
+    /// A message seen by its id: its usage so far, the most any of its records said.
+    fn message(&mut self, id: &Value, parent: Option<String>, usage: Option<u64>) {
+        let Some(id) = opaque(id) else { return };
+        let usage = usage.unwrap_or(0);
+        match self.messages.iter_mut().find(|message| message.id == id) {
+            Some(message) => message.usage = message.usage.max(usage),
+            None => {
+                if self.messages.len() == MOST_MESSAGES {
+                    // The oldest no stream reaches goes (finished, or its agent's on to the next):
+                    // one still streaming awaits its final usage.
+                    let messages = &self.messages;
+                    let past = |at: usize| messages[at + 1..].iter().any(|later| later.parent == messages[at].parent);
+                    let oldest = (0..messages.len()).find(|&at| messages[at].done || past(at)).unwrap_or(0);
+                    let oldest = self.messages.remove(oldest);
+                    self.spent = self.spent.saturating_add(oldest.tokens());
+                }
+                self.messages.push(Message { id, parent, usage, chars: 0, done: false });
+            }
+        }
+    }
+
+    /// The message streaming now for this agent (main or a sub-agent's call).
+    fn streaming(&mut self, parent: &Option<String>) -> Option<&mut Message> {
+        self.messages.iter_mut().rev().find(|message| message.parent == *parent && !message.done)
+    }
 }
 
 impl Claude {
@@ -110,6 +207,9 @@ impl Claude {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
             emit.push(Event::TurnStarted);
+        }
+        if let Some(output) = self.tally.read(record) {
+            emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
         }
         match kind {
             Some("system") => match record["subtype"].as_str() {
@@ -191,9 +291,11 @@ impl Claude {
                 let window = record["modelUsage"].as_object().into_iter().flatten();
                 let window = window.filter_map(|(_, usage)| usage["contextWindow"].as_u64()).max();
                 let cost = record["total_cost_usd"].as_f64().filter(|usd| usd.is_finite() && *usd >= 0.0);
-                emit.push(Event::Usage { context: None, window, cost_micro_usd: cost.map(|usd| (usd * 1e6) as u64) });
+                let cost_micro_usd = cost.map(|usd| (usd * 1e6) as u64);
+                emit.push(Event::Usage { context: None, window, cost_micro_usd, output: None });
                 // Messages sent mid-turn were folded in, or start a turn of their own (above).
                 self.pending = 0;
+                self.tally = Tally::default();
                 self.announced = false;
                 // The CLI says a turn was cut short: `terminal_reason: aborted_streaming` (seen
                 // after an interrupt). Our own interrupt counts only if the turn did not succeed:
@@ -444,7 +546,7 @@ fn assistant(record: &Value, main: bool, emit: &mut Vec<Event>) -> Option<String
     let parts = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"];
     if main && usage.is_object() {
         let context = parts.iter().filter_map(|part| usage[*part].as_u64()).fold(0u64, u64::saturating_add);
-        emit.push(Event::Usage { context: Some(context), window: None, cost_micro_usd: None });
+        emit.push(Event::Usage { context: Some(context), window: None, cost_micro_usd: None, output: None });
     }
     error
 }
@@ -911,15 +1013,74 @@ mod tests {
             shown.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
         assert_eq!(
             kinds,
-            ["Started", "TurnStarted", "TextDelta", "Text", "Usage", "Usage", "TurnFinished"],
+            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Usage", "TurnFinished"],
             "{shown:#?}"
         );
+        assert_eq!(outputs(&events), [1], "its one message's output token, said once");
         let text: Vec<&str> =
             shown.iter().filter_map(|e| if let Event::Text { text } = e { Some(text.text()) } else { None }).collect();
         assert_eq!(text, ["ok"]);
         assert_eq!(events.last(), Some(&Event::TurnFinished { outcome: Outcome::Completed }));
         // A stdin closed before any message: hook lines alone, all quiet.
         assert!(loud(&replay(include_str!("../tests/fixtures/claude/real-2.1.325-no-reply.jsonl"))).is_empty());
+    }
+
+    /// Each `Usage`'s turn output tokens, in order.
+    fn outputs(events: &[Event]) -> Vec<u64> {
+        events.iter().filter_map(|e| if let Event::Usage { output, .. } = e { *output } else { None }).collect()
+    }
+
+    /// A turn's output tokens: each message's usage, at least its streamed chars over 4 while it
+    /// streams (its final usage corrects that); a sub-agent's messages count too; the next turn
+    /// counts from none. A record that changes nothing says nothing.
+    #[test]
+    fn a_turn_counts_its_messages_output_tokens() {
+        let start = |id: &str, parent: Option<&str>, n: u64| {
+            json!({"type": "stream_event", "parent_tool_use_id": parent,
+                "event": {"type": "message_start", "message": {"id": id, "usage": {"output_tokens": n}}}})
+        };
+        let delta = |parent: Option<&str>, kind: &str, key: &str, chars: usize| {
+            let delta = json!({"type": kind, key: "x".repeat(chars)});
+            json!({"type": "stream_event", "parent_tool_use_id": parent,
+                "event": {"type": "content_block_delta", "index": 0, "delta": delta}})
+        };
+        let end = |parent: Option<&str>, n: u64| {
+            json!({"type": "stream_event", "parent_tool_use_id": parent,
+                "event": {"type": "message_delta", "delta": {}, "usage": {"output_tokens": n}}})
+        };
+        let whole = |id: &str, parent: Option<&str>, n: u64| {
+            json!({"type": "assistant", "parent_tool_use_id": parent,
+                "message": {"id": id, "content": [], "usage": {"output_tokens": n}}})
+        };
+        let (main, sub) = (None, Some("toolu_1"));
+        let lines = [
+            // No usage yet: no `0 tokens`.
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {"id": "m0", "content": []}}),
+            start("m1", main, 1),
+            delta(main, "thinking_delta", "thinking", 40),
+            delta(main, "text_delta", "text", 2),
+            whole("m1", main, 3),
+            end(main, 8),
+            // A sub-agent's message, whole with no stream, then one of its own streaming.
+            whole("s1", sub, 100),
+            start("s2", sub, 1),
+            delta(sub, "input_json_delta", "partial_json", 80),
+            start("m2", main, 1),
+            json!({"type": "result", "subtype": "success", "is_error": false}),
+            start("m3", main, 2),
+            delta(main, "text_delta", "text", 400),
+            // Retried: the stream left unfinished estimates nothing more.
+            start("m4", main, 1),
+        ];
+        let events = replay(&lines.map(|line| line.to_string()).join("\n"));
+        assert_eq!(outputs(&events), [1, 10, 8, 108, 109, 128, 129, 2, 100, 3], "{events:#?}");
+
+        // Past `MOST_MESSAGES`, a message still streaming is kept for its final usage.
+        let many = (0..MOST_MESSAGES).map(|n| whole(&format!("w{n}"), main, 1));
+        let lines: Vec<String> =
+            [start("s", sub, 1)].into_iter().chain(many).chain([end(sub, 100)]).map(|line| line.to_string()).collect();
+        let events = replay(&lines.join("\n"));
+        assert_eq!(outputs(&events).last(), Some(&(MOST_MESSAGES as u64 + 100)), "{events:#?}");
     }
 
     /// The CLI's own failures are never silent: an API key's failure names its code, a retry and

@@ -323,7 +323,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
               drilled: 0,
               switcher: false,
             },
-            working: { verb: "Pondering…", shimmer: false },
+            working: { verb: "Pondering…", shimmer: false, tokens: 4200 },
             summary: null,
             btw: { offered: true, open: true, keys: false, asked: 2, answered: 1, synthetic: 0, failed: 0, waiting: true },
             asked_tags: 1,
