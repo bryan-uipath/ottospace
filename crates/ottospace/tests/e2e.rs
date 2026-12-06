@@ -11888,7 +11888,8 @@ fn tasks_show_by_state_or_project_with_time_tokens_a_footer_and_a_card() {
     // Nothing of the made-up conversation is in what the app says.
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up"));
 
-    // By project: `#web` (needs you; its Done line folded), then no project, each with a bar of states.
+    // By project: `app` (the adopted session's task, of no project, by its repository), `#web` (needs
+    // you; its Done line folded), then no project, each with a bar of states.
     // A client's click switches it for this run and writes nothing; the user's is written.
     otto.click(at(otto.control("tasks-view:project"), 0.5, 0.5), 1);
     let read = || std::fs::read_to_string(home.join("settings.json")).unwrap_or_default();
@@ -11901,15 +11902,17 @@ fn tasks_show_by_state_or_project_with_time_tokens_a_footer_and_a_card() {
     assert_eq!(progress["view"], "project");
     let groups = progress["projects"].as_array().unwrap();
     let ids = |g: &Value| g["rows"].as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>();
-    assert_eq!((&groups[0]["project"], ids(&groups[0]), &groups[0]["done"]), (&json!("web"), vec![2], &json!(1)));
-    assert_eq!(groups[0]["bar"], json!({"needs_you": 1, "running": 0, "later": 0, "done": 1}));
-    assert_eq!((&groups[1]["project"], ids(&groups[1])), (&Value::Null, vec![1, 4]));
-    assert_eq!(groups[1]["bar"], json!({"needs_you": 0, "running": 1, "later": 1, "done": 0}));
+    assert_eq!((&groups[0]["project"], ids(&groups[0])), (&json!("app"), vec![1]));
+    assert_eq!(groups[0]["bar"], json!({"needs_you": 0, "running": 1, "later": 0, "done": 0}));
+    assert_eq!((&groups[1]["project"], ids(&groups[1]), &groups[1]["done"]), (&json!("web"), vec![2], &json!(1)));
+    assert_eq!(groups[1]["bar"], json!({"needs_you": 1, "running": 0, "later": 0, "done": 1}));
+    assert_eq!((&groups[2]["project"], ids(&groups[2])), (&Value::Null, vec![4]));
+    assert_eq!(groups[2]["bar"], json!({"needs_you": 0, "running": 0, "later": 1, "done": 0}));
     // A click on a Done line lists what is done; one on a project folds it.
     let reply = otto.click(at(otto.control("project-done:web"), 0.5, 0.5), 1);
-    assert_eq!(reply["tasks_progress"]["projects"][0]["done_rows"][0]["id"], 3);
+    assert_eq!(reply["tasks_progress"]["projects"][1]["done_rows"][0]["id"], 3);
     let reply = otto.click(at(otto.control("project:web"), 0.5, 0.5), 1);
-    assert_eq!(reply["tasks_progress"]["projects"][0]["folded"], true);
+    assert_eq!(reply["tasks_progress"]["projects"][1]["folded"], true);
 
     // The footer: today's work.
     let today = &reply["tasks_progress"]["today"];

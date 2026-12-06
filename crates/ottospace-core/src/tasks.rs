@@ -198,15 +198,25 @@ pub struct TaskSection {
     pub cards: Vec<crate::sessions::Card>,
 }
 
-/// The listed tasks by project, as the Project view groups them: projects by name (whatever the
-/// case of the letters), then the tasks of no project. In each: needs you, running, later, done;
-/// within those, most urgent first, then oldest first. Every task of `inbox` once.
-pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
+/// The listed tasks by project, as the Project view groups them: by `project_of` (its `#project`,
+/// else its repository's name; whatever the case of the letters), by name, then the tasks of
+/// none. In each: needs you, running, later, done; within those, most urgent first, then oldest
+/// first. Every task of `inbox` once.
+pub fn by_project<'a>(
+    inbox: Vec<(Group, &'a Task)>,
+    project_of: impl Fn(&Task) -> Option<String>,
+) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
-        match groups.iter_mut().find(|(project, _)| *project == task.project) {
+        let project = project_of(task);
+        // `ottospace` and `#Ottospace` are one group, named as its first task says.
+        let same = |p: &Option<String>| match (p, &project) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (a, b) => a == b,
+        };
+        match groups.iter_mut().find(|(p, _)| same(p)) {
             Some((_, tasks)) => tasks.push((group, task)),
-            None => groups.push((task.project.clone(), vec![(group, task)])),
+            None => groups.push((project, vec![(group, task)])),
         }
     }
     let state = |group: Group| Heading::from(group);
