@@ -5873,9 +5873,13 @@ impl Run {
                 ensure!(was.is_none(), "{origin:?}'s {action:?} made a workspace beside {:?}", was.map(|s| &s.of));
             }
         }
-        // Tabs in panes: a task's own space the user's step emptied, closing a pane of it, is closed.
+        // Tabs in panes: a task's own space the user's step emptied, closing a pane of it, is closed,
+        // but while a task of it is pending (task 183).
         let emptied = |(of, panes): &&(Owner, Vec<PaneId>)| {
-            !m.space_tabs(of).is_empty() && !m.space_holds(of) && panes.iter().any(|id| m.pane(*id).is_none())
+            !m.space_tabs(of).is_empty()
+                && !m.space_holds(of)
+                && !m.space_pending(of)
+                && panes.iter().any(|id| m.pane(*id).is_none())
         };
         let left = task_held_before.iter().find(emptied).map(|(of, _)| of);
         ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");

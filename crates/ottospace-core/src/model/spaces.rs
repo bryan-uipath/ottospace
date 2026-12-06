@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
 use crate::features::Feature;
 use crate::talk::{Subject, Talk};
-use crate::tasks::{Task, TaskId};
+use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
 
 /// Whose a space is.
@@ -219,12 +219,16 @@ impl Model {
     /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
     /// (`held`: those holding one before it, and their panes). A pane moved out closes none. The
     /// task stays, its row opens it again. Any other space, or one a client or a shell's exit
-    /// emptied, stays on show, empty.
+    /// emptied, stays on show, empty. So does one with a task not done, snoozed or held: ⌘W on its
+    /// conversation must not lose it; its header's badge opens it again (task 183).
     pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
         let mut closed = false;
         for (of, panes) in held {
             let tabs = self.space_tabs(of);
             if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
+                continue;
+            }
+            if self.space_pending(of) {
                 continue;
             }
             let ids: Vec<u32> = tabs.iter().map(|at| self.tabs[*at].id).collect();
@@ -239,6 +243,12 @@ impl Model {
         if closed {
             self.settle_slots(effects);
         }
+    }
+
+    /// A task of the space is still the user's to settle: listed, not done, snoozed or held.
+    pub(crate) fn space_pending(&self, of: &Owner) -> bool {
+        let pending = |task: &Task| matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Captured));
+        self.members(of).iter().any(|id| self.tasks.get(*id).is_some_and(pending))
     }
 
     /// Whether a space is a temporary workspace's the user closed, its Undo offered: no tab goes there.

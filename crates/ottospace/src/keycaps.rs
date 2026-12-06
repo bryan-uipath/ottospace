@@ -127,6 +127,9 @@ impl Workspace {
                 })),
                 // ⌘N's box: in a workspace ↵ starts the task there, on Home in a space of its own.
                 Hint::NewTask => row.on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))),
+                Hint::Conversation => row.on_click(cx.listener(|this, _, window, cx| {
+                    this.dispatch(Action::TalkToggle, this.input, window, cx);
+                })),
             }
         };
         div().flex().flex_col().gap_1().children(hints.iter().map(|hint| row(*hint)))

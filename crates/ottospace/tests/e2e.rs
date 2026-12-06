@@ -364,7 +364,8 @@ fn workbook_tabs(reply: &Value) -> usize {
 }
 
 /// Tabs in panes (`pane_tabs`): a task's own space closes with its last pane, by the user's ⌘W
-/// alone; a client's close leaves it on show, empty, and a workspace of no task stays.
+/// alone, once its task is settled (held here); a client's close, or the user's while the task is
+/// pending, leaves it on show, empty, and a workspace of no task stays.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close() {
@@ -380,7 +381,11 @@ fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close
     assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "a client's close: {reply}");
     otto.call(json!({"cmd": "split"}));
     let reply = otto.user_key("cmd-w");
-    assert!(!has(&reply, &task), "the user's ⌘W: {reply}");
+    assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "the user's ⌘W, pending: {reply}");
+    otto.call(json!({"cmd": "task_hold", "id": 1}));
+    otto.call(json!({"cmd": "split"}));
+    let reply = otto.user_key("cmd-w");
+    assert!(!has(&reply, &task), "the user's ⌘W, held: {reply}");
     assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1), "{reply}");
     let reply = otto.user_key("cmd-w");
     assert!(reply["state"]["layout"].is_null() && has(&reply, &json!({"kind": "workbook", "id": 1})), "{reply}");
@@ -410,6 +415,19 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     let reply = otto.user_key("cmd-w");
     assert!(reply["state"]["panes"].as_array().is_some_and(|p| p.iter().all(|p| p["kind"]["type"] != "conversation")));
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
+    // Its last pane closed too, the task pending: the workspace stays, offering it (task 183).
+    let reply = otto.user_key("cmd-w");
+    let task = json!({"kind": "task", "id": 1});
+    let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+    assert!(reply["state"]["layout"].is_null() && kept, "{reply}");
+    let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+    otto.user_click(at(offer, 0.5, 0.5));
+    otto.wait_for("the conversation back in a pane", |o| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        panes.iter().any(|p| p["kind"]["type"] == "conversation").then_some(())
+    });
+    assert!(otto.control_opt("home:conversation").is_none(), "offered no more");
 }
 
 /// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the

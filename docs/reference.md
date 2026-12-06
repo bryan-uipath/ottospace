@@ -1234,7 +1234,10 @@ with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing)
 (⌘T's) is that tab's empty state: all its rows, and ⌘D or ⌘⇧D puts a terminal in it. A pane smaller than 240 × 160 points shows its row without the lattice. A
 click in an empty pane focuses it. What differs, on purpose: Home has its heading, its tasks and
 its legend; a pane a mark could not fill says why first (and Open *app*, for an app's pane); a
-slot that waits says what for; an app's replaced window offers the new one.
+slot that waits says what for; an app's replaced window offers the new one. A workspace whose task's
+conversation you closed (⌘W) offers it first: Reopen conversation (⌘⇧R). With tabs in panes, a
+task's workspace emptied by your close stays on show while its task is pending (not done, snoozed
+or held).
 
 With `place_box`, an empty tab (or ⌘T's empty pane alone in it) keeps the new-task box at its foot
 instead of the New task row, and its city fits above it. Your own arrival there (⌘T, a tab's last

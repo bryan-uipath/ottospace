@@ -12995,6 +12995,13 @@ impl Model {
             && self.tab_leaves().iter().any(|panes| panes[..] == [pane])
     }
 
+    /// An empty place that fills its workspace (`surface`) offers its conversation first while it
+    /// is closed: ⌘W on it left the workspace empty (task 183).
+    pub fn reopens_conversation(&self, surface: crate::empty::Surface) -> bool {
+        use crate::empty::Surface;
+        matches!(surface, Surface::Tab | Surface::LonePane) && self.agent_chip().is_some()
+    }
+
     /// The empty place empty pane `pane` is (`empty::empty`).
     pub fn empty_surface(&self, pane: PaneId) -> crate::empty::Surface {
         match self.lone_empty(pane) {
@@ -16081,8 +16088,13 @@ mod tests {
         let to = m.tabs.iter().position(|tab| tab.space == WORKSPACE).unwrap_or_default();
         m.update(Action::MovePane { pane: None, tab: to });
         assert!(has(&m, &task_space(1)));
-        // The user's close: it closes; the task stays listed.
+        // The user's close while its task is pending: on show, empty, its badge there (task 183).
         m.update(Action::SpaceOpen { space: task_space(1) });
+        term(&mut m);
+        m.update(Action::Close { pane: None });
+        assert_eq!((m.space(), m.layout.is_none()), (&task_space(1), true));
+        // Snoozed (as held or done), the user's close closes it; the task stays listed.
+        m.update(Action::TaskSnooze { id: 1, until: u64::MAX });
         term(&mut m);
         m.update(Action::Close { pane: None });
         assert_eq!((has(&m, &task_space(1)), m.tasks.live(1).is_some()), (false, true));
@@ -17703,6 +17715,29 @@ mod tests {
         // The flag off: it leaves its pane, open, for the drawer.
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         assert_eq!((talks(&m), open(&m), m.drawer_collapsed()), (vec![], Some(true), false));
+    }
+
+    /// Task 183: ⌘W on a pending task's conversation, its workspace's only pane, keeps the
+    /// workspace on show, empty, offering the conversation; ⌘⇧R or the offer puts it back.
+    #[test]
+    fn with_tabs_in_panes_closing_a_pending_tasks_only_conversation_keeps_its_workspace_to_reopen_it() {
+        use crate::empty::Surface;
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Running);
+        m.update(Action::TaskTalk { id: a });
+        assert!(!m.reopens_conversation(Surface::Tab), "open: nothing to reopen");
+        m.update(Action::Close { pane: None });
+        assert_eq!((m.space(), m.layout.is_none()), (&task_space(a), true));
+        assert!(m.reopens_conversation(Surface::Tab) && !m.reopens_conversation(Surface::Pane));
+        m.update(Action::TalkToggle);
+        let conv = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        assert_eq!(
+            conv.iter().map(|id| m.pane(*id).map(|p| &p.kind)).collect::<Vec<_>>(),
+            [Some(&Kind::Conversation { subject: Subject::Task(a) })]
+        );
+        assert!(!m.reopens_conversation(Surface::Tab));
     }
 
     #[test]

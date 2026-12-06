@@ -375,10 +375,14 @@ impl Workspace {
         }
     }
 
-    /// `hints` less New task where the box is at the place's foot: it says the same.
+    /// `hints` less New task where the box is at the place's foot: it says the same. A closed
+    /// conversation of the workspace first (`Model::reopens_conversation`).
     fn foot_hints(&self, hints: &[empty::Hint], floor: Floor) -> Vec<empty::Hint> {
         let foot = self.has_foot(floor);
-        hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask)).collect()
+        let home = floor == Floor::Main && *self.model.space() == ottospace_core::model::Owner::Home;
+        let talk = !home && self.model.reopens_conversation(floor.surface(&self.model));
+        let rest = hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask));
+        talk.then_some(empty::Hint::Conversation).into_iter().chain(rest).collect()
     }
 
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
