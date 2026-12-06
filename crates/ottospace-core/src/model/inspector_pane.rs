@@ -121,6 +121,23 @@ mod tests {
         assert_eq!(inspectors(&m).len(), 1);
     }
 
+    /// The flag turned on with the inspector's pane in a background workspace: none made yet, so
+    /// filtering it takes no keys from the workspace on show (xreview).
+    #[test]
+    fn with_tabs_in_panes_an_inspector_with_no_pane_on_show_takes_no_keys() {
+        let mut m = Model::default();
+        let on = Features::all().with(Feature::PlaceBox, false);
+        m.update(Action::SetFeatures { features: on.with(Feature::PaneTabs, false) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        let pane = m.focused.unwrap_or_default();
+        m.update(Action::InspectorOpen { pane, app: "Chat".into() });
+        m.update(Action::NewTab);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.update(Action::SetFeatures { features: on });
+        m.update(Action::InspectorFilter { on: true });
+        assert!(m.inspector.as_ref().is_some_and(|i| !i.filtering));
+    }
+
     /// Its pane is marked from no path: the inspector is opened on its app's pane again (seed 231).
     #[test]
     fn with_tabs_in_panes_the_inspectors_pane_is_not_marked() {

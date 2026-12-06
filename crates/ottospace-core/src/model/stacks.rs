@@ -213,8 +213,11 @@ impl Model {
         if self.visual.is_some_and(|id| !shown.contains(&id)) {
             self.leave_visual(effects);
         }
-        // The inspector's pane off show (a conversation stacked over it, seed 124): its rows give the keys back.
-        let hidden = self.panes.iter().any(|p| matches!(p.kind, Kind::Inspector { .. }) && !shown.contains(&p.id));
+        // Tabs in panes: no inspector pane on show (stacked behind, seed 124; not made yet, its
+        // pane's workspace in the background): its rows give the keys back.
+        let on = self.features.on(crate::features::Feature::PaneTabs);
+        let hidden =
+            on && !self.panes.iter().any(|p| matches!(p.kind, Kind::Inspector { .. }) && shown.contains(&p.id));
         if let Some(inspector) = self.inspector.as_mut().filter(|_| hidden) {
             inspector.filtering = false;
         }
