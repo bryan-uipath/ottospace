@@ -121,7 +121,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: the first, Home, then each open task and workspace. Not ⌥1…⌥9: ⌥ is Meta in a terminal |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript |
-| ⌘⌃W | Hide the selected task or workspace (Hide): it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. Not Home |
+| ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |
 | ⌘⇧\\ | Zoom out to every tab of the workspace or task on show, as tiles on a grid; again, or Esc, back to the tab you came from. Arrows or H J K L select a tile, ↵ or a click goes into it. See [Zoom out](#zoom-out) |
 | ⌘= / ⌘- / ⌘0 | Zoomed out: the canvas nearer, farther, every tile fitted. Elsewhere nothing |
@@ -1511,7 +1511,7 @@ click between two cards goes to the app.
   third card.
 - **One line**: text too long is cut with an ellipsis; point at the card and it shows all of it,
   wrapped (at most eight lines), growing upward, the cards over it moving up meanwhile. A settings
-  problem offers **Open settings**; a meeting with a link, **Join**; a workspace deleted or updated,
+  problem offers **Open settings**; a meeting with a link, **Join**; a workspace closed,
   **Undo** (only your click takes it back).
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step
@@ -1535,7 +1535,7 @@ click between two cards goes to the app.
 | `keys` | warning | the app: a global key not registered | yes |
 | `editor` | information | the app: your editor gave its text back | yes |
 | `meeting` | meeting | the app: a meeting started and you are in no call; × is its Dismiss, Join its link | yes; its title never in the state |
-| `undo` | information | the sender: a workspace you deleted or updated, offered back for six seconds; × ends the offer | no; only you delete one |
+| `undo` | information | the sender: a workspace you closed, offered back for six seconds; × ends the offer | no; only you close one |
 
 A copy's "Copied 3 lines", the mode and the count of tasks that need you stay in the status bar.
 

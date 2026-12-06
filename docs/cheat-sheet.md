@@ -52,7 +52,7 @@ ottospace            # opens on the Repos list
 | Go to Home (the house, first on the top row) | ⌘⌃1, or Go to Home in the palette |
 | Switch what the drawer shows | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
 | New workspace | + on the top row |
-| Hide the task or workspace on show | ⌘⌃W, or its × on the top row. Its row in Tasks, or go-to (⌘P), opens it again |
+| Hide the task on show (a workspace: close it) | ⌘⌃W, or its × on the top row. A task's row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
 | Every tab of the workspace at once, as tiles | ⌘⇧\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |

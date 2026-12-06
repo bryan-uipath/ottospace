@@ -9082,8 +9082,8 @@ impl Workspace {
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
-            // A workspace's × closes it, and Decisions'; another space's hides it.
-            let closes = matches!(of, Owner::Workbook { .. } | Owner::Decisions);
+            // A workspace's × closes it, Undo offered; another space's hides it.
+            let closes = matches!(of, Owner::Workbook { .. });
             // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());

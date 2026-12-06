@@ -353,7 +353,7 @@ impl Model {
     pub fn space_title(&self, of: &Owner) -> String {
         match of {
             Owner::Home => HOME.into(),
-            // Several tasks in a kept workspace, or none not done: the workspace's name, else `NO_TASK`.
+            // Several tasks in a workspace, or none not done: the workspace's name, else `NO_TASK`.
             Owner::Task { id } => {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
@@ -691,9 +691,9 @@ impl Model {
             let kept =
                 |space: &&Space| !space.hidden && matches!(space.of, Owner::Task { .. } | Owner::Workbook { .. });
             let any = || self.spaces.iter().filter(|space| open(&&space.of)).find(kept).map(|space| space.of.clone());
-            // Then the last one still kept, though closed: no file is made while one is.
+            // Then the last one still open, though hidden: none is made while one is.
             let kept_last = || self.last_spaces.iter().rfind(|of| self.owner_valid(of) && !self.closing(of)).cloned();
-            // Then any kept workspace of no task: one is made only while there is none.
+            // Then any workspace of no task: one is made only while there is none.
             let book =
                 || self.workbooks.listed().find(|book| book.task.is_none()).map(|book| Owner::Workbook { id: book.id });
             // One on the row before a hidden one: a step of another's unhides none it need not.
