@@ -996,6 +996,9 @@ impl Model {
                 if let Kind::WebTools { .. } = pane.kind {
                     return Err("a page's DevTools end with its page: nothing to mark".into());
                 }
+                if let Kind::Inspector { .. } = pane.kind {
+                    return Err("the inspector is opened on its app's pane again: nothing to mark".into());
+                }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a
                 // directory that is not absolute.

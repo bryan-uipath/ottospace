@@ -11815,6 +11815,66 @@ fn seed_1835_the_inspector_is_not_opened_on_its_own_pane() {
     .unwrap();
 }
 
+/// The inspector opened before tabs in panes turned on, then a mark on the pane that shows it:
+/// the inspector's pane was marked, a mark for no kind of pane.
+#[test]
+fn seed_231_the_inspectors_pane_is_not_marked() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 1, app: "Fixture".into() }.sent_by(Origin::User),
+        set_features(&["routines", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Pane(Some(2)),
+            name: None,
+            key: None,
+            uid: "".into(),
+            cwds: vec![(1, "relative".into())],
+        }
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The inspector's pane moved to a workspace whose conversation then stacked over it: its rows
+/// kept the keys in a pane off show.
+#[test]
+fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
+        set_features(&["place_box", "ax_mode", "comment_anywhere", "pane_tabs", "skills"]).sent_by(Origin::User),
+        Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Tabs in panes off with the transcript over the left rail and the conversation in its pane: the
 /// conversation wins the drawer. With no keys the transcript moves into the drawer, still shown.
 #[test]
