@@ -412,6 +412,49 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
 }
 
+/// Tabs in panes (`pane_tabs`): no drawer rail; the transcript at the left rail's foot, shown over
+/// the panes from it, taking turns with a section.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
+    let root = support::temp(&format!("ottospace-e2e-tools-left-{}", std::process::id()));
+    let fixture = root.join("fixture.jsonl");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
+    let env =
+        [("OTTOSPACE_FEATURES", "transcripts,pane_tabs"), ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap())];
+    let otto = Otto::launch_with("tools-left", &env);
+    let r = otto.drawn();
+    assert_eq!(r["drawer"]["rail"], json!([]), "no drawer rail");
+    let (tasks, tool) = (otto.control("rail:tasks"), otto.control("rail:transcript"));
+    assert!(tool[0] < 56. && tool[1] > tasks[1], "at the left rail's foot: {tool:?}");
+    otto.user_click(at(tool, 0.5, 0.5));
+    let idle = otto.listen_rect("listen-idle");
+    let r = otto.drawn();
+    assert_eq!(r["drawer"]["transcript_left"], true);
+    assert!(idle[0] < rect(&r["window"])[2] / 2., "over the panes from the left: {idle:?}");
+    // A section takes its place, and it the section's.
+    otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+    let r = otto.drawn();
+    assert_eq!((r["state"]["sidebar"].clone(), r["drawer"]["transcript_left"].clone()), (json!("tasks"), json!(false)));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    let r = otto.drawn();
+    assert_eq!((r["state"]["sidebar"].clone(), r["drawer"]["transcript_left"].clone()), (Value::Null, json!(true)));
+    // Again: hidden; its ← too.
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    otto.wait_for("the transcript at rest", |o| {
+        let r = o.drawn();
+        r["overlays"]["sidebar"]
+            .is_array()
+            .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
+            .then_some(())
+    });
+    otto.user_click(at(otto.control("listen-collapse"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
+}
+
 /// Tabs in panes (`pane_tabs`): a workspace kept with two top-row tabs comes back, the flag on,
 /// as one layout: the first tab's terminal kept behind the focused pane of the second, on show.
 #[test]
@@ -4922,6 +4965,75 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A saved agent's file names its runner and model: `@bob` starts them (here the agents crate's
+/// stand-in `codex`, in a terminal pane), told its instructions, with the skills its line tags that its
+/// runner loads. Its `@` row says what it starts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
+    let root = support::temp(&format!("ottospace-e2e-saved-agent-{}", std::process::id()));
+    let (bin, record, skills) = (root.join("bin"), root.join("record"), root.join("skills"));
+    for dir in [&bin, &record] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/codex");
+    std::fs::copy(&fake, bin.join("codex")).unwrap();
+    for (folder, name) in [(".codex", "made-up-review"), (".claude", "made-up-tidy")] {
+        std::fs::create_dir_all(skills.join(folder).join("skills").join(name)).unwrap();
+        std::fs::write(skills.join(folder).join("skills").join(name).join("SKILL.md"), "").unwrap();
+    }
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("saved-agent", &settings.to_string());
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    let file = "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nMade-up instructions: answer as \"Bob\".\n";
+    std::fs::write(home.join("agents/bob.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_SKILLS_HOME", skills.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("saved-agent", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+
+    // Its row says what it starts.
+    otto.call(json!({"cmd": "compose", "text": "fix @bo"}));
+    let row = otto.wait_for("bob's row", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["compose_menu"]["rows"].as_array()?.clone();
+        rows.into_iter().find(|row| row["name"] == "bob")
+    });
+    assert_eq!(row["detail"], "saved agent · codex gpt-6-astra");
+    while otto.user_key("escape")["mode"] == "compose" {}
+
+    // Filed: Codex's skill is a tag, Claude's stays in the title.
+    let filed = otto.call(json!({"cmd": "task_new", "line": "fix it @bob $made-up-review $made-up-tidy"}));
+    let task = &filed["task"];
+    assert_eq!(
+        (&task["title"], &task["agent"], &task["skills"]),
+        (&json!("fix it $made-up-tidy"), &json!("bob"), &json!(["made-up-review"]))
+    );
+    // Edited after filing, with no box opened since: read again within `AGENTS_EVERY` (2 s).
+    let file = file.replace("Bob", "Bobby");
+    std::fs::write(home.join("agents/bob.md"), file).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    // Started: its runner and model, told its file's instructions now, as Codex takes them.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // Codex in a terminal pane: what it was started with is its argv.
+    let argv = otto.wait_for("codex started", |o| {
+        let _ = o.call(json!({"cmd": "state"}));
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| !argv.is_empty())
+    });
+    let argv: Vec<&str> = argv.lines().collect();
+    let told = r#"developer_instructions="Made-up instructions: answer as \"Bobby\".""#;
+    assert!(argv.windows(2).any(|w| w == ["-c", told]), "{argv:?}");
+    assert!(argv.windows(2).any(|w| w[1] == "gpt-6-astra" && w[0].starts_with('-')), "{argv:?}");
+    assert!(argv.last().is_some_and(|prompt| prompt.contains("made-up-review")), "{argv:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The dropdown of the new-task box as the state gives it: (the names on its rows, the highlighted row).
 fn menu(reply: &Value) -> (Vec<String>, Option<u64>) {
     let rows = reply["compose_menu"]["rows"].as_array().cloned().unwrap_or_default();
@@ -4974,7 +5086,7 @@ fn an_agent_tag_names_a_runner_and_a_model() {
     }
     let otto = Otto::launch_with("agent-models-set", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let reply = offered(&otto, "@", &["claude", "claude-next-1", "codex", "ana"]);
-    assert_eq!(details(&reply), ["runner", "claude model", "runner", "saved agent"]);
+    assert_eq!(details(&reply), ["runner", "claude model", "runner", "saved agent · no runner"]);
     let notice = reply["notice"].as_str().unwrap_or_default();
     assert!(notice.starts_with(r#"settings.json: agent_models: "--yolo" is not a model name"#), "{notice}");
     let _ = std::fs::remove_dir_all(&home);
@@ -8230,7 +8342,8 @@ impl Otto {
         // The overlays at rest: one sliding in or back moves what is on it.
         self.wait_for("the overlays at rest", |o| {
             let s = o.call(json!({"cmd": "state"}));
-            let open = [s["state"]["sidebar"].is_null(), s["drawer"]["collapsed"] == true];
+            let left = s["state"]["sidebar"].is_null() && s["drawer"]["transcript_left"] != true;
+            let open = [left, s["drawer"]["collapsed"] == true];
             let drawn = [s["overlays"]["sidebar"].is_null(), s["overlays"]["drawer"].is_null()];
             (open == drawn).then_some(())
         });

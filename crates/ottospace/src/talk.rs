@@ -114,15 +114,16 @@ pub(crate) fn shell_run(
     Ok((script, argv, path))
 }
 
-/// What a resume adds: a task's `run_args` (its server, or with none its guidance again), nothing
-/// for a session that is no task's.
+/// What a resume adds: a task's `run_args` (its server, or with none its guidance again, and its
+/// saved agent's `instructions` again), nothing for a session that is no task's.
 pub(crate) fn resumed(
     task: bool,
+    instructions: Option<&str>,
     runner: ottospace_core::runner::RunnerId,
     see: bool,
     server: Option<&agents::McpServer>,
 ) -> Vec<String> {
-    if task { agents::run_args(runner, see, server) } else { Vec::new() }
+    if task { agents::run_args(runner, see, server, instructions) } else { Vec::new() }
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
@@ -198,7 +199,13 @@ impl Workspace {
                         *runner,
                         session,
                         model.as_deref(),
-                        resumed(task.is_some(), *runner, self.see_apps(), server.as_ref()),
+                        resumed(
+                            task.is_some(),
+                            task.and_then(|id| self.model.task_instructions(id)),
+                            *runner,
+                            self.see_apps(),
+                            server.as_ref(),
+                        ),
                     )
                     .ok_or("no command for this session")?,
                     None,
@@ -1319,6 +1326,8 @@ impl Workspace {
             "width": self.drawer.width,
             // Folded into its rail: nothing in its place (`Model::drawer_collapsed`).
             "collapsed": self.model.drawer_collapsed(),
+            // With tabs in panes: the transcript over the panes from the left rail (`transcript_left`).
+            "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).

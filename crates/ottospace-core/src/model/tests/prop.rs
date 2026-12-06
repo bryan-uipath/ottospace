@@ -2395,6 +2395,7 @@ const MAKERS: &[Make] = &[
             last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
+            agent: g.rng.coin().then(|| g.text()),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
             // Two versions of a file: an arm of one is changed by the other.
@@ -2419,6 +2420,18 @@ const MAKERS: &[Make] = &[
         };
         let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
         Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
+    },
+    |g| {
+        // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let saved = (0..g.rng.below(3))
+            .map(|_| {
+                let (name, runner, model) =
+                    (g.name(AGENTS), g.rng.pick(&[None, Some("claude"), Some("codex")]), g.rng.pick(&models));
+                crate::agents::Saved::new(name, runner, model, &g.text())
+            })
+            .collect();
+        Action::SetSavedAgents { saved }
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
@@ -4545,12 +4558,16 @@ fn check_zones(m: &Model) -> Result<(), String> {
     let tasks: Vec<TaskId> = rail.iter().filter_map(task).collect();
     let transcript = rail.iter().position(|item| *item == RailItem::Transcript);
     let placed = transcript.is_none_or(|at| at + 1 == rail.len());
-    ensure!(placed && transcript.is_some() == m.listen_item(), "the transcript on {rail:?}");
+    ensure!(placed && transcript.is_some() == (m.listen_item() && !m.tools_left()), "the transcript on {rail:?}");
+    // Tabs in panes: no right rail; over the left one, a section or the transcript.
+    ensure!(!m.tools_left() || rail.is_empty(), "with tabs in panes, a right rail {rail:?}");
+    let both = m.transcript_left() && m.sidebar.is_some();
+    ensure!(!both, "the transcript and section {:?} both over the left rail", m.sidebar);
     let sections = rail.windows(2).all(|two| two[0].section() <= two[1].section());
     ensure!(sections, "the rail's sections out of order: {rail:?}");
     let ordered = tasks.windows(2).all(|two| m.urgency(two[0]) <= m.urgency(two[1]));
     ensure!(unique(&tasks) && ordered, "the rail's tasks out of order: {tasks:?}");
-    if m.listen.shown {
+    if m.listen.shown && !m.tools_left() {
         ensure!(m.rail_selected() == Some(RailItem::Transcript), "the transcript shown, the rail on {rail:?}");
     }
     Ok(())
@@ -7671,6 +7688,7 @@ fn code(sent: &Envelope) -> String {
         "Broken",
         "Skill",
         "SkillName",
+        "Saved",
         "ScreenWindow",
         "Arm",
     ];
@@ -8333,6 +8351,98 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
+#[test]
+fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
+/// conversation's pane in front: the app kept the keyboard off screen.
+#[test]
+fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::Enter { pane: 2 }.sent_by(Origin::User),
+        set_features(&[
+            "code_city",
+            "web_panes",
+            "city_goto",
+            "routines",
+            "place_box",
+            "comment_anywhere",
+            "task_names",
+            "pane_tabs",
+            "task_summaries",
+            "skills",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
+/// from the chat typed in.
+#[test]
+fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
+    let task = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    replay(&[
+        task("a", 2).sent_by(Origin::User),
+        task("b", 1).sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
 #[test]

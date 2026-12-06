@@ -1,6 +1,6 @@
 //! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
 //! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the cron fires either
-//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`).
+//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`) and saved agents (`agents`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -11,6 +11,7 @@ use ottospace_core::projects::md_stem;
 use ottospace_core::routines::{Broken, MAX_ROUTINES, Routine, Trigger};
 use serde::Deserialize;
 
+pub mod agents;
 pub mod skills;
 
 /// The largest routine file read; a larger one is broken.
@@ -29,15 +30,27 @@ const WATCH_EVERY: Duration = Duration::from_secs(3 * 3600);
 struct Front {
     name: Option<String>,
     model: Option<Model>,
+    agent: Option<String>,
     permission_mode: Option<String>,
     trigger: Spec,
 }
 
+/// ottobot's `model:`: one candidate or a list of them.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Model {
+pub(crate) enum Model {
     One(String),
     Many(Vec<String>),
+}
+
+impl Model {
+    /// As one line: a list's candidates joined by ` | `.
+    pub(crate) fn text(self) -> String {
+        match self {
+            Model::One(one) => one,
+            Model::Many(many) => many.join(" | "),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -106,13 +119,11 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
     let stem = file.rsplit('/').next().unwrap_or(file);
     let name = front.name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
-    let model = front.model.map(|model| match model {
-        Model::One(one) => one,
-        Model::Many(many) => many.join(" | "),
-    });
+    let model = front.model.map(Model::text);
+    let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
     let (permission, body) = (front.permission_mode, body.trim().to_string());
     let (file, hash) = (file.into(), String::new());
-    Ok(Routine { name, file, trigger, last_due, next_fire, model, permission, body, hash })
+    Ok(Routine { name, file, trigger, last_due, next_fire, model, agent, permission, body, hash })
 }
 
 /// The last time at or before `now` (ms) that `pattern` matched, and the first after it, in local
@@ -191,11 +202,11 @@ pub(crate) fn plain(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A folder of its own under the temp dir, removed on drop.
-    struct Temp(std::path::PathBuf);
+    pub(crate) struct Temp(pub(crate) std::path::PathBuf);
 
     impl Drop for Temp {
         fn drop(&mut self) {
@@ -203,7 +214,7 @@ mod tests {
         }
     }
 
-    fn temp(name: &str) -> Temp {
+    pub(crate) fn temp(name: &str) -> Temp {
         let dir = std::env::temp_dir().join(format!("ottospace-routines-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
@@ -231,6 +242,10 @@ mod tests {
         assert!(event.bypasses());
         let watch = parse("w.md", "---\ntrigger:\n  watch: anything odd?\n---\n", 0).unwrap().unwrap();
         assert_eq!(watch.trigger, Trigger::Event { watch: true, every_ms: 3 * 3_600_000 });
+        // `agent:` names a saved agent its run starts.
+        let bob = parse("b.md", "---\nagent: bob\nmodel: codex\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap();
+        assert_eq!((bob.agent.as_deref(), bob.agent().as_deref()), (Some("bob"), Some("bob")));
+        assert_eq!(ci.agent, None);
         assert_eq!(parse("Daily.MD", "---\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap().name, "Daily");
     }
 

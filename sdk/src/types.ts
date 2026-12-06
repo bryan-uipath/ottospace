@@ -2712,6 +2712,8 @@ export interface Snapshot {
     width: number;
     /** Collapsed into its rail, which always shows: nothing in its place. Only the user collapses or opens it (⌘⇧R, its → and ←). */
     collapsed: boolean;
+    /** With tabs in panes (`pane_tabs`): the transcript shown over the panes from the left rail. */
+    transcript_left: boolean;
     agents: Record<string, { model: string; ended: boolean; cols: number; rows: number; lines: string[] }>;
     /**
      * Native conversations, by task id (a session's: `<runner>:<id>`): their view, structure,
