@@ -785,7 +785,7 @@ impl Workspace {
 
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
-    fn agent_foot(&self, subject: &Subject, width: f32, cx: &mut Context<Self>) -> Option<Div> {
+    fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -797,7 +797,7 @@ impl Workspace {
             Some(short) => text[..text.len() - short.len()].trim_end_matches(" · ").to_string(),
             None => text,
         };
-        let foot = div().id("talk-foot").flex_none().px_3().pb_1().w(px(width)).text_xs().text_color(rgb(color));
+        let foot = div().id("talk-foot").flex_none().px_3().pb_1().w_full().text_xs().text_color(rgb(color));
         // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = !self.model.talk_models(subject).is_empty();
@@ -1129,8 +1129,8 @@ impl Workspace {
     }
 
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the
-    /// keyboard.
-    pub(crate) fn render_talk(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// keyboard. No width: drawn in its pane (`pane_tabs`), which gives the keyboard itself.
+    pub(crate) fn render_talk(&self, width: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
@@ -1142,8 +1142,8 @@ impl Workspace {
         }
         // The btw column, left of the conversation: the drawer widened for it (`btw::WIDTH`).
         let btw = self.btw_column(cx);
-        let whole = width;
-        let width = if btw.is_some() { (width - crate::btw::WIDTH).max(0.) } else { width };
+        let whole = width.unwrap_or_default();
+        let width = width.map(|width| if btw.is_some() { (width - crate::btw::WIDTH).max(0.) } else { width });
         // The user's editor takes the conversation's place while it has its draft.
         let body = match editor {
             true => self.editor_body(cx),
@@ -1153,21 +1153,19 @@ impl Workspace {
         let watched = !editor
             && self.is_native(&talk.task)
             && self.model.chat(&talk.task).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
-        let drawer = div()
-            .id("talk")
-            .relative()
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::BACKGROUND))
-            .border_l_1()
-            .border_color(rgb(theme::BORDER))
+        let drawer = div().id("talk").relative().h_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
+        let drawer = match width {
+            Some(width) => drawer.flex_none().w(px(width)).border_l_1().border_color(rgb(theme::BORDER)),
+            None => drawer.w_full(),
+        };
+        let drawer = drawer
             .child(self.controls.mark("talk"))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    if width.is_none() {
+                        return;
+                    }
                     this.dispatch(Action::Leave, this.input, window, cx);
                     this.dispatch(Action::TalkKeys { on: true }, this.input, window, cx);
                     // A press in the conversation takes the keyboard from the btw's input.
@@ -1184,8 +1182,13 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            .children(self.agent_foot(&talk.task, width, cx));
+            .children(self.agent_foot(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
+        // In its pane: the btw column, then the conversation in the rest.
+        if width.is_none() {
+            let drawer = div().flex_1().min_w_0().h_full().child(drawer);
+            return Some(div().size_full().flex().child(btw).child(drawer).into_any_element());
+        }
         let row = div().flex_none().w(px(whole)).h_full().flex().bg(rgb(theme::BACKGROUND)).border_l_1();
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())
     }
@@ -1203,8 +1206,11 @@ impl Workspace {
             self.render_compose_editor(width, cx)
         } else if self.model.compose.is_some() || self.model.welcome_shown() {
             self.render_new_task(width, cx).into_any_element()
+        } else if self.model.talk.as_ref().is_some_and(|talk| self.model.talk_pane(&talk.task).is_some()) {
+            // With tabs in panes it is drawn in its pane.
+            return None;
         } else {
-            self.render_talk(width, cx)?
+            self.render_talk(Some(width), cx)?
         };
         let edge = div().id("drawer-edge").absolute().top_0().bottom_0().left(px(-3.)).w(px(6.));
         let edge = edge.cursor(CursorStyle::ResizeLeftRight).on_drag(DraggedEdge, |_, _, _, cx| cx.new(|_| EmptyView));

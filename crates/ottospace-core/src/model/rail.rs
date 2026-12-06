@@ -85,7 +85,8 @@ impl Model {
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
     /// conversation, the new-task box, a capture's draft nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.open);
+        // A conversation in its pane (`pane_tabs`) is not in the drawer.
+        let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
         let boxed = self.compose.is_some() || self.welcome_shown();
         let elsewhere = self.inspector.is_some() || self.bar_draft().is_some();
         !(self.listen.shown || talk || boxed || elsewhere)
