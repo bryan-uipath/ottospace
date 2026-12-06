@@ -1747,6 +1747,15 @@ name) and when it fires next: `in 3h` for a cron, in local time; `event every 30
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
 
+**New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
+new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
+9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
+routines folder (a `>repo` or folder in the line: there), and its instructions say how (the
+frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the
+routine's, and to ask you when the schedule or the check is unclear). It never arms or runs it: the
+new row is unarmed until your ○. Its conversation's `ottospace context` lists `Routine`. Only you
+open one; a client's + opens nothing.
+
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else

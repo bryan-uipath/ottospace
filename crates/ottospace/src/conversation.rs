@@ -504,7 +504,7 @@ impl Workspace {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let added = crate::talk::resumed(subject.task().is_some(), told, *runner, server.as_ref());
+                let added = crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -971,8 +971,11 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let routine = added
+                .authoring
+                .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
             let rows = div().flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
-            rows.children(brief).children(skills).children(folder)
+            rows.children(brief).children(skills).children(folder).children(routine)
         });
         div().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }
