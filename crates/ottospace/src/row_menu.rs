@@ -13,9 +13,6 @@ use crate::{Workspace, dialog, rect, status_bar};
 /// The menu's width, and an item's height, in points.
 const WIDTH: f32 = 150.;
 const ITEM: f32 = 31.;
-/// A menu with an item that says why it does nothing: wider, and that line's height.
-const WIDE: f32 = 240.;
-const WHY: f32 = 16.;
 /// An item's room beside its label: its padding and the list's, both sides, and its border.
 const PAD: f32 = 28.;
 /// The status bar's height: the menu stays above it.
@@ -234,8 +231,6 @@ impl Workspace {
             Some(at) => Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. },
             None => dots,
         };
-        // An item that does nothing now is dimmed, with why under it.
-        let whys: Vec<Option<&str>> = (0..items.len()).map(|index| self.model.row_menu_why(index)).collect();
         let view = window.viewport_size();
         // Each label on one line (a window's title may hold a line break): a wrapped one reads as
         // two items. The menu as wide as the longest (`Swap with “Meeting chat”`), cut only where
@@ -243,14 +238,15 @@ impl Workspace {
         let labels: Vec<String> =
             items.iter().map(|item| self.model.menu_label(*item).replace(char::is_control, " ")).collect();
         let longest = labels.iter().map(|text| status_bar::width_at(window, text, rems(0.875))).fold(0., f32::max);
-        let least = if whys.iter().any(Option::is_some) { WIDE } else { WIDTH };
         let room = f32::from(view.width) - 8.;
-        let (width, cut) = (least.max(longest + PAD).min(room), longest + PAD > room);
+        let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
-        let height = items.len() as f32 * ITEM + whys.iter().flatten().count() as f32 * WHY + 10.;
+        let height = items.len() as f32 * ITEM + 10.;
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
-        let rows = labels.into_iter().zip(whys).enumerate().map(|(index, (label, why))| {
+        let rows = labels.into_iter().enumerate().map(|(index, label)| {
+            // An item that does nothing now is dimmed, why in its tooltip.
+            let why = self.model.row_menu_why(index);
             div()
                 .id(("row-menu", index))
                 .relative()
@@ -263,9 +259,11 @@ impl Workspace {
                 .cursor_pointer()
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .when(why.is_some(), |d| d.pb_1().text_color(rgb(theme::MUTED)))
+                .when(why.is_some(), |d| d.text_color(rgb(theme::MUTED)))
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))
-                .children(why.map(|why| div().text_xs().child(why)))
+                .when_some(why, |d, why| {
+                    d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.into()))))
+                })
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });

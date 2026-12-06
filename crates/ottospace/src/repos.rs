@@ -57,7 +57,9 @@ fn read(dir: &Path) -> Option<Repo> {
         // was deleted and git has not pruned it yet.
         let backlink = entry.path().join(text(&entry.path().join("gitdir"))?.trim()).canonicalize().ok()?;
         let path = worktree_path(&backlink.to_string_lossy())?;
-        Some(Worktree { name: name_of(&path), branch: branch(&entry.path()), path })
+        // `git worktree lock` leaves a `locked` file: git then refuses to remove it.
+        let locked = entry.path().join("locked").exists();
+        Some(Worktree { name: name_of(&path), branch: branch(&entry.path()), path, locked })
     });
     let path = dir.to_string_lossy().into_owned();
     Some(Repo { name: name_of(&path), branch: branch(&git_dir), worktrees: linked.collect(), path })
