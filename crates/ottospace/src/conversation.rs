@@ -753,7 +753,7 @@ impl Workspace {
         if events.contains(&Event::WatchFromStart)
             && let Some(look) = self.drawer.looks.get_mut(&task)
         {
-            (look.open, look.parsed) = (HashSet::new(), HashMap::new());
+            (look.open, look.groups, look.parsed) = (HashSet::new(), HashSet::new(), HashMap::new());
         }
         self.dispatch(Action::AgentEvents { task, events, at: crate::now_ms() }, Origin::System, window, cx);
         true
@@ -987,10 +987,20 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens or closes the group with row `id`: every row's id kept, so it stays open when its first is dropped.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
-        let groups = &mut self.drawer.looks.entry(subject.clone()).or_default().groups;
-        if !groups.remove(&id) {
-            groups.insert(id);
+        let Some(chat) = self.model.chat(subject) else { return };
+        let all: Vec<&Item> = chat.transcript.items().collect();
+        let groups = ottospace_core::transcript::groups(&all);
+        let Some(group) = groups.iter().find(|group| all[group.items.clone()].iter().any(|item| item.id == id)) else {
+            return;
+        };
+        let ids: Vec<u64> = all[group.items.clone()].iter().map(|item| item.id).collect();
+        let open = &mut self.drawer.looks.entry(subject.clone()).or_default().groups;
+        if ids.iter().any(|id| open.contains(id)) {
+            open.retain(|id| !ids.contains(id));
+        } else {
+            open.extend(ids);
         }
         cx.notify();
     }
@@ -1020,7 +1030,9 @@ impl Workspace {
         let all: Vec<&Item> = t.items().filter(mine).collect();
         // A closed group's rows are not drawn: its head stands for them.
         let groups = ottospace_core::transcript::groups(&all);
-        let group_open = |group: &Group| look.is_some_and(|look| look.groups.contains(&all[group.items.start].id));
+        let group_open = |group: &Group| {
+            look.is_some_and(|look| all[group.items.clone()].iter().any(|item| look.groups.contains(&item.id)))
+        };
         let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
         let (at, items): (Vec<usize>, Vec<&Item>) =
             all.iter().enumerate().filter(|(n, _)| in_group(*n).is_none_or(group_open)).map(|(n, i)| (n, *i)).unzip();
@@ -1377,7 +1389,7 @@ impl Workspace {
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
             Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
-                let mark = self.call_mark(state.with(*task));
+                let mark = self.call_mark(subject, state.with(*task));
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
                 let row = match gist {
                     Some(gist) => {
@@ -1493,20 +1505,21 @@ impl Workspace {
     }
 
     /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.
-    fn call_mark(&self, state: Call) -> Div {
+    fn call_mark(&self, subject: &Subject, state: Call) -> Div {
         let cell = |color| div().font_family(crate::terminal::font_family()).text_color(rgb(color)).child("⠿");
         match state {
-            Call::Running => self.spinner(),
+            Call::Running => self.spinner(subject),
             Call::Done => cell(theme::PICK).opacity(0.6),
             Call::Failed => cell(theme::ERROR),
         }
     }
 
-    /// A running call's spinner: a frame each 100 ms while on show (`ui::Sweep`), still under Reduce Motion.
-    fn spinner(&self) -> Div {
-        let calm = crate::dial::calm();
-        let frame = if calm { 0 } else { (crate::now_ms() / 100 % 10) as usize };
-        let next = self.sweep.now(calm).map(|(_, next)| next);
+    /// A running call's spinner, on the working line's frames (`ui::Sweep`) while it sweeps; still
+    /// when it does not (Reduce Motion, waiting on the user, a background shell after its turn).
+    fn spinner(&self, subject: &Subject) -> Div {
+        let still = self.working_still(subject);
+        let frame = if still { 0 } else { (crate::now_ms() / 100 % 10) as usize };
+        let next = self.sweep.now(still).map(|(_, next)| next);
         let glyph = ottospace_core::transcript::SPINNER[frame];
         div()
             .relative()
@@ -1541,7 +1554,7 @@ impl Workspace {
             .font_family(crate::terminal::font_family())
             .child(dots(done, theme::PICK))
             .child(dots(failed, theme::ERROR))
-            .children((count(Call::Running) > 0).then(|| self.spinner()));
+            .children((count(Call::Running) > 0).then(|| self.spinner(subject)));
         let failures = (failed > 0).then(|| div().text_color(rgb(theme::ERROR)).child(format!("{failed} failed")));
         let (who, control) = (subject.clone(), format!("chat-group:{key}:{id}"));
         div()
@@ -3035,8 +3048,9 @@ impl Workspace {
             let items: Vec<&Item> = chat.transcript.items().collect();
             if let Some(groups) = transcript["groups"].as_array_mut() {
                 for group in groups {
-                    let first = group["at"].as_u64().and_then(|at| items.get(at as usize));
-                    let open = first.is_some_and(|item| look.is_some_and(|look| look.groups.contains(&item.id)));
+                    let (at, n) = (group["at"].as_u64().unwrap_or(0) as usize, group["entries"].as_u64().unwrap_or(0));
+                    let mut rows = items.iter().skip(at).take(n as usize);
+                    let open = look.is_some_and(|look| rows.any(|item| look.groups.contains(&item.id)));
                     group["expanded"] = open.into();
                 }
             }

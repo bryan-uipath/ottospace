@@ -14042,6 +14042,14 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     otto.user_click(at(otto.control(last_head), 0.5, 0.5));
     assert_eq!(groups(&otto)[last]["expanded"], true);
     assert!(drawn(&otto, "chat-row:1:").len() >= rows_shut + 2, "its rows drawn");
+    // Opened, the view follows the latest: back up to its head.
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    for _ in 0..40 {
+        if otto.control_opt(last_head).is_some() {
+            break;
+        }
+        otto.wheel([body[0] + body[2] / 2., body[1] + body[3] / 2.], 5., false);
+    }
     otto.user_click(at(otto.control(last_head), 0.5, 0.5));
     assert_eq!(groups(&otto)[last]["expanded"], false);
     assert_eq!(drawn(&otto, "chat-row:1:").len(), rows_shut);
@@ -14049,6 +14057,9 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
         sneak_to(&otto, id);
     }
     assert!(groups(&otto).iter().all(|g| g["expanded"] == true), "{:?}", groups(&otto));
+    if otto.control_opt("talk:chat-latest").is_some() {
+        otto.user_click(at(otto.control("talk:chat-latest"), 0.5, 0.5));
+    }
     // The user's click opens the command's row; another closes it.
     let rows = otto.controls();
     let row = |rows: &[(String, [f64; 4])]| {
