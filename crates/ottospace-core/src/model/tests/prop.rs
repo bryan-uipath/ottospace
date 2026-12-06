@@ -12023,3 +12023,16 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
     assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
     assert!(!run.m.listen.shown, "the transcript still shows");
 }
+
+/// A user's session read, answering the resume a done task's card asked for, put the agent's events
+/// it carried in the conversation: only the shell's runner reports them.
+#[test]
+fn a_users_session_read_reports_no_agents_events() {
+    let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+    replay(&[
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":null,\"repo\":null,\"folder\":\"/tmp\",\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":0,\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}},\"title_generated\":false,\"materials\":[],\"refs\":[]}}]"), 1).sent_by(Origin::Socket),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
+    ])
+    .unwrap();
+}
