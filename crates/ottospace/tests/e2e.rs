@@ -430,6 +430,47 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     assert!(otto.control_opt("home:conversation").is_none(), "offered no more");
 }
 
+/// Tabs in panes (`pane_tabs`), task 183: ⌘W on a pending task's only conversation keeps its
+/// workspace, empty, offering it first (⌘⇧R): a click puts it back in a pane. The box at the
+/// empty place's foot (`place_box`) or not; no agent chip beside the header.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_closed_conversation_is_offered_again() {
+    for (name, features) in [("reopen", "pane_tabs"), ("reopen-box", "pane_tabs,place_box")] {
+        let otto = Otto::launch_with(name, &[("OTTOSPACE_FEATURES", features)]);
+        otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
+        otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+        otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+        let conversation = |o: &Otto| {
+            let r = o.drawn();
+            let panes = r["state"]["panes"].as_array()?.clone();
+            let pane = panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].clone();
+            (r["state"]["focused"] == pane).then_some(())
+        };
+        otto.wait_for("the conversation in its pane", conversation);
+        // Its arrival's box put away: ⌘W is the conversation's.
+        if features.contains("place_box") {
+            otto.user_key("escape");
+        }
+        let reply = otto.user_key("cmd-w");
+        let task = json!({"kind": "task", "id": 1});
+        let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+        assert!(reply["state"]["layout"].is_null() && kept, "{name}: {reply}");
+        if features.contains("place_box") {
+            // The box opened at its foot: ⌘⇧R is the conversation's, not the box's fold.
+            otto.user_key("cmd-shift-r");
+            otto.wait_for("the conversation back by ⌘⇧R", conversation);
+            otto.user_key("cmd-w");
+            // The box put aside, for the overlays at rest.
+            otto.user_key("escape");
+        }
+        let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+        assert!(otto.control_opt("agent-chip").is_none(), "{name}: the header is the chip");
+        otto.user_click(at(offer, 0.5, 0.5));
+        otto.wait_for("the conversation back in a pane", conversation);
+    }
+}
+
 /// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the
 /// box growing into it over that, not into the drawer; the box at an empty place's foot too.
 /// Frames only while it plays; none under Reduce Motion.

@@ -222,8 +222,9 @@ never an origin of its own.
      opens it again. A client's close, a shell's exit or a timer's leaves it on show, empty, as
      does any step emptying another space. No Undo: what it held is closed already.
      Not while a task of it is pending (not done, snoozed or held: `space_pending`): ⌘W on its
-     only conversation left the user nowhere (task 183). It stays on show, empty, its header's
-     chip and the empty state's first row, "Reopen conversation" (⌘⇧R), put it back in a pane.
+     only conversation left the user nowhere (task 183). It stays on show, empty: the empty
+     state's first row, "Reopen conversation" (⌘⇧R, also with the box at its foot), or a click on
+     the header, puts it back in a pane. No agent chip beside the header: its badge is the chip.
      `layout.json` keeps `from_task` per task space; an older file's: no workspace bound.
    - 5b, as built: a conversation is a pane (`Kind::Conversation`, `talk_panes.rs`). The shown
      conversation, open in a workspace (not Home's or Decisions'), has its pane in the tab on show:

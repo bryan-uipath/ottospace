@@ -55,6 +55,9 @@ impl Workspace {
         // ⌘⇧X's caps only where its row is drawn (a checkout): else ⇧ alone would redraw.
         let explorer = places.into_iter().any(|at| self.model.empty_folder(at).is_some());
         let shown = empty::ALL.iter().filter(|hint| explorer || **hint != Hint::Explorer);
+        // ⌘⇧R's caps where its conversation is offered (`reopens_conversation`).
+        let talk = self.model.reopens_conversation(empty::Surface::Tab).then_some(&Hint::Conversation);
+        let shown = shown.chain(talk);
         let strokes: Vec<_> = shown.map(|hint| stroke(&keymap, hint.command())).collect();
         let lit =
             |held: Modifiers| -> Vec<_> { strokes.iter().map(|s| s.as_ref().map(|s| caps(s, held, false))).collect() };

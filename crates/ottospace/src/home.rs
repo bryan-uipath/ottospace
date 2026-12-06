@@ -331,7 +331,7 @@ impl Workspace {
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
-        let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor);
+        let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor, surface);
         let list = div()
             .relative()
             .flex()
@@ -377,10 +377,9 @@ impl Workspace {
 
     /// `hints` less New task where the box is at the place's foot: it says the same. A closed
     /// conversation of the workspace first (`Model::reopens_conversation`).
-    fn foot_hints(&self, hints: &[empty::Hint], floor: Floor) -> Vec<empty::Hint> {
+    fn foot_hints(&self, hints: &[empty::Hint], floor: Floor, surface: Surface) -> Vec<empty::Hint> {
         let foot = self.has_foot(floor);
-        let home = floor == Floor::Main && *self.model.space() == ottospace_core::model::Owner::Home;
-        let talk = !home && self.model.reopens_conversation(floor.surface(&self.model));
+        let talk = self.model.reopens_conversation(surface);
         let rest = hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask));
         talk.then_some(empty::Hint::Conversation).into_iter().chain(rest).collect()
     }
@@ -501,7 +500,11 @@ impl Workspace {
             .gap_2()
             .children(heading)
             .child(div().pt_2().child(self.hint_list(
-                &self.foot_hints(empty_hints(on_home, folder), Floor::Main),
+                &self.foot_hints(
+                    empty_hints(on_home, folder),
+                    Floor::Main,
+                    if on_home { Surface::Home } else { Surface::Tab },
+                ),
                 "home",
                 None,
                 held,
