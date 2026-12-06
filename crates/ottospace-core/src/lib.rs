@@ -18,6 +18,7 @@ pub mod caps_return;
 pub mod capture;
 pub mod capture_model;
 pub mod cell_art;
+pub mod chat_page;
 pub mod city_colours;
 pub mod city_filter;
 pub mod city_kinds;

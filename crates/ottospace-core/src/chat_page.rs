@@ -1,0 +1,531 @@
+//! The conversation drawer's transcript as a web page (`web_conversation` flag): what the page
+//! shows, worked out from the transcript (`view`), and what the page may ask back (`ask`), a closed
+//! set. Model and tool text is in the view: it goes to the page alone, never to the socket's state.
+//! Design: `docs/ai/web-conversation.md`.
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::gist::{self, Gist, Kind};
+use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Transcript, clean};
+
+/// What the page shows of one conversation, top to bottom.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct View {
+    /// Entries dropped from memory: the session's file has them.
+    pub dropped: usize,
+    pub rows: Vec<Row>,
+    /// The thinking line at the stream's end, while a turn runs.
+    pub working: Option<Working>,
+    /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
+    pub still: bool,
+}
+
+/// One row of the stream. `id`: its entry's number (a group's: its first entry's).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Row {
+    /// The user's message.
+    You {
+        id: u64,
+        text: String,
+    },
+    /// The agent's prose, markdown: the shell parses it as the native drawer does.
+    Say {
+        id: u64,
+        text: String,
+        streaming: bool,
+    },
+    /// A run of calls (`transcript::groups`): its title (the first call's description; none: its
+    /// count says it), its calls' states as the meter counts them, its rows while open.
+    Group {
+        id: u64,
+        title: Option<String>,
+        count: usize,
+        done: usize,
+        failed: usize,
+        running: bool,
+        open: bool,
+        calls: Vec<CallRow>,
+    },
+    Call(CallRow),
+    /// A muted line of the CLI's: fixed words, then its own.
+    Note {
+        id: u64,
+        lead: String,
+        text: String,
+    },
+    /// Words of ottospace's own; the shell says them (`notice_text`).
+    Notice {
+        id: u64,
+        notice: Notice,
+    },
+    /// A call denied without asking.
+    Denied {
+        id: u64,
+        line: String,
+    },
+}
+
+/// The icon a call's row shows, by what it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Icon {
+    Shell,
+    Read,
+    Edit,
+    Search,
+    Web,
+    Agent,
+    Skill,
+    Tool,
+}
+
+/// A call's row. `words`: what it did (a command's description, else its gist's line); `code`:
+/// the command under them; `mono`: `words` is a command itself. Open: what it was given (`input`)
+/// and printed (`output`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CallRow {
+    pub id: u64,
+    pub state: Call,
+    pub icon: Icon,
+    /// Its tool's name, for its tooltip.
+    pub tool: String,
+    pub words: String,
+    pub code: Option<String>,
+    pub mono: bool,
+    /// A background shell: one row that changes in place.
+    pub background: bool,
+    /// A sub-agent's call, under the one that started it.
+    pub sub: bool,
+    pub added: usize,
+    pub removed: usize,
+    pub open: bool,
+    pub input: Option<String>,
+    pub output: Option<String>,
+}
+
+/// The thinking line: what it says (`working::line`), and how long the turn has run, which the
+/// page counts on from.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Working {
+    pub label: String,
+    pub elapsed_ms: u64,
+}
+
+/// What `view` reads besides the transcript: the shell's look (rows and groups the user opened),
+/// the sub-agent drilled into, the task's repository, the time and whether glyphs stay still.
+pub struct Look<'a> {
+    pub group_open: &'a dyn Fn(u64) -> bool,
+    pub row_open: &'a dyn Fn(u64) -> bool,
+    pub drilled: Option<&'a str>,
+    pub repo: Option<&'a str>,
+    pub now: u64,
+    pub calm: bool,
+    pub still: bool,
+}
+
+/// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
+/// a run of calls is one group, open only by the user's hand).
+pub fn view(t: &Transcript, look: &Look) -> View {
+    let mine = |item: &&Item| match (look.drilled, &item.entry) {
+        (None, _) => true,
+        (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
+        _ => false,
+    };
+    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let groups = transcript::groups(&all, look.group_open);
+    let mut rows = Vec::new();
+    let mut n = 0;
+    while n < all.len() {
+        if let Some(group) = groups.iter().find(|group| group.items.start == n) {
+            let count = |state| group.calls.iter().filter(|call| **call == state).count();
+            let calls = match group.open {
+                true => all[group.items.clone()].iter().filter_map(|item| call_row(item, look)).collect(),
+                false => Vec::new(),
+            };
+            rows.push(Row::Group {
+                id: all[n].id,
+                title: group.title.clone(),
+                count: group.calls.len(),
+                done: count(Call::Done),
+                failed: count(Call::Failed),
+                running: count(Call::Running) > 0,
+                open: group.open,
+                calls,
+            });
+            n = group.items.end;
+            continue;
+        }
+        rows.extend(row(all[n], look));
+        n += 1;
+    }
+    let working = t.turn.as_ref().map(|turn| Working {
+        label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
+        elapsed_ms: look.now.saturating_sub(turn.since),
+    });
+    View { dropped: t.dropped, rows, working, still: look.still }
+}
+
+fn row(item: &Item, look: &Look) -> Option<Row> {
+    let id = item.id;
+    Some(match &item.entry {
+        Entry::User { text } => Row::You { id, text: clean(text.text()) },
+        Entry::Assistant { text, streaming } => Row::Say { id, text: text.text().to_string(), streaming: *streaming },
+        Entry::Tool { .. } => Row::Call(call_row(item, look)?),
+        Entry::Note { note, text } => {
+            // Untrusted words on one line, after fixed ones.
+            let text = clean(text.text()).split_whitespace().collect::<Vec<_>>().join(" ");
+            Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
+        }
+        Entry::AutoDenied { tool, label, reason, .. } => {
+            Row::Denied { id, line: clean(&format!("Denied without asking ({reason}): {tool} · {label}")) }
+        }
+        Entry::Notice(notice) => Row::Notice { id, notice: notice.clone() },
+    })
+}
+
+/// The fixed words before a note's own, e.g. "Subtask done:".
+pub fn note_lead(note: NoteKind, empty: bool) -> String {
+    match note {
+        NoteKind::Subtask => "Started a subtask:".into(),
+        NoteKind::Ended { status: Status::Completed } => "Subtask done:".into(),
+        NoteKind::Ended { status: Status::Failed } => "Subtask failed:".into(),
+        NoteKind::Ended { status: Status::Stopped } => "Subtask stopped:".into(),
+        NoteKind::Ended { status: Status::Other } => "Subtask ended:".into(),
+        NoteKind::Notification => "Claude Code:".into(),
+        NoteKind::Answered { answered, of } if empty => format!("You answered {answered} of {of}."),
+        NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
+    }
+}
+
+/// A call's icon: by its gist's kind, a skill's by its tool (as `gist::claude` reads tools by name).
+fn icon(tool: &str, gist: Option<&Gist>, edits: bool) -> Icon {
+    if tool == "Skill" {
+        return Icon::Skill;
+    }
+    match gist.map(|gist| gist.kind) {
+        Some(Kind::Command) => Icon::Shell,
+        Some(Kind::Path) if edits => Icon::Edit,
+        Some(Kind::Path) => Icon::Read,
+        Some(Kind::Pattern) => Icon::Search,
+        Some(Kind::Host | Kind::Query) => Icon::Web,
+        Some(Kind::Subtask) => Icon::Agent,
+        Some(Kind::Argument) | None => Icon::Tool,
+    }
+}
+
+fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
+    let Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } = &item.entry else {
+        return None;
+    };
+    let open = (look.row_open)(item.id);
+    let shape = diff.as_ref().map(|diff| diff.shape());
+    let (words, code, mono) = match gist {
+        Some(gist) => {
+            let line = gist.line(look.repo);
+            match (gist.kind, gist.note()) {
+                (Kind::Command, Some(note)) => (note, Some(line), false),
+                (Kind::Command, None) => (line, None, true),
+                _ => (line, None, false),
+            }
+        }
+        None => (clean(&format!("{tool} · {label}")), None, false),
+    };
+    // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
+    let command = gist.as_ref().and_then(Gist::command);
+    let input = open.then(|| command.clone().unwrap_or_else(|| clean(detail.text())));
+    let output = output.as_ref().filter(|_| open && command.is_some()).map(|output| {
+        let printed = transcript::details(output.text());
+        transcript::cut(&printed, gist::MAX_OUTPUT).to_string()
+    });
+    Some(CallRow {
+        id: item.id,
+        state: state.with(*task),
+        icon: icon(tool, gist.as_ref(), diff.is_some()),
+        tool: clean(tool),
+        words,
+        code,
+        mono,
+        background: task.is_some() && gist.as_ref().is_some_and(|gist| gist.kind == Kind::Command),
+        sub: parent.is_some(),
+        added: shape.as_ref().map_or(0, |shape| shape.added),
+        removed: shape.as_ref().map_or(0, |shape| shape.removed),
+        open,
+        input,
+        output,
+    })
+}
+
+/// The most bytes of one message from the page.
+pub const MAX_ASK: usize = 256 << 10;
+/// The most control rects one message reports.
+pub const MAX_RECTS: usize = 2000;
+
+/// What the page may ask, a closed set. Each comes from the user's hand on the page (only the
+/// user's pointer reaches it), so the shell carries it out as the user's.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// The page loaded: it wants the whole view.
+    Ready,
+    /// Open or close the group whose first row is `id`, as its head's click.
+    Group(u64),
+    /// Open or close call row `id`, as its click.
+    Row(u64),
+    /// Link `n` of reply `id`, in the order its markdown lists them (`⌘`: as the native ⌘-click).
+    Link { id: u64, n: usize, cmd: bool },
+    /// Where the page drew its controls, in points from its top-left: sneak labels and tests'
+    /// clicks find them. Each id is one the native drawer gives the same control.
+    Controls(Vec<(String, [f32; 4])>),
+}
+
+/// `message` from the page, read against what it shows (`view`) and its conversation's key
+/// (`talk::key`). Refused: anything but the closed set, or about a row not on show.
+pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
+    if message.len() > MAX_ASK {
+        return Err("too long".into());
+    }
+    let value: Value = serde_json::from_str(message).map_err(|_| "not JSON".to_string())?;
+    let id = || value["id"].as_u64().ok_or_else(|| "no id".to_string());
+    let groups = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Group { id, .. } => Some(*id),
+            _ => None,
+        })
+    };
+    let calls = || {
+        view.rows.iter().flat_map(|row| match row {
+            Row::Call(call) => vec![call.id],
+            Row::Group { calls, .. } => calls.iter().map(|call| call.id).collect(),
+            _ => Vec::new(),
+        })
+    };
+    match value["t"].as_str() {
+        Some("ready") => Ok(Ask::Ready),
+        Some("group") => {
+            let id = id()?;
+            groups().any(|g| g == id).then_some(Ask::Group(id)).ok_or_else(|| "no such group".into())
+        }
+        Some("row") => {
+            let id = id()?;
+            calls().any(|c| c == id).then_some(Ask::Row(id)).ok_or_else(|| "no such row".into())
+        }
+        Some("link") => {
+            let id = id()?;
+            let n = value["n"].as_u64().ok_or("no link")? as usize;
+            let said = view.rows.iter().any(|row| matches!(row, Row::Say { id: of, .. } if *of == id));
+            said.then_some(Ask::Link { id, n, cmd: value["cmd"] == true }).ok_or_else(|| "no such reply".into())
+        }
+        Some("controls") => {
+            let rects = value["rects"].as_array().ok_or("no rects")?;
+            if rects.len() > MAX_RECTS {
+                return Err("too many rects".into());
+            }
+            let known = |name: &str| {
+                let (kind, rest) = name.split_once(':')?;
+                let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
+                match kind {
+                    "chat-group" => groups().any(|g| g == n).then_some(()),
+                    "chat-row" => calls().any(|c| c == n).then_some(()),
+                    _ => None,
+                }
+            };
+            let mut out = Vec::new();
+            for rect in rects {
+                let name = rect[0].as_str().ok_or("no control id")?;
+                let at: Vec<f32> = (1..5).filter_map(|i| rect[i].as_f64()).map(|v| v as f32).collect();
+                if at.len() != 4 || at.iter().any(|v| !v.is_finite()) || at[2] < 0. || at[3] < 0. {
+                    return Err("not a rect".into());
+                }
+                known(name).ok_or_else(|| format!("not a control on show: {name}"))?;
+                out.push((name.to_string(), [at[0], at[1], at[2], at[3]]));
+            }
+            Ok(Ask::Controls(out))
+        }
+        _ => Err("not a message the page may send".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::{Event, Text, Turn};
+    use serde_json::json;
+
+    fn start(id: &str, tool: &str, input: Value, parent: Option<&str>) -> Event {
+        Event::ToolStart {
+            id: id.into(),
+            parent: parent.map(str::to_string),
+            tool: tool.into(),
+            station: crate::activity::Station::Shell,
+            label: tool.into(),
+            detail: Text::new(&input.to_string()),
+            diff: crate::diff::claude(tool, &input),
+            gist: gist::claude(tool, &input),
+        }
+    }
+
+    fn end(id: &str, failed: bool) -> Event {
+        Event::ToolEnd { id: id.into(), failed, output: Some(Text::new("printed")) }
+    }
+
+    /// Prose, two calls (a run: one group), prose, one call alone.
+    fn transcript() -> Transcript {
+        let mut t = Transcript::default();
+        let events = [
+            Event::Text { text: Text::new("Looking.") },
+            start("a", "Bash", json!({"command": "ls", "description": "List it"}), None),
+            end("a", false),
+            start("b", "Edit", json!({"file_path": "/r/src/a.rs", "old_string": "x", "new_string": "y\nz"}), None),
+            end("b", true),
+            Event::Text { text: Text::new("Done.") },
+            start("c", "Grep", json!({"pattern": "fn", "path": "/r/src"}), None),
+        ];
+        for event in events {
+            t.fold(event, 1);
+        }
+        t
+    }
+
+    fn look<'a>(group: &'a dyn Fn(u64) -> bool, row: &'a dyn Fn(u64) -> bool) -> Look<'a> {
+        Look {
+            group_open: group,
+            row_open: row,
+            drilled: None,
+            repo: Some("/r"),
+            now: 61_000,
+            calm: false,
+            still: false,
+        }
+    }
+
+    fn kinds(view: &View) -> Vec<&'static str> {
+        view.rows
+            .iter()
+            .map(|row| match row {
+                Row::You { .. } => "you",
+                Row::Say { .. } => "say",
+                Row::Group { .. } => "group",
+                Row::Call(_) => "call",
+                Row::Note { .. } => "note",
+                Row::Notice { .. } => "notice",
+                Row::Denied { .. } => "denied",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_run_of_calls_is_one_closed_group_and_a_lone_call_a_row() {
+        let t = transcript();
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["say", "group", "say", "call"]);
+        let Row::Group { title, count, done, failed, running, open, calls, .. } = &view.rows[1] else { panic!() };
+        assert_eq!((title.as_deref(), *count, *done, *failed, *running, *open), (Some("List it"), 2, 1, 1, false, false));
+        assert!(calls.is_empty(), "a closed group sends no rows");
+        let Row::Call(lone) = &view.rows[3] else { panic!() };
+        assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    #[test]
+    fn an_opened_group_has_its_rows_each_with_its_icon_words_and_counts() {
+        let t = transcript();
+        let first = t.items().nth(1).map(|item| item.id).unwrap();
+        let view = view(&t, &look(&|id| id == first, &|_| false));
+        let Row::Group { open: true, calls, .. } = &view.rows[1] else { panic!("{:?}", view.rows[1]) };
+        let shell = &calls[0];
+        assert_eq!((shell.icon, shell.words.as_str(), shell.code.as_deref()), (Icon::Shell, "List it", Some("ls")));
+        let edit = &calls[1];
+        assert_eq!((edit.icon, edit.state, edit.added, edit.removed), (Icon::Edit, Call::Failed, 2, 1));
+        assert_eq!(edit.words, "src/a.rs");
+        assert!(calls.iter().all(|call| !call.open && call.input.is_none()), "closed rows carry no body");
+    }
+
+    #[test]
+    fn an_opened_command_row_carries_the_command_and_what_it_printed() {
+        let t = transcript();
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (first, shell) = (ids[1], ids[1]);
+        let view = view(&t, &look(&|id| id == first, &|id| id == shell));
+        let Row::Group { calls, .. } = &view.rows[1] else { panic!() };
+        assert_eq!((calls[0].input.as_deref(), calls[0].output.as_deref()), (Some("ls"), Some("printed")));
+    }
+
+    #[test]
+    fn the_working_line_is_the_turns_label_and_how_long_it_ran() {
+        let mut t = transcript();
+        t.turn = Some(Turn { since: 1_000, tool: None });
+        let view = view(&t, &look(&|_| false, &|_| false));
+        let working = view.working.expect("a turn runs");
+        assert_eq!(working.elapsed_ms, 60_000);
+        assert!(crate::working::VERBS.contains(&working.label.as_str()));
+        t.turn = Some(Turn { since: 1_000, tool: Some("cargo test".into()) });
+        let view = super::view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(view.working.map(|w| w.label), Some("Working · cargo test".into()));
+    }
+
+    #[test]
+    fn a_sub_agents_view_is_its_own_calls_alone() {
+        let mut t = Transcript::default();
+        t.fold(start("a", "Agent", json!({"description": "Find it", "prompt": "p"}), None), 1);
+        t.fold(start("s", "Read", json!({"file_path": "/r/x"}), Some("a")), 1);
+        let mut l = look(&|_| false, &|_| false);
+        l.drilled = Some("a");
+        let view = view(&t, &l);
+        let Row::Call(call) = &view.rows[0] else { panic!() };
+        assert_eq!((view.rows.len(), call.sub, call.icon), (1, true, Icon::Read));
+    }
+
+    #[test]
+    fn the_page_asks_only_the_closed_set_about_rows_on_show() {
+        let t = transcript();
+        let view = view(&t, &look(&|_| false, &|_| false));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (say, group, lone) = (ids[0], ids[1], ids[4]);
+        let asked = |m: Value| ask(&m.to_string(), &view, "1");
+        assert_eq!(asked(json!({"t": "ready"})), Ok(Ask::Ready));
+        assert_eq!(asked(json!({"t": "group", "id": group})), Ok(Ask::Group(group)));
+        assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
+        assert_eq!(
+            asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
+            Ok(Ask::Link { id: say, n: 0, cmd: true })
+        );
+        // A row inside a closed group is not on show; a group's id is not a row's; a call has no links.
+        assert!(asked(json!({"t": "row", "id": ids[2]})).is_err());
+        assert!(asked(json!({"t": "group", "id": lone})).is_err());
+        assert!(asked(json!({"t": "link", "id": lone, "n": 0})).is_err());
+        // Nothing outside the set: no action by name, no URL, no key.
+        for refused in [
+            json!({"t": "action", "action": "Quit"}),
+            json!({"t": "open", "url": "https://example.com"}),
+            json!({"t": "group"}),
+            json!({"id": group}),
+            json!("ready"),
+        ] {
+            assert!(asked(refused.clone()).is_err(), "{refused}");
+        }
+        assert!(ask("{", &view, "1").is_err());
+        assert!(ask(&" ".repeat(MAX_ASK + 1), &view, "1").is_err());
+    }
+
+    #[test]
+    fn the_pages_controls_are_the_native_ids_of_rows_on_show() {
+        let t = transcript();
+        let view = view(&t, &look(&|_| false, &|_| false));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let rect = |name: String| json!([name, 1.0, 2.0, 30.0, 4.0]);
+        let m = json!({"t": "controls", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
+        let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
+        assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
+        for wrong in [
+            json!({"t": "controls", "rects": [rect("talk:talk-start".into())]}),
+            json!({"t": "controls", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
+            json!({"t": "controls", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
+            json!({"t": "controls", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
+            json!({"t": "controls", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
+        ] {
+            assert!(ask(&wrong.to_string(), &view, "1").is_err(), "{wrong}");
+        }
+        let many = json!({"t": "controls", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
+        assert!(ask(&many.to_string(), &view, "1").is_err());
+    }
+}

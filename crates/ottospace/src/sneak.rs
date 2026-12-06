@@ -111,6 +111,23 @@ impl Controls {
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
     }
 
+    /// As `mark`, for controls a page drew inside its parent (`chat_page`): each id and its rect
+    /// in points from the parent's top-left, as the page reported them.
+    pub fn marks(&self, rects: Vec<(String, [f32; 4])>) -> AnyElement {
+        let painted = self.0.clone();
+        let note = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
+            let clip = window.content_mask().bounds.intersect(&bounds);
+            for (id, [x, y, w, h]) in rects {
+                let at = Bounds::new(bounds.origin + point(px(x), px(y)), gpui::size(px(w), px(h)));
+                let shown = at.intersect(&clip);
+                if shown.size.width > px(1.) && shown.size.height > px(1.) {
+                    painted.borrow_mut().controls.insert(id, (shown, clip, None));
+                }
+            }
+        };
+        canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
+    }
+
     /// Where the control `id` was last drawn, if it was.
     pub fn bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
         self.0.borrow().controls.get(id).map(|(shown, ..)| *shown)

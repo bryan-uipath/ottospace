@@ -33,9 +33,7 @@ use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
-use ottospace_core::transcript::{
-    By, Call, Entry, Event, Group, Item, MAX_CARDS, NoteKind, Notice, Status, Text, View, clean,
-};
+use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -116,8 +114,18 @@ pub struct Look {
 
 impl Look {
     /// The user opened row `id`, or a group holding it (`transcript::groups`).
-    fn opened(&self, id: u64) -> bool {
+    pub(crate) fn opened(&self, id: u64) -> bool {
         self.open.contains(&id) || self.groups.contains(&id)
+    }
+
+    /// The user opened row `id` itself.
+    pub(crate) fn row_open(&self, id: u64) -> bool {
+        self.open.contains(&id)
+    }
+
+    /// Reply `id`'s blocks as laid out, if they were.
+    pub(crate) fn blocks(&self, id: u64) -> Option<Rc<Vec<Block>>> {
+        self.parsed.get(&id).map(|(_, blocks)| blocks.clone())
     }
 }
 
@@ -856,7 +864,14 @@ impl Workspace {
     /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
     /// click, and only what `links::target` gave; a file is checked again with its links
     /// resolved, so a symlink cannot lead out of the folder.
-    fn open_link(&mut self, of: &Links, target: &Target, cmd: bool, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_link(
+        &mut self,
+        of: &Links,
+        target: &Target,
+        cmd: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.input != Origin::User {
             self.error = Some("only the user's click opens a link".into());
             return;
@@ -1024,6 +1039,27 @@ impl Workspace {
         let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
+        // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
+        if let Some(page) = self.chat_page_body(subject, cx) {
+            let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
+            let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(page).children(brief);
+            let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .children(watching)
+                .child(list)
+                .children(self.chat_summary(subject, chat, cx))
+                .children(self.chat_card(subject, chat, cx))
+                .children(self.chat_ended(subject, chat, cx))
+                .child(self.chat_composer(subject, chat, cx))
+                .into_any_element();
+        }
         self.drawer.texts.begin(subject);
         let look = self.drawer.looks.get(subject);
         let scroll = look.map(|look| look.scroll.clone()).unwrap_or_default();
@@ -1486,18 +1522,7 @@ impl Workspace {
             Entry::Note { note, text } => {
                 // Untrusted words on one line, after fixed ones.
                 let words = clean(text.text()).split_whitespace().collect::<Vec<_>>().join(" ");
-                let lead = match note {
-                    NoteKind::Subtask => "Started a subtask:".into(),
-                    NoteKind::Ended { status: Status::Completed } => "Subtask done:".into(),
-                    NoteKind::Ended { status: Status::Failed } => "Subtask failed:".into(),
-                    NoteKind::Ended { status: Status::Stopped } => "Subtask stopped:".into(),
-                    NoteKind::Ended { status: Status::Other } => "Subtask ended:".into(),
-                    NoteKind::Notification => "Claude Code:".into(),
-                    NoteKind::Answered { answered, of } if words.is_empty() => {
-                        format!("You answered {answered} of {of}.")
-                    }
-                    NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
-                };
+                let lead = ottospace_core::chat_page::note_lead(*note, words.is_empty());
                 div()
                     .id(ElementId::Name(format!("chat-note:{key}:{id}").into()))
                     .flex()
@@ -2362,7 +2387,7 @@ impl Workspace {
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
-    fn working_still(&self, subject: &Subject) -> bool {
+    pub(crate) fn working_still(&self, subject: &Subject) -> bool {
         crate::dial::calm() || !self.model.working_sweeps(subject)
     }
 
@@ -3557,7 +3582,7 @@ pub(crate) fn shape(blocks: &[Block]) -> serde_json::Value {
 
 /// A notice drawn as a thin rule with a word, not a sentence: the user's stop, and a resume
 /// with the turns above it. The word, and how it ended, for the hover.
-fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)> {
+pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)> {
     match notice {
         Notice::Ended { by_user: true, code, signal, .. } => Some(("stopped", how(*code, *signal))),
         Notice::Resumed { here: true, ended: Some(end) } if end.by_user => {
@@ -3582,7 +3607,7 @@ fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
 }
 
 /// The fixed words a notice says.
-fn notice_text(notice: &Notice) -> String {
+pub(crate) fn notice_text(notice: &Notice) -> String {
     match notice {
         Notice::Interrupted => "Stopped. The session goes on.".into(),
         Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
