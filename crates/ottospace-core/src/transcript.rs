@@ -514,6 +514,58 @@ impl Item {
     }
 }
 
+/// A run of calls drawn as one row (`groups`): its items (`at..end` of those given), each of its
+/// own calls' state, its first call's description (`Gist::description`), and whether it is open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub items: std::ops::Range<usize>,
+    pub calls: Vec<Call>,
+    pub title: Option<String>,
+    pub open: bool,
+}
+
+/// Each run of two or more calls of the agent's own, with only calls between: one group. A
+/// sub-agent's calls in a run go with it; before its first call they are rows of their own. Open
+/// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
+/// never by itself.
+pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
+    let mut out = Vec::new();
+    let mut close = |run: Option<Group>, end: usize| {
+        if let Some(group) = run.filter(|group| group.calls.len() > 1) {
+            let open = items[group.items.start..end].iter().any(|item| opened(item.id));
+            out.push(Group { items: group.items.start..end, open, ..group });
+        }
+    };
+    let mut run: Option<Group> = None;
+    for (n, item) in items.iter().enumerate() {
+        match &item.entry {
+            Entry::Tool { parent: None, state, task, gist, .. } => {
+                let group = run.get_or_insert_with(|| Group {
+                    items: n..n,
+                    calls: Vec::new(),
+                    title: gist.as_ref().and_then(Gist::description),
+                    open: false,
+                });
+                group.calls.push(state.with(*task));
+            }
+            Entry::Tool { .. } => {}
+            _ => close(run.take(), n),
+        }
+    }
+    close(run, items.len());
+    out
+}
+
+/// Braille cells of `n` dots, eight to a cell, filled in reading order: `dots(10)` is `⣿⠃`.
+pub fn dots(n: usize) -> String {
+    const BITS: [u32; 8] = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
+    let cell = |k: usize| char::from_u32(0x2800 + BITS[..k].iter().sum::<u32>()).unwrap_or(' ');
+    (0..n.div_ceil(8)).map(|c| cell((n - c * 8).min(8))).collect()
+}
+
+/// A running call's glyph, one a frame.
+pub const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
 /// A permission request waiting for the user. Allow is refused on a `cut` card until it was
 /// `expanded`: what cannot be shown in full is not approvable in one step. A question card
 /// (`ask`) is never allowed as it came: only answered (`Transcript::reply`) or declined.
@@ -1249,6 +1301,14 @@ impl Transcript {
     /// What the socket's state says of it: structure, counts and labels, never its text.
     pub fn summary(&self) -> Summary {
         let entries = self.items.iter().map(|item| Shape::of(&item.entry)).collect();
+        let items: Vec<&Item> = self.items.iter().collect();
+        let groups = groups(&items, |_| false).into_iter().map(|group| GroupShape {
+            at: group.items.start,
+            entries: group.items.len(),
+            calls: group.calls.len(),
+            running: group.calls.iter().filter(|call| **call == Call::Running).count(),
+            failed: group.calls.iter().filter(|call| **call == Call::Failed).count(),
+        });
         let cards = self.cards.iter().map(|card| CardShape {
             tool: card.tool.clone(),
             label: card.label.clone(),
@@ -1259,6 +1319,7 @@ impl Transcript {
         });
         Summary {
             entries,
+            groups: groups.collect(),
             dropped: self.dropped,
             cards: cards.collect(),
             turn: self.turn.as_ref().map(|turn| turn.tool.clone().unwrap_or_default()),
@@ -1278,6 +1339,8 @@ impl Transcript {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
     pub entries: Vec<Shape>,
+    /// Runs of calls drawn as one row (`groups`), never a title.
+    pub groups: Vec<GroupShape>,
     pub dropped: usize,
     pub cards: Vec<CardShape>,
     /// A turn runs: the label of the call it waits on, else empty.
@@ -1347,6 +1410,17 @@ impl Shape {
     }
 }
 
+/// A group as the state has it: its first entry (in `entries`), how many entries and calls, and
+/// of the calls how many run and how many failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GroupShape {
+    pub at: usize,
+    pub entries: usize,
+    pub calls: usize,
+    pub running: usize,
+    pub failed: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CardShape {
     pub tool: String,
@@ -1383,6 +1457,122 @@ mod tests {
         assert_ne!(reply("a", true).look(), reply("ab", true).look());
         assert_ne!(reply("ab", true).look(), reply("ab", false).look());
         assert_eq!(reply("ab", false).look(), reply("ab", false).look());
+    }
+
+    /// `c` a call, `s` a sub-agent's call, `x` a failed call, `r` a running one, `t` text.
+    fn run(of: &str) -> Vec<Item> {
+        let call = |n: usize, parent: Option<&str>, state| Entry::Tool {
+            id: format!("t{n}"),
+            parent: parent.map(str::to_string),
+            tool: "Bash".into(),
+            label: "ls".into(),
+            detail: Text::default(),
+            state,
+            task: None,
+            diff: None,
+            gist: gist::claude("Bash", &serde_json::json!({"command": "ls", "description": format!("Look {n}")})),
+            output: None,
+        };
+        let entry = |(n, c): (usize, char)| match c {
+            'c' => call(n, None, Call::Done),
+            'x' => call(n, None, Call::Failed),
+            'r' => call(n, None, Call::Running),
+            's' => call(n, Some("t0"), Call::Done),
+            _ => Entry::Assistant { text: Text::new("said"), streaming: false },
+        };
+        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, entry: entry((n, c)) }).collect()
+    }
+
+    fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
+        let items = run(of);
+        let items: Vec<&Item> = items.iter().collect();
+        groups(&items, |_| false).into_iter().map(|group| (group.items, group.calls.len())).collect()
+    }
+
+    #[test]
+    fn a_run_of_two_or_more_calls_is_one_group_and_one_call_a_row() {
+        assert_eq!(grouped("tctcct"), [(3..5, 2)]);
+        assert_eq!(grouped("ccc"), [(0..3, 3)]);
+        assert_eq!(grouped("tcxtrct"), [(1..3, 2), (4..6, 2)]);
+        assert!(grouped("tctct").is_empty());
+    }
+
+    #[test]
+    fn a_sub_agents_calls_go_with_their_run_and_start_none() {
+        // Inside a run, and at its end: its members. Before any call of the agent's: rows.
+        assert_eq!(grouped("tcsscst"), [(1..6, 2)]);
+        assert_eq!(grouped("tssct"), []);
+        assert_eq!(grouped("tsscc"), [(3..5, 2)]);
+        assert_eq!(grouped("tcss"), []);
+    }
+
+    #[test]
+    fn a_groups_title_is_its_first_calls_description_and_its_calls_their_states() {
+        let items = run("txrc");
+        let items: Vec<&Item> = items.iter().collect();
+        let group = groups(&items, |_| false).remove(0);
+        assert_eq!(group.title.as_deref(), Some("Look 1"));
+        assert_eq!(group.calls, [Call::Failed, Call::Running, Call::Done]);
+        let mut items = run("cc");
+        if let Entry::Tool { gist, .. } = &mut items[0].entry {
+            *gist = None;
+        }
+        let items: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&items, |_| false)[0].title, None, "no description: the shell says how many");
+    }
+
+    #[test]
+    fn a_group_is_open_while_any_of_its_rows_is_opened_and_never_by_itself() {
+        let items = run("tcxtcct");
+        let items: Vec<&Item> = items.iter().collect();
+        let open = |opened: &[u64]| -> Vec<bool> {
+            groups(&items, |id| opened.contains(&id)).into_iter().map(|group| group.open).collect()
+        };
+        // A failure opens nothing.
+        assert_eq!(open(&[]), [false, false]);
+        // A row the user opened before the next call made it a group keeps its group open.
+        assert_eq!(open(&[1]), [true, false]);
+        assert_eq!(open(&[5]), [false, true]);
+        // Rows outside any group open none.
+        assert_eq!(open(&[0, 3, 6]), [false, false]);
+    }
+
+    #[test]
+    fn dots_fill_cells_of_eight_in_braille_order() {
+        assert_eq!(dots(0), "");
+        assert_eq!(dots(1), "⠁");
+        assert_eq!(dots(3), "⠇");
+        assert_eq!(dots(4), "⡇");
+        assert_eq!(dots(8), "⣿");
+        assert_eq!(dots(10), "⣿⠃");
+        assert_eq!(dots(20).chars().count(), 3);
+    }
+
+    #[test]
+    fn the_summary_has_each_group_by_counts_never_its_title() {
+        let mut t = Transcript::default();
+        for (n, failed) in [(0, false), (1, true)] {
+            let gist = gist::claude("Bash", &serde_json::json!({"command": "ls", "description": "Secret title"}));
+            let id = format!("a{n}");
+            let start = Event::ToolStart {
+                id: id.clone(),
+                parent: None,
+                tool: "Bash".into(),
+                station: crate::activity::Station::Shell,
+                label: "ls".into(),
+                detail: text("ls"),
+                diff: None,
+                gist,
+            };
+            t.fold(start, n);
+            t.fold(Event::ToolEnd { id, failed, output: None }, n);
+        }
+        let summary = serde_json::to_value(t.summary()).unwrap();
+        assert_eq!(
+            summary["groups"],
+            serde_json::json!([{"at": 0, "entries": 2, "calls": 2, "running": 0, "failed": 1}])
+        );
+        assert!(!summary.to_string().contains("Secret"));
     }
 
     use super::*;

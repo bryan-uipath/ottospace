@@ -387,6 +387,10 @@ impl Workspace {
                 }
                 None
             }
+            ("routines-empty", "add") => {
+                self.bar_add(ottospace_core::Section::Routines, window, cx);
+                None
+            }
             ("repos-empty", "add") => {
                 self.row_menu_act(Action::RepoPickFolder, window, cx);
                 None

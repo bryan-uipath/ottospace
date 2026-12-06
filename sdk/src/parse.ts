@@ -15,6 +15,7 @@ import type {
   AgentDial,
   ChatSelection,
   ChatSummary,
+  ChatSuggestion,
   ChatWorking,
   AgentLine,
   Btw,
@@ -803,6 +804,7 @@ function task(value: unknown, at: string): Task {
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
+    ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -1476,6 +1478,17 @@ function nativeChat(value: unknown, at: string): NativeChat {
     const e = fields(value, at);
     return { ...e, kind: str(e.kind, `${at}.kind`) };
   };
+  const group = (value: unknown, at: string) => {
+    const g = fields(value, at);
+    return {
+      at: num(g.at, `${at}.at`),
+      entries: num(g.entries, `${at}.entries`),
+      calls: num(g.calls, `${at}.calls`),
+      running: num(g.running, `${at}.running`),
+      failed: num(g.failed, `${at}.failed`),
+      expanded: bool(g.expanded, `${at}.expanded`),
+    };
+  };
   const form = (value: unknown, at: string) => {
     const f = fields(value, at);
     const question = (value: unknown, at: string) => {
@@ -1521,6 +1534,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     native: bool(o.native, `${at}.native`),
     transcript: {
       entries: list(entry)(t.entries, `${at}.transcript.entries`),
+      groups: list(group)(t.groups, `${at}.transcript.groups`),
       dropped: num(t.dropped, `${at}.transcript.dropped`),
       cards: list(card)(t.cards, `${at}.transcript.cards`),
       turn: orNull(str)(t.turn, `${at}.transcript.turn`),
@@ -1577,6 +1591,12 @@ function chatSummary(value: unknown, at: string): ChatSummary {
     artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
     open: bool(o.open, `${at}.open`),
     links: num(o.links, `${at}.links`),
+    suggestion: orNull((value: unknown, at: string): ChatSuggestion => {
+      const s = fields(value, at);
+      const kind = oneOf(["reply", "choices"] as const, "a suggestion's kind")(s.kind, `${at}.kind`);
+      if (kind === "reply") return { kind };
+      return { kind, count: num(s.count, `${at}.count`), recommended: orNull(num)(s.recommended, `${at}.recommended`) };
+    })(o.suggestion, `${at}.suggestion`),
   };
 }
 
@@ -1969,7 +1989,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply") return value;
   if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
@@ -2463,7 +2483,11 @@ function comment(value: unknown, at: string): Comment {
     const l = fields(value, at);
     return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
   };
-  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
+  return {
+    outline: orNull(outline)(o.outline, `${at}.outline`),
+    reading: bool(o.reading, `${at}.reading`),
+    building: bool(o.building, `${at}.building`),
+  };
 }
 
 function axMode(value: unknown, at: string): AxMode {
@@ -2472,8 +2496,8 @@ function axMode(value: unknown, at: string): AxMode {
     const a = fields(value, at);
     const by = a.by;
     if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
-    const reason = (value: unknown, at: string): "sneak" => {
-      if (value === "sneak") return value;
+    const reason = (value: unknown, at: string): "sneak" | "comment" => {
+      if (value === "sneak" || value === "comment") return value;
       throw wrong(at, "a reason", value);
     };
     return {
@@ -3059,6 +3083,7 @@ export function snapshot(value: unknown): Snapshot {
     compose_host: orNull(composeHost)(o.compose_host, "compose_host"),
     compose_centred: bool(o.compose_centred, "compose_centred"),
     compose_placed: bool(o.compose_placed, "compose_placed"),
+    compose_routine: bool(o.compose_routine, "compose_routine"),
     quick_pills: orNull(list(pillKind))(o.quick_pills, "quick_pills"),
     compose_plan: orNull(composePlan)(o.compose_plan, "compose_plan"),
     compose_status: orNull(str)(o.compose_status, "compose_status"),

@@ -120,10 +120,13 @@ impl Workspace {
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
-        let empty = ordered.is_empty().then(|| {
-            let hint =
-                "No routines yet: each .md file in ~/.ottospace/routines with a trigger: in its frontmatter is one.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
+        // None yet: one row, the header's + by another name.
+        let empty = (ordered.is_empty() && self.model.routines.dir.is_some()).then(|| {
+            let row = sidebar_row("routine-new", false).text_color(rgb(theme::MUTED));
+            row.child(div().flex_none().child("+"))
+                .child(div().flex_1().child("New routine"))
+                .child(self.controls.mark("routines-empty:add"))
+                .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
         });
         let mut children = Vec::new();
         let drawn = ordered.iter().map(|entry| match entry {

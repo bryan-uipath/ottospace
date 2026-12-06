@@ -11,6 +11,8 @@ export interface NativeChat {
   transcript: {
     /** Each entry by kind: `user`, `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
+    /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, and `expanded`: the user opened it. Never its title. */
+    groups: { at: number; entries: number; calls: number; running: number; failed: number; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
     /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
@@ -90,7 +92,12 @@ export interface ChatSummary {
   open: boolean;
   /** How many of its links are checked, on the hosts the settings allow now: drawn as links. */
   links: number;
+  /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
+  suggestion: ChatSuggestion | null;
 }
+
+/** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
+export type ChatSuggestion = { kind: "reply" } | { kind: "choices"; count: number; recommended: number | null };
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
 export interface ChatSelection {
@@ -196,7 +203,8 @@ export type Feature =
   | "task_summaries"
   | "routines"
   | "place_box"
-  | "skills";
+  | "skills"
+  | "suggested_reply";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -572,6 +580,8 @@ export interface Task {
   colour?: number;
   /** The routine it is a run of, by name. Absent: no routine's. */
   routine?: string;
+  /** Filed from a new routine's line (the Routines section's +): its agent writes the file. Absent: false. */
+  routine_draft?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -1885,6 +1895,8 @@ export interface AgentMode {
 export interface Comment {
   outline: { window: number; frame: Frame; role: string } | null;
   reading: boolean;
+  /** The window under the pointer is of an app building its full accessibility tree. */
+  building: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
@@ -1902,7 +1914,7 @@ export interface AxModeApp {
   /** ottospace's write filled the tree: it grew within the settle time. */
   filled: boolean;
   /** Why it is on: the user's sneak mode on one of its panes. */
-  reasons: "sneak"[];
+  reasons: ("sneak" | "comment")[];
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */
@@ -2553,6 +2565,8 @@ export interface Snapshot {
   compose_centred: boolean;
   /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
   compose_placed: boolean;
+  /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
+  compose_routine: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */

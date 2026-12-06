@@ -6,7 +6,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::{Effect, Model};
+use super::{Action, Effect, Model};
 use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::{self, Group, Heading, TaskId};
@@ -147,7 +147,8 @@ impl Model {
             // Never open by itself: a new brief comes folded.
             self.briefs_open.retain(|open| *open != id);
             self.brief_urls.push((id, item, urls));
-            effects.push(Effect::SummarizeTask { id, item, input });
+            let suggest = self.features.on(Feature::SuggestedReply);
+            effects.push(Effect::SummarizeTask { id, item, input, suggest });
         }
     }
 
@@ -190,13 +191,17 @@ impl Model {
         let hosts = &self.brief_hosts;
         let seen = self.brief_urls.iter().find(|(task, at, _)| (*task, *at) == (id, item)).map(|(_, _, urls)| urls);
         let Some(seen) = seen else { return };
-        let Ok(brief) = answer.and_then(|answer| crate::summary::Summary::parse(&answer, seen, hosts)) else {
+        let Ok(mut brief) = answer.and_then(|answer| crate::summary::Summary::parse(&answer, seen, hosts)) else {
             // Failed: its row says none will come, unless a brief of that reply came before.
             if !self.briefs.iter().any(|(task, at, _)| (*task, *at) == (id, item)) {
                 self.briefs.push((id, item, None));
             }
             return;
         };
+        // Not asked for with the flag off: dropped if it came.
+        if !self.features.on(Feature::SuggestedReply) {
+            brief = brief.unsuggested();
+        }
         let line = brief.needs_you.as_deref().and_then(tasks::needs_from);
         self.needs_lines.retain(|(task, _, _)| *task != id);
         self.needs_lines.extend(line.map(|line| (id, item, line)));
@@ -261,7 +266,58 @@ impl Model {
                     effects.push(Effect::OpenWeb { url: url.to_string() });
                 }
             }
+            Act::Take(which) => self.suggestion_take(id, which),
         }
+    }
+
+    /// What task `id`'s brief suggests the user answer (`suggested_reply`), while its composer is
+    /// the one on show, empty and free to write in. Model text: drawn only, never in the state.
+    pub fn suggestion(&self, id: TaskId) -> Option<crate::summary::Suggestion<'_>> {
+        if !self.features.on(Feature::SuggestedReply) {
+            return None;
+        }
+        let chat = self.shown_draft_chat().filter(|chat| chat.subject == Subject::Task(id))?;
+        let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
+        let free = chat.transcript.cards.is_empty() && !chat.deny && !btw && !self.edits(&chat.subject);
+        let empty = chat.draft.text().is_empty() && chat.images.is_empty() && chat.queued.is_none();
+        self.brief(id).filter(|_| free && empty)?.suggestion()
+    }
+
+    /// The suggestion's key in the shown composer, if one shows: ⇥ takes the free reply, ⌥1–3 a
+    /// choice. Else `None`: the key does what it did.
+    pub fn suggestion_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
+        use crate::summary::{Act, Suggestion};
+        let tab = key == "tab" && mods == crate::keys::Mods::default();
+        let alt = crate::keys::Mods { alt: true, ..Default::default() };
+        let digit = key.parse::<usize>().ok().filter(|n| key.len() == 1 && *n > 0 && mods == alt);
+        // Any other key: no brief looked up.
+        if !tab && digit.is_none() {
+            return None;
+        }
+        let id = self.shown_draft_chat()?.subject.task()?;
+        let take = |which| Some(Action::Brief { id, does: Act::Take(which) });
+        match self.suggestion(id)? {
+            Suggestion::Reply(_) if tab => take(None),
+            Suggestion::Choices(choices, _) => digit.filter(|n| *n <= choices.len()).and_then(|n| take(Some(n - 1))),
+            Suggestion::Reply(_) => None,
+        }
+    }
+
+    /// The user's ⇥, ⌥1–3 or click: the suggestion into the empty composer, never sent. Its words
+    /// are the model's: the draft keeps them out of the state (`Chat::untrusted`).
+    fn suggestion_take(&mut self, id: TaskId, which: Option<usize>) {
+        use crate::summary::Suggestion;
+        let text = match (self.suggestion(id), which) {
+            (Some(Suggestion::Reply(text)), None) => text.to_string(),
+            (Some(Suggestion::Choices(choices, _)), Some(n)) => {
+                let Some(text) = choices.get(n) else { return };
+                text.clone()
+            }
+            _ => return,
+        };
+        let Some(chat) = self.chat_mut(&Subject::Task(id)) else { return };
+        chat.draft.apply(crate::edit::Edit::Paste(text));
+        chat.untrusted = true;
     }
 
     /// The row at the foot of task `id`'s chat (`task_summaries`), while it needs you for a
@@ -505,7 +561,7 @@ mod tests {
 
     fn brief_asked(effects: &[Effect]) -> Vec<(u32, u64, String)> {
         let asked = effects.iter().filter_map(|e| match e {
-            Effect::SummarizeTask { id, item, input } => Some((*id, *item, input.clone())),
+            Effect::SummarizeTask { id, item, input, .. } => Some((*id, *item, input.clone())),
             _ => None,
         });
         asked.collect()
@@ -677,5 +733,104 @@ mod tests {
         let (input, _) = m.brief_input(id);
         assert!(input.contains("long 3") && input.len() <= super::BRIEF_MOST + 200, "{}", input.len());
         assert_eq!(turns(&input), 3, "three messages' ends fill it");
+    }
+
+    const SUGGESTS: &str = r#"{"status":"Fixes pushed","next":"Merge","reply":"Merge it once CI is green"}"#;
+    const CHOOSES: &str =
+        r#"{"status":"Dialog closes","choices":["Close it on focus","Both, focus first","Keep it"],"recommended":0}"#;
+
+    /// Task `id`'s shown composer after a reply, briefed with `answer`.
+    fn briefed(m: &mut Model, id: u32, answer: &str) -> Vec<Effect> {
+        said(m, id, "Should I merge #712, or wait for your review?");
+        let effects = m.update(Action::Tick { now: 6 });
+        let (_, item, _) = brief_asked(&effects).into_iter().find(|(t, _, _)| *t == id).unwrap();
+        summarized(m, id, item, answer, &[], Origin::System);
+        effects
+    }
+
+    fn alt(n: char) -> (String, crate::keys::Mods) {
+        (n.to_string(), crate::keys::Mods { alt: true, ..Default::default() })
+    }
+
+    /// The brief's free reply is ghost text in the empty composer: ⇥ takes it, the user's alone,
+    /// never sent, out of the state; typing, a sent message or a new reply makes it stale.
+    #[test]
+    fn a_suggested_reply_is_taken_by_the_users_tab_into_the_empty_composer_only() {
+        use crate::summary::{Act, Suggestion};
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        let effects = briefed(&mut m, id, SUGGESTS);
+        assert!(effects.iter().any(|e| matches!(e, Effect::SummarizeTask { suggest: true, .. })), "asked for one");
+        assert_eq!(m.suggestion(id), Some(Suggestion::Reply("Merge it once CI is green")));
+        let tab = Action::Brief { id, does: Act::Take(None) };
+        assert_eq!(m.suggestion_key("tab", Default::default()), Some(tab.clone()));
+        assert_eq!(m.suggestion_key("1", alt('1').1), None, "no choices");
+        // A client's or the system's take fills nothing.
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(tab.clone().sent_by(origin));
+            assert_eq!(m.chat(&crate::talk::Subject::Task(id)).map(|c| c.draft.text()), Some(""));
+        }
+        let effects = m.update(tab.clone().sent_by(Origin::User));
+        assert!(effects.iter().all(|e| !matches!(e, Effect::AgentSend { .. })), "never sent: {effects:?}");
+        let chat = m.chat(&crate::talk::Subject::Task(id)).unwrap();
+        assert_eq!((chat.draft.text(), chat.untrusted), ("Merge it once CI is green", true));
+        assert!(!serde_json::to_string(&m).unwrap_or_default().contains("CI is green"), "never in the state");
+        // Not empty now: no suggestion, ⇥ is the field's, a second take adds nothing.
+        assert_eq!((m.suggestion(id), m.suggestion_key("tab", Default::default())), (None, None));
+        m.update(tab.clone().sent_by(Origin::User));
+        assert_eq!(m.chat(&crate::talk::Subject::Task(id)).map(|c| c.draft.text()), Some("Merge it once CI is green"));
+        // Emptied again, it shows; a new reply's brief is not read yet: none.
+        m.talk_edit(crate::edit::Edit::SelectAll);
+        m.talk_edit(crate::edit::Edit::Cut);
+        assert!(m.suggestion(id).is_some());
+        // An image pasted alone is a draft too.
+        let image = crate::tasks::Pasted::new("0123456789abcdef", "png");
+        m.chat_mut(&crate::talk::Subject::Task(id)).map(|chat| chat.images.extend(image));
+        assert_eq!(m.suggestion(id), None, "over an image");
+        m.chat_mut(&crate::talk::Subject::Task(id)).map(|chat| chat.images.clear());
+        said(&mut m, id, "Merged. Anything else?");
+        assert_eq!(m.suggestion(id), None, "stale");
+    }
+
+    /// With choices, chips instead: ⌥1–3 takes that one; ⇥ is the field's.
+    #[test]
+    fn a_choice_is_taken_by_its_option_digit() {
+        use crate::summary::{Act, Suggestion};
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        briefed(&mut m, id, CHOOSES);
+        assert!(matches!(m.suggestion(id), Some(Suggestion::Choices(choices, Some(0))) if choices.len() == 3));
+        assert_eq!(m.suggestion_key("tab", Default::default()), None);
+        let (key, mods) = alt('4');
+        assert_eq!(m.suggestion_key(&key, mods), None);
+        assert_eq!(m.suggestion_key("2", Default::default()), None, "a bare digit is typed");
+        let (key, mods) = alt('2');
+        let take = m.suggestion_key(&key, mods);
+        assert_eq!(take, Some(Action::Brief { id, does: Act::Take(Some(1)) }));
+        m.update(Action::Brief { id, does: Act::Take(Some(7)) });
+        assert_eq!(m.chat(&crate::talk::Subject::Task(id)).map(|c| c.draft.text()), Some(""));
+        take.into_iter().for_each(|take| drop(m.update(take)));
+        assert_eq!(m.chat(&crate::talk::Subject::Task(id)).map(|c| c.draft.text()), Some("Both, focus first"));
+        // Another task's suggestion is not this composer's.
+        let other = m.tasks.list[1].id;
+        m.update(Action::Brief { id: other, does: Act::Take(Some(0)) });
+        assert_eq!(m.chat(&crate::talk::Subject::Task(other)).map(|c| c.draft.text()), Some(""));
+    }
+
+    /// `suggested_reply` off: not asked for, dropped if it came, no take; on, with `task_summaries` off: none.
+    #[test]
+    fn no_suggestion_without_both_flags() {
+        use crate::summary::Act;
+        let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::SuggestedReply, false) });
+        let id = m.tasks.list[0].id;
+        let effects = briefed(&mut m, id, SUGGESTS);
+        assert!(effects.iter().any(|e| matches!(e, Effect::SummarizeTask { suggest: false, .. })));
+        assert_eq!(m.brief(id).map(|b| b.reply.clone()), Some(None), "dropped");
+        m.update(Action::SetFeatures { features: Features::all() });
+        assert_eq!(m.suggestion(id), None);
+        assert!(m.update(Action::Brief { id, does: Act::Take(None) }).is_empty());
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::TaskSummaries, false) });
+        assert_eq!(m.suggestion(id), None);
     }
 }

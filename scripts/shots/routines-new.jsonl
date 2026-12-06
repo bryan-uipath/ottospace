@@ -1,0 +1,12 @@
+# A new routine (`routines` flag): + New routine opens the new-task box as a routine's line, its
+# placeholder asking when and what; typed, a made-up routine with a skill.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"settle":800}
+{"click":"routines-empty:add"}
+{"settle":500}
+{"shot":"box"}
+{"cmd":"key","keys":"w e e k d a y s space 9 a m space c h e c k space c i space o n space m a i n","as":"user"}
+{"settle":300}
+{"shot":"typed"}

@@ -578,6 +578,19 @@ two sub-agents at once, their calls interleave. The state has the gist's shape a
 gist and the output, as it carries an edit's change). Not built: Codex gists, ↵ on a focused row
 (the drawer has no row focus: a click or a sneak label opens it).
 
+A run of two or more of the agent's own calls, with only calls between, is one group
+(`transcript::groups`): a sub-agent's calls inside a run go with it, and before the run's first
+call they stay rows. Its head: the first call's description (`Gist::description`: a command's
+note, a sub-agent's description), else `<n> calls`; a braille dot a call (`transcript::dots`, eight
+to a cell), done ones green, failed ones their own red cells and `<n> failed`, and a spinner
+(`transcript::SPINNER`, a frame each 100 ms on the working line's frames, `counts.shimmer_frames`;
+still while the working line is: Reduce Motion, waiting on the user, no turn) while one runs. A call's own mark is the same cell: `⠿` dim green
+done, red failed, the spinner running. Closed until the user's click or its sneak label
+(`chat-group:<key>:<first row's id>`) opens it, never by itself, a failure included; a row the user opened before the next call made it a group keeps it open, and closing a group closes its rows. Drawn as a raised card, its rows under a rule. The state's
+`transcript.groups`: each one's `at`, `entries`, `calls`, `running`, `failed` and `expanded`,
+never its title. Not built: icons for a call's kind, a group's duration (the transcript keeps no
+call times).
+
 Lines no rule reads (`Unknown`), and what becomes of them:
 
 | Runner | Kind | Decision |

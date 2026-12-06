@@ -21,7 +21,13 @@ impl Model {
                 self.tab_leaves().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
             }
         };
-        empty.then_some(tab.id)
+        // A conversation about to fill it (`settle_talk_pane`, later in the step): a new task's, an
+        // undone Done's. Not an empty place, or the box would open over it.
+        let filling = self.features.on(Feature::PaneTabs)
+            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+            && self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none())
+            && self.annotated().is_none();
+        (empty && !filling).then_some(tab.id)
     }
 
     /// The line put aside at an empty place's foot, as its blurred box shows it.
@@ -167,6 +173,20 @@ mod tests {
         assert!(m.compose_placed());
         m.update(Action::ComposeEscape);
         assert!(!m.drawer_open && !m.talk.as_ref().is_some_and(|talk| talk.open));
+    }
+
+    /// A new pane tab over a task's conversation is an empty place: the box opens at its foot.
+    #[test]
+    fn a_pane_tab_over_a_conversation_opens_the_box() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, true) });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeSubmit { open: true });
+        assert!(m.compose.is_none(), "its conversation fills its workspace");
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::PaneTabNew);
+        assert!(m.compose_placed());
     }
 
     /// Closing the bar changes only the bar: the box keeps its line.
