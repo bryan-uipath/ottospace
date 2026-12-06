@@ -23,8 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let decisions = features.on(ottospace_core::features::Feature::Decisions);
-    let sources = features.on(ottospace_core::features::Feature::DecisionSources);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
     let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
@@ -164,10 +162,12 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             name: "Tasks".into(),
             items: [item("New Task", NewTask), item("Next Task", NextTask)]
                 .into_iter()
-                .chain([item("Quick Note", QuickNote)])
-                .chain(decisions.then(|| item("Decisions", OpenDecisions)))
-                .chain(sources.then(|| item("This Week's Focus…", crate::week_focus::WeekFocus)))
-                .chain([item("Capture the Pane", CapturePane)])
+                .chain([
+                    item("Quick Note", QuickNote),
+                    item("Decisions", OpenDecisions),
+                    item("This Week's Focus…", crate::week_focus::WeekFocus),
+                    item("Capture the Pane", CapturePane),
+                ])
                 .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
                 .chain([
                     MenuItem::separator(),

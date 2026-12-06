@@ -16,7 +16,8 @@ env:
 jobs:
   release:
     runs-on: macos-26
-    timeout-minutes: 60
+    # Two release builds: lite, then with web panes.
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -40,11 +41,22 @@ jobs:
             echo "::error::Tag $TAG does not match crate version $version. Bump the version in Cargo.toml or tag v$version."
             exit 1
           fi
-      # The same files a build of main publishes: binary, app, BUILD, SHA256SUMS.
+      # CMake and Ninja build CEF's C++ wrapper (the web build).
+      - name: CMake and Ninja
+        run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
+      # The same files a build of main publishes: binary, app, BUILD, SHA256SUMS; and, as
+      # build-web.yml's publish-main, the web zip, osi, BUILD-web and SHA256SUMS-web.
       - name: Package
         env:
           OTTOSPACE_COMMIT: ${{ github.sha }}
-        run: scripts/package.sh dist
+        run: |
+          set -euo pipefail
+          scripts/package.sh dist
+          scripts/package.sh --web web
+          mv web/BUILD dist/BUILD-web
+          sed 's/  BUILD$/  BUILD-web/' web/SHA256SUMS >dist/SHA256SUMS-web
+          mv web/ottospace-aarch64-apple-darwin-web.app.zip web/osi dist/
+          (cd dist && shasum -a 256 -c SHA256SUMS-web)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

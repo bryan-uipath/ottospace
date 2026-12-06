@@ -67,7 +67,7 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces, Marks; Projects, Routines and Skills behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
 
 | I want to | Do |
 |---|---|
@@ -85,7 +85,7 @@ ottospace            # opens on the Repos list
 | Fold a repository | Its chevron, or ← / → in list mode |
 | Reorder repositories | Drag a name in Repos, folded or not: a bar shows where it lands, Esc puts it back. Kept in `repos` in the settings |
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
-| See your projects | Set `projects_dir` to your projects folder (the `projects` flag): Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
+| See your projects | Set `projects_dir` to your projects folder: Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
 | See your skills | The `skills` flag: Skills on the rail lists every skill your agents can load, by runner (Agents, Claude, Codex, Claude plugins), the workspace's first. A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |
 | Make an agent of your own | `~/.ottospace/agents/bob.md`: `runner:` and `model:` in its frontmatter, its instructions below. `@bob` in the new-task box starts that runner and model, told them, with the `$skill`s its runner loads |
 | See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked once armed. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions, unless armed with `bypass`); a click shows its latest run. ○ arms a cron routine to fire by itself while ottospace runs (● armed, ◐ file changed: disarm, then arm again); `missed` when ottospace was closed. **Pause** in its header stops every fire (⏸ on the rail; Resume makes up no time); ■ on a working row stops its run |
@@ -193,13 +193,13 @@ Key Counts forgets it.
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
 | A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) in a workspace (one you made, or a task's) puts it there, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
-| The next task that needs me | ⌘J: its space and chat |
-| A `claude` or `codex` I typed in a terminal waits on me (`session_waits` flag) | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
-| See terminal agents with my tasks (`terminal_tasks` flag) | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
+| The next task that needs me | ⌘J: its space and chat, once no Decisions card waits |
+| A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
+| See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
 | Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now). It is filed under the project in front; × on its #project leaves it untagged |
-| Go through what waits on me (`decisions` flag) | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task, as with the flag off |
-| Set this week's focus (`decision_sources` flag) | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
-| Sort what agents filed (`decision_sources` flag) | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
+| Go through what waits on me | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task |
+| Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
+| Sort what agents filed | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
 | See what needs me at a glance | Home (⌘⌃1) is the home screen: under its house and name, a list of what goes there (Open an app ⌘E, Terminal ⌘D, New task ⌘N: click a row or press its key; every empty tab or pane shows the same list on the grid (File explorer ⌘⇧X too where it has a checkout), a pane only Open an app and File explorer, and a tab's New task starts there), up to three tasks under Needs you, and a node for each of the first 12 listed tasks. Left to right is the project; within a project the older task is farther; the colour is the state. No node sits under the text, so a small window shows fewer. Hover a node for its title; click a node or a row to open its conversation |
 | See the inbox | Tasks on the rail (an amber dot on its icon while a task needs you): Needs you, Running, Later, Done today, Done (older, folded). Click a heading to fold it, or ⌘⌃E, move to it, ↵ or space. A task waiting on cards lists them under its row (`? question · 2 of 3`, `⚠ Wants to run: …`, `+N more`): click one to answer it in the drawer |
 | See tasks by project | Project in the Tasks header (State goes back): a group a `#project` with a bar of its states, then "no project". Today's work is under the list |

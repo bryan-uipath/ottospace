@@ -3832,11 +3832,6 @@ impl Workspace {
                     continue;
                 }
                 Request::SettingsPropose { key, value, why } => {
-                    // A card the user cannot reach is no proposal: Decisions must be on too.
-                    if !self.on(Feature::Decisions) {
-                        let _ = reply.send(control::error(Feature::Decisions.off()));
-                        continue;
-                    }
                     let (now, value) = (now_ms(), value.to_string());
                     // The file's value of `key` now: the same proposed makes no card.
                     let current =
@@ -4395,10 +4390,9 @@ impl Workspace {
         // Closed, only the sessions that tasks still follow are looked at, and only their files.
         let Some(poller) = &mut self.sessions else { return };
         let model = &self.model;
-        let waiting = model.panes_read();
         let terminals = &self.terminals;
         let panes = || pane_runners(terminals);
-        poller.ask(open, || model.followed_sessions(), model.worked_sessions(), waiting, panes, now, day_start(now));
+        poller.ask(open, || model.followed_sessions(), model.worked_sessions(), panes, now, day_start(now));
         let (read, stopped) = (poller.take(), poller.stopped());
         let (mut found, mut seen, mut worked, mut in_panes) = (None, None, Vec::new(), None);
         for read in read {
@@ -4409,7 +4403,7 @@ impl Workspace {
                 sessions::Read::InPanes(list) => in_panes = Some(list),
             }
         }
-        if let Some(found) = in_panes.filter(|_| waiting) {
+        if let Some(found) = in_panes {
             // The time too: a session's turn is counted from it.
             self.dispatch(Action::Tick { now }, Origin::System, window, cx);
             self.dispatch(Action::SessionsInPanes { found }, Origin::System, window, cx);
@@ -4999,7 +4993,7 @@ impl Workspace {
             "repos_bar": self.repos_bar(),
             // The Projects section (`projects`): `on` while `projects_dir` is set, and each row in
             // its order: `placed`, `file`, `note`, `modified`, `used` and where it was drawn. Never a
-            // project's title or path: those are the user's. Off and empty with the flag off.
+            // project's title or path: those are the user's.
             "projects_bar": self.projects_bar(),
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
@@ -5007,13 +5001,13 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
-            // Decisions filed from any source (`decision_sources`), null with the flag off: `open`,
-            // `to_sort`, and each one's id, source, `via`, triage, status, revision, times and counts
-            // of options and evidence. Never its words: `decision` gives those, labelled untrusted.
-            "filed": self.on(Feature::DecisionSources).then(|| self.model.filed.shown(self.model.now())),
-            // The week's focus (`decision_sources`), null with the flag off: the week, and of the
-            // areas set only how many and who set them. Their names: the `week_focus` request.
-            "week_focus": self.on(Feature::DecisionSources).then(|| self.focus_state()),
+            // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,
+            // triage, status, revision, times and counts of options and evidence. Never its words:
+            // `decision` gives those, labelled untrusted.
+            "filed": self.model.filed.shown(self.model.now()),
+            // The week's focus: the week, and of the areas set only how many and who set them.
+            // Their names: the `week_focus` request.
+            "week_focus": self.focus_state(),
             // The home screen, or null while the tab on show has a pane: each task's node (its
             // lane, depth and crossing of the lattice) and the rows under "Needs you".
             "home": self.model.home(&self.home.borrow().keep_out()),
@@ -10540,18 +10534,12 @@ impl Workspace {
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
                 let open = Action::FocusEditOpen { from: ottospace_core::model::focus::Seed::Current };
-                match this.on(Feature::DecisionSources) {
-                    true => drop(this.dispatch(open, this.input, window, cx)),
-                    false => cx.propagate(),
-                }
+                drop(this.dispatch(open, this.input, window, cx))
             }))
             // Tasks ▸ Decisions and the palette: the cards waiting, else the next task, at the time now.
-            .on_action(cx.listener(|this, _: &OpenDecisions, window, cx| match this.on(Feature::Decisions) {
-                true => {
-                    this.dispatch(Action::Tick { now: now_ms() }, this.input, window, cx);
-                    drop(this.dispatch(Action::DecisionsOpen, this.input, window, cx))
-                }
-                false => cx.propagate(),
+            .on_action(cx.listener(|this, _: &OpenDecisions, window, cx| {
+                this.dispatch(Action::Tick { now: now_ms() }, this.input, window, cx);
+                drop(this.dispatch(Action::DecisionsOpen, this.input, window, cx))
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.dispatch(Action::Split { axis: Axis::Right, kind: Kind::Terminal }, this.input, window, cx);

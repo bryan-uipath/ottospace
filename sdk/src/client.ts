@@ -424,7 +424,7 @@ export class Client {
   sessionAdopt(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {
     return this.snapshot({ cmd: "session_adopt", ...args });
   }
-  /** Stops listing a session until the app starts again. */
+  /** Stops listing a session and its card, until it asks again in a new turn; kept across restarts. */
   sessionHide(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {
     return this.snapshot({ cmd: "session_hide", ...args });
   }
