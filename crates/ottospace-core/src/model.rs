@@ -34,7 +34,7 @@ use crate::tasks::{
     self, Assign, Caller, Heading, MAX_PROMPT, MAX_TITLE, Moved, NOTICE_MS, Notice, Ref, RefKind, State, Task, TaskId,
     TaskRow, TaskSection, Tasks,
 };
-use crate::workbook::{self, History, Workbook, WorkbookId, Workbooks};
+use crate::workbook::{self, History, WorkbookId, Workbooks};
 
 /// The axes of a `Fit`'s sizes, in their order: width, height.
 const AXES: [Axis; 2] = [Axis::Right, Axis::Down];
@@ -209,7 +209,7 @@ pub struct Confirm {
     /// Not the quit question: "Unlist this repository?" for the one at this path, which a live
     /// task works in. Nothing on disk changes either way.
     pub unlist: Option<String>,
-    /// Not the quit question: "Close this workspace?" for this temporary one, whose terminals
+    /// Not the quit question: "Close this workspace?" for this one, whose terminals
     /// in `running` would end once its Undo runs out.
     pub close: Option<WorkbookId>,
     /// Not the quit question: "Close <title>? It has unsaved changes" for this owned app pane.
@@ -806,7 +806,7 @@ pub enum Action {
     SpaceHide {
         index: Option<usize>,
     },
-    /// The user's × or ⌘⌃W: `SpaceHide`, but a temporary workspace whose terminals run something
+    /// The user's × or ⌘⌃W: `SpaceHide`, but a workspace whose terminals run something
     /// (`running`, as for `QuitAsked`) is asked about first. Anyone else's: `SpaceHide`.
     SpaceHideAsked {
         index: Option<usize>,
@@ -840,7 +840,7 @@ pub enum Action {
     CloseTab {
         index: Option<usize>,
     },
-    /// The user's ⌘⇧W, a tab's × or its label: `CloseTab`, but the last tab of a temporary workspace
+    /// The user's ⌘⇧W, a tab's × or its label: `CloseTab`, but the last tab of a workspace
     /// whose terminals run something (`running`, as for `QuitAsked`) asks first, as its × does.
     /// Anyone else's: `CloseTab`. Never acted on: `close_tab_asked` turns it into one of those.
     CloseTabAsked {
@@ -1767,10 +1767,6 @@ pub enum Action {
     CaptureTitle,
     /// Back to the app the capture key took the keyboard from.
     CaptureBack,
-    /// Replace the workbooks with those kept on disk, at start.
-    RestoreWorkbooks {
-        workbooks: Vec<Workbook>,
-    },
     /// Build the tabs `layout.json` kept, at start, into the fresh model: the shell's alone.
     /// `gone`: its directories not found now, whose terminals start in `home`. `launch`: an app
     /// a pane names that is not running may be started (`restore_apps`).
@@ -1911,39 +1907,15 @@ pub enum Action {
     UnfilledOpen {
         pane: PaneId,
     },
-    /// Save the tab on show as a workbook, or update its tab of the one it came from. `uid`: a
-    /// new one's file name, made up by the shell. `cwds`: each terminal's directory now.
-    /// `histories`: each terminal's last lines and the command in front, as the shell read them.
-    WorkbookSave {
-        uid: String,
-        cwds: Vec<(PaneId, String)>,
-        histories: Vec<(PaneId, History)>,
-    },
-    /// + on the top row: a new workbook of no tab, "Workspace 2" (the lowest
-    /// number free), its space after the selected one with one empty tab, selected. It takes
-    /// and records no tab. `uid`: its file's name, made up by the shell.
+    /// + on the top row: a new workbook, "Workspace 2" (the lowest number free), its space
+    /// after the selected one with one empty tab, selected. It takes no tab. `uid`: its id in
+    /// `layout.json`, made up by the shell.
     WorkbookNew {
         uid: String,
     },
-    /// Save the tabs on the bar as one new workbook.
-    WorkbookSaveAll {
-        uid: String,
-        cwds: Vec<(PaneId, String)>,
-        histories: Vec<(PaneId, History)>,
-    },
-    /// Open a workbook's tabs (`tab`: that one, by place) in new tabs, keeping those that are
-    /// open, and select the first. `home`: the user's folder, where a terminal starts whose
-    /// directory is gone.
-    WorkbookOpen {
-        workbook: WorkbookId,
-        tab: Option<usize>,
-        home: Option<String>,
-    },
-    /// Start typing a workbook's name in its row (`tab`: that tab's title). `MarkSubmit` keeps
-    /// it, `MarkCancel` does not.
+    /// Start typing a workbook's name. `MarkSubmit` keeps it, `MarkCancel` does not.
     WorkbookEdit {
         workbook: WorkbookId,
-        tab: Option<usize>,
     },
     /// Start typing tab `tab`'s name in place (default: the tab on show): Rename in its right
     /// click's menu, a double-click on its title, Rename Tab. `MarkSubmit` keeps it (empty: the
@@ -1951,17 +1923,7 @@ pub enum Action {
     TabEdit {
         tab: Option<u32>,
     },
-    /// Delete a workbook, or (`tab`) one tab of it.
-    WorkbookRemove {
-        workbook: WorkbookId,
-        tab: Option<usize>,
-    },
-    /// Keep a temporary workspace: its file is written, and closing it no longer discards it.
-    /// The user's alone.
-    WorkbookKeep {
-        workbook: WorkbookId,
-    },
-    /// Take the last delete or update of a workbook back, or a temporary one's close.
+    /// Take the last close of a workspace back.
     WorkbookUndo,
     /// … on a row of the bar: its menu (`row_menu`). On the row whose menu is open: close it.
     /// `dots`: where the … is drawn. `keys`: a key or a label opened it, so the keys are on its
@@ -3087,10 +3049,7 @@ impl Action {
                 | Action::ListMarkEdit { .. }
                 | Action::ListReorder { .. }
                 | Action::CaptureBack
-                | Action::WorkbookSave { .. }
                 | Action::WorkbookNew { .. }
-                | Action::WorkbookSaveAll { .. }
-                | Action::WorkbookOpen { .. }
                 | Action::WorkbookEdit { .. }
                 | Action::TabEdit { .. }
                 | Action::TaskTalk { .. }
@@ -3141,9 +3100,7 @@ impl Action {
             | Action::CaptureTitle
             | Action::CaptureBack
             | Action::BugStart { .. }
-            // A new workbook's name is typed in its row.
-            | Action::WorkbookSave { .. }
-            | Action::WorkbookSaveAll { .. }
+            // A workbook's name is typed on the top row.
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
             // So is a new worktree's branch.
@@ -3374,16 +3331,12 @@ impl Action {
             | Action::CaptureRemove { .. }
             | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
-            | Action::RestoreWorkbooks { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
             | Action::EditSettings
             | Action::SettingsRead { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookOpen { .. }
-            | Action::WorkbookRemove { .. }
-            | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
             | Action::RowMenuMove { .. }
@@ -3991,18 +3944,12 @@ impl Action {
             | Action::CaptureDiscard { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
-            | Action::RestoreWorkbooks { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
             | Action::UnfilledOpen { .. }
-            | Action::WorkbookSave { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookSaveAll { .. }
-            | Action::WorkbookOpen { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
-            | Action::WorkbookRemove { .. }
-            | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
             | Action::RowMenuMove { .. }
@@ -6053,11 +6000,6 @@ impl Model {
             Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
             // The layout file is read by the shell at start, and its app panes start the user's apps.
             Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
-            // Read at start: one while the user types in the new-task box is no start, and would
-            // take the box with the workspace it is in (seed 637).
-            Action::RestoreWorkbooks { .. } if origin == Origin::Socket || self.compose.is_some() => {
-                Some(workbook::READ_ALONE)
-            }
             Action::StartFresh | Action::UnfilledOpen { .. } if origin != Origin::User => {
                 Some(crate::layout_file::USERS_ALONE)
             }
@@ -6091,15 +6033,10 @@ impl Model {
             {
                 Some(repos::DELETE_USERS)
             }
-            // A workbook is the user's file, and opening one starts their apps.
+            // A workbook is the user's.
             Action::SpaceOpen { space: Owner::Workbook { .. } }
-            | Action::WorkbookSave { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookSaveAll { .. }
-            | Action::WorkbookOpen { .. }
             | Action::WorkbookEdit { .. }
-            | Action::WorkbookRemove { .. }
-            | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuMove { .. }
             | Action::RowMenuChoose { .. }
@@ -6206,7 +6143,7 @@ impl Model {
             {
                 Some(crate::new_window::USERS_ALONE)
             }
-            // So is "Close this workspace?": only the user closes a temporary one.
+            // So is "Close this workspace?": only the user closes one.
             Action::QuitConfirm | Action::QuitCancel
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.close.is_some()) =>
             {
@@ -6602,7 +6539,6 @@ impl Model {
             {
                 Some(false)
             }
-            Action::WorkbookOpen { .. } => Some(false),
             Action::RepoClick { path, .. } if self.repo_space(path, true).is_some() => Some(false),
             // A mark that opens nothing takes no keyboard.
             Action::MarkGo { mark, .. } if !self.mark_goes(mark) => None,
@@ -6707,7 +6643,7 @@ impl Model {
                 self.notice_hidden.retain(|hidden| hidden.kind != *kind);
                 self.notice_hidden.push(crate::notice::Notice { kind: *kind, text: text.clone() });
             }
-            // A closed temporary workspace whose offer ended goes at the next `Tick`: only time ends one.
+            // A closed workspace whose offer ended goes at the next `Tick`: only time ends one.
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
@@ -7078,7 +7014,7 @@ impl Model {
             },
             action => action,
         };
-        let (temporary, tick) = (self.temporary_shown(), matches!(action, Action::Tick { .. }));
+        let (on_row, tick) = (self.workspaces_shown(), matches!(action, Action::Tick { .. }));
         // What a closing workspace gives way to.
         let on_show = self.tabs.get(self.active).map(|tab| tab.id);
         // A window a client or the app itself (the shell's `Adopt`) put in a pane is not the user's
@@ -7091,8 +7027,8 @@ impl Model {
             self.routine_fires(&mut effects);
         }
         self.settle_placed(&held, placed);
-        // A temporary workspace the user took off the row closes; one whose Undo ran out goes.
-        self.settle_closing(user, tick, (&temporary, on_show), &mut effects);
+        // A workspace the user took off the row closes; one whose Undo ran out goes.
+        self.settle_closing(user, tick, (&on_row, on_show), &mut effects);
         if let Some((id, talk)) = shown {
             self.keep_shown(id, &mut effects);
             // A pane opened, focused or closed beside the user, a row selected, takes no keys from
@@ -7540,9 +7476,7 @@ impl Model {
             Action::SpaceCycle { delta } => self.cycle_space(delta, effects),
             Action::SpaceHide { index } => self.hide_space(index, effects),
             Action::SpaceHideAsked { index, running } => self.hide_space_asked(index, running, effects),
-            Action::SpaceOpen { space: Owner::Workbook { id } } => {
-                self.workbook_open(id, None, self.home.clone(), effects)
-            }
+            Action::SpaceOpen { space: Owner::Workbook { id } } => self.workbook_open(id, effects),
             // A task that is in another's space has none of its own to open: that one.
             Action::SpaceOpen { space: Owner::Task { id } } => self.open_space(self.task_space(id), effects),
             Action::SpaceOpen { space: of } => self.open_space(of, effects),
@@ -7575,7 +7509,6 @@ impl Model {
                 // A closed tab's id is used again: no dismissal taken back may link the new one.
                 self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
                 self.marks.forget_tab(tab.id);
-                self.workbooks.forget_tab(tab.id);
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
                 }
@@ -8746,7 +8679,6 @@ impl Model {
                     self.mark_edit(id, field);
                 }
             }
-            Action::RestoreWorkbooks { workbooks } => self.restore_workbooks(workbooks),
             Action::RestoreLayout { layout, gone, home, launch } => {
                 self.layout_restore(*layout, &gone, home, launch, effects)
             }
@@ -8778,16 +8710,9 @@ impl Model {
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
-            Action::WorkbookSave { uid, cwds, histories } => self.workbook_save(uid, (&cwds, &histories), effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
-            Action::WorkbookSaveAll { uid, cwds, histories } => {
-                self.workbook_save_all(uid, (&cwds, &histories), effects)
-            }
-            Action::WorkbookOpen { workbook, tab, home } => self.workbook_open(workbook, tab, home, effects),
-            Action::WorkbookEdit { workbook, tab } => self.workbook_edit(workbook, tab),
+            Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
-            Action::WorkbookRemove { workbook, tab } => self.workbook_remove(workbook, tab),
-            Action::WorkbookKeep { workbook } => self.workbook_keep(workbook),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             Action::RowMenuDrawn { dots } => self.row_menu_drawn(dots),
             Action::RowMenuMove { delta } => self.row_menu_move(delta),
@@ -11082,16 +11007,10 @@ impl Model {
             .min()
     }
 
-    /// Everything the marks and the workbooks need, each once: what the shell looks for on
-    /// this machine (`Action::MarksChecked` says what it did not find).
+    /// Everything the marks need: what the shell looks for on this machine
+    /// (`Action::MarksChecked` says what it did not find).
     pub fn needs(&self) -> Vec<Need> {
-        let mut needs = self.marks.needs();
-        for need in self.workbooks.needs() {
-            if !needs.contains(&need) {
-                needs.push(need);
-            }
-        }
-        needs
+        self.marks.needs()
     }
 
     /// The row list mode starts on: the first that is not a heading.
@@ -12985,7 +12904,7 @@ impl Model {
     }
 
     /// Closes tab `index`, not on show, with its panes; what is on show stays as it is: no app
-    /// parked, no mode ended. A closed temporary workspace's tabs, once its Undo runs out.
+    /// parked, no mode ended. A closed workspace's tabs, once its Undo runs out.
     pub(crate) fn close_background_tab(&mut self, index: usize, effects: &mut Vec<Effect>) {
         if index == self.active || self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
             return;
@@ -12993,7 +12912,6 @@ impl Model {
         let tab = self.tabs.remove(index);
         self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
         self.marks.forget_tab(tab.id);
-        self.workbooks.forget_tab(tab.id);
         for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
             self.close_pane(id, effects);
         }
@@ -13614,7 +13532,6 @@ mod tests {
         Action::CaptureDiscard { .. },
         Action::CaptureTitle,
         Action::CaptureBack,
-        Action::RestoreWorkbooks { .. },
         Action::RestoreLayout { .. },
         Action::StartFresh,
         Action::EditSettings,
@@ -13639,13 +13556,9 @@ mod tests {
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
         Action::UnfilledOpen { .. },
-        Action::WorkbookSave { .. },
         Action::WorkbookNew { .. },
-        Action::WorkbookSaveAll { .. },
-        Action::WorkbookOpen { .. },
         Action::WorkbookEdit { .. },
         Action::TabEdit { .. },
-        Action::WorkbookRemove { .. },
         Action::WorkbookUndo,
         Action::SetAgents { .. },
         Action::TaskTalk { .. },
@@ -13769,7 +13682,6 @@ mod tests {
         Action::EditorOpen,
         Action::EditorKeys { .. },
         Action::EditorDone { .. },
-        Action::WorkbookKeep { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
         Action::RowMenuMove { .. },
@@ -14109,7 +14021,6 @@ mod tests {
             Action::CaptureDiscard { yes: true },
             Action::CaptureTitle,
             Action::CaptureBack,
-            Action::RestoreWorkbooks { workbooks: Vec::new() },
             Action::RestoreLayout {
                 layout: Box::new(Model::default().layout_file(&[], &[], 0)),
                 gone: Vec::new(),
@@ -14139,14 +14050,9 @@ mod tests {
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::UnfilledOpen { pane: 1 },
-            Action::WorkbookSave { uid: text(), cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookNew { uid: text() },
-            Action::WorkbookSaveAll { uid: text(), cwds: Vec::new(), histories: Vec::new() },
-            Action::WorkbookOpen { workbook: 1, tab: None, home: None },
-            Action::WorkbookEdit { workbook: 1, tab: None },
+            Action::WorkbookEdit { workbook: 1 },
             Action::TabEdit { tab: None },
-            Action::WorkbookRemove { workbook: 1, tab: None },
-            Action::WorkbookKeep { workbook: 1 },
             Action::RowMenu { row: ListRow::Task(1).into(), dots: None, keys: true },
             Action::RowMenuDrawn { dots: None },
             Action::RowMenuMove { delta: 1 },
@@ -14507,17 +14413,12 @@ mod tests {
         matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. })
     }
 
-    /// A workbook saved, opened, renamed, deleted or put back: the user's alone, as those are.
+    /// A workbook made, opened, renamed or put back: the user's alone, as those are.
     fn of_workbooks(action: &Action) -> bool {
         matches!(
             action,
-            Action::WorkbookSave { .. }
-                | Action::WorkbookNew { .. }
-                | Action::WorkbookSaveAll { .. }
-                | Action::WorkbookOpen { .. }
+            Action::WorkbookNew { .. }
                 | Action::WorkbookEdit { .. }
-                | Action::WorkbookRemove { .. }
-                | Action::WorkbookKeep { .. }
                 | Action::WorkbookUndo
                 | Action::RowMenu { .. }
                 | Action::RowMenuMove { .. }
@@ -14982,9 +14883,6 @@ mod tests {
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
-                    Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
-                        Some(workbook::READ_ALONE)
-                    }
                     Action::StartFresh | Action::UnfilledOpen { .. } => Some(crate::layout_file::USERS_ALONE),
                     Action::Paste { .. } => Some(clip::USERS_ALONE),
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
@@ -16240,7 +16138,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_workspace_is_bound_to_the_task_started_in_it_and_unbound_when_the_task_goes() {
+    fn a_workspace_is_bound_to_the_task_started_in_it_and_unbound_when_the_task_goes() {
         const UID: &str = "9f3a61c2d4e5b708";
         let mut m = Model::default();
         m.update(Action::WorkbookNew { uid: UID.into() });
@@ -16261,14 +16159,12 @@ mod tests {
             |m: &Model| m.workbook_rows().iter().map(|row| (row.name.clone(), row.task, row.open)).collect::<Vec<_>>();
         assert_eq!(listed(&m), [("Workspace 2".to_string(), Some(1), true)]);
         m.update(Action::SpaceSelect { index: 0 });
-        m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
+        m.update(Action::SpaceOpen { space: book.clone() });
         assert_eq!((m.space(), m.spaces().len()), (&task_space(1), 2));
         // A tab of another workspace ("Workspace 3", made for a terminal on Home) moved to the
         // workspace goes to the task's space: it has no other.
         m.update(Action::SpaceSelect { index: 0 });
         term(&mut m);
-        // Kept: emptied by the move, a temporary one would close.
-        m.update(Action::WorkbookKeep { workbook: 2 });
         m.update(Action::TabPlace { tab: Some(3), at: TabAt::End(book.clone()) });
         assert_eq!((m.space_tabs(&task_space(1)).len(), m.spaces().iter().any(|space| space.of == book)), (3, false));
         // A task started from it is in it too, in front: no space is made. It goes again.
@@ -16290,24 +16186,6 @@ mod tests {
             (&m.spaces()[1].of, m.space_tabs(&task_space(1)).len(), listed(&m)[0].1),
             (&task_space(1), 3, Some(1))
         );
-        // The workspace deleted while bound: the task keeps the space and its tabs; put back, bound.
-        m.update(Action::WorkbookRemove { workbook: 1, tab: None });
-        let names = |m: &Model| listed(m).into_iter().map(|row| row.0).collect::<Vec<_>>();
-        assert_eq!(
-            (m.space_tabs(&task_space(1)).len(), m.panes.len(), names(&m)),
-            (3, 3, vec!["Workspace 3".to_string()])
-        );
-        m.update(Action::WorkbookUndo);
-        assert_eq!((m.space_tabs(&task_space(1)).len(), listed(&m)[0].1), (3, Some(1)));
-        // Dismissed, its workspace deleted, the dismissal taken back: the tabs are the task's.
-        // Meanwhile they are "Workspace 3"'s, selected before and still kept: never Home's, and
-        // no workspace is made while one is kept.
-        m.update(Action::RowDismiss { id: 1 });
-        m.update(Action::WorkbookRemove { workbook: 1, tab: None });
-        let made = Owner::Workbook { id: 2 };
-        assert_eq!((m.space_tabs(&made).len(), m.space_tabs(&Owner::Home).len(), names(&m).len()), (3, 1, 1));
-        m.update(Action::TaskUndo);
-        assert_eq!((m.space_tabs(&task_space(1)).len(), m.space_tabs(&made).len(), m.panes.len()), (3, 0, 3));
     }
 
     /// A model with a kept workspace of two tabs and a task `first >app` started in it.
@@ -16349,13 +16227,11 @@ mod tests {
             (m.repo_task("/code/app"), item)
         };
         assert_eq!(shown(&m), (Some(1), (vec![1], Some(1), Glyph::Tasks, "first".into())));
-        assert_eq!(m.workbook_rows()[0].badge, Some(1));
         m.update(Action::TaskDone { id: 1 });
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Done));
         // Bound to "Workspace 2": its name again.
         assert_eq!(shown(&m), (None, (vec![], None, Glyph::Name, "Workspace 2".into())));
         assert!(m.spaces().iter().any(|space| space.of == of), "the workspace stays");
-        assert_eq!(m.workbook_rows()[0].badge, None);
         // Its row's click opens the workspace, with the done task neither in front nor on the rail.
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         assert_eq!((m.space(), m.front(&of), m.rail()), (&of, None, vec![]));
@@ -16583,11 +16459,10 @@ mod tests {
         };
         let mut r = Model::default();
         r.update(Action::SetRepos { repos: listed() });
-        // As at start: the tasks, then the workspaces, then the layout.
+        // As at start: the tasks, then the layout.
         r.update(
             Action::RestoreTasks { tasks: m.tasks.list.iter().map(kept).collect(), floor: 3 }.sent_by(Origin::System),
         );
-        r.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let restore = Action::RestoreLayout { layout: Box::new(layout), gone: vec![], home: None, launch: false };
         r.update(restore.sent_by(Origin::System));
         r.update(Action::Tick { now: NOW }.sent_by(Origin::System));
@@ -16684,14 +16559,6 @@ mod tests {
         m.update(Action::ComposeEnter);
         let task = m.tasks.list.last().map(|task| task.id);
         assert_eq!((m.workbooks.list[0].task, m.tab_task(), m.spaces().len()), (task, task, 2));
-        // Its file keeps the link.
-        let text = crate::workbook::write(&m.workbooks.list[0]);
-        assert_eq!(crate::workbook::parse(&text, UID).map(|book| book.task), Ok(task));
-        // Its space gone (the last tab closed): opened from the list it is its own again.
-        m.update(Action::CloseTab { index: None });
-        assert_eq!((m.space(), m.workbooks.list[0].task), (&Owner::Home, task));
-        m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
-        assert_eq!((m.space(), m.workbooks.list[0].task), (&Owner::Workbook { id: 1 }, None));
     }
 
     /// The bug of 0.1.0: with the new task open in the drawer, a click on a tab did nothing (the
@@ -17742,8 +17609,8 @@ mod tests {
         assert_eq!((m.tab_task(), m.spaces().len()), (Some(a), 3));
     }
 
-    /// Review: a dismissed task's tab in a temporary workspace made for it, that workspace closed,
-    /// then the dismissal undone: the task was bound to the closing workspace, kept and closing.
+    /// Review: a dismissed task's tab in a workspace made for it, that workspace closed, then the
+    /// dismissal undone: the task was bound to the closing workspace.
     #[test]
     fn a_dismissal_undone_binds_no_closing_workspace_and_keeps_its_tab() {
         let mut m = Model::default();
@@ -17755,7 +17622,7 @@ mod tests {
         m.update(Action::SpaceHide { index: None });
         assert!(m.workbooks.closing(id));
         m.update(Action::TaskUndo);
-        assert_eq!((m.workbooks.bound_to(a), m.workbooks.is_kept(id)), (None, false));
+        assert_eq!((m.workbooks.bound_to(a), m.workbooks.closing(id)), (None, true));
         m.update(Action::Tick { now: NOTICE_MS + 1 }.sent_by(Origin::System));
         assert_eq!((m.panes.len(), m.tabs.iter().filter(|tab| tab.space == task_space(a)).count()), (1, 1));
     }
@@ -23396,9 +23263,6 @@ mod tests {
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
-                    Action::RestoreWorkbooks { .. } if origin == Origin::Socket || m.compose.is_some() => {
-                        Some(workbook::READ_ALONE)
-                    }
                     Action::StartFresh | Action::UnfilledOpen { .. } => Some(crate::layout_file::USERS_ALONE),
                     Action::Paste { .. } => Some(clip::USERS_ALONE),
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),

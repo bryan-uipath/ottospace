@@ -102,8 +102,6 @@ pub struct SpaceRow {
     pub glyph: Glyph,
     /// What its item says of the work in it (`space_activity`): idle, working or needs you.
     pub indicator: super::repo_dots::Activity,
-    /// False for a temporary workspace: closing it discards it. Every other space is true.
-    pub kept: bool,
 }
 
 /// What a space's item on the top row shows before its name (`Model::glyph`).
@@ -190,18 +188,8 @@ impl Model {
             worktree: self.space_worktree(&space.of).map(String::from),
             glyph: self.glyph(&space.of),
             indicator: self.space_activity(&space.of),
-            kept: self.space_kept(&space.of),
         };
         self.spaces.iter().map(row).collect()
-    }
-
-    /// Whether a space is kept: all but a temporary workspace's and Decisions.
-    pub fn space_kept(&self, of: &Owner) -> bool {
-        match of {
-            Owner::Workbook { id } => self.workbooks.is_kept(*id),
-            Owner::Decisions => false,
-            _ => true,
-        }
     }
 
     /// Tabs in panes: before the user's step, the spaces made for a task that hold a pane, each
@@ -241,7 +229,7 @@ impl Model {
         }
     }
 
-    /// Whether a space is a temporary workspace's the user closed, its Undo offered: no tab goes there.
+    /// Whether a space is a workspace's the user closed, its Undo offered: no tab goes there.
     pub(crate) fn closing(&self, of: &Owner) -> bool {
         matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id))
     }
@@ -482,7 +470,7 @@ impl Model {
         action.sent_by(sent.origin)
     }
 
-    /// The user's close of the last tab of a temporary workspace whose terminals there run
+    /// The user's close of the last tab of a workspace whose terminals there run
     /// something asks first, as its × does (`SpaceHideAsked`): yes closes the workspace, with its
     /// Undo. Any other `CloseTabAsked` is `CloseTab`.
     pub(crate) fn close_tab_asked(&self, sent: Envelope) -> Envelope {
@@ -535,7 +523,7 @@ impl Model {
         shown.get(at).map(|space| space.of.clone()).filter(|of| *of != Owner::Home)
     }
 
-    /// The user's × or ⌘⌃W. A temporary workspace whose terminals run something (`running`) is
+    /// The user's × or ⌘⌃W. A workspace whose terminals run something (`running`) is
     /// asked about first, as quit is: closed, they end once its Undo runs out. Else `hide_space`.
     pub(crate) fn hide_space_asked(
         &mut self,
@@ -717,12 +705,11 @@ impl Model {
                 Some(of) => of,
                 None => {
                     let to = self.stray_workspace(hint.as_ref().map(|(name, _)| name.clone()));
-                    if let Owner::Workbook { id } = to {
-                        self.workbooks.note_made(&ids, id);
-                        // The user's, for a folder of the Repos list: it is its default.
-                        if made {
-                            self.workbooks.set_worktree(id, hint.map(|(_, path)| path));
-                        }
+                    // The user's, for a folder of the Repos list: it is its default.
+                    if let Owner::Workbook { id } = to
+                        && made
+                    {
+                        self.workbooks.set_worktree(id, hint.map(|(_, path)| path));
                     }
                     to
                 }
@@ -779,7 +766,6 @@ impl Model {
             self.active -= usize::from(at < self.active);
             self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|tab| *tab != id));
             self.marks.forget_tab(id);
-            self.workbooks.forget_tab(id);
         }
         // Home alone: tab ids start again, as with the last tab closed.
         if self.tabs.len() == 1 {

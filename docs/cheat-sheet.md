@@ -64,7 +64,6 @@ ottospace            # opens on the Repos list
 | Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |
 | See the city behind a terminal, explorer or file viewer | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
-| Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
 ## The bar on the left (Repos, Tasks, Calendar, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
@@ -108,9 +107,8 @@ A new window of a hosted app never splits a pane by itself: it floats over the a
 
 ## Workspaces
 
-A workspace is a named set of tabs, for a context that comes back. A new one is temporary (its
-name muted and italic) until it gets a task, a repository, a name or Keep; kept, it is kept between runs and
-go-to (⌘P) lists it whether it is open or not. The first item of the top row is
+A workspace is a named set of tabs, for a context. One open when you quit comes back with the
+layout; one you close is gone, Undo aside. The first item of the top row is
 Home, a house: it holds no pane. Each item after it says what goes on in it: a task's badge
 breathes while its agent works and is amber while it needs you; a workspace shows its one app's
 icon, else a dot, lit while a session works in its worktree. What you open there (a pane, ⌘T, a Repos row) gets a new
@@ -120,19 +118,9 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 |---|---|
 | Make a new, empty one | + on the top row: "Workspace 2", one empty tab, selected. It never takes the tab on show |
 | Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere after Home and keeps its place. Esc puts it back |
-| Take it off the top row | Its ×, or ⌘⌃W. Nothing in it stops; go-to (⌘P) opens it again |
-| Close a temporary one for good | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
-| Keep a temporary one | The … on its item on the top row, File ▸ Keep Workspace, or rename it. A task or a Repos click keeps it too |
-| Save the tab on show | ⌘⇧S. In a workspace: into that one. Elsewhere: as a new one |
-| Save every tab on the bar as one | File ▸ Save All Tabs as Workspace |
-| Update a tab of it after changing it | ⌘⇧S again on that tab. Undo on a toast (six seconds) |
-| Open it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵. Its saved tabs open in order; one already open is kept. None saved: one empty tab |
-| Rename it | Right click its item on the top row ▸ Rename |
-
-A saved tab keeps the splits, each app, and each terminal's directory, last 500 lines and the command
-running in it. Opened, a terminal shows those lines above its prompt with the command typed on
-it, not run: ↵ runs it. Not the page or document an app showed. A directory that is gone: the terminal starts in your home
-folder. Kept in `~/.ottospace/workbooks`.
+| Close it | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
+| Go to it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵ |
+| Rename it | Right click its item on the top row (or its …) ▸ Rename |
 
 ## Marks
 
