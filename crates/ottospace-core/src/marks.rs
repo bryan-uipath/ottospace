@@ -207,9 +207,6 @@ pub enum MarkInput {
         #[serde(skip_serializing_if = "Option::is_none")]
         tab: Option<usize>,
         text: crate::edit::Field,
-        /// Typed in its item on the top row (its right click's Rename), not in its row of the bar.
-        #[serde(skip)]
-        top: bool,
     },
     /// An open tab's name is being typed in the tab itself (`tab`: its id). The user's alone.
     Tab { tab: u32, text: crate::edit::Field },

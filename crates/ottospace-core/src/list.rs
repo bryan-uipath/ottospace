@@ -2,7 +2,6 @@
 
 use crate::marks::MarkId;
 use crate::tasks::{Heading, TaskId};
-use crate::workbook::WorkbookId;
 
 /// What a row of the secondary bar stands for.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,9 +21,6 @@ pub enum ListRow {
     /// A session no task has adopted, by runner and id.
     Session(String, String),
     Mark(MarkId),
-    Workbook(WorkbookId),
-    /// A tab of an unfolded workbook, by its place in the workbook.
-    WorkbookTab(WorkbookId, usize),
     /// A meeting of the Calendar section, by its id. Opening it joins it.
     Meeting(u64),
     /// A project of the Projects section, by its path.

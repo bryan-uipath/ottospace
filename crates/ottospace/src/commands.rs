@@ -109,7 +109,6 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::StopAgent => Box::new(StopAgent),
         Command::DialToggle => Box::new(DialToggle),
         Command::SaveWorkbook => Box::new(SaveWorkbook),
-        Command::AddTabToWorkbook => Box::new(AddTabToWorkbook),
         Command::SaveAllWorkbook => Box::new(SaveAllWorkbook),
         Command::KeepWorkbook => Box::new(KeepWorkbook),
         Command::AddToRepos => Box::new(AddToRepos),

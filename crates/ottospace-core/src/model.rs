@@ -635,7 +635,6 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
-    Workbook,
     Tasks,
     Repos,
     Marks,
@@ -655,12 +654,7 @@ impl Section {
         match self {
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
-            Section::Projects
-            | Section::Marks
-            | Section::Workbook
-            | Section::Tasks
-            | Section::Repos
-            | Section::Calendar => None,
+            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
 }
@@ -723,8 +717,7 @@ pub enum Action {
         pane: PaneId,
         axis: Axis,
     },
-    /// The user carries a row of the Workspaces section, a space's item on the top row, or a
-    /// repository's name in the Repos section, over place `to` among them: a drag starts or goes on (`Model::reorder`). The user's alone.
+    /// The user carries a space's item on the top row, or a repository's name in the Repos section, over place `to` among them: a drag starts or goes on (`Model::reorder`). The user's alone.
     ReorderOver {
         item: reorder::ReorderItem,
         to: usize,
@@ -1926,17 +1919,11 @@ pub enum Action {
         cwds: Vec<(PaneId, String)>,
         histories: Vec<(PaneId, History)>,
     },
-    /// + on the top row or in the section: a new workbook of no tab, "Workspace 2" (the lowest
+    /// + on the top row: a new workbook of no tab, "Workspace 2" (the lowest
     /// number free), its space after the selected one with one empty tab, selected. It takes
     /// and records no tab. `uid`: its file's name, made up by the shell.
     WorkbookNew {
         uid: String,
-    },
-    /// Add the tab on show to a workbook, or update it there.
-    WorkbookAddTab {
-        workbook: WorkbookId,
-        cwds: Vec<(PaneId, String)>,
-        histories: Vec<(PaneId, History)>,
     },
     /// Save the tabs on the bar as one new workbook.
     WorkbookSaveAll {
@@ -1969,10 +1956,6 @@ pub enum Action {
         workbook: WorkbookId,
         tab: Option<usize>,
     },
-    /// List a workbook's tabs under its row, or stop.
-    WorkbookFold {
-        workbook: WorkbookId,
-    },
     /// Keep a temporary workspace: its file is written, and closing it no longer discards it.
     /// The user's alone.
     WorkbookKeep {
@@ -1980,11 +1963,6 @@ pub enum Action {
     },
     /// Take the last delete or update of a workbook back, or a temporary one's close.
     WorkbookUndo,
-    /// The user's Undo on a closing temporary workspace's row: back on the row, selected, as it was.
-    /// Each closing one keeps its own until its time is up, whatever the toast offers since.
-    WorkbookReopen {
-        workbook: WorkbookId,
-    },
     /// … on a row of the bar: its menu (`row_menu`). On the row whose menu is open: close it.
     /// `dots`: where the … is drawn. `keys`: a key or a label opened it, so the keys are on its
     /// first item; a click's are on none.
@@ -3111,7 +3089,6 @@ impl Action {
                 | Action::CaptureBack
                 | Action::WorkbookSave { .. }
                 | Action::WorkbookNew { .. }
-                | Action::WorkbookAddTab { .. }
                 | Action::WorkbookSaveAll { .. }
                 | Action::WorkbookOpen { .. }
                 | Action::WorkbookEdit { .. }
@@ -3404,10 +3381,8 @@ impl Action {
             | Action::SettingsRead { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookAddTab { .. }
             | Action::WorkbookOpen { .. }
             | Action::WorkbookRemove { .. }
-            | Action::WorkbookFold { .. }
             | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
@@ -3415,7 +3390,6 @@ impl Action {
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
             | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. }
             | Action::QuickPill { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -3708,7 +3682,6 @@ impl Action {
                 section:
                     Section::Projects
                     | Section::Marks
-                            | Section::Workbook
                     | Section::Tasks
                     | Section::Repos
                     | Section::Calendar,
@@ -4024,13 +3997,11 @@ impl Action {
             | Action::UnfilledOpen { .. }
             | Action::WorkbookSave { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookAddTab { .. }
             | Action::WorkbookSaveAll { .. }
             | Action::WorkbookOpen { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
             | Action::WorkbookRemove { .. }
-            | Action::WorkbookFold { .. }
             | Action::WorkbookKeep { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
@@ -4038,7 +4009,6 @@ impl Action {
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
             | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. }
             | Action::SetAgents { .. }
             | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
@@ -6125,7 +6095,6 @@ impl Model {
             Action::SpaceOpen { space: Owner::Workbook { .. } }
             | Action::WorkbookSave { .. }
             | Action::WorkbookNew { .. }
-            | Action::WorkbookAddTab { .. }
             | Action::WorkbookSaveAll { .. }
             | Action::WorkbookOpen { .. }
             | Action::WorkbookEdit { .. }
@@ -6135,15 +6104,9 @@ impl Model {
             | Action::RowMenuMove { .. }
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
-            | Action::WorkbookUndo
-            | Action::WorkbookReopen { .. } => Some(workbook::USERS_ALONE),
+            | Action::WorkbookUndo => Some(workbook::USERS_ALONE),
             // Only the shell says where the menu's … is drawn.
             Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
-            Action::ListChoose { .. } | Action::ListDismiss | Action::ListUndo | Action::ListMarkEdit { .. }
-                if self.sidebar == Some(Section::Workbook) =>
-            {
-                Some(workbook::USERS_ALONE)
-            }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -6630,7 +6593,7 @@ impl Model {
             return Some(true);
         }
         match action {
-            Action::ToggleSection { .. } | Action::CloseSidebar | Action::WorkbookAddTab { .. } => Some(false),
+            Action::ToggleSection { .. } | Action::CloseSidebar => Some(false),
             // The user's editor has the line: there is none to put aside until it is back.
             _ if self.edits_compose() => None,
             // A change of space keeps the box open, pinned where it was opened (`compose_space`).
@@ -8195,8 +8158,6 @@ impl Model {
                     }
                 }
                 Some(ListRow::Mark(id)) => self.mark_go(id, axis, effects),
-                Some(ListRow::Workbook(id)) => self.workbook_open(id, None, self.home.clone(), effects),
-                Some(ListRow::WorkbookTab(id, at)) => self.workbook_open(id, Some(at), self.home.clone(), effects),
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
@@ -8227,10 +8188,6 @@ impl Model {
                 // On a mark's row the same key removes the mark.
                 if let Some(id) = self.selected_mark() {
                     self.mark_remove(id);
-                }
-                // On a workbook's row it deletes the workbook; on one of its tabs, that tab.
-                if let Some((id, tab)) = self.selected_workbook() {
-                    self.workbook_remove(id, tab);
                 }
             }
             Action::OpenPicker { axis, new_tab, items } => {
@@ -8746,7 +8703,6 @@ impl Model {
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
             Action::MarkUndo => self.mark_undo(),
             Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
-            Action::ListUndo if self.sidebar == Some(Section::Workbook) => self.workbook_undo(effects),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
@@ -8789,10 +8745,6 @@ impl Model {
                 if let Some(id) = self.selected_mark() {
                     self.mark_edit(id, field);
                 }
-                // A workbook has a name and no letter, and so has each of its tabs.
-                if let Some((id, tab)) = self.selected_workbook().filter(|_| field == marks::Field::Name) {
-                    self.workbook_edit(id, tab);
-                }
             }
             Action::RestoreWorkbooks { workbooks } => self.restore_workbooks(workbooks),
             Action::RestoreLayout { layout, gone, home, launch } => {
@@ -8828,9 +8780,6 @@ impl Model {
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookSave { uid, cwds, histories } => self.workbook_save(uid, (&cwds, &histories), effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
-            Action::WorkbookAddTab { workbook, cwds, histories } => {
-                self.workbook_add_tab(workbook, (&cwds, &histories))
-            }
             Action::WorkbookSaveAll { uid, cwds, histories } => {
                 self.workbook_save_all(uid, (&cwds, &histories), effects)
             }
@@ -8838,7 +8787,6 @@ impl Model {
             Action::WorkbookEdit { workbook, tab } => self.workbook_edit(workbook, tab),
             Action::TabEdit { tab } => self.tab_edit(tab),
             Action::WorkbookRemove { workbook, tab } => self.workbook_remove(workbook, tab),
-            Action::WorkbookFold { workbook } => self.workbook_fold(workbook),
             Action::WorkbookKeep { workbook } => self.workbook_keep(workbook),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             Action::RowMenuDrawn { dots } => self.row_menu_drawn(dots),
@@ -8846,7 +8794,6 @@ impl Model {
             Action::RowMenuChoose { index } => self.row_menu_choose(index, effects),
             Action::RowMenuClose => self.row_menu = None,
             Action::WorkbookUndo => self.workbook_undo(effects),
-            Action::WorkbookReopen { workbook } => self.workbook_reopen(workbook, effects),
             Action::ListReorder { delta } => match self.selected_mark() {
                 // The selection goes with the mark.
                 Some(id) => {
@@ -12245,17 +12192,6 @@ impl Model {
                 self.routines.ordered().into_iter().map(row).collect()
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
-            // Each workbook, and the tabs of an unfolded one under it.
-            Some(Section::Workbook) => {
-                let mut rows = Vec::new();
-                for book in self.workbooks.listed() {
-                    rows.push(ListRow::Workbook(book.id));
-                    if self.workbooks.unfolded(book.id) {
-                        rows.extend((0..book.tabs.len()).map(|at| ListRow::WorkbookTab(book.id, at)));
-                    }
-                }
-                rows
-            }
             None => Vec::new(),
         }
     }
@@ -13705,14 +13641,12 @@ mod tests {
         Action::UnfilledOpen { .. },
         Action::WorkbookSave { .. },
         Action::WorkbookNew { .. },
-        Action::WorkbookAddTab { .. },
         Action::WorkbookSaveAll { .. },
         Action::WorkbookOpen { .. },
         Action::WorkbookEdit { .. },
         Action::TabEdit { .. },
         Action::WorkbookRemove { .. },
         Action::WorkbookUndo,
-        Action::WorkbookReopen { .. },
         Action::SetAgents { .. },
         Action::TaskTalk { .. },
         Action::TaskCard { .. },
@@ -13835,7 +13769,6 @@ mod tests {
         Action::EditorOpen,
         Action::EditorKeys { .. },
         Action::EditorDone { .. },
-        Action::WorkbookFold { .. },
         Action::WorkbookKeep { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
@@ -13932,7 +13865,7 @@ mod tests {
             Action::DividerDrag { pane: 1, axis: Right, ratio: 0.3 },
             Action::DividerHold { pane: 1, axis: Right },
             Action::DividerEven { pane: 1, axis: Right },
-            Action::ReorderOver { item: reorder::ReorderItem::Workbook { id: 1 }, to: 0 },
+            Action::ReorderOver { item: reorder::ReorderItem::Space { of: Owner::Workbook { id: 1 } }, to: 0 },
             Action::ReorderDrop,
             Action::ReorderCancel,
             Action::SwapDir { dir: Dir::Left },
@@ -13940,7 +13873,7 @@ mod tests {
             Action::Equalize,
             Action::Enter { pane: 1 },
             Action::Leave,
-            Action::ToggleSection { section: Section::Workbook },
+            Action::ToggleSection { section: Section::Tasks },
             Action::CloseSidebar,
             Action::OpenPicker { axis: Right, new_tab: false, items: Vec::new() },
             Action::NewTab,
@@ -14208,21 +14141,18 @@ mod tests {
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookSave { uid: text(), cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookNew { uid: text() },
-            Action::WorkbookAddTab { workbook: 1, cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookSaveAll { uid: text(), cwds: Vec::new(), histories: Vec::new() },
             Action::WorkbookOpen { workbook: 1, tab: None, home: None },
             Action::WorkbookEdit { workbook: 1, tab: None },
             Action::TabEdit { tab: None },
             Action::WorkbookRemove { workbook: 1, tab: None },
-            Action::WorkbookFold { workbook: 1 },
             Action::WorkbookKeep { workbook: 1 },
-            Action::RowMenu { row: ListRow::Workbook(1).into(), dots: None, keys: true },
+            Action::RowMenu { row: ListRow::Task(1).into(), dots: None, keys: true },
             Action::RowMenuDrawn { dots: None },
             Action::RowMenuMove { delta: 1 },
             Action::RowMenuChoose { index: None },
             Action::RowMenuClose,
             Action::WorkbookUndo,
-            Action::WorkbookReopen { workbook: 1 },
             Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: None, shows: View::Native },
             Action::TaskTalk { id: 1 },
             Action::TaskCard { id: 1, ticket: Some(1) },
@@ -14583,14 +14513,12 @@ mod tests {
             action,
             Action::WorkbookSave { .. }
                 | Action::WorkbookNew { .. }
-                | Action::WorkbookAddTab { .. }
                 | Action::WorkbookSaveAll { .. }
                 | Action::WorkbookOpen { .. }
                 | Action::WorkbookEdit { .. }
                 | Action::WorkbookRemove { .. }
                 | Action::WorkbookKeep { .. }
                 | Action::WorkbookUndo
-                | Action::WorkbookReopen { .. }
                 | Action::RowMenu { .. }
                 | Action::RowMenuMove { .. }
                 | Action::RowMenuChoose { .. }
@@ -15421,11 +15349,11 @@ mod tests {
     fn rail_buttons_switch_sections_and_the_open_one_closes_the_bar() {
         let mut m = Model::default();
         assert_eq!(m.sidebar, None);
-        m.update(Action::ToggleSection { section: Section::Workbook });
-        assert_eq!(m.sidebar, Some(Section::Workbook));
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(m.sidebar, Some(Section::Tasks));
-        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::ToggleSection { section: Section::Marks });
+        assert_eq!(m.sidebar, Some(Section::Marks));
+        m.update(Action::ToggleSection { section: Section::Marks });
         assert_eq!(m.sidebar, None);
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::CloseSidebar);
@@ -15437,7 +15365,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Enter { pane: 1 });
-        assert_eq!(m.update(Action::ToggleSection { section: Section::Workbook }), [Effect::Parked(1)]);
+        assert_eq!(m.update(Action::ToggleSection { section: Section::Tasks }), [Effect::Parked(1)]);
         // The user's opening gives its list the keyboard.
         assert_eq!(m.mode(), Mode::List);
     }
@@ -15530,7 +15458,7 @@ mod tests {
             Action::Split { axis: Right, kind: Kind::Terminal },
             Action::FocusDir { dir: Dir::Left },
             Action::Enter { pane: 1 },
-            Action::ToggleSection { section: Section::Workbook },
+            Action::ToggleSection { section: Section::Tasks },
         ] {
             assert_eq!(m.update(action), []);
         }

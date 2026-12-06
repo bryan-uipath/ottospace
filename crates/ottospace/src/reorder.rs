@@ -3,7 +3,6 @@
 //! may go, is the core's (`model::reorder`).
 
 use gpui::{Context, Div, Pixels, Point, Window, div, prelude::*, px, rgb};
-use ottospace_core::list::ListRow;
 use ottospace_core::model::reorder::ReorderItem;
 use ottospace_core::{Action, theme};
 
@@ -15,9 +14,6 @@ pub(crate) struct DraggedItem {
     pub(crate) item: ReorderItem,
     pub(crate) place: usize,
 }
-
-/// The Workspaces list's gap between rows (`gap_1`).
-pub(crate) const GAP: f32 = 4.;
 
 /// How far the pointer goes from the press before a press is a drag: less is a click.
 const THRESHOLD: f64 = 4.;
@@ -37,21 +33,6 @@ impl Workspace {
             return;
         }
         let to = match item {
-            ReorderItem::Workbook { id } => {
-                // The room it takes now, to the next row (gap and its tabs too), kept while it is not
-                // drawn: the list's height holds, so a list scrolled to its end does not jump.
-                let bounds = |row: u32| self.controls.bounds(&format!("workbook:{row}"));
-                if let Some(b) = bounds(*id) {
-                    let rows = self.model.workbook_rows();
-                    let next = rows.iter().skip_while(|row| row.id != *id).skip(1).find_map(|row| bounds(row.id));
-                    self.reorder_room = closes_up(Some(b), next, |b| b.origin.y).max(f32::from(b.size.height) + GAP);
-                    // Not drawn while carried: its hover would never end.
-                    if self.row_hovered == Some(ListRow::Workbook(*id)) {
-                        self.row_hovered = None;
-                    }
-                }
-                self.row_place(*id, f32::from(at.y))
-            }
             ReorderItem::Space { of } => {
                 let Some(from) = self.model.shown_spaces().iter().position(|space| space.of == *of) else { return };
                 // The room it takes now, kept while it is not drawn: the row's drop area stays as wide.
@@ -75,20 +56,6 @@ impl Workspace {
         if carried != Some(to) {
             self.dispatch(Action::ReorderOver { item: item.clone(), to }, self.input, window, cx);
         }
-    }
-
-    /// The place among the rows other than `id`'s for the pointer at `y`, as if `id`'s were not
-    /// drawn, so the place holds as the others close up.
-    fn row_place(&self, id: ottospace_core::workbook::WorkbookId, y: f32) -> usize {
-        let bounds = |row: u32| self.controls.bounds(&format!("workbook:{row}"));
-        let rows = self.model.workbook_rows();
-        let from = rows.iter().position(|row| row.id == id).unwrap_or(rows.len());
-        let after = rows.iter().skip(from + 1).map(|row| row.id);
-        let shift = closes_up(bounds(id), after.filter_map(bounds).next(), |b| b.origin.y);
-        let middle =
-            |(at, row): (usize, u32)| bounds(row).map(|b| f32::from(b.center().y) - if at > from { shift } else { 0. });
-        let others = rows.iter().enumerate().filter(|(_, row)| row.id != id).map(|(at, row)| (at, row.id));
-        place_among(&others.map(middle).collect::<Vec<_>>(), y)
     }
 
     /// The Repos entries' paths as drawn (`Model::repo_entries`): a repository's own, a group's folder.
@@ -162,7 +129,6 @@ impl Workspace {
             return;
         }
         match &dragged.item {
-            ReorderItem::Workbook { id } => self.click_workbook("workbook", *id, None, window, cx),
             ReorderItem::Space { .. } => {
                 self.dispatch(Action::SpaceClick { index: dragged.place }, self.input, window, cx);
             }

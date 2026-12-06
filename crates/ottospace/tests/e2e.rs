@@ -4839,14 +4839,8 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     assert_eq!((otto.drawn()["state"]["sidebar"].as_str(), otto.bounds(&[1])[0]), (Some("tasks"), closed));
 
     // Another section replaces it; the same section closes it.
-    assert_eq!(
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}))["state"]["sidebar"],
-        "workbook"
-    );
-    assert_eq!(
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}))["state"]["sidebar"],
-        Value::Null
-    );
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"], "repos");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"], Value::Null);
     assert_eq!(otto.bounds(&[1])[0], closed);
 }
 
@@ -6104,12 +6098,19 @@ fn space_kept(reply: &Value, id: u64) -> Value {
     spaces.iter().find(|space| space["of"] == of).map(|space| space["kept"].clone()).unwrap_or_default()
 }
 
-/// The user keeps temporary workspace `id`: Keep in its row's … (the Workspaces section is open).
+/// The user keeps temporary workspace `id`: Keep in its … on the top row.
 fn keep_workspace(otto: &Otto, id: u64) -> Value {
     let (_, labels) = sneak(otto);
-    otto.user_key(&letters(&labels[&format!("workbook-menu:{id}")]));
+    otto.user_key(&letters(&labels[&format!("space-menu:{id}")]));
     let (_, labels) = sneak(otto);
     otto.user_key(&letters(&labels["row-menu:1"]))
+}
+
+/// The user's go-to (⌘P) opens the place whose name `typed` matches (keys, `a r i m a`).
+fn goto_place(otto: &Otto, typed: &str) -> Value {
+    otto.user_key("cmd-p");
+    otto.user_key(typed);
+    otto.user_key("enter")
 }
 
 /// A label as `key` takes it: a keystroke a letter.
@@ -6139,7 +6140,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     let (reply, labels) = sneak(&otto);
     let ids: Vec<&str> = labels.keys().map(String::as_str).collect();
     let row = format!("repo:{repo}");
-    for id in ["rail:workbook", "rail:tasks", "rail:repos", "bar:add", "bar:close", row.as_str()] {
+    for id in ["rail:tasks", "rail:repos", "bar:add", "bar:close", row.as_str()] {
         assert!(ids.contains(&id), "no label for {id}: {ids:?}");
     }
     for id in ["space:0", "top:new_workspace"] {
@@ -6198,7 +6199,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     for id in ["top:new_workspace", "bar:add", "bar:close"] {
         assert!(!meet(rect(&of(id)["frame"]), rect(&of(id)["pill"])), "{}", of(id));
     }
-    for id in ["rail:workbook", "rail:tasks", "rail:repos"] {
+    for id in ["rail:tasks", "rail:repos"] {
         let ([x, y, w, h], pill) = (rect(&of(id)["frame"]), rect(&of(id)["pill"]));
         let middle = [x + w / 2. - 8., y + h / 2. - 8., 16., 16.];
         assert!(!meet(middle, pill), "{}", of(id));
@@ -6601,7 +6602,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     // No rail cell of it.
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:marks", "rail:repos", "rail:tasks", "rail:workbook"], "{labels:?}");
+    assert_eq!(rails, ["rail:marks", "rail:repos", "rail:tasks"], "{labels:?}");
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     // Esc in the section's list closes it: the keyboard is the pane's again.
     otto.user_key("escape");
@@ -8496,87 +8497,6 @@ fn agent_argv(dir: &Path, name: &str) -> Option<Vec<String>> {
     Some(text.split_terminator('\0').map(str::to_string).collect())
 }
 
-/// The owner's report: "Workspace deleted" showed above the section's rows and pushed them down.
-/// It is a toast card at the bottom right: nothing moves, Undo is the user's alone, × ends it.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_deleted_workspace_is_offered_back_on_a_toast_and_nothing_moves() {
-    let home = user_folder("workspace-deleted", r#"{"repos": [], "restore_layout": false}"#);
-    let otto = Otto::launch_with("workspace-deleted", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    let names = |reply: &Value| -> Vec<String> {
-        let rows = reply["workbooks"].as_array().cloned().unwrap_or_default();
-        rows.iter().filter_map(|row| row["name"].as_str().map(str::to_string)).collect()
-    };
-    // The toast fully in with the offer, or gone: it slides over a few frames.
-    let bar = |open: bool| {
-        let met = move |o: &Otto| {
-            let reply = o.drawn();
-            let shown = reply["toast"]["shown"] == 1.0 && top_card(&reply)["kind"] == "undo";
-            (if open { shown } else { reply["toast"].is_null() }).then_some(reply)
-        };
-        otto.wait_for("the toast", met)
-    };
-    // The rows of the first two workspaces, and the section's header.
-    let above = |reply: &Value| (reply["workbooks"][0]["row"].clone(), reply["workbooks"][1]["row"].clone());
-    for _ in 0..3 {
-        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
-    }
-    otto.call(json!({"cmd": "select_space", "index": 0}));
-    // The user's opening gives its list the keyboard.
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    otto.user_key("j j");
-    // Its slide in over: the header where it rests, the same two frames running.
-    let last = std::cell::RefCell::new(Value::Null);
-    otto.wait_for("the sidebar at rest", |o| {
-        let header = o.drawn()["bar_header"].clone();
-        (!header.is_null() && last.replace(header.clone()) == header).then_some(())
-    });
-    let before = bar(false);
-    assert_eq!(names(&before), ["Workspace 2", "Workspace 3", "Workspace 4"]);
-
-    // The user's `x` deletes the last: information on a card, with Undo and ×.
-    otto.user_key("x");
-    let shown = bar(true);
-    let drawn = top_card(&shown);
-    assert_eq!(
-        (names(&shown).len(), &shown["workbook_offer"], &drawn["level"], &drawn["text"], &drawn["offer"]),
-        (2, &json!("deleted"), &json!("info"), &json!("Workspace deleted"), &json!("undo"))
-    );
-    in_bottom_right(&shown);
-    // Nothing moves: the rows that stay and the section's header.
-    assert_eq!((above(&shown), &shown["bar_header"]), (above(&before), &before["bar_header"]));
-
-    // A client's click on Undo, its label on it, and its click on × are refused: the offer stands.
-    let (undo, close) = (at(rect(&drawn["offer_rect"]), 0.5, 0.5), at(rect(&drawn["close"]), 0.5, 0.5));
-    otto.click(undo, 1);
-    sneak_to(&otto, "toast:0:offer");
-    otto.call(json!({"cmd": "key", "keys": "escape"}));
-    otto.click(close, 1);
-    let stands = bar(true);
-    assert_eq!((names(&stands).len(), &stands["workbook_offer"]), (2, &json!("deleted")));
-    // The user's click on Undo puts it back, and the bar goes.
-    otto.user_click(undo);
-    let back = bar(false);
-    assert_eq!((names(&back), &back["workbook_offer"]), (names(&before), &Value::Null));
-    assert_eq!(above(&back), above(&before));
-
-    // Deleted again, the user's × ends the offer: `u` puts nothing back.
-    let list = || {
-        if otto.call(json!({"cmd": "state"}))["mode"] == "list" {
-            otto.user_key("cmd-ctrl-e");
-        }
-        otto.user_key("cmd-ctrl-e")
-    };
-    list();
-    otto.user_key("j j x");
-    assert_eq!(bar(true)["workbook_offer"], "deleted");
-    let dismissed = otto.dismiss_notice();
-    assert_eq!((&dismissed["workbook_offer"], names(&dismissed).len()), (&Value::Null, 2));
-    bar(false);
-    list();
-    assert_eq!(names(&otto.user_key("u")).len(), 2);
-}
-
 /// A temporary workspace's item on the top row has a …: Rename, Keep, the user's alone. Kept, it has none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -8660,13 +8580,11 @@ fn closing_a_temporary_workspace_whose_terminal_runs_asks_first() {
 }
 
 /// ⌘⇧W on the last tab of a temporary workspace whose terminal runs asks the same question as its
-/// ×. Each closed workspace keeps its own Undo on its row in the section, while the bar offers the
-/// latest; a client's selection of its tab is refused; the user's Undo on its row brings it back.
+/// ×. A second one closed takes the bar's Undo; a client's selection of the first's tab is refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_last_tab_closed_asks_and_each_closing_workspace_keeps_its_undo() {
-    // No slide: the sidebar's rows are read where they come to rest.
-    let otto = Otto::launch_with("workspace-closing-rows", &OVERLAYS);
+fn the_last_tab_closed_asks_and_a_closing_workspaces_tab_is_the_users() {
+    let otto = Otto::launch("workspace-closing-rows");
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     let pane = otto.user_key("cmd-d")["state"]["focused"].clone();
     otto.call(json!({"cmd": "type", "pane": pane, "text": "sh -c 'echo go; exec sleep 30'\r"}));
@@ -8675,10 +8593,10 @@ fn the_last_tab_closed_asks_and_each_closing_workspace_keeps_its_undo() {
     assert_eq!((&asked["mode"], &asked["state"]["confirm"]["close"]), (&json!("confirm"), &json!(1)), "{asked}");
     let closed = otto.user_key("enter");
     assert_eq!((&closed["workbook_offer"], pane_ids(&closed)), (&json!("closed"), vec![pane.as_u64().unwrap_or(0)]));
-    // A second one closed takes the bar; the first keeps its own Undo.
+    // A second one closed takes the bar; the first is still closing.
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     otto.user_key("cmd-ctrl-w");
-    let both = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
+    let both = otto.call(json!({"cmd": "state"}));
     let closing: Vec<&str> =
         both["workbooks_closing"].as_array().into_iter().flatten().filter_map(|row| row["name"].as_str()).collect();
     assert_eq!((closing, &both["workbook_offer"]), (vec!["Workspace 2", "Workspace 3"], &json!("closed")), "{both}");
@@ -8689,26 +8607,10 @@ fn the_last_tab_closed_asks_and_each_closing_workspace_keeps_its_undo() {
     assert_eq!(theirs["error"], "that workspace is closing: only the user's Undo brings it back", "{theirs}");
     let still = otto.call(json!({"cmd": "state"}));
     assert_eq!(still["workbooks_closing"].as_array().map(Vec::len), Some(2), "{still}");
-    // The user's Undo on its row: back, selected; the bar still offers the second one's.
-    let undo = rect(&otto.drawn()["workbooks_closing"][0]["undo"]);
-    let back = otto.user_click(at(undo, 0.5, 0.5));
-    assert_eq!(back["workbooks_closing"].as_array().map(Vec::len), Some(1), "{back}");
-    assert_eq!((&back["workbook_offer"], pane_ids(&back)), (&json!("closed"), vec![pane.as_u64().unwrap_or(0)]));
-    assert_eq!(back["workbooks"][0]["name"], "Workspace 2", "{}", back["workbooks"]);
-    // The second one's Undo by its label: back too, and the bar's offer of it goes.
-    let id = back["workbooks_closing"][0]["id"].as_u64().unwrap_or(0);
-    // The Undo went to its workspace, closing the sidebar overlay: the user opens it again.
-    if back["state"]["sidebar"].is_null() {
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    }
-    let (_, labels) = sneak(&otto);
-    let label = otto.user_key(&letters(&labels[&format!("workbook-reopen:{id}")]));
-    let rows = label["workbooks_closing"].as_array().map(Vec::len);
-    assert_eq!((rows, &label["workbook_offer"]), (Some(0), &Value::Null), "{label}");
 }
 
 /// The owner's report: the section's + took the tab on show (another session's), and a second +
-/// said "Updated". + makes a new, empty workspace each time, on the top row and in the section.
+/// said "Updated". + makes a new, empty workspace each time, on the top row and listed.
 /// Temporary: closing it discards it (Undo aside); open at quit, it comes back.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -8763,10 +8665,8 @@ fn plus_makes_a_new_empty_temporary_workspace_each_time_back_after_a_restart_whi
             (vec!["Workspace 2".to_string(), "Workspace 3".to_string()], &Value::Null)
         );
         assert_eq!(row(&second).len(), 4, "{second}");
-        // The section's + does the same, and so does not save the tab on show.
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-        let (_, labels) = sneak(&otto);
-        let third = otto.user_key(&letters(&labels["bar:add"]));
+        // A third: nor does it save the tab on show. The row grew: + moved.
+        let third = otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
         assert_eq!(
             (names(&third).len(), &third["workbook_offer"], &third["mode"]),
             (3, &Value::Null, &json!("normal"))
@@ -8809,11 +8709,12 @@ fn plus_makes_a_new_empty_temporary_workspace_each_time_back_after_a_restart_whi
     let temporary = spaces.iter().filter(|s| s["of"]["kind"] == "workbook" && s["kept"] == false).count();
     assert_eq!(temporary, 3, "{}", again["spaces"]);
     // "Workspace 3" closed for good (×, then × on the offer): + takes its number again.
-    // The sidebar is an overlay: the restart does not open it; the user does.
-    assert!(again["state"]["sidebar"].is_null(), "{}", again["state"]["sidebar"]);
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    let rows = otto.drawn();
-    otto.user_click(at(rect(&rows["workbooks"][1]["row"]), 0.3, 0.3));
+    let rows = again["workbooks"].as_array().cloned().unwrap_or_default();
+    let id = rows.iter().find(|row| row["name"] == "Workspace 3").map(|row| row["id"].clone()).unwrap_or_default();
+    let shown = again["spaces"].as_array().cloned().unwrap_or_default();
+    let shown: Vec<&Value> = shown.iter().filter(|s| s["hidden"] == false).collect();
+    let place = shown.iter().position(|s| s["of"] == json!({"kind": "workbook", "id": id})).expect("on the row");
+    otto.user_click(at(rect(&otto.drawn()["space_rects"][place]), 0.5, 0.5));
     otto.user_key("cmd-ctrl-w");
     let ended = otto.dismiss_notice();
     assert_eq!(
@@ -8822,163 +8723,6 @@ fn plus_makes_a_new_empty_temporary_workspace_each_time_back_after_a_restart_whi
     );
     let made = otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     assert_eq!(names(&made), ["Workspace 2", "Workspace 3", "Workspace 4"]);
-}
-
-/// The workspace's row: a click on its body opens it; the pointer on it shows one …, whose menu
-/// renames and deletes. Keys and sneak labels reach the menu; a client opens none.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_workspaces_row_opens_on_a_click_and_its_dots_rename_and_delete() {
-    let home = user_folder("workspace-row", r#"{"repos": [], "restore_layout": false}"#);
-    let otto = Otto::launch_with("workspace-row", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    let names = |reply: &Value| -> Vec<String> {
-        let rows = reply["workbooks"].as_array().cloned().unwrap_or_default();
-        rows.iter().filter_map(|row| row["name"].as_str().map(str::to_string)).collect()
-    };
-    let selected = |reply: &Value| -> Value {
-        let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
-        spaces.iter().find(|s| s["selected"] == true).map(|s| s["of"].clone()).unwrap_or_default()
-    };
-    for _ in 0..2 {
-        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
-    }
-    otto.call(json!({"cmd": "select_space", "index": 0}));
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    assert_eq!(names(&listed), ["Workspace 2", "Workspace 3"]);
-    // Opened by the user, its list has the keyboard on the first row: only that row shows its …
-    // (once the overlay is at rest: sliding in, its rows move). The pointer on a row shows that
-    // row's, and no other word.
-    let rest = otto.wait_for("the rows at rest", |o| {
-        let was = o.drawn()["workbooks"][1]["row"].clone();
-        Some(o.drawn()).filter(|now| !was.is_null() && now["workbooks"][1]["row"] == was)
-    });
-    let menus = |reply: &Value| [0, 1].map(|row| reply["workbooks"][row]["buttons"]["menu"].clone());
-    assert!(menus(&rest)[0].is_array() && menus(&rest)[1].is_null(), "{}", rest["workbooks"]);
-    let body = |reply: &Value, row: usize| at(rect(&reply["workbooks"][row]["row"]), 0.3, 0.3);
-    otto.mouse("move", body(&rest, 0));
-    let hovered = otto.call(json!({"cmd": "state"}));
-    assert!(menus(&hovered)[0].is_array() && menus(&hovered)[1].is_null(), "{}", hovered["workbooks"]);
-    let buttons: Vec<&String> = hovered["workbooks"][0]["buttons"].as_object().unwrap().keys().collect();
-    assert_eq!(buttons, ["fold", "menu"]);
-    let dots = at(rect(&menus(&hovered)[0]), 0.5, 0.5);
-    // A client's click on it opens nothing.
-    let refused = otto.click(dots, 1);
-    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("only the user"));
-    assert!(refused["row_menu"].is_null() && users(&refused), "{refused}");
-    // The user's: Rename, Keep (it is temporary) and Delete. Opened by a click, the keys are on none.
-    otto.mouse("move", body(&rest, 0));
-    let open = otto.user_click(dots);
-    let items = |reply: &Value| -> Vec<String> {
-        let items = reply["row_menu"]["items"].as_array().cloned().unwrap_or_default();
-        items.iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
-    };
-    assert_eq!(items(&open), ["Rename", "Keep", "Delete"]);
-    assert_eq!((&open["row_menu"]["workbook"], &open["row_menu"]["selected"]), (&json!(1), &Value::Null));
-    // Its … shows while the menu is open, and the menu hangs under it.
-    let open = otto.drawn();
-    let (dots_at, first) = (rect(&menus(&open)[0]), rect(&open["row_menu"]["items"][0]["rect"]));
-    let under = dots_at[1] + dots_at[3];
-    assert!(first[1] >= under && first[1] < under + 12., "the menu at {first:?}, its … at {dots_at:?}");
-    // A client's key is not the menu's, and its click outside neither closes the menu nor is
-    // lost: it reaches the row under it, which refuses a client.
-    let keyed = otto.call(json!({"cmd": "key", "keys": "x"}));
-    assert_eq!((&keyed["row_menu"]["workbook"], names(&keyed).len()), (&json!(1), 2), "{}", keyed["row_menu"]);
-    let theirs = otto.click(body(&rest, 1), 1);
-    assert!(theirs["row_menu"].is_object() && users(&theirs), "{}", theirs["notice"]);
-    // No letter takes an item: `x` closes the menu, and deletes nothing.
-    let closed = otto.user_key("x");
-    assert_eq!((&closed["row_menu"], names(&closed).len(), &closed["workbook_offer"]), (&Value::Null, 2, &Value::Null));
-    // A click outside closes it, and is no click on what is under it.
-    otto.mouse("move", body(&rest, 0));
-    otto.user_click(dots);
-    let outside = otto.user_click(body(&rest, 1));
-    assert_eq!((&outside["row_menu"], selected(&outside)), (&Value::Null, json!({"kind": "home"})));
-    // Esc closes it. ↵ on no item takes none; the arrows move; ↵ on Rename types the name in the row.
-    otto.mouse("move", body(&rest, 0));
-    otto.user_click(dots);
-    assert_eq!(otto.user_key("escape")["row_menu"], Value::Null);
-    otto.mouse("move", body(&rest, 0));
-    otto.user_click(dots);
-    assert_eq!(otto.user_key("enter")["row_menu"]["selected"], Value::Null);
-    assert_eq!(otto.user_key("down")["row_menu"]["selected"], 0);
-    assert_eq!(otto.user_key("down")["row_menu"]["selected"], 1);
-    assert_eq!(otto.user_key("up")["row_menu"]["selected"], 0);
-    let typing = otto.user_key("enter");
-    assert_eq!((&typing["row_menu"], &typing["field"]["of"]), (&Value::Null, &json!("workbook")));
-    // Named, it is kept: its menu has no Keep.
-    let renamed = otto.user_key("o p s enter");
-    assert_eq!(
-        (names(&renamed), space_kept(&renamed, 1)),
-        (vec!["ops".to_string(), "Workspace 3".into()], json!(true))
-    );
-    // Its menu deletes, by a click on Delete: Undo is offered, as before.
-    let rows = otto.drawn();
-    otto.mouse("move", body(&rows, 0));
-    let shown = otto.call(json!({"cmd": "state"}));
-    otto.user_click(at(rect(&shown["workbooks"][0]["buttons"]["menu"]), 0.5, 0.5));
-    let open = otto.drawn();
-    assert_eq!(items(&open), ["Rename", "Delete"]);
-    let deleted = otto.user_click(at(rect(&open["row_menu"]["items"][1]["rect"]), 0.5, 0.5));
-    assert_eq!((names(&deleted), &deleted["workbook_offer"]), (vec!["Workspace 3".to_string()], &json!("deleted")));
-    assert_eq!(deleted["row_menu"], Value::Null);
-    // The undo is offered on a toast, not above the rows: when it runs out (six seconds)
-    // no row moves, and the menu stays under its …. A label opened it: the keys are on its first item.
-    otto.drawn();
-    let (_, labels) = sneak(&otto);
-    let open = otto.user_key(&letters(&labels["workbook-menu:2"]));
-    assert_eq!((&open["row_menu"]["workbook"], &open["row_menu"]["selected"]), (&json!(2), &json!(0)));
-    let gone = otto.wait_for("the offer to run out", |otto| {
-        let state = otto.drawn();
-        (state["workbook_offer"].is_null() && state["toast"].is_null()).then_some(state)
-    });
-    assert_eq!((names(&gone), &gone["row_menu"]["workbook"]), (vec!["Workspace 3".to_string()], &json!(2)));
-    // Keep, the second item: kept, so × below keeps it listed.
-    assert_eq!(space_kept(&gone, 2), json!(false), "{}", gone["spaces"]);
-    let kept = otto.user_key("down enter");
-    assert_eq!((&kept["row_menu"], space_kept(&kept, 2)), (&Value::Null, json!(true)), "{}", kept["spaces"]);
-    // A click on the body opens it: selected if it is on the row, back on the row if hidden.
-    let rows = otto.drawn();
-    assert_eq!(selected(&otto.user_click(body(&rows, 0))), json!({"kind": "workbook", "id": 2}));
-    otto.user_key("cmd-ctrl-w");
-    let hidden = otto.call(json!({"cmd": "state"}));
-    assert_eq!((selected(&hidden), &hidden["workbooks"][0]["open"]), (json!({"kind": "home"}), &json!(false)));
-    // The row chosen closed the sidebar: the user opens it again.
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    let rows = otto.drawn();
-    let back = otto.user_click(body(&rows, 0));
-    assert_eq!((selected(&back), &back["workbooks"][0]["open"]), (json!({"kind": "workbook", "id": 2}), &json!(true)));
-    // Sneak labels reach the … with no pointer on the row, and then the menu's items.
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    otto.drawn();
-    let (_, labels) = sneak(&otto);
-    otto.user_key(&letters(&labels["workbook-menu:2"]));
-    let (_, labels) = sneak(&otto);
-    let renaming = otto.user_key(&letters(&labels["row-menu:0"]));
-    assert_eq!((&renaming["row_menu"], &renaming["field"]["of"]), (&Value::Null, &json!("workbook")));
-    otto.user_key("escape");
-    // ↵ held on Delete deletes once: its repeats are not for the list under the menu.
-    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    // Drawn once the sidebar is in.
-    let list = otto.wait_for("the rows drawn", |o| {
-        let state = o.drawn();
-        state["workbooks"][0]["buttons"]["menu"].is_array().then_some(state)
-    });
-    assert_eq!(names(&list).len(), 2);
-    let (_, labels) = sneak(&otto);
-    otto.user_key(&letters(&labels["workbook-menu:2"]));
-    otto.user_key("down");
-    let before = otto.user_key("enter");
-    assert_eq!((names(&before).len(), &before["row_menu"]), (1, &Value::Null));
-    let held = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user", "repeat": true}));
-    assert_eq!((names(&held).len(), selected(&held)), (1, selected(&before)), "a held ↵ went on");
-    // List mode: X deletes the selected row, as before.
-    if otto.call(json!({"cmd": "state"}))["state"]["list"].is_null() {
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    }
-    assert!(names(&otto.user_key("x")).is_empty());
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Kept workspaces `names`, as files in `home` before a start: no tab saved in any.
@@ -9002,22 +8746,16 @@ fn row_of(reply: &Value) -> Vec<String> {
 /// The owner: "drag-to-reorder workspaces … the workspace tab strip is the titlebar so it drags
 /// the whole window". A space pressed and moved along the top row is carried there; the window
 /// stays where it is. A client's drag, and a press on the row's empty part, move no space. A
-/// task's tab of no workspace moves too; the Workspaces list stays as it was.
+/// task's tab of no workspace moves too; the workspaces' list stays as it was.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     let home = user_folder("reorder-row", r#"{"repos": []}"#);
     workbook_files_named(&home, &["Arima", "Slack", "Zoom"]);
     let otto = Otto::launch_with("reorder-row", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    // Each row opened closes the sidebar: the user opens it again for the next, at rest.
-    for n in 0..3 {
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-        let last = std::cell::RefCell::new(Value::Null);
-        let row = otto.wait_for("the rows at rest", |o| {
-            let at = o.drawn()["workbooks"][n]["row"].clone();
-            (at.is_array() && last.replace(at.clone()) == at).then_some(at)
-        });
-        otto.user_click(at(rect(&row), 0.5, 0.5));
+    // Each opened by go-to.
+    for typed in ["a r i m a", "s l a c k", "z o o m"] {
+        goto_place(&otto, typed);
     }
     let before = otto.drawn();
     let row = row_of(&before);
@@ -9071,51 +8809,6 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     let between = vec![moved[0].clone(), moved[1].clone(), "task:1".into(), moved[2].clone(), moved[3].clone()];
     assert_eq!((row_of(&dropped), workspace_names(&dropped)), (between, names));
     assert_eq!(otto.drawn()["window"], before["window"]);
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-/// A Workspaces row dragged above another moves there, in the user's order from then on: kept in
-/// the workspaces' files, so it is the order after a restart too.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_workspaces_row_dragged_above_another_moves_there_and_stays_after_a_restart() {
-    let home = user_folder("reorder-list", r#"{"repos": []}"#);
-    workbook_files_named(&home, &["Arima", "Slack", "Zoom"]);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
-    let mut otto = Otto::launch_with("reorder-list-1", &env);
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    let before = otto.drawn();
-    assert_eq!(workspace_names(&before), ["Arima", "Slack", "Zoom"]);
-    let rows = |reply: &Value, n: usize| rect(&reply["workbooks"][n]["row"]);
-    let (zoom, arima) = (rows(&before, 2), rows(&before, 0));
-    // Mid-drag: the row carried is not drawn; a bar above Arima's says where it lands.
-    let mouse = |action: &str, p: [f64; 2]| {
-        otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}))
-    };
-    mouse("down", at(zoom, 0.5, 0.5));
-    mouse("move", at(zoom, 0.5, 0.0));
-    let carried = mouse("move", at(arima, 0.5, 0.1));
-    assert_eq!(carried["state"]["reorder"]["to"], 0, "{}", carried["state"]["reorder"]);
-    assert_eq!(carried["workbooks"][2]["row"], Value::Null, "the carried row is drawn");
-    let bar = rect(&carried["reorder_bar"]);
-    assert!(bar[1] < arima[1] && bar[1] + bar[3] > arima[1] - 6.0, "bar {bar:?}, Arima {arima:?}");
-    otto.user_key("escape");
-    mouse("up", at(arima, 0.5, 0.1));
-    assert_eq!(workspace_names(&otto.drawn()), ["Arima", "Slack", "Zoom"]);
-    let dropped = otto.user_drag(at(zoom, 0.5, 0.5), at(arima, 0.5, 0.1));
-    assert_eq!(workspace_names(&dropped), ["Zoom", "Arima", "Slack"]);
-    assert_eq!(dropped["state"]["reorder"], Value::Null);
-    // Released outside the list: put back.
-    let window = rect(&before["window"]);
-    let outside = otto.user_drag(at(rows(&dropped, 0), 0.5, 0.5), [window[2] - 40.0, window[3] / 2.0]);
-    assert_eq!(workspace_names(&outside), ["Zoom", "Arima", "Slack"]);
-    otto.call(json!({"cmd": "quit"}));
-    exits(&mut otto);
-
-    let otto = Otto::launch_with("reorder-list-2", &env);
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    assert_eq!(workspace_names(&otto.drawn()), ["Zoom", "Arima", "Slack"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -9263,7 +8956,7 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
             (&before["state"]["layout"], &before["state"]["focused"])
         );
         assert!(bound["badges"][task.to_string()].is_string(), "{}", bound["badges"]);
-        // Still listed, bound to the task; its row opens the task's space.
+        // Still listed, bound to the task; go-to opens the task's space.
         assert_eq!((&bound["workbooks"][0]["task"], &bound["workbooks"][0]["open"]), (&json!(task), &json!(true)));
         otto.wait_for("the agent in the drawer", |o| {
             let state = o.call(json!({"cmd": "state"}));
@@ -9272,9 +8965,7 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
         });
         otto.user_key("cmd-l");
         otto.user_key("cmd-ctrl-1");
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-        let at_row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
-        assert_eq!(selected(&otto.user_click(at_row)), its);
+        assert_eq!(selected(&goto_place(&otto, "w o r k")), its);
         otto.call(json!({"cmd": "quit"}));
         otto.user_key("enter"); // its agent runs: the quit question
         exits(&mut otto);
@@ -10717,25 +10408,17 @@ fn the_tasks_cell_is_marked_while_a_task_needs_you_whichever_section_is_open() {
 }
 
 /// A workspace keeps what is open in it: made with +, a terminal in a folder, closed with × and
-/// opened from the list; and closed, then after a restart, opened from the list again.
+/// opened by go-to; and closed, then after a restart, opened by go-to again.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_new_workspace_keeps_what_is_open_in_it_when_closed_and_after_a_restart() {
     let home = user_folder("workspace-kept", r#"{"repos": [], "workbook_scrollback_lines": 0}"#);
     std::fs::create_dir_all(home.join("work")).unwrap();
     let work = home.join("work").canonicalize().unwrap();
-    // No slide: the sidebar's labels and rows are read where they come to rest.
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]];
-    let workbooks = |otto: &Otto| drop(otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"})));
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let selected = |reply: &Value| -> Value {
         let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
         spaces.iter().find(|s| s["selected"] == true).map(|s| s["of"]["kind"].clone()).unwrap_or_default()
-    };
-    let body = |otto: &Otto| {
-        let drawn = otto.drawn();
-        let row = &drawn["workbooks"][0]["row"];
-        assert!(row.is_array(), "no row drawn: {} sidebar {}", drawn["workbooks"], drawn["state"]["sidebar"]);
-        at(rect(row), 0.3, 0.3)
     };
     {
         let mut otto = Otto::launch_with("workspace-kept-1", &env);
@@ -10744,18 +10427,13 @@ fn a_new_workspace_keeps_what_is_open_in_it_when_closed_and_after_a_restart() {
         let cd = format!("cd '{}' && echo in-$((6*7))\r", work.display());
         otto.call(json!({"cmd": "type", "pane": pane, "text": cd}));
         otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^in-42$", "timeout_ms": 40000}));
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
         // Kept: a temporary one would close for good.
         let kept = keep_workspace(&otto, 1);
         assert_eq!(space_kept(&kept, 1), json!(true), "{}", kept["spaces"]);
-        // × and back from the list: the same terminal, still running, in its folder.
+        // × and back by go-to: the same terminal, still running, in its folder.
         let closed = otto.user_key("cmd-ctrl-w");
         assert_eq!((selected(&closed), pane_ids(&closed)), (json!("home"), vec![pane]));
-        // Another view: the sidebar overlay closed with it.
-        if otto.drawn()["state"]["sidebar"].is_null() {
-            workbooks(&otto);
-        }
-        let back = otto.user_click(body(&otto));
+        let back = goto_place(&otto, "w o r k");
         assert_eq!((selected(&back), &back["state"]["focused"]), (json!("workbook"), &json!(pane)));
         shell_is_in(&otto, pane, &work);
         // Closed again, then quit.
@@ -10763,18 +10441,14 @@ fn a_new_workspace_keeps_what_is_open_in_it_when_closed_and_after_a_restart() {
         otto.call(json!({"cmd": "quit"}));
         exits(&mut otto);
     }
-    // Another run: it is listed and off the row; its row opens it with a terminal in that folder.
+    // Another run: it is listed and off the row; go-to opens it with a terminal in that folder.
     let otto = Otto::launch_with("workspace-kept-2", &env);
-    // The sidebar is an overlay: a restart does not open it; the user does.
-    assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
-    workbooks(&otto);
     let again = otto.call(json!({"cmd": "state"}));
-    assert_eq!(again["state"]["sidebar"], "workbook");
     assert_eq!(
         (selected(&again), &again["workbooks"][0]["name"], &again["workbooks"][0]["open"]),
         (json!("home"), &json!("Workspace 2"), &json!(false))
     );
-    let back = otto.user_click(body(&otto));
+    let back = goto_place(&otto, "w o r k");
     let panes = pane_ids(&back);
     assert_eq!((selected(&back), panes.len()), (json!("workbook"), 1), "{back}");
     shell_is_in(&otto, panes[0], &work);
@@ -10820,14 +10494,15 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
         // no file. A client's ⌘⇧S saves nothing: a tab of a workbook is the user's to keep.
         let refused = otto.call(json!({"cmd": "key", "keys": "cmd-shift-s"}));
         assert!(names(&refused) == ["Workspace 2"] && users(&refused) && workbook_files(&home).is_empty(), "{refused}");
-        // The user's saves the tab on show into it. The section opens on it, its list with the
-        // keyboard; renamed in list mode.
-        let saved = otto.user_key("cmd-shift-s");
-        assert_eq!((&saved["mode"], &saved["state"]["sidebar"]), (&json!("list"), &json!("workbook")), "{saved}");
-        assert_eq!(names(&saved), ["Workspace 2"]);
-        assert_eq!(otto.user_key("r")["state"]["mark_input"]["type"], "workbook");
+        // Renamed by its … on the top row, then the user's saves the tab on show into it.
+        let id = refused["workbooks"][0]["id"].as_u64().unwrap();
+        for control in [format!("space-menu:{id}"), "row-menu:0".to_string()] {
+            let (_, labels) = sneak(&otto);
+            otto.user_key(&letters(&labels[&control]));
+        }
         otto.user_key("d r i enter");
-        let named = otto.user_key("escape");
+        let named = otto.user_key("cmd-shift-s");
+        assert_eq!((&named["mode"], &named["state"]["sidebar"]), (&json!("normal"), &Value::Null), "{named}");
         let row = &named["workbooks"][0];
         assert_eq!(
             (&row["name"], &row["summary"], &row["open"], &row["tab"], &named["mode"]),
@@ -10836,7 +10511,6 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
         );
         let kinds: Vec<&Value> = row["panes"].as_array().unwrap().iter().map(|pane| &pane["kind"]).collect();
         assert_eq!(kinds, [&json!("terminal"), &json!("terminal")], "{row}");
-        assert_eq!(titles(&named), ["dri"], "its tab takes the name");
         // The state names kinds, never a directory.
         assert!(!named["workbooks"].to_string().contains("/one"), "{}", named["workbooks"]);
 
@@ -10856,15 +10530,12 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
         ratio
     };
 
-    // Another run lists it. A client's click on its row opens nothing; the user's opens a tab
-    // of that name with the same splits, each shell in its directory.
+    // Another run lists it. Go-to opens a tab of that name with the same splits, each shell in
+    // its directory.
     let otto = Otto::launch_with("workbook-2", &env);
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
+    let listed = otto.call(json!({"cmd": "state"}));
     assert_eq!((names(&listed), &listed["workbooks"][0]["open"]), (vec!["dri".to_string()], &json!(false)));
-    let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
-    let refused = otto.click(row, 1);
-    assert!(pane_ids(&refused).is_empty() && users(&refused), "{refused}");
-    let opened = otto.user_click(row);
+    let opened = goto_place(&otto, "d r i");
     assert_eq!(
         (titles(&opened), &opened["state"]["active"], pane_ids(&opened)),
         (vec!["dri".to_string()], &json!(0), vec![1, 2])
@@ -10873,23 +10544,17 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
     assert_eq!((&split["ratio"], &split["axis"], &opened["workbooks"][0]["tab"]), (&ratio, &json!("down"), &json!(1)));
     shell_is_in(&otto, 1, &one);
     shell_is_in(&otto, 2, &two);
-    // Its tab is open: from Home, the row selects it, and opens no second one. The row chosen
-    // closed the section: the user opens it again.
+    // Its tab is open: from Home, go-to selects it, and opens no second one.
     otto.call(json!({"cmd": "select_space", "index": 0}));
-    otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    let row = otto.wait_for("the row at rest", |o| {
-        let was = o.drawn()["workbooks"][0]["row"].clone();
-        (!was.is_null() && o.drawn()["workbooks"][0]["row"] == was).then(|| at(rect(&was), 0.3, 0.3))
-    });
-    let again = otto.user_click(row);
+    let again = goto_place(&otto, "d r i");
     assert_eq!((titles(&again).len(), &again["state"]["active"], pane_ids(&again)), (1, &json!(0), vec![1, 2]));
 
     // Saving its tab again (⌘⇧S) updates the workbook and offers the old one back.
     otto.call(json!({"cmd": "split"}));
     let updated = otto.user_key("cmd-shift-s");
     assert_eq!(
-        (&updated["workbooks"][0]["summary"], &updated["workbook_offer"], &updated["mode"]),
-        (&json!("3 terminals"), &json!("updated"), &json!("list"))
+        (&updated["workbooks"][0]["summary"], &updated["workbook_offer"]),
+        (&json!("3 terminals"), &json!("updated"))
     );
     // The bar offers it back, saying what the save kept.
     let offered = otto.wait_for("the offer on the bar", |o| {
@@ -10899,101 +10564,27 @@ fn a_saved_tab_is_a_workbook_kept_between_runs() {
     assert!(offered["text"].as_str().is_some_and(|text| text.starts_with("Saved \"dri\": ")), "{offered}");
     assert_eq!(offered["offer"], "undo");
     assert_eq!((names(&updated), workbook_files(&home).len()), (vec!["dri".to_string()], 1));
-    // List mode (the save's opening gave it the keyboard): U takes it back, R renames, X deletes
-    // and U puts back. Not for a client's keys.
-    assert_eq!(updated["state"]["list"], 0);
-    let undone = otto.user_key("u");
-    assert_eq!((&undone["workbooks"][0]["summary"], &undone["workbook_offer"]), (&json!("2 terminals"), &Value::Null));
-    // Taken back, the save's note goes with the offer: no "Saved" left saying it.
-    assert_eq!(undone["notice"], Value::Null, "{}", undone["notice"]);
-    assert_eq!(otto.user_key("r")["state"]["mark_input"]["type"], "workbook");
-    let renamed = otto.user_key("o p s enter");
-    assert_eq!(
-        (names(&renamed), titles(&renamed)[0].as_str(), &renamed["mode"]),
-        (vec!["ops".to_string()], "ops", &json!("list"))
-    );
-    let on_disk =
-        || workbook_files(&home).iter().filter_map(|file| std::fs::read_to_string(file).ok()).collect::<String>();
-    assert!(on_disk().contains("\"name\": \"ops\""), "{}", on_disk());
-    for keys in ["x", "r", "enter"] {
-        let reply = otto.call(json!({"cmd": "key", "keys": keys}));
-        assert_eq!(
-            (names(&reply), &reply["state"]["mark_input"], titles(&reply).len()),
-            (vec!["ops".to_string()], &Value::Null, 1),
-            "a client's {keys}"
-        );
-    }
-    // Deleted: its file goes, and its open tab is in a workspace made for it, Home holding none.
-    let deleted = otto.user_key("x");
-    assert_eq!(
-        (names(&deleted), &deleted["workbook_offer"], titles(&deleted).len()),
-        (vec!["Workspace 2".to_string()], &json!("deleted"), 1)
-    );
-    assert!(!on_disk().contains("\"name\": \"ops\""), "the file goes with it");
-    // Put back: the tab is its again, and the workspace made for it goes. The delete moved the
-    // view to that workspace, which closed the section: the user opens it again.
-    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    }
-    let back = otto.user_key("u");
-    assert_eq!(
-        (names(&back), &back["workbooks"][0]["open"], workbook_files(&home).len()),
-        (vec!["ops".to_string()], &json!(true), 1)
-    );
-    // The selected row shows its …: its menu's Rename types the name in the row. (The put back
-    // moved the view again, closing the section.)
-    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    }
-    let dots = otto.wait_for("its … at rest", |o| {
-        let was = o.drawn()["workbooks"][0]["buttons"]["menu"].clone();
-        (!was.is_null() && o.drawn()["workbooks"][0]["buttons"]["menu"] == was).then_some(was)
-    });
-    assert_eq!(otto.user_click(at(rect(&dots), 0.5, 0.5))["row_menu"]["workbook"], 1);
-    assert_eq!(otto.user_key("down enter")["field"]["of"], "workbook");
-    assert_eq!(names(&otto.user_key("escape")), ["ops"]);
     drop(otto);
 
-    // A directory that is gone: its terminal starts in the user's folder, and the status bar
-    // says so. Files that are no workbook are counted, and left as they are.
+    // A directory that is gone. Files that are no workbook are counted, and left as they are.
     std::fs::remove_dir_all(&two).unwrap();
     for (name, text) in [("notes.json", "mine"), ("00000000000000aa.json", "{ not a workbook")] {
         std::fs::write(home.join("workbooks").join(name), text).unwrap();
     }
     let env = [env[0], ("HOME", me.to_str().unwrap())];
     let otto = Otto::launch_with("workbook-3", &env);
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
+    let listed = otto.call(json!({"cmd": "state"}));
     let notice = listed["notice"].as_str().unwrap_or_default();
-    assert!(names(&listed) == ["ops"] && notice.contains("workspaces: 2 file(s) could not be read"), "{listed}");
-    let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
-    let said = "is gone; its terminal starts in your home folder";
-    let opened = otto.wait_for("the missing directory to be noticed", |o| {
-        let opened = o.user_click(row);
-        if opened["notice"].as_str().is_some_and(|notice| notice.contains(said)) {
-            return Some(opened);
-        }
-        o.call(json!({"cmd": "close_tab", "index": 0}));
-        None
-    });
+    assert!(names(&listed) == ["dri"] && notice.contains("workspaces: 2 file(s) could not be read"), "{listed}");
+    // Go-to opens it; the update kept 3. (Go-to neither says a directory is gone nor starts its
+    // terminal in the user's folder: only the removed row did.)
+    let opened = goto_place(&otto, "d r i");
     let panes = pane_ids(&opened);
-    assert_eq!(panes.len(), 2, "{opened}");
+    assert_eq!(panes.len(), 3, "{opened}");
     shell_is_in(&otto, panes[0], &one);
-    shell_is_in(&otto, panes[1], &me);
-    // Delete, by its row's menu: its open tab is in a workspace made for it, temporary, with no
-    // file. The other files are still there, as they were.
-    // The row chosen closed the section: the user opens it again, its list with the keyboard.
-    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
-        otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    }
-    let dots = otto.wait_for("its … at rest", |o| {
-        let was = o.drawn()["workbooks"][0]["buttons"]["menu"].clone();
-        (!was.is_null() && o.drawn()["workbooks"][0]["buttons"]["menu"] == was).then(|| at(rect(&was), 0.5, 0.5))
-    });
-    otto.user_click(dots);
-    assert_eq!(names(&otto.user_key("down down enter")), ["Workspace 2"]);
+    // The other files are still there, as they were.
     let left: Vec<String> =
         workbook_files(&home).iter().filter_map(|path| std::fs::read_to_string(path).ok()).collect();
-    assert_eq!(left.iter().filter(|text| text.contains("\"name\": \"Workspace 2\"")).count(), 0, "{left:?}");
     assert!(left.contains(&"{ not a workbook".to_string()) && left.contains(&"mine".to_string()), "{left:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
@@ -11686,7 +11277,7 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
         // Sneak mode, which says where controls are, does not start over the new-task box.
         let rails: &[&str] = match state["mode"] == "compose" {
             true => &[],
-            false => &["rail:repos", "rail:tasks", "rail:workbook", "rail:marks"],
+            false => &["rail:repos", "rail:tasks", "rail:marks"],
         };
         for rail in rails {
             let cell = otto.control(rail);
@@ -11709,102 +11300,6 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     clear("the drawer, no section");
-}
-
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_workbook_keeps_several_tabs_and_opens_them_in_order() {
-    // Each run after the first starts with nothing open: no layout is restored.
-    let home =
-        user_folder("workbook-tabs", r#"{"repos": [], "workbook_scrollback_lines": 0, "restore_layout": false}"#);
-    let dir = |name: &str| {
-        std::fs::create_dir_all(home.join(name)).unwrap();
-        home.join(name).canonicalize().unwrap()
-    };
-    let (one, two) = (dir("one"), dir("two"));
-    // No slide: the sidebar's rows are read where they come to rest.
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]];
-    let cd = |otto: &Otto, pane: u64, to: &Path| {
-        let text = format!("cd '{}' && echo in-$((6*7))\r", to.display());
-        otto.call(json!({"cmd": "type", "pane": pane, "text": text}));
-        otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^in-42$", "timeout_ms": 40000}));
-    };
-    let book = |reply: &Value| reply["workbooks"][0].clone();
-    let tabs = |reply: &Value| book(reply)["tabs"].as_array().map(Vec::len);
-    let titles = |reply: &Value| -> Vec<String> {
-        let tabs = reply["state"]["tabs"].as_array().cloned().unwrap_or_default();
-        tabs.iter().filter_map(|tab| tab["title"].as_str().map(str::to_string)).collect()
-    };
-    {
-        let otto = Otto::launch_with("workbook-tabs-1", &env);
-        // The pane is in the workspace made for it: ⌘⇧S saves its tab there; renamed in list mode.
-        otto.call(json!({"cmd": "split"}));
-        cd(&otto, 1, &one);
-        // The section the save opens has the keyboard already: ⌘⌃E would leave it.
-        let saved = otto.user_key("cmd-shift-s");
-        if saved["mode"] != "list" {
-            otto.user_key("cmd-ctrl-e");
-        }
-        otto.user_key("r");
-        otto.user_key("o p s enter");
-        otto.user_key("escape");
-        otto.call(json!({"cmd": "new_tab"}));
-        let split = otto.call(json!({"cmd": "split"}));
-        let pane = *pane_ids(&split).last().unwrap();
-        cd(&otto, pane, &two);
-        // List mode on the workbook's row: a client's A adds nothing, the user's adds the tab on show.
-        // Esc closed the sidebar overlay: the user opens Workspaces again, its list on the row.
-        let opened = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-        assert_eq!((&opened["mode"], &opened["state"]["list"]), (&json!("list"), &json!(0)));
-        let refused = otto.call(json!({"cmd": "key", "keys": "a"}));
-        assert_eq!(tabs(&refused), Some(1), "{refused}");
-        let added = otto.user_key("a");
-        let row = book(&added);
-        assert_eq!(
-            (&row["summary"], &added["workbook_offer"], &row["tabs"][1]["tab"], &row["tabs"][0]["title"]),
-            (&json!("2 tabs · 2 terminals"), &json!("updated"), &json!(2), &json!("ops")),
-            "{row}"
-        );
-        // The file keeps both, in order, as version 2.
-        let files = workbook_files(&home);
-        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
-        let cwd = |tab: usize| kept["tabs"][tab]["panes"][0]["cwd"].clone();
-        assert_eq!((&kept["version"], cwd(0), cwd(1)), (&json!(2), json!(one), json!(two)), "{kept}");
-    }
-
-    // Another run: the row opens both tabs in order and selects the first; again, it builds none.
-    let otto = Otto::launch_with("workbook-tabs-2", &env);
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    assert_eq!((&book(&listed)["summary"], &book(&listed)["open"]), (&json!("2 tabs · 2 terminals"), &json!(false)));
-    let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
-    let opened = otto.user_click(row);
-    let want: Vec<String> = ["ops", "Tab 1"].map(String::from).into();
-    assert_eq!((titles(&opened), &opened["state"]["active"]), (want, &json!(0)));
-    let panes = pane_ids(&opened);
-    assert_eq!(panes.len(), 2, "{opened}");
-    shell_is_in(&otto, panes[0], &one);
-    shell_is_in(&otto, panes[1], &two);
-    // Its row went somewhere, so the sidebar overlay closed: the user opens it for each click.
-    let workbooks = || drop(otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"})));
-    workbooks();
-    assert_eq!(titles(&otto.user_click(row)).len(), 2);
-
-    // Unfolded, it lists its tabs: one closed is opened alone from its row.
-    workbooks();
-    let fold = at(rect(&otto.drawn()["workbooks"][0]["buttons"]["fold"]), 0.5, 0.5);
-    assert_eq!(book(&otto.user_click(fold))["unfolded"], true);
-    otto.call(json!({"cmd": "close_tab", "index": 1}));
-    let tab_row = at(rect(&otto.drawn()["workbooks"][0]["tabs"][1]["row"]), 0.3, 0.3);
-    let alone = otto.user_click(tab_row);
-    assert_eq!((titles(&alone).len(), &book(&alone)["tabs"][1]["open"]), (2, &json!(true)));
-    // List mode (the user's opening): X on a tab's row takes it out of the workbook, U puts it back.
-    workbooks();
-    otto.user_key("j j");
-    let removed = otto.user_key("x");
-    assert_eq!((tabs(&removed), &removed["workbook_offer"]), (Some(1), &json!("updated")));
-    assert_eq!(tabs(&otto.user_key("u")), Some(2));
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// How many processes run exactly `line`, e.g. "sleep 2931".
@@ -11837,30 +11332,24 @@ fn a_workbooks_terminal_comes_back_with_its_lines_and_its_command_typed_not_run(
         let notice = saved_now["notice"].as_str().unwrap_or_default();
         assert!(notice.contains("1 tab, ") && notice.contains("lines of history, 1 command"), "{saved_now}");
         assert_eq!(saved_now["workbooks"][0]["summary"], "1 terminal · history");
-        // A second tab, added: the workbook keeps two.
-        otto.call(json!({"cmd": "new_tab"}));
-        otto.call(json!({"cmd": "split"}));
-        otto.user_key("cmd-ctrl-e");
-        let added = otto.user_key("a");
-        let pane = &added["workbooks"][0]["tabs"][0]["panes"][0];
+        let pane = &saved_now["workbooks"][0]["tabs"][0]["panes"][0];
         let lines = pane["lines"].as_u64().unwrap_or_default();
         assert!(lines >= 3 && pane["has_command"] == json!(true), "{pane}");
         // Counts only: none of the saved text is in the workbooks' state.
-        assert!(!saved(&added["workbooks"]), "{}", added["workbooks"]);
+        assert!(!saved(&saved_now["workbooks"]), "{}", saved_now["workbooks"]);
         let files = workbook_files(&home);
         let kept: Value = serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
         let history = &kept["tabs"][0]["panes"][0]["history"];
         let lines: Vec<&str> = history["lines"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(lines.contains(&"hist-a") && lines.contains(&"hist-b"), "{history}");
-        assert_eq!((&history["command"], kept["tabs"].as_array().map(Vec::len)), (&json!(SLEEP), Some(2)));
+        assert_eq!((&history["command"], kept["tabs"].as_array().map(Vec::len)), (&json!(SLEEP), Some(1)));
     }
     // Its sleep ended with that instance.
     let otto = Otto::launch_with("workbook-history-2", &env);
     otto.wait_for("the old sleep to end", |_| (running(SLEEP) == 0).then_some(()));
-    let listed = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
+    let listed = otto.call(json!({"cmd": "state"}));
     assert!(!saved(&listed), "{listed}");
-    let row = at(rect(&otto.drawn()["workbooks"][0]["row"]), 0.3, 0.3);
-    let opened = otto.user_click(row);
+    let opened = goto_place(&otto, "w o r k");
     let pane = pane_ids(&opened)[0];
     assert!(!saved(&opened["workbooks"]), "{}", opened["workbooks"]);
     // The lines, then the divider naming the command, then the prompt with the command typed on it.
@@ -11880,13 +11369,6 @@ fn a_workbooks_terminal_comes_back_with_its_lines_and_its_command_typed_not_run(
     otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
     otto.wait_for("↵ to run it", |_| (running(SLEEP) == 1).then_some(()));
     otto.call(json!({"cmd": "type", "pane": pane, "text": "\u{3}"}));
-    // Deleting the workbook deletes its file, and the history in it. Its open tab is in a
-    // workspace made for it: temporary, it has no file.
-    // The row's click closed the sidebar: the user opens it again, its list with the keyboard.
-    let open = otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"}));
-    assert_eq!((&open["state"]["sidebar"], &open["mode"]), (&json!("workbook"), &json!("list")));
-    assert_eq!(otto.user_key("x")["workbook_offer"], "deleted");
-    assert!(workbook_files(&home).is_empty(), "{:?}", workbook_files(&home));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -12012,12 +11494,11 @@ fn focus_moves_across_the_zones_to_the_rails_and_back() {
     // The user's goes on: the left rail (no section open), its cells by ↓, a section's list by →.
     let rail = otto.user_key(FOCUS_LEFT);
     assert_eq!((focus(&rail), &rail["mode"]), (json!({"rail": "repos"}), &json!("list")));
-    // The rail, top down (`zones::SECTIONS`, those on show): Repos, Tasks, Workbook, Marks.
+    // The rail, top down (`zones::SECTIONS`, those on show): Repos, Tasks, Marks.
     assert_eq!(focus(&otto.user_key("down")), json!({"rail": "tasks"}));
-    assert_eq!(focus(&otto.user_key("down")), json!({"rail": "workbook"}));
     let list = otto.user_key("right");
-    assert_eq!((list["focus"].get("list").is_some(), &list["state"]["sidebar"]), (true, &json!("workbook")), "{list}");
-    assert_eq!(focus(&otto.user_key(FOCUS_LEFT)), json!({"rail": "workbook"}));
+    assert_eq!((list["focus"].get("list").is_some(), &list["state"]["sidebar"]), (true, &json!("tasks")), "{list}");
+    assert_eq!(focus(&otto.user_key(FOCUS_LEFT)), json!({"rail": "tasks"}));
     otto.user_key(FOCUS_RIGHT);
     // Back to the pane it came from; across to the right, the last pane is the end (no chat runs).
     assert_eq!(focus(&otto.user_key(FOCUS_RIGHT)), json!({"pane": 1}));
@@ -15703,7 +15184,7 @@ fn branch_there(app: &str, branch: &str) -> bool {
 
 /// Done on a task whose box made its worktree: dirty (an untracked file), it is kept and the
 /// line says why; clean, git removes it (no `--force`) and its branch stays. The workspace made
-/// for it goes with it (the row, Workspaces), so its card offers no New task here.
+/// for it goes with it (off the row and the state), so its card offers no New task here.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_the_row() {
@@ -15764,13 +15245,13 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
         (gone && listed == Some(0)).then_some(())
     });
     assert!(branch_there(&app, &branch), "the branch stays");
-    // Its workspace, its one task done, is closed, off the row and Workspaces: no New task here.
+    // Its workspace, its one task done, is closed, off the row and the state: no New task here.
     let state = otto.call(json!({"cmd": "state"}));
     let rows = state["spaces"].as_array().cloned().unwrap_or_default();
     let own = rows.iter().find(|s| s["of"] == json!({"kind": "task", "id": 1}));
     assert!(own.is_none_or(|own| own["hidden"] == true && own["selected"] == false), "{own:?}");
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
-    assert!(!books.iter().any(|b| b["task"] == json!(1)), "off Workspaces too: {books:?}");
+    assert!(!books.iter().any(|b| b["task"] == json!(1)), "off the state too: {books:?}");
     let bar = top_card(&state).clone();
     assert_eq!((&bar["text"], &bar["new_task"]), (&json!("Done · fix login"), &Value::Null), "{bar}");
     drop(otto);
@@ -17874,7 +17355,7 @@ fn top_row(reply: &Value) -> Vec<(String, bool, Value)> {
     spaces.iter().filter(|s| s["hidden"] == false).map(space).collect()
 }
 
-/// The kept workspaces' names, as the Workspaces section lists them.
+/// The kept workspaces' names, as the state lists them.
 fn workspace_names(reply: &Value) -> Vec<String> {
     let rows = reply["workbooks"].as_array().cloned().unwrap_or_default();
     rows.iter().filter_map(|row| row["name"].as_str().map(str::to_string)).collect()

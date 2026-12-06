@@ -11,14 +11,13 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them. Calendar only while a feed is
 /// set: `Model::sections`.
-pub const SECTIONS: [Section; 8] = [
+pub const SECTIONS: [Section; 7] = [
     Section::Repos,
     Section::Skills,
     Section::Projects,
     Section::Tasks,
     Section::Routines,
     Section::Calendar,
-    Section::Workbook,
     Section::Marks,
 ];
 
@@ -266,11 +265,11 @@ mod tests {
         // No section open: the rail, on its first cell. ↓ moves; → opens that section's list.
         assert_eq!((user(&mut m, Dir::Left), m.mode()), (Target::Rail(Section::Repos), Mode::List));
         m.update(Action::ListMove { delta: 2 }.sent_by(Origin::User));
-        assert_eq!(m.focus_target(), Target::Rail(Section::Workbook));
+        assert_eq!(m.focus_target(), Target::Rail(Section::Marks));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
-        assert_eq!(m.sidebar, Some(Section::Workbook));
+        assert_eq!(m.sidebar, Some(Section::Marks));
         // ← goes back to the rail; → the list again; → once more the pane it came from.
-        assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Workbook));
+        assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Marks));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
         assert_eq!(user(&mut m, Dir::Right), Target::Pane(1));
         // The keys left the sidebar for the pane: it closed, and left of the panes is the rail again.

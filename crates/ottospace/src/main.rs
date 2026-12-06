@@ -760,22 +760,19 @@ fn number_key(binding: Binding, n: usize) -> Option<Shortcut> {
     (1..=9).contains(&n).then(|| Shortcut::Key(format!("{keys}{n}")))
 }
 
-/// A rail cell's control id: `rail:tasks`. The Workspaces cell keeps `rail:workbook`, as the
-/// requests and the state keep that name.
+/// A rail cell's control id: `rail:tasks`.
 pub(crate) fn rail_id(label: &str) -> String {
-    let name = if label == "Workspaces" { "workbook".into() } else { label.to_lowercase() };
-    format!("rail:{name}")
+    format!("rail:{}", label.to_lowercase())
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 8] = [
+const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
-    (Section::Workbook, "icons/workbook.svg", "Workspaces"),
     (Section::Marks, "icons/marks.svg", "Marks"),
 ];
 
@@ -966,7 +963,7 @@ actions!(ottospace, [QuickNote]);
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // Save the tab on show as a workbook, add it to one, or save all the tabs as one; keep the
 // selected temporary workspace.
-actions!(ottospace, [SaveWorkbook, AddTabToWorkbook, SaveAllWorkbook, KeepWorkbook]);
+actions!(ottospace, [SaveWorkbook, SaveAllWorkbook, KeepWorkbook]);
 // The repository of the focused pane's folder, to the Repos list.
 actions!(ottospace, [AddToRepos]);
 // The next start is empty: the layout is not kept this run.
@@ -1316,7 +1313,6 @@ struct Workspace {
     /// The workbooks' files as last read and written.
     kept_workbooks: workbook::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
-    row_hovered: Option<ottospace_core::list::ListRow>,
     /// A key closed a row's menu: held on, it is not for what was under the menu.
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
@@ -1878,7 +1874,7 @@ impl Workspace {
                                 cx.notify();
                             }
                             // The Marks list says what is missing as it is now.
-                            if matches!(this.model.sidebar, Some(Section::Marks | Section::Workbook)) {
+                            if this.model.sidebar == Some(Section::Marks) {
                                 this.check_marks(cx);
                             }
                         }
@@ -2236,7 +2232,6 @@ impl Workspace {
             stored: Vec::new(),
             kept_marks: marks::Kept::default(),
             kept_workbooks: workbook::Kept::default(),
-            row_hovered: None,
             row_menu_spent: false,
             row_menu_at: None,
             held_effects: Vec::new(),
@@ -3172,7 +3167,7 @@ impl Workspace {
             || config::get().home.is_some()
             || model.calendar.on
             || model.inspector.is_some()
-            || matches!(model.sidebar, Some(Section::Marks | Section::Workbook | Section::Repos | Section::Tasks))
+            || matches!(model.sidebar, Some(Section::Marks | Section::Repos | Section::Tasks))
             || talk.is_some()
             || !model.seeking().is_empty()
             || model.listen.shown
@@ -5252,13 +5247,12 @@ impl Workspace {
             "mark_removed": self.mark_offered(),
             // The workbooks by name: `name`, `panes` (each `kind`: `terminal`, `app` with the
             // `app`'s name, or `empty`), `summary`, `open` with its first open `tab`, and `tabs`
-            // (each `title`, `panes`, `summary`, `open`, `tab`), `unfolded`. No directory.
-            // `row` and `buttons`: where the Workbook section drew it, or null; so for each tab.
+            // (each `title`, `panes`, `summary`, `open`, `tab`). No directory.
             "workbooks": self.workbooks_json(),
             "workbooks_closing": self.closing_json(),
-            // What the Workbook section offers to take back (`deleted`, `updated`), or null.
+            // What the toast offers to take back (`deleted`, `updated`, `closed`), or null.
             "workbook_offer": self.model.workbooks.offered(),
-            // A row's open menu (its …), or null: `workbook` and `tab` (whose row), `selected`
+            // A row's open menu (its …), or null: `workbook` (whose item on the top row), `selected`
             // (the item the keys are on), `items` (each `item`, `label`, `key` and `rect`).
             "row_menu": self.row_menu_json(),
             // Each scroll area whose content does not fit, by its id (`tasks`, `repos`, `apps`,
@@ -6625,16 +6619,6 @@ impl Workspace {
         let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_));
         let action = match pressed.filter(|key| !event.is_held || repeats(key)) {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
-            // A workbook's row opens as a click on it does; space lists its tabs. A tab's row opens that tab.
-            Some(ListKey::Open { .. }) if self.model.selected_workbook().is_some() => {
-                let Some((id, tab)) = self.model.selected_workbook() else { return };
-                let control = match (tab, key.key.as_str()) {
-                    (Some(_), _) => "workbook-tab",
-                    (None, "space") => "workbook-fold",
-                    (None, _) => "workbook",
-                };
-                return self.click_workbook(control, id, tab, window, cx);
-            }
             // In Repos: a new worktree of the selected row's repository.
             Some(ListKey::Add) if self.model.sidebar == Some(Section::Repos) => {
                 if let Some(path) = self.model.selected_repo() {
@@ -6642,10 +6626,7 @@ impl Workspace {
                 }
                 return cx.notify();
             }
-            Some(ListKey::Add) => match self.model.selected_workbook() {
-                Some((id, _)) => return self.click_workbook("workbook-add", id, None, window, cx),
-                None => return,
-            },
+            Some(ListKey::Add) => return,
             Some(ListKey::Open { down }) => {
                 self.check_marks(cx); // a mark's row opens only what is there
                 Action::ListChoose { axis: if down { Axis::Down } else { Axis::Right } }
@@ -7334,7 +7315,6 @@ impl Workspace {
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
-            Section::Workbook => Some(("New workspace", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -7367,12 +7347,11 @@ impl Workspace {
         header.id("bar-head")
     }
 
-    /// The header's +: a new task in Tasks, a repository to list in Repos, a new workspace in Workspaces.
+    /// The header's +: a new task in Tasks, a repository to list in Repos.
     pub(crate) fn bar_add(&mut self, section: Section, window: &Window, cx: &mut Context<Self>) {
         match section {
             Section::Tasks => self.new_task(window, cx),
             Section::Repos => self.open_row_menu(MenuOf::ReposAdd, false, window, cx),
-            Section::Workbook => self.new_workspace(window, cx),
             _ => {}
         }
     }
@@ -7573,7 +7552,6 @@ impl Workspace {
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
-            Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         let width = self.slides.sidebar;
         div()
@@ -8310,9 +8288,7 @@ impl Workspace {
             // Released over the list: the repository carried lands; anything else is put back.
             .on_drop(cx.listener(|this, dragged: &reorder::DraggedItem, window, cx| match dragged.item {
                 ReorderItem::Repo { .. } => this.reorder_released(dragged, window, cx),
-                ReorderItem::Workbook { .. } | ReorderItem::Space { .. } | ReorderItem::Project { .. } => {
-                    this.reorder_cancel(window, cx)
-                }
+                ReorderItem::Space { .. } | ReorderItem::Project { .. } => this.reorder_cancel(window, cx),
             }));
         self.bars.tracked(
             "repos",
@@ -9106,7 +9082,7 @@ impl Workspace {
             if !shown.iter().any(|(_, space)| space.of == *of))
         });
         // The one name typed in an item on the top row, drawn once.
-        let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { top: true, .. }));
+        let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
@@ -9256,7 +9232,7 @@ impl Workspace {
             };
             let renaming = book.is_some_and(|id| {
                 matches!(&self.model.mark_input,
-                    Some(MarkInput::Workbook { workbook, tab: None, top: true, .. }) if *workbook == id)
+                    Some(MarkInput::Workbook { workbook, tab: None, .. }) if *workbook == id)
             });
             let dragged = reorder::DraggedItem { item: ReorderItem::Space { of: of.clone() }, place };
             let bar = bar.filter(|(at, _)| *at == place).map(|(_, after)| reorder::bar(&self.controls, true, after));
@@ -9450,9 +9426,7 @@ impl Workspace {
                     )
                     .on_drop(cx.listener(|this, dragged: &reorder::DraggedItem, window, cx| match dragged.item {
                         ReorderItem::Space { .. } => this.reorder_released(dragged, window, cx),
-                        ReorderItem::Workbook { .. } | ReorderItem::Repo { .. } | ReorderItem::Project { .. } => {
-                            this.reorder_cancel(window, cx)
-                        }
+                        ReorderItem::Repo { .. } | ReorderItem::Project { .. } => this.reorder_cancel(window, cx),
                     })),
             )
             .children(more)
@@ -10574,7 +10548,6 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
             .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkbook, window, cx| this.save_workbook(window, cx)))
-            .on_action(cx.listener(|this, _: &AddTabToWorkbook, window, cx| this.pick_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAllWorkbook, window, cx| this.save_all_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &KeepWorkbook, window, cx| this.keep_workspace(window, cx)))
             .on_action(cx.listener(|this, _: &AddToRepos, window, cx| this.add_focused_folder(window, cx)))
