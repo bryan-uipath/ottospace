@@ -1975,7 +1975,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply") return value;
   if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }

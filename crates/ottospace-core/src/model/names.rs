@@ -279,7 +279,7 @@ impl Model {
         let chat = self.shown_draft_chat().filter(|chat| chat.subject == Subject::Task(id))?;
         let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
         let free = chat.transcript.cards.is_empty() && !chat.deny && !btw && !self.edits(&chat.subject);
-        let empty = chat.draft.text().is_empty() && chat.queued.is_none();
+        let empty = chat.draft.text().is_empty() && chat.images.is_empty() && chat.queued.is_none();
         self.brief(id).filter(|_| free && empty)?.suggestion()
     }
 
@@ -287,16 +287,19 @@ impl Model {
     /// choice. Else `None`: the key does what it did.
     pub fn suggestion_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
         use crate::summary::{Act, Suggestion};
+        let tab = key == "tab" && mods == crate::keys::Mods::default();
+        let alt = crate::keys::Mods { alt: true, ..Default::default() };
+        let digit = key.parse::<usize>().ok().filter(|n| key.len() == 1 && *n > 0 && mods == alt);
+        // Any other key: no brief looked up.
+        if !tab && digit.is_none() {
+            return None;
+        }
         let id = self.shown_draft_chat()?.subject.task()?;
         let take = |which| Some(Action::Brief { id, does: Act::Take(which) });
-        let only_alt = mods.alt && !mods.cmd && !mods.ctrl && !mods.shift;
-        let digit = key.parse::<usize>().ok().filter(|n| key.len() == 1 && *n >= 1);
         match self.suggestion(id)? {
-            Suggestion::Reply(_) if key == "tab" && !mods.cmd && !mods.ctrl && !mods.alt && !mods.shift => take(None),
-            Suggestion::Choices(choices, _) if only_alt => {
-                digit.filter(|n| *n <= choices.len()).and_then(|n| take(Some(n - 1)))
-            }
-            _ => None,
+            Suggestion::Reply(_) if tab => take(None),
+            Suggestion::Choices(choices, _) => digit.filter(|n| *n <= choices.len()).and_then(|n| take(Some(n - 1))),
+            Suggestion::Reply(_) => None,
         }
     }
 
@@ -780,6 +783,11 @@ mod tests {
         m.talk_edit(crate::edit::Edit::SelectAll);
         m.talk_edit(crate::edit::Edit::Cut);
         assert!(m.suggestion(id).is_some());
+        // An image pasted alone is a draft too.
+        let image = crate::tasks::Pasted::new("0123456789abcdef", "png");
+        m.chat_mut(&crate::talk::Subject::Task(id)).map(|chat| chat.images.extend(image));
+        assert_eq!(m.suggestion(id), None, "over an image");
+        m.chat_mut(&crate::talk::Subject::Task(id)).map(|chat| chat.images.clear());
         said(&mut m, id, "Merged. Anything else?");
         assert_eq!(m.suggestion(id), None, "stale");
     }

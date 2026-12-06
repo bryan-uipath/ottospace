@@ -23360,7 +23360,11 @@ fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_optio
     otto.user_click(middle(otto.control("talk:brief-toggle")));
     otto.user_click(middle(otto.control("talk:brief-refresh")));
     suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
-    assert_eq!(chat(&otto.user_key("tab"))["draft_chars"], 0, "⇥ is not a choice's");
+    // ⇥ is the field's as before, never a choice.
+    let tabbed = chat(&otto.user_key("tab"))["draft_chars"].clone();
+    assert!(tabbed != 0 && tabbed != "Close it on focus".len(), "⇥ took a choice: {tabbed}");
+    otto.user_key("cmd-a backspace");
+    suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
     assert_eq!(chat(&otto.user_key("alt-2"))["draft_chars"], "Both".len());
     otto.user_key("cmd-a backspace");
     suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
@@ -23370,6 +23374,13 @@ fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_optio
     let chose = now(&otto);
     assert_eq!(chat(&chose)["draft_chars"], "Close it on focus".len());
     assert!(!chose.to_string().contains("Close it on focus"), "its words in the state");
+    // A chip's sneak label, typed by the user, is its click.
+    otto.user_key("cmd-a backspace");
+    suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:suggest:2").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    let typed = otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
+    assert_eq!(chat(&typed)["draft_chars"], "Keep the first frame".len());
 }
 
 #[test]

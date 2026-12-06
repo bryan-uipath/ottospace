@@ -818,7 +818,8 @@ impl Workspace {
         }
         let key = what;
         // Typing goes to the composer: the keys are no longer the transcript's.
-        if matches!(key, Key::Field | Key::Newline | Key::Act(Action::BtwOpen))
+        let took = matches!(key, Key::Act(Action::Brief { does: summary::Act::Take(_), .. }));
+        if (took || matches!(key, Key::Field | Key::Newline | Key::Act(Action::BtwOpen)))
             && let Some(look) = self.drawer.looks.get_mut(&subject)
         {
             look.select.keys = false;

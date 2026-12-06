@@ -572,7 +572,8 @@ impl Element for FieldElement {
         // Only its first `rows` lines are shaped: each is a row at least.
         let text_style = window.text_style();
         let (font, font_size) = (text_style.font(), text_style.font_size.to_pixels(window.rem_size()));
-        let text = if self.text.is_empty() { &self.placeholder } else { &self.text };
+        let empty = self.text.is_empty();
+        let text = if empty { &self.placeholder } else { &self.text };
         let cap = self.rows;
         let head: SharedString = text.split_inclusive('\n').take(cap).collect::<String>().into();
         let measure = move |known: gpui::Size<Option<Pixels>>,
@@ -591,6 +592,8 @@ impl Element for FieldElement {
                 underline: None,
                 strikethrough: None,
             };
+            // A placeholder is painted right of the caret (`paint_rows`): measured at that width.
+            let width = width.map(|width| width - px(if empty { PLACEHOLDER_GAP } else { 0. }));
             let lines = wrapped(&head, font_size, &[run], width, window);
             let rows = lines.iter().map(|(_, line)| line.wrap_boundaries.len() + 1).sum::<usize>();
             size(width.unwrap_or(px(0.)), line_height * rows.clamp(1, cap) as f32)

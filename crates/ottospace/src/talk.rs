@@ -427,6 +427,9 @@ impl Workspace {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
+            ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
+            }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())

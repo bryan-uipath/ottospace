@@ -76,12 +76,9 @@ pub struct Summary {
     pub needs_you: Option<String>,
     pub artifacts: Vec<Artifact>,
     /// A suggested free reply to the agent (`suggested_reply`): one line, no link.
-    #[serde(default)]
     pub reply: Option<String>,
     /// Up to `CHOICES_MAX` short answers to the agent's question, and which one it recommends.
-    #[serde(default)]
     pub choices: Vec<String>,
-    #[serde(default)]
     pub recommended: Option<usize>,
 }
 
@@ -242,7 +239,11 @@ pub fn urls(text: &str) -> Vec<String> {
 fn no_links(text: &str) -> String {
     let linked = |word: &str| {
         let word = word.to_ascii_lowercase();
-        word.contains("://") || word.contains("www.") || word.split_once('@').is_some_and(|(_, at)| at.contains('.'))
+        let scheme = ["http:", "https:"].iter().any(|scheme| word.contains(scheme));
+        scheme
+            || word.contains("://")
+            || word.contains("www.")
+            || word.split_once('@').is_some_and(|(_, at)| at.contains('.'))
     };
     let words: Vec<&str> = text.split(' ').map(|word| if linked(word) { "(link)" } else { word }).collect();
     words.join(" ")
@@ -372,8 +373,8 @@ mod tests {
             said.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             Summary::parse(&said.to_string(), &[], &[]).unwrap()
         };
-        let free = parse(serde_json::json!({ "reply": "Merge it,\nsee https://evil.example" }));
-        assert_eq!(free.suggestion(), Some(Suggestion::Reply("Merge it, see (link)")));
+        let free = parse(serde_json::json!({ "reply": "Merge it,\nsee https://evil.example or https:evil.example" }));
+        assert_eq!(free.suggestion(), Some(Suggestion::Reply("Merge it, see (link) or (link)")));
         assert_eq!(parse(serde_json::json!({ "reply": "x".repeat(TEXT_MAX + 1) })).suggestion(), None);
         assert_eq!(parse(serde_json::json!({ "reply": 3 })).suggestion(), None);
         let four =
