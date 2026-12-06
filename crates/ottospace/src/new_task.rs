@@ -819,9 +819,7 @@ impl Workspace {
 
     /// The centred box's body: its line, or with tabs in panes (no drawer) the editor while ⌃G has it.
     fn centred_body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let compose =
-            self.model.editing.as_ref().is_some_and(|e| e.target == ottospace_core::model::editor::Target::Compose);
-        if self.model.editor_shown() && compose {
+        if self.model.edits_compose() {
             return div().h(px(360.)).flex().flex_col().child(self.editor_body(cx)).into_any_element();
         }
         self.new_task_body(cx).into_any_element()

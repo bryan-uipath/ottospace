@@ -604,27 +604,23 @@ impl Model {
         let run = self.decisions.take();
         let (from, task) = (run.as_ref().and_then(|run| run.from), run.and_then(|run| run.task));
         // A pane the person added stays on show, its tab a workspace's now: nothing moves under them.
-        // The card's conversation beside it (tabs in panes) is no pane the person added: it closes, the talk kept.
-        let talks: Vec<PaneId> = self.tabs.iter().position(|t| t.space == Owner::Decisions).map_or(Vec::new(), |at| {
-            let panes = self.tab_panes().get(at).cloned().unwrap_or_default();
-            let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
-            self.with_stacked(panes).into_iter().filter(talk).collect()
-        });
-        let kept = self.talk.clone();
-        for id in talks {
-            self.close_pane(id, effects);
-        }
-        self.talk = kept;
+        // The card's conversation beside it (tabs in panes) is no pane the person added: it closes,
+        // and open, it goes on in its task's workspace, as one typed to does.
+        let talks =
+            self.tabs.iter().position(|t| t.space == Owner::Decisions).map_or(Vec::new(), |at| self.talk_panes_of(at));
+        let talked = self.talk.as_ref().filter(|talk| talk.open && !talks.is_empty()).map(|talk| talk.task.clone());
+        self.close_talk_panes(talks, effects);
         let card = |id: &PaneId| self.pane(*id).is_some_and(|p| p.kind == Kind::Decision);
         let at = self.tabs.iter().position(|t| t.space == Owner::Decisions);
         let added =
             at.and_then(|at| self.tab_panes().get(at).cloned()).is_some_and(|panes| panes.iter().any(|id| !card(id)));
         // The person types to the card's agent in the drawer: they go on, in its task's workspace.
-        let typing = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
+        let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        let typing = self.talk.as_ref().filter(|_| keys).map(|talk| talk.task.clone()).or(talked);
         if let Some(subject) = typing.filter(|_| self.tabs[self.active].space == Owner::Decisions && !added) {
             self.open_space(self.subject_space(&subject), effects);
             if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == subject) {
-                talk.keys = true;
+                (talk.open, talk.keys) = (true, keys);
             }
         }
         if self.tabs[self.active].space == Owner::Decisions && !added {
@@ -791,7 +787,11 @@ impl Model {
         let Some(tab) = self.tab_of(pane) else { return };
         let at = self.tabs.iter().position(|t| t.id == tab);
         let added: Vec<PaneId> = match at.and_then(|at| self.tab_panes().get(at).cloned()) {
-            Some(panes) => panes.into_iter().filter(|id| *id != pane).collect(),
+            // Not the card's conversation (tabs in panes): it is the next card's (`settle_card_talk`).
+            Some(panes) => {
+                let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
+                panes.into_iter().filter(|id| *id != pane && !talk(id)).collect()
+            }
             None => Vec::new(),
         };
         for id in added {
@@ -1056,37 +1056,63 @@ mod tests {
     }
 
     /// Tabs in panes: Decisions opens on its card alone; ⌘L splits the card's conversation
-    /// beside it, never behind it; Decisions' end closes it, the talk going on in its workspace.
+    /// beside it, never behind it, the keys in it. An answer, skip or later leaves it, the next
+    /// card's; Decisions' end closes it, the talk going on in its task's workspace, not where
+    /// Decisions was opened from.
     #[test]
     fn with_tabs_in_panes_the_cards_conversation_splits_beside_the_card() {
         let (mut m, ..) = two();
         m.update(Action::SetFeatures {
             features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
         });
-        let talks = |m: &Model| {
-            let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
-            shown
-                .into_iter()
-                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. })))
-                .count()
+        let talks = |m: &Model| m.talk_panes_of(m.active);
+        let subject = |m: &Model, id: PaneId| match m.pane(id).map(|p| &p.kind) {
+            Some(Kind::Conversation { subject }) => Some(subject.clone()),
+            _ => None,
         };
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::DecisionsOpen);
-        let card = m.decisions.as_ref().map(|run| run.pane);
-        assert_eq!((talks(&m), m.focused), (0, card), "the card alone");
+        let card = m.decisions.as_ref().map(|run| run.pane).unwrap_or_default();
+        assert_eq!((talks(&m), m.focused), (vec![], Some(card)), "the card alone");
         m.update(Action::TalkKeys { on: true });
         let leaves = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
-        assert_eq!((leaves.len(), talks(&m), leaves.first().copied()), (2, 1, card), "beside the card");
-        assert!(m.stack_of(card.unwrap_or_default()).is_none(), "not behind it");
-        // Esc on the card ends Decisions: the conversation goes on in its task's workspace.
-        if let Some(card) = card {
-            m.update(Action::Focus { pane: card });
-        }
-        let task = m.decision_card().map(|(task, _)| Subject::Task(task));
+        let pane = talks(&m).first().copied().unwrap_or_default();
+        assert_eq!((leaves, m.mode()), (vec![card, pane], crate::model::Mode::Talk), "beside the card, the keys in it");
+        assert!(m.stack_of(card).is_none(), "not behind it");
+        // The person's skip: the same pane, the next card's.
+        m.update(Action::Focus { pane: card });
+        let (first, ticket) = m.decision_card().unwrap_or_default();
+        m.update(Action::DecisionsSkip { task: first, ticket });
+        let next = m.decision_card().map(|(task, _)| Subject::Task(task));
+        assert_ne!(next, Some(Subject::Task(first)));
+        assert_eq!((talks(&m), subject(&m, pane)), (vec![pane], next.clone()), "the next card's");
+        // Esc on the card ends Decisions: the conversation goes on in its task's workspace, not Home.
+        m.update(Action::Focus { pane: card });
         m.update(Action::DecisionsClose);
         assert!(m.decisions.is_none() && !on_show(&m));
-        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), task);
-        assert_eq!(talks(&m), 1, "in its workspace");
+        assert_ne!(*m.space(), Owner::Home);
+        assert_eq!(m.talk.as_ref().map(|talk| (talk.task.clone(), talk.open)), next.map(|s| (s, true)));
+        assert_eq!(talks(&m).len(), 1, "in its workspace");
         assert!(m.panes.iter().all(|p| p.kind != Kind::Decision));
+    }
+
+    /// Tabs in panes: the card's task deleted while its conversation is open beside it: the pane
+    /// is the next card's, no empty place left beside the card.
+    #[test]
+    fn with_tabs_in_panes_a_deleted_cards_conversation_is_the_next_cards() {
+        let (mut m, ..) = two();
+        m.update(Action::SetFeatures {
+            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
+        });
+        m.update(Action::DecisionsOpen);
+        m.update(Action::TalkKeys { on: true });
+        let (first, _) = m.decision_card().unwrap_or_default();
+        m.tasks.list.retain(|task| task.id != first);
+        m.update(Action::Tick { now: 3_000 }.sent_by(Origin::System));
+        let kinds: Vec<Kind> =
+            m.with_stacked(m.leaves_of(m.active)).iter().filter_map(|id| m.pane(*id).map(|p| p.kind.clone())).collect();
+        assert!(kinds.iter().all(|kind| *kind != Kind::Empty), "{kinds:?}");
+        assert!(m.talk_panes_of(m.active).len() <= 1, "{kinds:?}");
     }
 
     #[test]
