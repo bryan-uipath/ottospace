@@ -1148,6 +1148,9 @@ impl Model {
             self.workbooks.bind(id, None);
             Owner::Workbook { id }
         };
+        // Tabs in panes: its saved tabs fold into one space, so one of them opens all; else a later
+        // one's click finds the space open and builds nothing (saved with the flag off).
+        let tab = tab.filter(|_| !self.features.on(crate::features::Feature::PaneTabs));
         let places: Vec<usize> = match tab {
             Some(at) if at < book.tabs.len() => vec![at],
             Some(_) => return,
@@ -2314,6 +2317,27 @@ mod tests {
         assert_eq!(m.workbook_add_refusal(1), Some(full));
         m.update(Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: Vec::new() });
         assert_eq!(m.workbooks.list[0].tabs.len(), MAX_TABS);
+    }
+
+    /// Saved with the flag off, its two tabs open as one space with tabs in panes: a tab's row
+    /// builds both, folded, so the other's is there too.
+    #[test]
+    fn with_tabs_in_panes_one_saved_tabs_open_builds_them_all() {
+        let mut m = two_tabs();
+        m.update(Action::CloseTab { index: Some(1) });
+        m.update(Action::CloseTab { index: Some(0) });
+        let cwds = |m: &Model| {
+            let mut cwds: Vec<String> = m.panes.iter().filter_map(|p| p.cwd.clone()).collect();
+            cwds.sort();
+            cwds
+        };
+        assert!(!cwds(&m).contains(&"/logs".to_string()), "closed: {:?}", cwds(&m));
+        m.update(Action::SetFeatures {
+            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
+        });
+        m.update(Action::WorkbookOpen { workbook: 1, tab: Some(0), home: None });
+        let shown = cwds(&m);
+        assert!(["/code/app", "/logs"].iter().all(|dir| shown.contains(&dir.to_string())), "{shown:?}");
     }
 
     #[test]
