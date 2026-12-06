@@ -1171,6 +1171,15 @@ export interface TaskRow {
   more: number;
   /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
   needs: boolean;
+  /** The fold row under it: its routine's open runs past five (`and 3 more`); `open`, unfolded. Absent on any other row. */
+  fold?: RunFold;
+}
+
+/** A routine's open runs past the five listed, as the row after its last shown run says them. */
+export interface RunFold {
+  routine: string;
+  more: number;
+  open: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */

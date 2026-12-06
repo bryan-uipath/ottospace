@@ -13,6 +13,8 @@ pub enum ListRow {
     /// A group's folder over the repositories it holds, by path. Opening it folds or unfolds them.
     RepoGroup(String),
     Task(TaskId),
+    /// The fold row of a routine's open runs past the cap, by the routine's name. Opening it folds or unfolds them.
+    RunFold(String),
     /// A heading of the Tasks section. Opening it folds or unfolds it.
     Heading(Heading),
     /// A project of the Project view (`None`: no project), and its "Done" line. Opening one folds or unfolds it.

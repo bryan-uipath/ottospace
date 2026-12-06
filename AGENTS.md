@@ -575,7 +575,8 @@ Design note: `docs/ai/attention/plan.md`.
   A stacked pull request lands after its base, retargeted to `main`. A conflict it may resolve is
   trivial: one side adds what the other left alone (keep both), a union that is plain, or a name the
   base added that the pull request retires; it builds what it touched, pushes the merge (never a
-  force-push) and notes each resolution in the body. On red, or any other conflict, it removes the
+  force-push) and notes each resolution in the body. A title `pr-title.yml` fails it rewrites as
+  `type(area): summary`, keeping its words. On red, or any other conflict, it removes the
   label and says why in a comment, never fixing code. A pull request no lander has taken, or one a
   lander sent back, is its author's to validate and merge, as above: the author removes the label
   first.

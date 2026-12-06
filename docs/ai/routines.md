@@ -64,7 +64,8 @@ Slices, each behind the `routines` flag, each shippable:
 | 4a. Verdicts | Built | |
 | 4b-1. Reports opened: Markdown in a viewer, HTML in the browser | Built | |
 | 4b-2. Incident keys, a higher level back | Built | |
-| 4b-3. Five-open cap; HTML in a web pane | Planned | |
+| 4b-3a. Five open runs listed, the rest folded | Built | |
+| 4b-3b. HTML reports in a web pane | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -202,9 +203,16 @@ Known gaps, none blocking:
 | Cleared | `normal` on the key: every open run on it done too, but one the user is at work in (its agent runs, or a start or resume is on its way) |
 | Later turns | A turn that wrote no verdict file (a reply to the user) keeps the run's verdict and key; only a run with none yet is `unassessed` |
 
-### Next: slice 4b-3
+**Slice 4b-3a: five open runs listed.**
 
-- At most five open a routine, the rest folded into one "and N more" row.
+| Rule | As built |
+|---|---|
+| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs past the fifth under one heading (Needs you or Running; in the Project view, one project), not snoozed (put away is out of the inbox), are not listed (`Model::run_folds`): a group folded hides its runs and their fold row together. A view rule: no task changes. Routines off: none folded |
+| Fold row | `TaskRow::fold` (`RunFold { routine, more, open }`) on the last shown run: `made-up-ci · and 3 more`. ↵ on it (`ListRow::RunFold`), a click, or its sneak label `run-fold:<routine>`: `Action::RoutineFold { name }` unfolds in place (`Model::runs_unfolded`, not kept between runs), the row then after the last run, `show five`; again folds back |
+| Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a run folded in the view on show: finish a shown run and the next takes its place. A question card of a folded run is still Decisions' (⌘J with cards waiting): the fold hides a row, never a question |
+
+### Next: slice 4b-3b
+
 - HTML reports in a web pane under a `reports` profile with no logins, only the run's own checked
   path; the browser stays for a build without web panes.
 

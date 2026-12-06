@@ -464,6 +464,7 @@ impl Workspace {
                 self.click_project(project, kind == "project-done", window, cx);
                 None
             }
+            ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);
