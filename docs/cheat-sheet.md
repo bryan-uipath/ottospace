@@ -48,11 +48,12 @@ ottospace            # opens on the Repos list
 | Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the task on show) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
-| Switch task or workspace (top row) | ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
-| Go to Home (the house, first on the top row) | ⌘⌃1, or Go to Home in the palette |
-| Switch what the drawer shows | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
+| Switch task or workspace | ⌘P, or its row in Tasks. With `pane_tabs` off, the top row: ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
+| Go to Home (the house, first on the top row) | Click it, or Go to Home in the palette; ⌘⌃1 with `pane_tabs` off |
+| Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: its title, repository › worktree, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
+| Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
 | New workspace | + on the top row |
-| Hide the task on show (a workspace: close it) | ⌘⌃W, or its × on the top row. A task's row in Tasks, or go-to (⌘P), opens it again |
+| Hide the task on show (a workspace: close it) | ⌘⌃W, or (`pane_tabs` off) its × on the top row. A task's row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
 | Every tab of the workspace at once, as tiles | ⌘⇧\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |

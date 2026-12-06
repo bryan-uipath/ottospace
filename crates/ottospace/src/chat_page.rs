@@ -150,8 +150,8 @@ impl Workspace {
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
             (item.id, bytes, state.map(|state| state as u8), streaming, opened).hash(&mut hasher);
         }
-        let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone()));
-        let verb = turn.as_ref().map(|(since, tool)| {
+        let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
+        let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
         (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone())).hash(&mut hasher);

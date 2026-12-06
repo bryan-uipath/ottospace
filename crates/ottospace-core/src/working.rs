@@ -50,9 +50,46 @@ pub fn line(tool: Option<&str>, since: u64, now: u64, calm: bool) -> String {
     }
 }
 
+/// A token count as Claude Code says it: `999`, `1.2k`, `12k`, `1.2M`. Rounded down: never more
+/// than was spent.
+pub fn tokens(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..10_000 => format!("{}.{}k", n / 1_000, n % 1_000 / 100),
+        10_000..1_000_000 => format!("{}k", n / 1_000),
+        1_000_000..10_000_000 => format!("{}.{}M", n / 1_000_000, n % 1_000_000 / 100_000),
+        _ => format!("{}M", n / 1_000_000),
+    }
+}
+
+/// The working line's clock for a turn begun at `since`: `(0:58)`, with its output tokens once
+/// counted: `(0:58 · ↓ 4.2k tokens)`.
+pub fn clock(since: u64, now: u64, tokens: Option<u64>) -> String {
+    let time = crate::activity::clock(now.saturating_sub(since));
+    match tokens {
+        Some(n) => format!("({time} · ↓ {} tokens)", self::tokens(n)),
+        None => format!("({time})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_read_as_claude_codes_rounded_down() {
+        let said = [0, 999, 1_000, 1_299, 4_250, 9_999, 10_000, 12_900, 999_999, 1_250_000, 12_000_000].map(tokens);
+        assert_eq!(said, ["0", "999", "1.0k", "1.2k", "4.2k", "9.9k", "10k", "12k", "999k", "1.2M", "12M"]);
+    }
+
+    #[test]
+    fn the_clock_says_its_tokens_once_counted() {
+        assert_eq!(clock(0, 58_900, None), "(0:58)");
+        assert_eq!(clock(0, 58_900, Some(4_200)), "(0:58 · ↓ 4.2k tokens)");
+        assert_eq!(clock(10_000, 0, Some(3)), "(0:00 · ↓ 3 tokens)", "a clock behind starts at none");
+        assert_eq!(clock(0, 610_000, Some(0)), "(10:10 · ↓ 0 tokens)");
+        assert_eq!(clock(0, 3_720_000, None), "(1h02)", "the dial's clock from an hour");
+    }
 
     #[test]
     fn the_verb_is_the_turns_own_then_turns_every_few_seconds() {

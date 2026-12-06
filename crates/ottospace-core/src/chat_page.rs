@@ -105,12 +105,13 @@ pub struct CallRow {
     pub output: Option<String>,
 }
 
-/// The thinking line: what it says (`working::line`), and how long the turn has run, which the
-/// page counts on from.
+/// The thinking line: what it says (`working::line`), how long the turn has run (the page counts
+/// on from there) and its output tokens once counted (`↓ 2.1k tokens`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
+    pub tokens: Option<String>,
 }
 
 /// What `view` reads besides the transcript: the shell's look (rows and groups the user opened),
@@ -163,6 +164,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
     let working = t.turn.as_ref().map(|turn| Working {
         label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
         elapsed_ms: look.now.saturating_sub(turn.since),
+        tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
     });
     View { dropped: t.dropped, rows, working, still: look.still }
 }
@@ -420,7 +422,10 @@ mod tests {
         let view = view(&t, &look(&|_| false, &|_| false));
         assert_eq!(kinds(&view), ["say", "group", "say", "call"]);
         let Row::Group { title, count, done, failed, running, open, calls, .. } = &view.rows[1] else { panic!() };
-        assert_eq!((title.as_deref(), *count, *done, *failed, *running, *open), (Some("List it"), 2, 1, 1, false, false));
+        assert_eq!(
+            (title.as_deref(), *count, *done, *failed, *running, *open),
+            (Some("List it"), 2, 1, 1, false, false)
+        );
         assert!(calls.is_empty(), "a closed group sends no rows");
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
@@ -453,14 +458,15 @@ mod tests {
     #[test]
     fn the_working_line_is_the_turns_label_and_how_long_it_ran() {
         let mut t = transcript();
-        t.turn = Some(Turn { since: 1_000, tool: None });
+        t.turn = Some(Turn { since: 1_000, tool: None, tokens: None });
         let view = view(&t, &look(&|_| false, &|_| false));
         let working = view.working.expect("a turn runs");
-        assert_eq!(working.elapsed_ms, 60_000);
+        assert_eq!((working.elapsed_ms, working.tokens), (60_000, None));
         assert!(crate::working::VERBS.contains(&working.label.as_str()));
-        t.turn = Some(Turn { since: 1_000, tool: Some("cargo test".into()) });
+        t.turn = Some(Turn { since: 1_000, tool: Some("cargo test".into()), tokens: Some(2_150) });
         let view = super::view(&t, &look(&|_| false, &|_| false));
-        assert_eq!(view.working.map(|w| w.label), Some("Working · cargo test".into()));
+        let working = view.working.map(|w| (w.label, w.tokens));
+        assert_eq!(working, Some(("Working · cargo test".into(), Some("↓ 2.1k tokens".into()))));
     }
 
     #[test]

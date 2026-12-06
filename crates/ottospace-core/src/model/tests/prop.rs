@@ -389,7 +389,12 @@ impl Gen<'_> {
                     Outcome::Failed { kind: "error".into() },
                 ]),
             },
-            10 => Said::Usage { context: Some(10), window: None, cost_micro_usd: None },
+            10 => Said::Usage {
+                context: Some(10),
+                window: None,
+                cost_micro_usd: None,
+                output: Some(self.rng.below(5000) as u64),
+            },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
@@ -8157,9 +8162,9 @@ fn event_code(event: &Said) -> String {
             "Said::AutoDenied {{ tool: {tool:?}.into(), label: {label:?}.into(), reason: {reason:?}.into(), detail: {} }}",
             text(detail)
         ),
-        Said::Usage { context, window, cost_micro_usd } => {
-            format!("Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?} }}")
-        }
+        Said::Usage { context, window, cost_micro_usd, output } => format!(
+            "Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?}, output: {output:?} }}"
+        ),
         Said::Compaction => "Said::Compaction".into(),
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
