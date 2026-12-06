@@ -11,6 +11,8 @@ export interface NativeChat {
   transcript: {
     /** Each entry by kind: `user`, `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
+    /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, and `expanded`: the user opened it. Never its title. */
+    groups: { at: number; entries: number; calls: number; running: number; failed: number; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
     /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
