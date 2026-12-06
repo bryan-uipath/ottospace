@@ -1577,6 +1577,7 @@ impl Workspace {
             Some(title) => (title.clone(), Some(calls)),
             None => (calls, None),
         };
+        let chevron = if group.open { "icons/codicons/chevron-down.svg" } else { "icons/codicons/chevron-right.svg" };
         let dots = |n, color| div().text_color(rgb(color)).child(ottospace_core::transcript::dots(n));
         let meter = div()
             .flex()
@@ -1601,7 +1602,7 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(self.controls.mark(control))
-            .child(div().flex_none().w(px(12.)).text_sm().child(if group.open { "▾" } else { "▸" }))
+            .child(gpui::svg().path(chevron).flex_none().size(px(14.)).text_color(rgb(theme::MUTED)))
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(rgb(theme::TEXT)).child(title))
             .child(div().flex().flex_none().items_center().gap(px(10.)).child(meter).children(meta).children(failures))
             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
