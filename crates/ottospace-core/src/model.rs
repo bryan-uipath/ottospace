@@ -97,6 +97,9 @@ pub enum Kind {
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
     /// (`settle_talk_pane`).
     Conversation { subject: Subject },
+    /// The accessibility inspector on pane `of` (`pane_tabs`), beside it. Never made from an
+    /// action's kind: the inspector's opening makes it (`settle_inspector_pane`).
+    Inspector { of: PaneId },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -2969,6 +2972,7 @@ impl Action {
                     | Kind::WebTools { .. }
                     | Kind::Page { .. }
                     | Kind::Conversation { .. }
+                    | Kind::Inspector { .. }
             )
         )
     }
@@ -4834,6 +4838,7 @@ pub mod decisions;
 pub mod displays;
 mod filed;
 pub mod focus;
+pub mod inspector_pane;
 pub mod rail;
 pub mod spaces;
 pub mod stacks;
@@ -6871,13 +6876,17 @@ impl Model {
         }
         // The inspector's filter gives the keyboard back on the user's other moves.
         // ← and → leave it by the zones (`zones`), which know it had the keyboard.
-        let own_filter = matches!(
-            action,
-            Action::InspectorFilter { .. }
-                | Action::InspectorMove { .. }
-                | Action::FocusDir { dir: Dir::Left | Dir::Right }
-        ) || (matches!(action, Action::FieldEdit { .. })
-            && self.field().is_some_and(|(of, _)| of == "inspector"));
+        // In its pane (`pane_tabs`), a row's click or fold keeps the filter: the pane is focused.
+        let in_pane =
+            self.tools_left() && matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
+        let own_filter = in_pane
+            || matches!(
+                action,
+                Action::InspectorFilter { .. }
+                    | Action::InspectorMove { .. }
+                    | Action::FocusDir { dir: Dir::Left | Dir::Right }
+            )
+            || (matches!(action, Action::FieldEdit { .. }) && self.field().is_some_and(|(of, _)| of == "inspector"));
         if let Some(inspector) = self.inspector.as_mut().filter(|_| user && !own_filter) {
             inspector.filtering = false;
         }
@@ -7105,7 +7114,8 @@ impl Model {
             }
         }
         let view = self.drawer_view();
-        if !inspecting && view != drawer && view.shows() {
+        // In a pane of its own (`pane_tabs`), the drawer's view leaves it be.
+        if !inspecting && view != drawer && view.shows() && !self.features.on(Feature::PaneTabs) {
             self.inspector = None;
         }
         self.by_user = false;
@@ -7137,6 +7147,7 @@ impl Model {
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.live.is_some()) {
             inspector.filtering = false;
         }
+        self.settle_inspector_pane(&mut effects);
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
@@ -8414,7 +8425,8 @@ impl Model {
                 self.palette_closed(effects);
             }
             Action::InspectorOpen { pane, app } => {
-                if self.pane(pane).is_some() {
+                // An inspector's own pane reads no window.
+                if self.pane(pane).is_some_and(|p| !matches!(p.kind, Kind::Inspector { .. })) {
                     self.inspector = Some(Inspector::new(pane, &app));
                     // The drawer it covers keeps its state, but not the keyboard.
                     if self.talk.as_ref().is_some_and(|talk| talk.keys) {
@@ -10244,7 +10256,8 @@ impl Model {
                 | Kind::Web { .. }
                 | Kind::WebTools { .. }
                 | Kind::Page { .. }
-                | Kind::Conversation { .. } => {}
+                | Kind::Conversation { .. }
+                | Kind::Inspector { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -12636,6 +12649,7 @@ impl Model {
             Kind::WebTools { .. } => Some("a page's DevTools"),
             Kind::Page { .. } => Some("a page"),
             Kind::Conversation { .. } => Some("a conversation"),
+            Kind::Inspector { .. } => Some("the accessibility inspector"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -13200,6 +13214,9 @@ impl Model {
         self.slots.remove(&id);
         self.edited.retain(|pane| *pane != id);
         self.talk_pane_closed(&closed.kind);
+        if matches!(closed.kind, Kind::Inspector { .. }) {
+            self.inspector = None;
+        }
         if let (true, Kind::App { window, .. }) = (closed.owned, &closed.kind) {
             effects.push(Effect::CloseWindow { pane: id, window: *window });
         }
@@ -13230,6 +13247,16 @@ impl Model {
         }
         self.focused = Some(id);
         self.talk_pane_focused(id, effects);
+        // The user's focus on the inspector's pane: its rows take the keys; on another, they go.
+        let inspecting = matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Inspector { .. }));
+        let in_panes = self.tools_left();
+        if let Some(inspector) = self.inspector.as_mut() {
+            if self.by_user && inspecting {
+                inspector.filtering = true;
+            } else if in_panes && !inspecting {
+                inspector.filtering = false;
+            }
+        }
     }
 
     pub(crate) fn leave_visual(&mut self, effects: &mut Vec<Effect>) {

@@ -940,7 +940,8 @@ impl Model {
             | Kind::Web { .. }
             | Kind::WebTools { .. }
             | Kind::Page { .. }
-            | Kind::Conversation { .. } => RecordKind::Empty,
+            | Kind::Conversation { .. }
+            | Kind::Inspector { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -994,6 +995,9 @@ impl Model {
                 }
                 if let Kind::WebTools { .. } = pane.kind {
                     return Err("a page's DevTools end with its page: nothing to mark".into());
+                }
+                if let Kind::Inspector { .. } = pane.kind {
+                    return Err("the inspector is opened on its app's pane again: nothing to mark".into());
                 }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a

@@ -313,6 +313,8 @@ export type PaneKind =
   | { type: "web" }
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
   | { type: "web_tools"; of: number }
+  /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
+  | { type: "inspector"; of: number }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
   /** A page of ottospace's own: a routine run's HTML report, by its task. */

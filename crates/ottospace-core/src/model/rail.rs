@@ -98,7 +98,8 @@ impl Model {
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
         let listen = self.listen.shown && !self.transcript_left();
         let boxed = self.compose.is_some() || self.welcome_shown();
-        let elsewhere = self.inspector.is_some() || self.bar_draft().is_some();
+        // The inspector in its pane (`tools_left`): not in the drawer.
+        let elsewhere = (self.inspector.is_some() && !self.tools_left()) || self.bar_draft().is_some();
         !(listen || talk || boxed || elsewhere)
     }
 
@@ -144,7 +145,10 @@ impl Model {
         if !self.rail_items_of(self.space()).contains(&item) {
             return;
         }
-        self.inspector = None;
+        // In a pane (`pane_tabs`) the inspector was in no item's place.
+        if !self.tools_left() {
+            self.inspector = None;
+        }
         if self.compose_host() == Some(super::Host::Drawer) {
             self.put_compose_aside();
         }

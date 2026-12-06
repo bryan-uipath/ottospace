@@ -3719,6 +3719,20 @@ fn check(m: &Model) -> Result<(), String> {
         }
     }
     // Tabs in panes: a space has one layout, one top-row tab.
+    // An inspector's pane: one at most, the open inspector's, with tabs in panes alone.
+    let inspecting: Vec<PaneId> = m
+        .panes
+        .iter()
+        .filter_map(|p| match p.kind {
+            Kind::Inspector { of } => Some(of),
+            _ => None,
+        })
+        .collect();
+    let open = m.inspector.as_ref().map(|i| i.pane).filter(|_| m.features.on(crate::features::Feature::PaneTabs));
+    ensure!(
+        inspecting.iter().all(|of| Some(*of) == open) && inspecting.len() <= 1,
+        "inspector panes {inspecting:?}, open {open:?}"
+    );
     if m.features.on(crate::features::Feature::PaneTabs) {
         let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
         let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
@@ -3805,9 +3819,9 @@ fn check(m: &Model) -> Result<(), String> {
         let selected = inspector.selected.as_ref();
         ensure!(selected.is_none() || inspector.selected_node().is_some(), "the inspector selects {selected:?}");
         ensure!(!(inspector.filtering && m.live.is_some()), "the inspector's filter has the keyboard over a live app");
-        // It covers the drawer: nothing there has the keyboard.
-        let covered =
-            m.talk.as_ref().is_some_and(|talk| talk.keys) || m.capture.as_ref().is_some_and(|draft| draft.typing);
+        // In the drawer it covers it: nothing there has the keyboard. In its pane (`pane_tabs`) it covers none.
+        let covered = !m.tools_left()
+            && (m.talk.as_ref().is_some_and(|talk| talk.keys) || m.capture.as_ref().is_some_and(|draft| draft.typing));
         ensure!(!covered, "the drawer under the inspector has the keyboard");
         for row in &rows {
             let shown = format!("{}{}", row.role, row.text);
@@ -11755,6 +11769,130 @@ fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
         Action::TalkStart.sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::User),
         set_features(&[]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The flag turned on with the inspector open in the drawer, then a conversation's keys: under
+/// `pane_tabs` the inspector is a pane and covers no drawer, so the conversation may have them.
+#[test]
+fn seed_267_with_tabs_in_panes_the_inspector_covers_no_conversation() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
+        set_features(&["routines", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The inspector opened on its own pane (`pane_tabs`): an inspector's pane reads no window, so
+/// nothing changes; the open one keeps its pane.
+#[test]
+fn seed_1835_the_inspector_is_not_opened_on_its_own_pane() {
+    replay(&[
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::NewEmptyTab.sent_by(Origin::Socket),
+        Action::InspectorOpen { pane: 2, app: "".into() }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 3, app: "".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The inspector opened before tabs in panes turned on, then a mark on the pane that shows it:
+/// the inspector's pane was marked, a mark for no kind of pane.
+#[test]
+fn seed_231_the_inspectors_pane_is_not_marked() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 1, app: "Fixture".into() }.sent_by(Origin::User),
+        set_features(&["routines", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Pane(Some(2)),
+            name: None,
+            key: None,
+            uid: "".into(),
+            cwds: vec![(1, "relative".into())],
+        }
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The inspector's pane moved to a workspace whose conversation then stacked over it: its rows
+/// kept the keys in a pane off show.
+#[test]
+fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
+        set_features(&["place_box", "ax_mode", "comment_anywhere", "pane_tabs", "skills"]).sent_by(Origin::User),
+        Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

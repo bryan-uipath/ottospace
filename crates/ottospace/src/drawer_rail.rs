@@ -45,7 +45,9 @@ impl Workspace {
 
     /// What the core says is in the drawer's place, `inner` wide: none while it is collapsed.
     pub(crate) fn drawer_body(&self, inner: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let body = self.render_inspector(inner, cx).or_else(|| self.render_draft(cx));
+        // In its pane with tabs in panes (`Kind::Inspector`), not here.
+        let inspector = (!self.model.tools_left()).then(|| self.render_inspector(inner, cx)).flatten();
+        let body = inspector.or_else(|| self.render_draft(cx));
         // Over the left rail, the transcript is not the drawer's (`overlays_drawn`).
         let listen = |cx: &mut Context<Self>| (!self.model.tools_left()).then(|| self.render_listen_view(inner, cx))?;
         body.or_else(|| listen(cx)).or_else(|| self.render_drawer(inner, cx))
