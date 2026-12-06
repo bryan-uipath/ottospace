@@ -237,11 +237,12 @@ never an origin of its own.
      The sections scroll in a short window, the tool stays in view. ⌘⇧R and ⌘⌥] / ⌘⌥[ keep their
      meaning for now: they pick from what the rail held (`rail_items_of`).
 6. The new task's animation.
-   - As built: the step that starts a task's agent anew and puts its conversation in a pane says
-     so (`Effect::TaskFill`). The shell grows the box's ghost (centred, or at an empty place's
-     foot) into that pane as last drawn, over 200 ms (`fly::fill`), its clock starting at the
-     pane's first frame (it ends if the pane closes, or is not drawn in 500 ms); it fades into the conversation under it. A task in a new worktree grows at the ↵ too. Reopening a conversation, or a
-     task started with no box open, grows nothing. `counts.task_fill_frames`.
+   - As built: the step that starts a task's agent anew and puts its conversation in a pane says so
+     (`Effect::TaskFill`). The shell grows the box's ghost (centred, or at an empty place's foot)
+     into that pane as last drawn, over 200 ms (`fly::fill`), its clock starting at the pane's first
+     frame (it ends if the pane closes, or is not drawn in 500 ms); it fades into the conversation
+     under it. A task in a new worktree grows at the ↵ too. Reopening a conversation, or a task
+     started with no box open, grows nothing. `counts.task_fill_frames`.
 7. Flag on by default; the old top-row tabs and drawer deleted.
 
 ## Open questions
