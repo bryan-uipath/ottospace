@@ -14233,6 +14233,118 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `row_fixtures`' turn in a conversation, with `web_conversation` on: launched from `bin`, or this
+/// build's. Its state's chat once the turn ended, and its root to remove.
+fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf) {
+    let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
+    let repo = root.join("repos/app");
+    let extra: &[(&str, &str)] = if web { &[("OTTOSPACE_E2E_WEB", "1")] } else { &[] };
+    let (root, _, env) =
+        native_setup(name, &row_fixtures(&repo), &[&[("OTTOSPACE_FEATURES", "web_conversation")], extra].concat());
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let env = [&[("OTTOSPACE_SHELL", "/bin/sh")], env.as_slice()].concat();
+    let otto = match bin {
+        Some(bin) => launch_web(bin, name, &env),
+        None => Otto::launch_with(name, &env),
+    };
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let chat = otto.wait_for("the turn's end", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        let shell = chat["transcript"]["entries"].as_array()?.iter().any(|e| e["tool"] == "Bash");
+        (chat["transcript"]["turn"].is_null() && shell).then_some(chat)
+    });
+    (otto, chat, root)
+}
+
+/// The web bundle's binary `bin` (`OTTOSPACE_E2E_WEB_BIN`), launched as `Otto::launch_with`
+/// launches this build's: a test run on its own socket, `env` and nothing of the user's.
+fn launch_web(bin: &Path, name: &str, env: &[(&str, &str)]) -> Otto {
+    let socket = support::temp(&format!("ottospace-e2e-{name}-{}.sock", std::process::id()));
+    let scrubbed = ["OTTOSPACE_HOST_ONLY", "OTTOSPACE_CAPTURE_KEY", "OTTOSPACE_REPOS", "OTTOSPACE_HOME"];
+    let scrubbed = scrubbed.into_iter().chain(["OTTOSPACE_FEATURES", "OTTOSPACE_SKILLS_HOME", "OTTOSPACE_SHELL"]);
+    let mut command = Command::new(bin);
+    command.env("OTTOSPACE_E2E", "1").env("OTTOSPACE_SOCKET", &socket);
+    scrubbed.for_each(|name| drop(command.env_remove(name)));
+    let child = command.envs(env.iter().copied()).spawn().expect("launch the web bundle");
+    support::launched(child.id(), &socket);
+    let otto = Otto { child, socket };
+    otto.wait_for("the control socket", |o| UnixStream::connect(&o.socket).ok().map(|_| ()));
+    otto.wait_for("the first frame", |o| {
+        (o.call(json!({"cmd": "state"}))["frame"]["number"].as_u64() > Some(0)).then_some(())
+    });
+    otto
+}
+
+/// Each control drawn whose id starts with `kind`, by the row id it ends in.
+fn drawn_by_id(o: &Otto, kind: &str) -> Vec<(String, [f64; 4])> {
+    let mut ids: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with(kind)).collect();
+    ids.sort_by_key(|(id, _)| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()));
+    ids
+}
+
+/// `web_conversation` in a build with no Chromium (this one: `cargo e2e`'s is the lite build): the
+/// drawer is drawn natively, as with the flag off. The page is off, and says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn web_conversation_without_chromium_keeps_the_native_drawer() {
+    let (otto, chat, root) = page_turn("page-lite", None, false);
+    let groups = chat["transcript"]["groups"].as_array().map_or(0, Vec::len);
+    assert!(groups > 0, "{chat}");
+    assert_eq!(drawn_by_id(&otto, "chat-group:1:").len(), groups);
+    let page = otto.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    assert_eq!((&page["on"], &page["ready"], &page["rows"]), (&json!(false), &json!(false), &Value::Null), "{page}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// With `web_conversation` on, the web bundle (`OTTOSPACE_E2E_WEB_BIN`: `scripts/web-bundle`'s
+/// binary; without it, skipped) draws the transcript as its page: a run of calls one group, each
+/// head a control with the native id, reported by the page. The user's click on one reaches the
+/// page, which asks; the group opens as the native click opens it, its rows drawn. The state has
+/// counts, never a word.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
+    let Some(bin) = std::env::var_os("OTTOSPACE_E2E_WEB_BIN") else {
+        eprintln!("skipped: OTTOSPACE_E2E_WEB_BIN names no web bundle's binary (scripts/web-bundle)");
+        return;
+    };
+    let (otto, chat, root) = page_turn("page", Some(Path::new(&bin)), true);
+    let groups = chat["transcript"]["groups"].as_array().cloned().unwrap_or_default();
+    assert!(!groups.is_empty(), "{chat}");
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let heads = otto.wait_for("the page's groups", |o| {
+        let heads = drawn_by_id(o, "chat-group:1:");
+        let p = page(o);
+        (p["ready"] == true && p["rows"]["groups"] == groups.len() && heads.len() == groups.len()).then_some(heads)
+    });
+    assert_eq!(page(&otto)["rows"]["open"], 0, "closed, as the native drawer's");
+    assert!(drawn_by_id(&otto, "chat-row:1:").is_empty(), "a closed group draws no rows");
+    // The user's click on the last head: the page asks, the group opens, its rows drawn.
+    let (head, last) = (heads[heads.len() - 1].1, groups.len() - 1);
+    otto.user_click(at(head, 0.3, 0.5));
+    let rows = otto.wait_for("its rows", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        let rows = drawn_by_id(o, "chat-row:1:");
+        (chat["transcript"]["groups"][last]["expanded"] == true && page(o)["rows"]["open"] == 1 && rows.len() >= 2)
+            .then_some(rows)
+    });
+    assert!(rows.iter().all(|(_, r)| r[1] >= head[1]), "its rows under its head: {rows:?}");
+    // A client's click reaches no page.
+    otto.click(at(heads[0].1, 0.3, 0.5), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(page(&otto)["rows"]["open"], 1);
+    let said = otto.call(json!({"cmd": "state"}))["drawer"]["page"].to_string();
+    for word in ["git", "redirect", "Show changes", "auth.rs"] {
+        assert!(!said.contains(word), "{word}: {said}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A call's row the user opened stays open when the next call makes it a group: the group opens
 /// with it, by the user's act, not by itself.
 #[test]

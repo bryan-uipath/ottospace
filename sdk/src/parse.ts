@@ -3,6 +3,7 @@
 // Keys the types do not name are dropped, so a test can compare the result with the raw reply.
 
 import type {
+  ChatPage,
   CopyAsk,
   ExplorerShape,
   ReviewRow,
@@ -1718,9 +1719,30 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     transcript_left: bool(o.transcript_left, `${at}.transcript_left`),
     agents: map(agent)(o.agents, `${at}.agents`),
     native: native(o.native, `${at}.native`),
+    page: chatPage(o.page, `${at}.page`),
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),
+  };
+}
+
+function chatPage(value: unknown, at: string): ChatPage {
+  const o = fields(value, at);
+  const rows = (value: unknown, at: string) => {
+    const r = fields(value, at);
+    return {
+      groups: num(r.groups, `${at}.groups`),
+      open: num(r.open, `${at}.open`),
+      calls: num(r.calls, `${at}.calls`),
+      says: num(r.says, `${at}.says`),
+      working: bool(r.working, `${at}.working`),
+    };
+  };
+  return {
+    on: bool(o.on, `${at}.on`),
+    ready: bool(o.ready, `${at}.ready`),
+    rows: orNull(rows)(o.rows, `${at}.rows`),
+    controls: num(o.controls, `${at}.controls`),
   };
 }
 
