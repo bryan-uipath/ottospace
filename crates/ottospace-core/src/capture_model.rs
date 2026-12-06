@@ -183,7 +183,7 @@ impl Model {
         let pen = std::mem::take(&mut self.compose_pen);
         // Tabs in panes: no drawer holds a draft. The capture key's is the box's, as ✎'s, the box
         // opening centred if it is closed.
-        let key = !pen && self.features.on(Feature::PaneTabs) && self.capture.is_none();
+        let key = !pen && self.features.on(Feature::PaneTabs) && self.capture.as_ref().is_none_or(|bar| bar.boxed);
         if key && self.compose.is_none() {
             self.open_box(String::new(), false, effects);
         }
@@ -1133,6 +1133,13 @@ mod tests {
         m.update(Action::AnnotateLeave { title: true });
         assert_eq!((m.mode(), m.pen_marking(), m.compose_centred()), (Mode::Compose, false, true));
         assert_eq!(bar(&m).materials.len(), 1);
+        // Pressed again with lines typed: a second pill, the box's lines as they were.
+        typed(&mut m, "a\nb");
+        start(&mut m, None);
+        drag(&mut m, [0.5, 0.5], [0.7, 0.7]);
+        m.update(Action::AnnotateLeave { title: true });
+        assert_eq!((bar(&m).materials.len(), m.bar_draft().is_some()), (2, false));
+        assert!(m.compose_line().is_some_and(|line| line.contains('\n')), "{:?}", m.compose_line());
         let mut m = terminal_and_app();
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         start(&mut m, None);
