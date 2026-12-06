@@ -52,6 +52,9 @@ pub struct Comment {
     pub outline: Option<Outline>,
     /// The window under the pointer has no tree yet: it is being read.
     pub reading: bool,
+    /// The window under the pointer is of an app building its full accessibility tree, asked by
+    /// ottospace (`crate::ax_mode`): it is read again once built.
+    pub building: bool,
     /// The window under the pointer, and its tree once read (`truncated`: cut by the reader's limits).
     #[serde(skip)]
     pub(crate) under: Option<ScreenWindow>,

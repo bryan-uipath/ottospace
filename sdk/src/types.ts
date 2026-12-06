@@ -1906,6 +1906,8 @@ export interface AgentMode {
 export interface Comment {
   outline: { window: number; frame: Frame; role: string } | null;
   reading: boolean;
+  /** The window under the pointer is of an app building its full accessibility tree. */
+  building: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */

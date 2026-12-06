@@ -271,11 +271,16 @@ impl Workspace {
         });
         let session = self.comments.session;
         let work = cx.background_executor().spawn(async move {
+            let started = std::time::Instant::now();
             let tree = match fixture {
                 Some(tree) => tree.map(|root| (root, false)),
                 None => ax_debug::read_window(pid, id).ok().map(|(_, tree)| {
                     let cut = tree.truncated;
-                    (tree.root, cut.depth || cut.nodes || cut.timeout)
+                    let ms = started.elapsed().as_millis() as u64;
+                    let truncated = cut.depth || cut.nodes || cut.timeout;
+                    let fields = serde_json::json!({ "nodes": tree.count, "ms": ms, "truncated": truncated });
+                    crate::event_log::event("comment_read", fields);
+                    (tree.root, truncated)
                 }),
             };
             tree.unwrap_or_default()
@@ -401,8 +406,15 @@ impl Workspace {
                 .border_color(rgb(theme::PRIMARY))
                 .bg(rgba((theme::PRIMARY << 8) | 0x1a))
         });
-        let reading = self.model.comment.as_ref().is_some_and(|c| c.reading);
-        let words = if reading { "Comment · reading…" } else { "Comment · click a block · ↑↓ size · Esc" };
+        let comment = self.model.comment.as_ref();
+        let (reading, building) = (comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        // Drawn on the user's screen only: the app's name is never in the state.
+        let app = self.comments.known.as_ref().map(|known| known.source.name());
+        let words: String = match (building, reading) {
+            (true, _) => format!("Comment · {} is building its full tree…", app.unwrap_or_else(|| "the app".into())),
+            (false, true) => "Comment · reading…".into(),
+            (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
+        };
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()

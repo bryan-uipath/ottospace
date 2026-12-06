@@ -3024,6 +3024,10 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
         );
         ensure!(!app.reasons.is_empty(), "{app:?} has no reason");
     }
+    if let Some(comment) = m.comment.as_ref().filter(|comment| comment.building) {
+        let pid = comment.under.as_ref().map(|under| under.pid);
+        ensure!(m.ax_mode.apps.iter().any(|app| Some(app.pid) == pid), "building with no mode asked for its window");
+    }
     for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
         ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");
     }

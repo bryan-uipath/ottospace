@@ -7586,6 +7586,7 @@ fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() 
     // Its mode is on, but which app the pointer went over is not in the state.
     assert_eq!(outline["state"]["ax_mode"]["apps"], json!([]));
     assert_eq!(outline["counts"]["ax_mode_ons"].as_u64(), Some(1));
+    assert_eq!(outline["state"]["comment"]["building"], false, "built: read again");
     let ended = otto.call(json!({"cmd": "comment_input", "input": {"key": "escape"}}));
     assert_eq!((ended["counts"]["ax_mode_ons"].as_u64(), ended["counts"]["ax_mode_offs"].as_u64()), (Some(1), Some(1)));
     drop(otto);

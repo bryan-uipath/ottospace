@@ -146,6 +146,10 @@ pub struct App {
     /// The check its entry asked (`Effect::AxModeCheck`): only that one's answer counts.
     #[serde(skip)]
     pub check: u64,
+    /// ottospace's write on is made and its tree watched: the app is building its tree (Slack:
+    /// about 2.1 s).
+    #[serde(skip)]
+    pub settling: bool,
 }
 
 impl App {

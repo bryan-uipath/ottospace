@@ -62,9 +62,15 @@ impl Model {
             self.ax_mode.checks += 1;
             let (check, count) = (self.ax_mode.checks, !self.ax_mode.wrote_off.contains(&pid));
             effects.push(Effect::AxModeCheck { pid, check, attribute, full_nodes, count });
-            apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode, check });
+            apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode, check, settling: false });
         }
         self.ax_mode.apps = apps;
+        // The window under comment mode's pointer is of an app building its tree: the panel says so.
+        if let Some(comment) = &mut self.comment {
+            let pid = comment.under.as_ref().filter(|under| !under.ignored).map(|under| under.pid);
+            let app = pid.and_then(|pid| self.ax_mode.apps.iter().find(|app| app.pid == pid));
+            comment.building = app.is_some_and(|app| app.by == By::Checking || app.settling);
+        }
     }
 
     pub(super) fn ax_mode_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -90,13 +96,13 @@ impl Model {
                 if already {
                     app.by = By::Already;
                 } else {
-                    app.by = By::Ottospace;
+                    (app.by, app.settling) = (By::Ottospace, true);
                     effects.push(write(app, true));
                 }
             }
             Action::AxModeFilled { pid, filled } => {
                 if let Some(app) = self.ax_mode.apps.iter_mut().find(|app| app.pid == pid && app.ours()) {
-                    app.filled = filled;
+                    (app.filled, app.settling) = (filled, false);
                     // Read again even if not seen to fill: the count is of its main window, and a
                     // slow tree may fill after the watch.
                     if app.reasons.contains(&Reason::Comment) {
@@ -328,7 +334,9 @@ mod tests {
         assert_eq!(m.ax_mode.app(SLACK).map(|app| app.reasons.clone()), Some(vec![Reason::Comment]));
         // Which apps the pointer went over is not in the state.
         assert_eq!(serde_json::to_value(&m.ax_mode).unwrap_or_default()["apps"], serde_json::json!([]));
+        assert!(m.comment.as_ref().is_some_and(|c| c.building), "checking: the panel says it builds");
         assert_eq!(writes(&checked(&mut m, SLACK, false)), [(SLACK, true)]);
+        assert!(m.comment.as_ref().is_some_and(|c| c.building));
         // The first tree came back thin; the filled one is asked for.
         let read = m.comment.as_ref().map_or(0, |c| c.read);
         let root = crate::ax::Node { role: "AXWindow".into(), frame: Some(frame), ..Default::default() };
@@ -336,7 +344,7 @@ mod tests {
         // Read again even if the watch did not see it fill (a slow tree, another window).
         let effects = m.update(Action::AxModeFilled { pid: SLACK, filled: false }.sent_by(Origin::System));
         assert_eq!(effects, [Effect::CommentRead { window: 7, pid: SLACK, read: 2 }]);
-        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none()));
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none() && !c.building));
         // Over another app, the mode stays on: the pointer may come back.
         let elsewhere = ScreenWindow { id: 8, pid: 9, family: ax_mode::Family::AppKit, ..window };
         assert_eq!(writes(&m.update(Action::CommentPoint { at: [10., 10.], window: Some(elsewhere) })), []);
