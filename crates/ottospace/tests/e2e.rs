@@ -23339,6 +23339,70 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it() {
+    // No routines yet: one row, + New routine. Its click opens the box as a routine's line; ↵ files a
+    // task the agents crate's stand-in `claude` runs in the routines folder, told how to write one.
+    let root = support::temp(&format!("ottospace-e2e-routine-new-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-new", &settings.to_string());
+    // No routines folder yet: the + makes it, a first routine's.
+    let dir = home.join("routines");
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-new", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let last = std::cell::Cell::new(None);
+    let row = otto.wait_for("+ New routine at rest", |o| {
+        let now = o.control_opt("routines-empty:add")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.control("bar:add");
+    // A client's click opens nothing.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": row[0], "y": row[1]}));
+    }
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["compose"].is_null());
+    otto.user_click(row);
+    otto.wait_for("the box, a routine's", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["compose"] == "" && state["compose_routine"] == true).then_some(())
+    });
+    otto.user_key("c h e c k space c i space d a i l y");
+    otto.user_key("cmd-enter");
+    let task = otto.wait_for("the draft filed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let task = state["state"]["tasks"]["list"].as_array()?.first()?.clone();
+        (state["compose_routine"] == false && task["routine_draft"] == true).then_some(task)
+    });
+    let routines = dir.canonicalize().unwrap();
+    let folder = task["folder"].as_str().map(|f| Path::new(f).canonicalize().unwrap());
+    assert_eq!(folder.as_deref(), Some(routines.as_path()), "{task}");
+    let argv = otto.wait_for("its agent started", |_| {
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("ottospace routine"))
+    });
+    assert!(argv.contains("never arm or run it") && argv.contains("not one of: none yet."), "{argv}");
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains("Task: check ci daily"), "{stdin}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks() {
     use std::os::unix::fs::PermissionsExt;
     let dir = support::temp(&format!("ottospace-e2e-task-names-{}", std::process::id()));

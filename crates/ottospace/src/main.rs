@@ -4980,6 +4980,8 @@ impl Workspace {
             // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
             "compose_placed": self.model.compose_placed(),
+            // The box's line is a new routine's (the Routines section's +).
+            "compose_routine": self.model.compose_routine,
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -7322,6 +7324,7 @@ impl Workspace {
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
+            Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -7359,6 +7362,13 @@ impl Workspace {
         match section {
             Section::Tasks => self.new_task(window, cx),
             Section::Repos => self.open_row_menu(MenuOf::ReposAdd, false, window, cx),
+            Section::Routines => {
+                // A first routine's folder: made now, so its agent can start in it.
+                if let Some(dir) = crate::config::routines_dir() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
+            }
             _ => {}
         }
     }
