@@ -8377,6 +8377,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
+#[test]
+fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
 /// conversation's pane in front: the app kept the keyboard off screen.
 #[test]
