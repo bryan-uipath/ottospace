@@ -11139,7 +11139,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
     let rails: Vec<String> =
         otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:more", "rail:repos", "rail:tasks"], "{rails:?}");
+    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:more"], "{rails:?}");
 
     // The user's click: the tools beside the …, its foot on the …'s.
     let user_click = |p: [f64; 2]| {
