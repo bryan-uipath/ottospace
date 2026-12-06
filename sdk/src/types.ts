@@ -304,7 +304,9 @@ export type PaneKind =
   /** A web page, read-only. Never its URL. */
   | { type: "web" }
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
-  | { type: "web_tools"; of: number };
+  | { type: "web_tools"; of: number }
+  /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
+  | { type: "conversation"; subject: Subject };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =

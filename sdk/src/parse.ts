@@ -566,6 +566,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
   if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
+  if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
