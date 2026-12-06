@@ -886,13 +886,14 @@ impl Tasks {
         self.next_id
     }
 
-    /// Makes it a run of the routine `name`.
+    /// Filed from the box's routine line: its agent writes a routine's file.
     pub fn set_routine_draft(&mut self, id: TaskId) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.routine_draft = true;
         }
     }
 
+    /// Makes it a run of the routine `name`.
     pub fn set_routine(&mut self, id: TaskId, name: &str) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.routine = Some(name.to_string());

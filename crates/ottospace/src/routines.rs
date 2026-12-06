@@ -121,7 +121,7 @@ impl Workspace {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
         // None yet: one row, the header's + by another name.
-        let empty = ordered.is_empty().then(|| {
+        let empty = (ordered.is_empty() && self.model.routines.dir.is_some()).then(|| {
             let row = sidebar_row("routine-new", false).text_color(rgb(theme::MUTED));
             row.child(div().flex_none().child("+"))
                 .child(div().flex_1().child("New routine"))

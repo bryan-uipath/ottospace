@@ -354,6 +354,8 @@ struct KeptDraft {
     images: Vec<crate::tasks::Pasted>,
     /// What its pickers chose.
     picked: Picked,
+    /// It was a new routine's line (`compose_routine`).
+    routine: bool,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -7889,10 +7891,8 @@ impl Model {
                 let untitled = self.draft(&line).title.is_empty();
                 let named = self.capture_title().filter(|_| untitled);
                 // A new worktree only by the user's own ↵ that starts it.
-                // A routine's file is written in the routines folder: no worktree.
+                let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
                 let routine = self.compose_routine;
-                let worktree =
-                    self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user && !routine);
                 if let Some(id) = self.file_titled(&line, None, named) {
                     if routine {
                         self.routine_draft(id);
@@ -9590,15 +9590,16 @@ impl Model {
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
                         let authoring = self.routine_authoring(task);
+                        // A draft untold how (no routines folder here) starts nothing: it would do the task.
+                        if task.routine_draft && authoring.is_none() {
+                            return None;
+                        }
                         let skills = if authoring.is_some() { Vec::new() } else { skills };
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
                         let bypass = self.routine_bypasses(task);
                         let launch = launch.map(|launch| {
-                            let instructions = match (launch.instructions.clone(), authoring) {
-                                (Some(saved), Some(guide)) => Some(format!("{guide}\n\n{saved}")),
-                                (saved, guide) => guide.or(saved),
-                            };
+                            let instructions = joined(authoring, launch.instructions.clone());
                             agents::Launch { skills, body, images, bypass, instructions, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
@@ -9614,7 +9615,11 @@ impl Model {
     /// another task, or with no routines folder known.
     fn routine_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
-        let taken: Vec<&str> = self.routines.listed.iter().map(|routine| routine.name.as_str()).collect();
+        // Names and file names alike: `ci-check.md` named `ci` takes both, a broken file its own.
+        let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string();
+        let listed = self.routines.listed.iter().flat_map(|r| [r.name.clone(), stem(&r.file)]);
+        let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
+        (taken.sort(), taken.dedup());
         Some(crate::routines::authoring(dir, &taken, &task.skills))
     }
 
@@ -9823,9 +9828,11 @@ impl Model {
     }
 
     /// The instructions of task `id`'s saved agent, given again when its session goes on.
-    pub fn task_instructions(&self, id: TaskId) -> Option<&str> {
-        let agent = self.tasks.get(id)?.agent.as_deref()?;
-        agents::instructions(agent, &self.models, &self.saved_agents)
+    pub fn task_instructions(&self, id: TaskId) -> Option<String> {
+        let task = self.tasks.get(id)?;
+        let agent = task.agent.as_deref();
+        let saved = agent.and_then(|agent| agents::instructions(agent, &self.models, &self.saved_agents));
+        joined(self.routine_authoring(task), saved.map(str::to_string))
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -9971,7 +9978,8 @@ impl Model {
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
         let added = match &start {
             agents::Start::New(launch) if subject.task().is_some() => {
-                let authoring = subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.routine_draft);
+                let task = subject.task().and_then(|id| self.tasks.get(id));
+                let authoring = task.and_then(|task| self.routine_authoring(task)).is_some();
                 Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone()) })
             }
             _ => None,
@@ -10045,8 +10053,8 @@ impl Model {
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
-            let theirs = self.compose_theirs;
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked });
+            let (theirs, routine) = (self.compose_theirs, self.compose_routine);
+            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine });
         }
         self.compose_reset();
     }
@@ -10167,7 +10175,7 @@ impl Model {
         {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
-            self.compose_picked = kept.picked;
+            (self.compose_picked, self.compose_routine) = (kept.picked, kept.routine);
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -10455,6 +10463,10 @@ impl Model {
             return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
         }
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
+        // A routine's line names no repository: it is written in the routines folder (`routine_draft`).
+        if self.compose_routine && path.is_none() {
+            return Some(Plan { agent, starts, dir: self.routines.dir.clone(), branch: None });
+        }
         // None on the line: the folder of the workspace it would join.
         let (repo, folder) = if path.is_none() { self.shared_place() } else { (None, None) };
         if let Some(folder) = folder {
@@ -10985,7 +10997,6 @@ impl Model {
         Effect::SaveRoutineArms { kept: self.routines.kept() }
     }
 
-    /// A run of `routine` filed as a task, not started: `by` says who started it.
     /// A task filed from the box's routine line: its agent writes the routine's file
     /// (`routines::authoring`), in the routines folder unless the line names a repository or folder.
     fn routine_draft(&mut self, id: TaskId) {
@@ -10995,6 +11006,7 @@ impl Model {
         }
     }
 
+    /// A run of `routine` filed as a task, not started: `by` says who started it.
     fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
         let id = self.file(routine.name.clone(), 3, State::Captured);
         self.tasks.set_routine(id, &routine.name);
@@ -13294,6 +13306,14 @@ fn unstarted(task: &Task) -> bool {
 }
 
 /// `task` is a run of the routine `name`, in any case: the list keeps one routine a name so.
+/// A routine's draft's guide before a saved agent's instructions, one paragraph apart.
+fn joined(guide: Option<String>, saved: Option<String>) -> Option<String> {
+    match (guide, saved) {
+        (Some(guide), Some(saved)) => Some(format!("{guide}\n\n{saved}")),
+        (guide, saved) => guide.or(saved),
+    }
+}
+
 fn routine_of(task: &Task, name: &str) -> bool {
     task.routine.as_deref().is_some_and(|of| of.to_lowercase() == name.to_lowercase())
 }

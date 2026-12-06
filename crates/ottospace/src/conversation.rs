@@ -504,7 +504,7 @@ impl Workspace {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let added = crate::talk::resumed(subject.task().is_some(), told, *runner, server.as_ref());
+                let added = crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };

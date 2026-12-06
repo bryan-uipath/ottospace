@@ -338,7 +338,7 @@ pub const USERS_ALONE: &str = "only the user runs a routine";
 /// What the agent of a routine's draft (the Routines section's +) is told, in its instructions:
 /// the file to write in `dir`, past the names `taken`, the skills the user named for it, and that
 /// only the user arms it. e.g. `weekdays 9am: check CI on main, open an issue if red`.
-pub fn authoring(dir: &str, taken: &[&str], skills: &[String]) -> String {
+pub(crate) fn authoring(dir: &str, taken: &[String], skills: &[String]) -> String {
     let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
     let skills = match skills {
         [] => String::new(),
@@ -350,7 +350,7 @@ pub fn authoring(dir: &str, taken: &[&str], skills: &[String]) -> String {
         "Your task is to write a new ottospace routine from the user's request. A routine is a Markdown \
          file in {dir} that ottospace runs on a schedule as an unattended agent task.\n\n\
          Write exactly one new file, {dir}/<name>.md, <name> lowercase words joined by hyphens, not one of: \
-         {taken}. Write nothing else: never edit another routine, routines.json or settings, and never \
+         {taken}. Check that no file has that path first: never overwrite one. Write nothing else: never edit another routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
          Its frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
@@ -1163,7 +1163,7 @@ mod tests {
         m.update(Action::RoutineNew);
         assert!(m.compose.is_none());
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
-        m.update(set.sent_by(Origin::System));
+        m.update(set.clone().sent_by(Origin::System));
         // Only the user's.
         assert_eq!(m.refusal(&Action::RoutineNew, Origin::Socket), Some(USERS_ALONE));
         // Behind an open box it waits, as ⌘N does.
@@ -1175,6 +1175,15 @@ mod tests {
         assert_eq!((m.compose.as_ref().map(|f| f.text()), m.compose_routine), (Some(""), true));
         let line = crate::edit::Edit::Insert("weekdays 9am check CI on main".into());
         m.update(Action::FieldEdit { edit: line });
+        // It says where it goes: the routines folder, not the workspace's checkout.
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir), Some("/r".into()));
+        // Put aside and opened again, it is still a routine's.
+        m.update(Action::TalkToggle);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(
+            (m.compose.as_ref().map(|f| f.text()), m.compose_routine),
+            (Some("weekdays 9am check CI on main"), true)
+        );
         let effects = m.update(Action::ComposeSubmit { open: true });
         let task = m.tasks.list.last().cloned();
         assert_eq!(task.as_ref().map(|t| (t.routine_draft, t.dir().cloned())), Some((true, Some("/r".into()))));
@@ -1191,11 +1200,19 @@ mod tests {
         for said in ["/r/<name>.md", "not one of: ci.", "never arm or run it"] {
             assert!(told.contains(said), "{said}: {told}");
         }
+        // A resume is told the same (`task_instructions`).
+        let id = task.map(|t| t.id).unwrap_or_default();
+        assert!(m.task_instructions(id).is_some_and(|told| told.contains("never arm or run it")));
+        // With no routines folder here, its agent starts nothing: untold, it would do the task.
+        m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
+        assert!(m.agent_dir(&Subject::Task(id)).is_none() && m.task_instructions(id).is_none());
+        m.update(set.sent_by(Origin::System));
         // The next box is a task's again.
         m.update(Action::OpenCompose { text: "plain".into() });
         assert!(!m.compose_routine);
         // Skills named are the routine's, said in its instructions.
         assert!(authoring("/r", &[], &["gh-triage".into()]).contains("skills for the routine: gh-triage"));
+        assert!(authoring("/r", &["ci".into(), "ci-check".into()], &[]).contains("not one of: ci, ci-check."));
         assert!(authoring("/r", &[], &[]).contains("not one of: none yet."));
     }
 

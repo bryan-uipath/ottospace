@@ -23477,8 +23477,8 @@ fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it(
     std::fs::copy(&fake, bin.join("claude")).unwrap();
     let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
     let home = user_folder("routine-new", &settings.to_string());
+    // No routines folder yet: the + makes it, a first routine's.
     let dir = home.join("routines");
-    std::fs::create_dir_all(&dir).unwrap();
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),

@@ -753,9 +753,6 @@ impl Workspace {
             .children(sheet)
     }
 
-    /// The drawer in its new-task state, `width` points wide: one-click picks for where and who,
-    /// what ↵ will do when not the default, and the box at the bottom. With the box closed (nothing
-    /// open yet, `Model::welcome`) a click on its line opens it.
     /// The line's placeholder: a quick note's, a new routine's (when, and what), or a task's.
     fn compose_placeholder(&self, quick: bool) -> &'static str {
         match (quick, self.model.compose_routine) {
@@ -765,6 +762,9 @@ impl Workspace {
         }
     }
 
+    /// The drawer in its new-task state, `width` points wide: one-click picks for where and who,
+    /// what ↵ will do when not the default, and the box at the bottom. With the box closed (nothing
+    /// open yet, `Model::welcome`) a click on its line opens it.
     pub fn render_new_task(&self, width: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let open = self.model.compose.is_some();
         let close = div()

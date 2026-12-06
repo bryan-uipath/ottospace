@@ -7323,7 +7323,7 @@ impl Workspace {
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
-            Section::Routines => Some(("New routine", "bar:add")),
+            Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -7361,7 +7361,13 @@ impl Workspace {
         match section {
             Section::Tasks => self.new_task(window, cx),
             Section::Repos => self.open_row_menu(MenuOf::ReposAdd, false, window, cx),
-            Section::Routines => drop(self.dispatch(Action::RoutineNew, self.input, window, cx)),
+            Section::Routines => {
+                // A first routine's folder: made now, so its agent can start in it.
+                if let Some(dir) = crate::config::routines_dir() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
+            }
             _ => {}
         }
     }

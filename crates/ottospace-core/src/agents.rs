@@ -513,11 +513,17 @@ impl Added {
     /// How many rows the dot's list has: the guidance, the server, the brief, the folder, how to
     /// write a routine.
     pub fn count(&self) -> usize {
-        let (guidance, tools, skills) = (self.guidance.is_some(), !self.tools.is_empty(), !self.skills.is_empty());
-        [guidance, tools, self.briefed, skills, self.folder.is_some(), self.authoring]
-            .into_iter()
-            .filter(|row| *row)
-            .count()
+        [
+            self.guidance.is_some(),
+            !self.tools.is_empty(),
+            self.briefed,
+            !self.skills.is_empty(),
+            self.folder.is_some(),
+            self.authoring,
+        ]
+        .into_iter()
+        .filter(|row| *row)
+        .count()
     }
 }
 
