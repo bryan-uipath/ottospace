@@ -8348,7 +8348,7 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
-/// A conversation's pane reopened it after Esc folded the drawer, but not the drawer's state: the
+/// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
 /// next step, even a refused one, opened it.
 #[test]
 fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
