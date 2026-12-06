@@ -56,7 +56,6 @@ pub const RETIRED: &[&str] = &[
     "overlay_panels",
     "multi_monitor",
     "marks",
-    "apps_section",
     "transcripts",
     "dictation",
     "system_usage",
@@ -77,6 +76,9 @@ pub const RETIRED: &[&str] = &[
     "city_kinds",
     "city_goto",
 ];
+
+/// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
+pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor"];

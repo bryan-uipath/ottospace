@@ -90,7 +90,7 @@ pub enum Request {
         pane: PaneId,
     },
     Leave,
-    /// Toggles a rail section: `{"cmd":"section","section":"apps"}`. `"as":"user"` (tests only):
+    /// Toggles a rail section: `{"cmd":"section","section":"tasks"}`. `"as":"user"` (tests only):
     /// the user's own toggle, which opens the sidebar overlay a client's may not.
     Section {
         section: Section,
@@ -1303,7 +1303,6 @@ mod tests {
         let always = [
             r#"{"cmd":"marks"}"#,
             r#"{"cmd":"section","section":"marks"}"#,
-            r#"{"cmd":"section","section":"apps"}"#,
             r#"{"cmd":"section","section":"projects"}"#,
             r#"{"cmd":"week_focus"}"#,
             r#"{"cmd":"decision","id":1}"#,

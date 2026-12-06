@@ -67,15 +67,15 @@ ottospace            # opens on the Repos list
 | Save the tab into its workspace, else as a new one | ⌘⇧S |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Workspaces, Apps, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Workspaces, Marks; Projects with `projects_dir` set; Routines and Skills behind flags)
 
 | I want to | Do |
 |---|---|
 | Open a section | Click its icon on the rail |
 | Collapse the bar, or open it again | ⌘⇧L (the section open last), ← in its header, or a click on the open section's icon; collapsed, a click on an icon opens that section |
 | Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar (⌘K) |
-| Use it from the keyboard | ⌘⌃E (the open section, else Apps, or with it off the first), then `j` `k` move · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
-| Read the lists again | Close and open the section, or ⌘⌃E: Apps and Repos are read when they open |
+| Use it from the keyboard | ⌘⌃E (the open section, else the first), then `j` `k` move · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
+| Read the lists again | Close and open the section, or ⌘⌃E: Repos is read when it opens |
 | Add something | + in the bar's header: a new task in Tasks, a new empty workspace in Workspaces, a repository in Repos (Local folder…: pick its folder, or one inside it; From GitHub…: clone one; it goes at the end of `repos` in the settings) |
 | Add a repository | Repos lists only what you add: its + (↵: Local folder…), "Add a local folder…" while it is empty, a folder dropped on it, or ⌘⇧P ▸ Add Folder to Repos (the focused terminal's folder, else the tab's task's) |
 | Clone from GitHub | Repos' + ▸ From GitHub… (or "Clone from GitHub…" while it is empty): paste `owner/name` or a link, ↵. It goes in `~/code/<name>` (`clone_dir`) with your `gh`, and is listed. Esc stops it; a click outside hides it |
@@ -87,6 +87,7 @@ ottospace            # opens on the Repos list
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
 | See your projects | Set `projects_dir` to your projects folder: Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
 | See your skills | The `skills` flag: Skills on the rail lists every skill your agents can load, by runner (Agents, Claude, Codex, Claude plugins), the workspace's first. A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |
+| Make an agent of your own | `~/.ottospace/agents/bob.md`: `runner:` and `model:` in its frontmatter, its instructions below. `@bob` in the new-task box starts that runner and model, told them, with the `$skill`s its runner loads |
 | See your routines | Put ottobot's routine files in `~/.ottospace/routines` (the `routines` flag): Routines on the rail lists each by when it fires next, files that did not read first; `bypass` marks one that runs unasked once armed. Hover for its trigger and model. ▶ runs it now as a task (it asks for permissions, unless armed with `bypass`); a click shows its latest run. ○ arms a cron routine to fire by itself while ottospace runs (● armed, ◐ file changed: disarm, then arm again); `missed` when ottospace was closed. **Pause** in its header stops every fire (⏸ on the rail; Resume makes up no time); ■ on a working row stops its run |
 | Close the bar | × in its header |
 | Click anything without the mouse | ⌘; or ⌘⌃G: every control gets a letter label (a × gets two), beside a small control and outlining it, and so do the buttons and text fields of the focused app pane, in orange, two letters or more. Type it · ⌫ takes a letter back · Esc or a wrong letter leaves. An orange label presses that button in the app, or puts you in its text field. With `ax_mode` on, an Electron or Chromium app is asked for its full tree while you are in the mode (the header's accessibility icon; click it to turn it off) |
@@ -95,18 +96,15 @@ ottospace            # opens on the Repos list
 
 | I want to | Do |
 |---|---|
-| Put a running app's window in a pane | Apps, click the app (⇧-click: split down). Or ⌘E, pick it, then its window or New window |
-| Start an app that is not running | Apps, click it under "Not running" (pinned apps, then the Dock's) or under "All apps". Or ⌘E, type its name, ↵ |
-| Keep an app at the top of that list | Hover its row, Pin. Or ⌘⌃E on Apps, then `p` (again unpins). It is written to `apps` in the settings |
-| Stop a Dock app being suggested | Hover its row, Hide. Or ⌘⌃E, then `x`. Undo on the line at the top (six seconds), or `u` |
-| Find an app among all installed | Apps, "All apps (N)", then click the filter or `/` in list mode, and type |
+| Put a running app's window in a pane | ⌘E (⌘⇧E: split down), pick it, then its window or New window |
+| Start an app that is not running | ⌘E, type its name, ↵ |
 | Type in the app | Click its pane. The status bar turns `APP`; ottospace keys stop |
 | Scroll the app | Wheel or trackpad over its pane: it enters the app (`APP`), as a click does, and the scroll reaches it |
 | Come back | Click ottospace itself, ⌘⌘, or F18 |
 | Give the window back to macOS | Come back to ottospace first, then ⌘W on its pane: the window returns to where it was |
 | Find a window lost off screen | `ottospace rescue` in a terminal, or Developer ▸ Bring All Windows Back |
 
-The badge on an app is how many windows it has open. A new window of a hosted app never splits a pane by itself: it floats over the app's pane at its own size, and the pane's header offers it (`no slot for this window · ◫ split right ⊟ split down ×`). ◫ or ⊟ splits it in that way; × leaves it floating. Cut short in a narrow pane, its words show the whole title and reason on hover. Several group in one chip (`opened 3 windows ▾`); ▾ lists them, windows of one title told apart by size, display or kind, with a small picture. ⋯ in an app pane's header opens its menu; `Create slot…` keeps it as a slot: it waits for the window you tick (`Waits for: Zoom · window id …`), offers it (Put it here, or ↵), or with Automatic takes it. A pane you put a window in stays when the window closes, a slot waiting for that kind of window (× closes it). Several slots of one app each get a window, the largest pane the largest; ⋯'s Swap and Re-sort by size move them. A dialog or panel is offered too.
+A new window of a hosted app never splits a pane by itself: it floats over the app's pane at its own size, and the pane's header offers it (`no slot for this window · ◫ split right ⊟ split down ×`). ◫ or ⊟ splits it in that way; × leaves it floating. Cut short in a narrow pane, its words show the whole title and reason on hover. Several group in one chip (`opened 3 windows ▾`); ▾ lists them, windows of one title told apart by size, display or kind, with a small picture. ⋯ in an app pane's header opens its menu; `Create slot…` keeps it as a slot: it waits for the window you tick (`Waits for: Zoom · window id …`), offers it (Put it here, or ↵), or with Automatic takes it. A pane you put a window in stays when the window closes, a slot waiting for that kind of window (× closes it). Several slots of one app each get a window, the largest pane the largest; ⋯'s Swap and Re-sort by size move them. A dialog or panel is offered too.
 
 ## Workspaces
 
@@ -271,9 +269,6 @@ restart, and the rest applies at once:
   "capture_key": "ctrl-alt-cmd-space",
   "return_double_cmd": true,
   "capture": { "keep_images": true, "ax": true },
-  "apps": ["Microsoft Outlook", "Slack"],
-  "apps_hidden": ["Music"],
-  "suggest_dock_apps": true,
   "windows": [{ "app": "us.zoom.xos", "title": "Zoom Meeting", "do": "ignore" }],
   "features": { "routines": false, "ax_mode": false }
 }
@@ -284,8 +279,6 @@ takes its default and the others still apply. If the file is not a JSON object a
 setting takes its default.
 
 `sessions`: `false` reads no agent session files. `session_dirs` names where Claude Code and Codex keep them, if not `~/.claude` and `~/.codex`. `session_quiet_minutes`: a task adopted from a session moves to Needs you after the session has been quiet this long (default 3; 0 never). `agent_models`: the models `@` offers after each runner, as its CLI names them, in place of the built-in list. `agent_commands`: what your shell runs in place of a runner's program (`ja claude`: an alias works); only the file sets it. `account_switch`: what picks your account, put before it at each start (`ja`); with it, a chat a usage limit stopped offers Try another account.
-
-`apps`: the pinned apps, by name or bundle path. `apps_hidden`: Dock apps not to suggest. Pin, Unpin and Hide in Apps write these two and leave the rest of the file as it is. `suggest_dock_apps`: `false` lists no Dock apps.
 
 `features`: [feature flags](reference.md#features), each `true` or `false`; ⌘⇧P ▸ Features… writes them. A flag is temporary and about readiness; a preference is a normal setting.
 
@@ -305,4 +298,3 @@ The Calendar section (third on the rail, under Tasks, only while `calendar_ics` 
 
 - Quitting ends what runs in terminals: tabs, splits and folders come back, with their last lines and the command offered on the prompt, not the programs. An app that is not running is not started: its pane offers `Open <App>` (`restore_apps: true` starts it).
 - Filing a task starts nothing: no agent and no worktree. The task gets its first tab when you open it.
-- A running app cannot be pinned from the Apps section: pin it while it is closed, or name it in `apps`.
