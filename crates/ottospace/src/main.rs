@@ -7262,7 +7262,7 @@ impl Workspace {
                     .children(top)
                     .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER))),
             )
-            .children(self.rail_tools(tools, cx))
+            .child(self.rail_tools(tools, cx))
     }
 
     /// A section's cell of the left rail: the open one raised, with an accent bar.
