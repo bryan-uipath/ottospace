@@ -96,6 +96,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
+/src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd
 # Never in a test run (OTTOSPACE_E2E): unit tests only.
 /src/(.*/)?caps_return(\.rs|/)                                               -
@@ -115,11 +116,11 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place
 /src/(.*/)?(web|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane
-/src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review
+/src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
 /src/(.*/)?place_box\.rs                                                     place_box|new_task|empty|overlay_panels
-/src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run|skills_section
+/src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run|skills_section|changes_section
 /src/(.*/)?event_log(\.rs|/)                                                 log_says
 /src/(.*/)?(links|diff)(\.rs|/)                                              tool_rows|watched|cmd_click
 /src/(.*/)?runner(\.rs|/)                                                    native_conversation|codex|btw|agent_tag|real_cli

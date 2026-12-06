@@ -138,6 +138,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌃G | In the composer or the new-task box: its text in your editor (`$VISUAL`, else `$EDITOR`, else `vi`, as Open Settings runs it), in the drawer: the editor takes the conversation's place (the drawer widens to 60 columns if it is narrower). Save and quit: the text is back in the composer (one trailing newline dropped), nothing sent; quit with an error, or save nothing new: as it was. ⌃G again while it runs goes back to it. A permission card that arrives meanwhile shows under the editor, which keeps the keyboard: click the card to answer it (`a`, `d`), ⌃G to go back. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in your editor](#compose-in-your-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
+| ⌘⇧G | With `changes` on, open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
 | ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
 | ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
@@ -1842,6 +1843,23 @@ is open (on opening, when the workspace changes, then every 10 s); nothing is wr
 skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a folder) and each row's
 `runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
 `OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
+
+### Changes
+
+With `changes` on, Changes, last at the rail's foot (⌘⇧G, or Show Changes in the View menu and the
+palette), lists the workspace's checkout (the tab's, else its workspace's default worktree, else its
+task's, while Repos lists it): **Staged**, **Unstaged** and **Untracked** files, as `git status`
+splits them (a file staged and changed again is in both; a conflict is unstaged), then the
+branch's change from its base: **Pull request #n** onto the pull request's base, else **Branch vs**
+the default branch, from the merge base, in Review's reading order (tests by their code, lock
+files last), with `+n −m`. Each row: `A`, `M`, `D`, `R`, or `U` untracked. A click or ↵ opens its
+diff in the viewer beside: since the last commit for a staged or unstaged file, from the base for a
+branch file; an untracked file opens as it is. An opened row is ticked and dimmed. The rail's cell
+counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
+`git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
+as the explorer's, local objects only. The state's `changes_bar` gives `on`, `checkout`, `pr`, the
+branch's read (`reading`, `read`, `no_base`, `unread`) and each row's `area`, `status`, `read` and
+rect, never a path (design: [review/changes-mockup.html](ai/review/changes-mockup.html)).
 
 ### Code city
 

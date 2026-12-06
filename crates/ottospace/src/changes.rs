@@ -1,0 +1,243 @@
+//! The Changes section in the shell (`changes` flag): the workspace checkout's `git status` read on
+//! a thread of its own (hardened, only in a checkout Repos lists), and the rows drawn under a
+//! heading per area. Read-only: a row opens its diff in the viewer beside. Never a path in the
+//! state.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
+use ottospace_core::changes::{Area, Local, parse_status};
+use ottospace_core::features::Feature;
+use ottospace_core::review::{Listing, Status};
+use ottospace_core::{Action, Origin, Section, projects, theme};
+
+use crate::{Mark, Workspace, cut_text, mark, now_ms, rect, sidebar_row};
+
+/// How long `git status` may take, and how much of what it says is read.
+const STATUS_TIME: Duration = Duration::from_secs(5);
+const STATUS_BYTES: u64 = 4 << 20;
+
+/// What to read: the checkout, and the folders Repos lists.
+type Ask = (String, Vec<String>);
+
+/// What one read found: none, git could not say.
+pub struct Read {
+    root: String,
+    locals: Option<Vec<Local>>,
+}
+
+/// The reader thread, and when it was last asked.
+pub struct Reader {
+    asks: Sender<Ask>,
+    reads: Receiver<Read>,
+    last: Option<u64>,
+    open: bool,
+    of: Option<String>,
+}
+
+impl Reader {
+    pub fn new() -> Self {
+        let (asks, inbox) = channel::<Ask>();
+        let (done, reads) = channel();
+        std::thread::spawn(move || {
+            while let Ok(mut ask) = inbox.recv() {
+                // Only the latest ask: a slow checkout is not read once per tick behind.
+                while let Ok(newer) = inbox.try_recv() {
+                    ask = newer;
+                }
+                let locals = status(&ask.0, &ask.1);
+                if done.send(Read { root: ask.0, locals }).is_err() {
+                    return;
+                }
+                ottospace_mac::wake::post();
+            }
+        });
+        Self { asks, reads, last: None, open: false, of: None }
+    }
+}
+
+/// `git status` of the checkout at `root`, hardened (`child::git_read`), only where Repos lists it.
+fn status(root: &str, roots: &[String]) -> Option<Vec<Local>> {
+    let top = crate::explorer_pane::listed_top(root, roots)?;
+    let mut ask = crate::child::git_read(&top);
+    ask.env("GIT_NO_LAZY_FETCH", "1");
+    ask.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
+    let said = crate::child::run(ask, STATUS_TIME, STATUS_BYTES).ok()?;
+    (said.ok && (said.out.len() as u64) < STATUS_BYTES).then(|| parse_status(&said.out))
+}
+
+impl Workspace {
+    /// The section's checkout read: on its opening, when the workspace's checkout changes, then
+    /// every 10 s while the flag is on (the rail's count is of it too).
+    pub(crate) fn tick_changes(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let of = self.model.changes_root().map(str::to_string).filter(|_| self.on(Feature::Changes));
+        let open = self.model.sidebar == Some(Section::Changes);
+        let opened = open && !self.changes.open;
+        self.changes.open = open;
+        if of != self.changes.of {
+            (self.changes.last, self.changes.of) = (None, of.clone());
+        }
+        let now = now_ms();
+        if let Some(root) = of.clone().filter(|_| projects::due(true, opened, self.changes.last, now)) {
+            self.changes.last = Some(now);
+            let _ = self.changes.asks.send((root, self.model.checkout_roots()));
+        }
+        let reads: Vec<Read> = self.changes.reads.try_iter().collect();
+        // A read of a checkout no longer on show is dropped.
+        for read in reads.into_iter().filter(|read| Some(&read.root) == of.as_ref()) {
+            self.dispatch(Action::SetChanges { root: read.root, locals: read.locals }, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The rail cell's count: the section's rows, quiet grey. Never the needs-you dot.
+    pub(crate) fn changes_rail_mark(&self) -> Option<gpui::Div> {
+        let n = self.model.changes_files().len();
+        let text = if n > 99 { "99+".to_string() } else { n.to_string() };
+        let count = div().absolute().top(px(5.)).right(px(7.)).px(px(3.)).rounded_full().bg(rgb(theme::BORDER_STRONG));
+        let count = count.text_size(px(9.)).line_height(px(13.)).text_color(rgb(theme::TEXT)).child(text);
+        (n > 0).then_some(count)
+    }
+
+    /// The Changes section: the checkout, then a heading per area over its files. The branch's
+    /// heading names its pull request, else its base.
+    pub(crate) fn render_changes_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = |text: String| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let mut children = Vec::new();
+        let Some(root) = self.model.changes_root().map(str::to_string) else {
+            let hint = "This workspace has no checkout Repos lists: open one from Repos or ⌘P.";
+            return self.changes_list(vec![muted(hint.into()).into_any_element()]);
+        };
+        let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
+        let pr = self.model.checkout_pr(&root).map(|pr| pr.number);
+        children.push(muted(name.unwrap_or_default()).into_any_element());
+        let files = self.model.changes_files();
+        let branch = self.model.changes_branch();
+        let counts: std::collections::HashMap<&str, (u32, u32)> = branch
+            .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
+            .unwrap_or_default();
+        for (at, ((area, path), status)) in files.iter().enumerate() {
+            if at == 0 || files[at - 1].0.0 != *area {
+                let n = files.iter().filter(|(row, _)| row.0 == *area).count();
+                children.push(heading(&self.branch_label(*area, pr), n).into_any_element());
+            }
+            let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
+            let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+            let lines = counts.get(path.as_str()).filter(|_| *area == Area::Branch).map(|(add, del)| {
+                let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
+                let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
+                let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
+                div().flex_none().flex().gap_1().children(add).children(del)
+            });
+            let row = sidebar_row(("change", at), self.model.list == Some(at))
+                .when(read, |row| row.opacity(0.55))
+                .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(if read {
+                    "✓"
+                } else {
+                    ""
+                }))
+                .child(letter(*area, *status))
+                .child(cut_text(file.to_string()).flex_none().max_w(px(160.)))
+                .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
+                .children(lines)
+                .child(mark(&self.marks, Mark::Change(at)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
+                }));
+            children.push(row.into_any_element());
+        }
+        // Why the branch group is missing.
+        let said = match branch.map(|b| &b.listing) {
+            Some(Listing::Reading) | None => Some("Reading the branch's change…"),
+            Some(Listing::NoBase) => Some("No base branch to compare with"),
+            Some(Listing::Unread) => Some("git could not read the branch's change"),
+            Some(Listing::Read { .. } | Listing::Unlisted) => None,
+        };
+        let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
+        children.extend(said.filter(|_| !branch_rows).map(|said| muted(said.into()).into_any_element()));
+        if files.is_empty() && said.is_none() {
+            children.push(muted("No changes".into()).into_any_element());
+        }
+        self.changes_list(children)
+    }
+
+    /// The branch group's heading: its pull request's, else its base's. Other areas their label.
+    fn branch_label(&self, area: Area, pr: Option<u32>) -> String {
+        let base = match self.model.changes_branch().map(|b| &b.listing) {
+            Some(Listing::Read { base, .. }) => base.clone(),
+            _ => String::new(),
+        };
+        match (area, pr) {
+            (Area::Branch, Some(n)) => format!("Pull request #{n}"),
+            (Area::Branch, None) => format!("Branch vs {base}"),
+            _ => area.label().to_string(),
+        }
+    }
+
+    fn changes_list(&self, children: Vec<gpui::AnyElement>) -> gpui::Div {
+        let list = div().id("changes").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        let list = list.track_scroll(&self.list_scroll).children(children);
+        self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// Where list mode's row `at` is among the section's children: the checkout's line, and a
+    /// heading over each area, come before it.
+    pub(crate) fn changes_child(&self, at: usize) -> usize {
+        let files = self.model.changes_files();
+        let headings = (0..=at.min(files.len().saturating_sub(1)))
+            .filter(|n| *n == 0 || files[n - 1].0.0 != files[*n].0.0)
+            .count();
+        at + headings + 1
+    }
+
+    /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull
+    /// request's, the branch's read (`reading`, `read`, `no_base`, `unread`), and each row's area,
+    /// status, tick and rect. Never a path or a name.
+    pub(crate) fn changes_bar(&self) -> serde_json::Value {
+        let on = self.on(Feature::Changes);
+        let root = self.model.changes_root().filter(|_| on);
+        let marks = self.marks.borrow();
+        let rows: Vec<serde_json::Value> = (self.model.changes_rows().into_iter().enumerate())
+            .filter(|_| root.is_some())
+            .map(|(at, row)| {
+                let mut row = serde_json::json!(row);
+                row["row"] = serde_json::json!(marks.get(&Mark::Change(at)).copied().map(rect));
+                row
+            })
+            .collect();
+        let branch = root.and_then(|_| self.model.changes_branch()).map(|b| match &b.listing {
+            Listing::Reading | Listing::Unlisted => "reading",
+            Listing::Read { .. } => "read",
+            Listing::NoBase => "no_base",
+            Listing::Unread => "unread",
+        });
+        let pr = root.is_some_and(|root| self.model.checkout_pr(root).is_some());
+        serde_json::json!({ "on": on, "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows })
+    }
+}
+
+/// An area's heading and how many files it has.
+fn heading(label: &str, count: usize) -> impl IntoElement {
+    let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .pt_1()
+        .child(div().text_xs().text_color(rgb(theme::TEXT)).child(label.to_string()))
+        .child(muted(format!("· {count}")))
+}
+
+/// A row's letter, coloured as the city's changes layer: `A`, `M`, `D`, `R`; `U` untracked.
+fn letter(area: Area, status: Status) -> impl IntoElement {
+    let (text, colour) = match (area, status) {
+        (Area::Untracked, _) => ("U", theme::COMPOSE),
+        (_, Status::Added) => ("A", status.colour()),
+        (_, Status::Modified) => ("M", status.colour()),
+        (_, Status::Renamed) => ("R", status.colour()),
+        (_, Status::Removed) => ("D", status.colour()),
+    };
+    div().flex_none().w(px(10.)).text_xs().font_weight(gpui::FontWeight::BOLD).text_color(rgb(colour)).child(text)
+}
