@@ -8451,6 +8451,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A task's workspace whose tab a system's close took stayed listed with no tab once the task
+/// was dismissed: unbound after the step's sweep of such workspaces (seed 669).
+#[test]
+fn a_dismissed_tasks_workspace_with_no_tab_goes() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "@codex".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::User),
+        Action::CloseTab { index: None }.sent_by(Origin::System),
+        Action::RowDismiss { id: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A ⌘E pick into a waiting slot was still pending when the slot filled; the next pane opened (an
 /// explorer) took that pick as its own and ended the filled slot.
 #[test]

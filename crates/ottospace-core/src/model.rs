@@ -6759,6 +6759,8 @@ impl Model {
         let finished: Vec<TaskId> =
             fronts_were.into_iter().filter(|id| origin == Origin::User && !was_done(id)).collect();
         self.settle_tasks(undo && origin == Origin::User, &finished);
+        // A workspace its dismissed task let go of, with no tab left, goes too.
+        self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
