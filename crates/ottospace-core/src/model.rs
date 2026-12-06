@@ -8136,11 +8136,13 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
+            // Only a routine with a run is unfolded: a made-up name keeps nothing.
             Action::RoutineFold { name } => {
-                let name = name.to_lowercase();
-                match self.runs_unfolded.iter().position(|n| *n == name) {
+                let key = name.to_lowercase();
+                match self.runs_unfolded.iter().position(|n| *n == key) {
                     Some(at) => drop(self.runs_unfolded.remove(at)),
-                    None => self.runs_unfolded.push(name),
+                    None if self.tasks.list.iter().any(|t| routine_of(t, &name)) => self.runs_unfolded.push(key),
+                    None => {}
                 }
             }
             Action::ToggleGroup { heading } => {
@@ -8213,12 +8215,8 @@ impl Model {
                 }
                 // The selection stays on the heading: the same key unfolds it again.
                 Some(ListRow::Heading(heading)) => self.act(Action::ToggleGroup { heading }, effects),
-                // The selection follows the fold row: unfolded, it moves past the runs it shows.
-                Some(ListRow::RunFold(name)) => {
-                    self.act(Action::RoutineFold { name: name.clone() }, effects);
-                    let at = self.list_rows().iter().position(|row| *row == ListRow::RunFold(name.clone()));
-                    self.list = at.or(self.list);
-                }
+                // The selection follows the fold row (`update`): unfolded, it moves past the runs it shows.
+                Some(ListRow::RunFold(name)) => self.act(Action::RoutineFold { name }, effects),
                 Some(ListRow::Project(project)) => self.act(Action::ToggleProject { project, done: false }, effects),
                 Some(ListRow::ProjectDone(project)) => self.act(Action::ToggleProject { project, done: true }, effects),
                 // The user's ↵ is a click: its conversation. A client's: the pane it runs in, if known.
@@ -11534,20 +11532,24 @@ impl Model {
         places
     }
 
-    /// The cap of open runs per routine over tasks in drawn order (`open`: Needs you or Running,
-    /// not snoozed): the runs folded away, and each fold row with the run it follows (the last shown).
-    fn run_folds<'a>(&self, order: impl IntoIterator<Item = (&'a Task, bool)>) -> RunFolds {
-        let mut runs: Vec<(String, &str, Vec<TaskId>)> = Vec::new();
-        for (task, open) in order {
-            let Some(name) = task.routine.as_deref().filter(|_| open) else { continue };
-            let key = name.to_lowercase();
+    /// The cap of open runs per routine and group (a heading or project) over tasks in drawn order,
+    /// `Some(group)` while open: the runs folded away, and each fold row with the run it follows
+    /// (the last shown, in the same group). None with routines off: every task shows.
+    fn run_folds<'a>(&self, order: impl IntoIterator<Item = (Option<usize>, &'a Task)>) -> RunFolds {
+        let mut runs: Vec<((usize, String), &str, Vec<TaskId>)> = Vec::new();
+        if !self.features.on(Feature::Routines) {
+            return RunFolds::default();
+        }
+        for (group, task) in order {
+            let (Some(group), Some(name)) = (group, task.routine.as_deref()) else { continue };
+            let key = (group, name.to_lowercase());
             match runs.iter_mut().find(|(k, ..)| *k == key) {
                 Some((.., ids)) => ids.push(task.id),
                 None => runs.push((key, name, vec![task.id])),
             }
         }
         let mut folds = RunFolds::default();
-        for (key, name, ids) in runs.into_iter().filter(|(.., ids)| ids.len() > crate::routines::OPEN_CAP) {
+        for ((_, key), name, ids) in runs.into_iter().filter(|(.., ids)| ids.len() > crate::routines::OPEN_CAP) {
             let open = self.runs_unfolded.contains(&key);
             let more = ids.len() - crate::routines::OPEN_CAP;
             if !open {
@@ -11559,10 +11561,24 @@ impl Model {
         folds
     }
 
-    /// A State view place counts toward its routine's cap while under Needs you or Running.
+    /// A State view place counts toward its routine's cap under its heading: Needs you or Running, not snoozed.
     fn run_folds_of(&self, places: &[TaskPlace]) -> RunFolds {
-        let open = |p: &TaskPlace| matches!(p.heading, Heading::NeedsYou | Heading::Running);
-        self.run_folds(places.iter().map(|p| (p.task, open(p))))
+        let open = |p: &TaskPlace| {
+            let counts = matches!(p.heading, Heading::NeedsYou | Heading::Running) && !self.snoozed(p.task.id);
+            counts.then_some(p.heading as usize)
+        };
+        self.run_folds(places.iter().map(|p| (open(p), p.task)))
+    }
+
+    /// The runs folded away in the view on show (`next_task` skips them).
+    pub(crate) fn runs_hidden(&self) -> Vec<TaskId> {
+        match self.tasks_view {
+            TasksView::State => self.run_folds_of(&self.task_places()).hidden,
+            TasksView::Project => {
+                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
+                self.project_folds(&groups).hidden
+            }
+        }
     }
 
     /// How many tabs and panes a task's space has.
@@ -11703,12 +11719,13 @@ impl Model {
             .collect()
     }
 
-    /// The Project view's cap: in each group's order, a run counts while it needs you or runs, not snoozed.
+    /// The Project view's cap, within each project: a run counts while it needs you or runs, not snoozed.
     fn project_folds(&self, groups: &[(Option<String>, Vec<(tasks::Group, &Task)>)]) -> RunFolds {
         let open = |(group, task): &(tasks::Group, &Task)| {
             matches!(group, tasks::Group::NeedsYou | tasks::Group::Running) && !self.snoozed(task.id)
         };
-        self.run_folds(groups.iter().flat_map(|(_, places)| places.iter().map(|p| (p.1, open(p)))))
+        let places = groups.iter().enumerate().flat_map(|(at, (_, places))| places.iter().map(move |p| (at, p)));
+        self.run_folds(places.map(|(at, p)| (open(p).then_some(at), p.1)))
     }
 
     /// The footer of the Tasks section: of the day that started at `day` (the shell's local
@@ -12368,7 +12385,7 @@ impl Model {
         match view {
             TasksView::State => {
                 let places = self.task_places();
-                let folds = self.run_folds_of(&places);
+                let folds = if unfolded { RunFolds::default() } else { self.run_folds_of(&places) };
                 for place in &places {
                     if rows.iter().all(|row| *row != ListRow::Heading(place.heading)) {
                         rows.push(ListRow::Heading(place.heading));
@@ -12397,7 +12414,7 @@ impl Model {
             }
             TasksView::Project => {
                 let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
-                let folds = self.project_folds(&groups);
+                let folds = if unfolded { RunFolds::default() } else { self.project_folds(&groups) };
                 for (project, places) in groups {
                     rows.push(ListRow::Project(project.clone()));
                     if folded(&project) {

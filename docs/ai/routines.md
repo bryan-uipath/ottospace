@@ -207,9 +207,9 @@ Known gaps, none blocking:
 
 | Rule | As built |
 |---|---|
-| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs under Needs you or Running (not snoozed; put away is out of the inbox) past the fifth are not listed (`Model::run_folds`), in the State and Project views alike. A view rule: no task changes |
+| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs past the fifth under one heading (Needs you or Running; in the Project view, one project), not snoozed (put away is out of the inbox), are not listed (`Model::run_folds`): a group folded hides its runs and their fold row together. A view rule: no task changes. Routines off: none folded |
 | Fold row | `TaskRow::fold` (`RunFold { routine, more, open }`) on the last shown run: `made-up-ci · and 3 more`. ↵ on it (`ListRow::RunFold`), a click, or its sneak label `run-fold:<routine>`: `Action::RoutineFold { name }` unfolds in place (`Model::runs_unfolded`, not kept between runs), the row then after the last run, `show five`; again folds back |
-| Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a folded one: finish a shown run and the next takes its place |
+| Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a run folded in the view on show: finish a shown run and the next takes its place. A question card of a folded run is still Decisions' (⌘J with cards waiting): the fold hides a row, never a question |
 
 ### Next: slice 4b-3b
 

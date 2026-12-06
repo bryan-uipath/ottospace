@@ -1171,9 +1171,10 @@ mod tests {
 
     #[test]
     fn a_routine_lists_five_open_runs_and_folds_the_rest_into_one_row() {
+        use crate::features::{Feature, Features};
         use crate::layout::Axis;
         use crate::list::ListRow;
-        use crate::model::{Action, Model, Section, TasksView};
+        use crate::model::{Action, Model, Origin, Section, TasksView};
         use crate::tasks::{Heading, State};
         let mut m = Model::default();
         let other = m.tasks.add("other".into(), 3, State::NeedsYou);
@@ -1221,6 +1222,18 @@ mod tests {
         let project = m.project_groups(0).remove(0);
         assert_eq!(project.rows.iter().filter(|row| row.fold.is_some()).count(), 1);
         assert_eq!(project.rows.len(), 6);
+        // The cap is a heading's: three running leave five under Needs you, nothing folded.
+        for id in &runs[5..] {
+            m.tasks.set_state(*id, State::Running);
+        }
+        assert!(!rows(&m).contains(&fold));
+        // Routines off: every task shows.
+        for id in &runs[5..] {
+            m.tasks.set_state(*id, State::NeedsYou);
+        }
+        let off = Features::all().with(Feature::Routines, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(rows(&m).len(), five.len() + 2);
     }
 
     #[test]
