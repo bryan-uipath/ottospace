@@ -62,7 +62,10 @@ Slices, each behind the `routines` flag, each shippable:
 | 3b. `bypassPermissions` honoured, arms written back | Built | |
 | 3c. Pause all, Stop | Built | |
 | 4a. Verdicts | Built | |
-| 4b. Reports opened, incident keys, five-open cap | Planned | |
+| 4b-1. Reports opened: Markdown in a viewer, HTML in the browser | Built | |
+| 4b-2. Incident keys, a higher level back | Built | |
+| 4b-3a. Five open runs listed, the rest folded | Built | |
+| 4b-3b. HTML reports in a page pane | Built | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -184,12 +187,38 @@ Known gaps, none blocking:
 | Shown | The row says `immediate`, `critical` or `no verdict` in place of `needs you`; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
 | Terminal view | A terminal agent's quiet cannot be told from a permission prompt: its verdict is read when it exits, not at each turn's end |
 
-### Next: slice 4b, reports and alerts
+**Slice 4b-1: reports opened.**
 
-- Reports: markdown in a viewer pane; HTML in a web pane under a `reports` profile with no logins,
-  only the run's own checked path; the browser in a build without web panes.
-- Incident keys (one open task per key), at most five open a routine, a higher level bringing back
-  a dismissed or snoozed run.
+| Rule | As built |
+|---|---|
+| Found | With the verdict (`RoutineVerdictRead`), the shell looks for `report.html`, then `report.md`, in the run's folder: a plain file with something in it, no link (`routines::report_found`), and answers it in `RoutineVerdict { report }`. Kept on the task (`Task::report`); the state's `routines_bar.rows[].run.report` |
+| Opened | The row's ▤ (sneak label `routine-report:<row>`) while a run of it has one: `Action::RoutineReport { name }` (the user's alone) opens the latest run's that wrote one (`Model::routine_report`: a run at work hides none), done or not, taking nothing up again; `Effect::OpenReport`, its path checked again. Markdown: a viewer beside the focused pane, the same one again on the next ▤ (`OpenFile` with `reuse`, as the user's). HTML: the default browser, not the app for `.html` files (`open_in_browser`); a test run opens none and counts it (`counts.report_opens`) |
+
+**Slice 4b-2: incident keys.**
+
+| Rule | As built |
+|---|---|
+| One open a key | A verdict with an `incident_key` (`Model::open_incident`): the oldest open run of its routine on that key (not done or cleaned; put away counts) says it: it takes the new verdict (headline, priority) at the highest level since, and this run is done (`verdict_done`). Its put-away state (snoozed, dismissed, held, Later) is the user's and stays. Another key, or none, stands apart. ▤ opens the newest report either way |
+| Higher | A level above the open run's (`Level::rank`: normal, unassessed, critical, immediate) brings it back (`Model::bring_back`): no longer snoozed, dismissed, held or Later; an undo of the user's put-away goes. A dip and back is not higher: the level kept is the highest |
+| Cleared | `normal` on the key: every open run on it done too, but one the user is at work in (its agent runs, or a start or resume is on its way) |
+| Later turns | A turn that wrote no verdict file (a reply to the user) keeps the run's verdict and key; only a run with none yet is `unassessed` |
+
+**Slice 4b-3a: five open runs listed.**
+
+| Rule | As built |
+|---|---|
+| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs past the fifth under one heading (Needs you or Running; in the Project view, one project), not snoozed (put away is out of the inbox), are not listed (`Model::run_folds`): a group folded hides its runs and their fold row together. A view rule: no task changes. Routines off: none folded |
+| Fold row | `TaskRow::fold` (`RunFold { routine, more, open }`) on the last shown run: `made-up-ci · and 3 more`. ↵ on it (`ListRow::RunFold`), a click, or its sneak label `run-fold:<routine>`: `Action::RoutineFold { name }` unfolds in place (`Model::runs_unfolded`, not kept between runs), the row then after the last run, `show five`; again folds back |
+| Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a run folded in the view on show: finish a shown run and the next takes its place. A question card of a folded run is still Decisions' (⌘J with cards waiting): the fold hides a row, never a question |
+
+**Slice 4b-3b: HTML reports in a page pane.**
+
+| Rule | As built |
+|---|---|
+| Kind | `Kind::Page { page: web::Page }`, a page of ottospace's own drawn by Chromium. `Page` is a source the shell resolves (`Report { task }` now); a bespoke page later is another variant. Never made from an action's kind; a mark keeps it as empty |
+| Opened | ▤ on an HTML report, in a build whose Chromium runs (`Pages::running`): `Effect::OpenReport` answered with `Action::PageOpen` (the user's alone), which opens it beside the focused pane, or focuses the pane showing it (`Model::page_pane`; ▤ again does the same). Without Chromium: the browser, as 4b-1 |
+| Shut | The shell resolves the run's `report.html` as ▤ checks it (`routines::report_path`), kept once found, to a `file:` URL (`web::local_url`). Its page loads that URL and `data:` alone (`web::local_allows`, every request on Chromium's IO thread): no other file, no request through Chromium's loader. Not shut: a script's WebSocket, WebRTC (STUN) and a `preconnect` go around the request handlers (seen with a probe); a context's network preferences would shut them, but `set_preference` fails in cef 158's binding. A link the user clicks, or a new window the user's click opens, opens in the browser; a script's opens nothing. Its context is in memory: no logins, nothing written. JavaScript on |
+| Header | `report · <routine>` (`Model::page_title`), never an address |
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).

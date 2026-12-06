@@ -15,7 +15,6 @@
 {"click":"space:0"}
 {"shot":"home"}
 {"click":"space:1"}
-{"cmd":"section","section":"workbook"}
 {"shot":"workbook"}
 {"click":"space:2"}
 {"click":"space-hide:2"}

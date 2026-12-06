@@ -52,8 +52,8 @@ ottospace            # opens on the Repos list
 | Go to Home (the house, first on the top row) | Click it, or Go to Home in the palette; ⌘⌃1 with `pane_tabs` off |
 | Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: its title, repository › worktree, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
 | Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
-| New workspace | + on the top row, or in the Workspaces section's header |
-| Hide the task or workspace on show | ⌘⌃W, or (`pane_tabs` off) its × on the top row. Its row in Tasks or Workspaces opens it again |
+| New workspace | + on the top row |
+| Hide the task or workspace on show | ⌘⌃W, or (`pane_tabs` off) its × on the top row. Its row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
 | Every tab of the workspace at once, as tiles | ⌘⇧\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |

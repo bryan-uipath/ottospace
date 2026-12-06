@@ -51,7 +51,7 @@ use ottospace_core::scrollbar::{Extent, key_step};
 use ottospace_core::settings::Installed;
 use ottospace_core::sneak::{SneakKey, sneak_key};
 use ottospace_core::tasks::{
-    Assign, Group, Heading, MAX_TITLE, PENDING_LINES, Pending, RowAction, State, Task, TaskId, TaskRow,
+    Assign, Group, Heading, MAX_TITLE, PENDING_LINES, Pending, RowAction, RunFold, State, Task, TaskId, TaskRow,
 };
 use ottospace_core::terminal::{
     Button, CellPoint, Pointer, VisualKey, cell_at, clears_selection, edge_scroll, press, press_is_the_programs,
@@ -760,22 +760,19 @@ fn number_key(binding: Binding, n: usize) -> Option<Shortcut> {
     (1..=9).contains(&n).then(|| Shortcut::Key(format!("{keys}{n}")))
 }
 
-/// A rail cell's control id: `rail:tasks`. The Workspaces cell keeps `rail:workbook`, as the
-/// requests and the state keep that name.
+/// A rail cell's control id: `rail:tasks`.
 pub(crate) fn rail_id(label: &str) -> String {
-    let name = if label == "Workspaces" { "workbook".into() } else { label.to_lowercase() };
-    format!("rail:{name}")
+    format!("rail:{}", label.to_lowercase())
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 8] = [
+const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
-    (Section::Workbook, "icons/workbook.svg", "Workspaces"),
     (Section::Marks, "icons/marks.svg", "Marks"),
 ];
 
@@ -966,7 +963,7 @@ actions!(ottospace, [QuickNote]);
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // Save the tab on show as a workbook, add it to one, or save all the tabs as one; keep the
 // selected temporary workspace.
-actions!(ottospace, [SaveWorkbook, AddTabToWorkbook, SaveAllWorkbook, KeepWorkbook]);
+actions!(ottospace, [SaveWorkbook, SaveAllWorkbook, KeepWorkbook]);
 // The repository of the focused pane's folder, to the Repos list.
 actions!(ottospace, [AddToRepos]);
 // The next start is empty: the layout is not kept this run.
@@ -1316,7 +1313,6 @@ struct Workspace {
     /// The workbooks' files as last read and written.
     kept_workbooks: workbook::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
-    row_hovered: Option<ottospace_core::list::ListRow>,
     /// A key closed a row's menu: held on, it is not for what was under the menu.
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
@@ -1435,6 +1431,10 @@ struct Workspace {
     pr_opens: u32,
     /// Terminal links the user's ⌘-click opened (a test run opens none).
     link_opens: u32,
+    /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
+    report_opens: u32,
+    /// Each page's file as a `file:` URL (`web::local_url`), checked once: a report is written once.
+    page_urls: RefCell<HashMap<ottospace_core::model::web::Page, Option<String>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     folder_picks: u32,
@@ -1876,7 +1876,7 @@ impl Workspace {
                                 cx.notify();
                             }
                             // The Marks list says what is missing as it is now.
-                            if matches!(this.model.sidebar, Some(Section::Marks | Section::Workbook)) {
+                            if this.model.sidebar == Some(Section::Marks) {
                                 this.check_marks(cx);
                             }
                         }
@@ -2200,6 +2200,8 @@ impl Workspace {
             status_said: None,
             pr_opens: 0,
             link_opens: 0,
+            report_opens: 0,
+            page_urls: RefCell::default(),
             cloner: clone::Cloner::new(),
             folder_picks: 0,
             filing: Vec::new(),
@@ -2233,7 +2235,6 @@ impl Workspace {
             stored: Vec::new(),
             kept_marks: marks::Kept::default(),
             kept_workbooks: workbook::Kept::default(),
-            row_hovered: None,
             row_menu_spent: false,
             row_menu_at: None,
             held_effects: Vec::new(),
@@ -2502,6 +2503,8 @@ impl Workspace {
         let mut unhosted: Vec<String> = Vec::new();
         // What became of the agents asked for, told once the effects are carried out.
         let mut agents: Vec<Action> = Vec::new();
+        // What the user's ask leads to, theirs too (a report opened in a viewer).
+        let mut users: Vec<Action> = Vec::new();
         for effect in effects {
             match effect {
                 Effect::StartAgent { task, start, cwd, brief, command } => {
@@ -2746,8 +2749,34 @@ impl Workspace {
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::RoutineVerdictRead { task } => {
-                    let text = self.model.tasks.get(*task).and_then(routines::read_verdict);
-                    agents.push(Action::RoutineVerdict { task: *task, text });
+                    let run = self.model.tasks.get(*task);
+                    let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
+                    agents.push(Action::RoutineVerdict { task: *task, text, report });
+                }
+                Effect::OpenReport { task, report } => {
+                    let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
+                    let path = path.map(|path| path.to_string_lossy().into_owned());
+                    match (path, report) {
+                        (Some(path), ottospace_core::routines::Report::Markdown) => users.push(Action::OpenFile {
+                            path,
+                            axis: Axis::Right,
+                            beside: None,
+                            reuse: true,
+                            at: None,
+                        }),
+                        // A build that draws pages: in a pane of ours, as the user asked.
+                        (Some(_), ottospace_core::routines::Report::Html) if self.web.running() => users
+                            .push(Action::PageOpen { page: ottospace_core::model::web::Page::Report { task: *task } }),
+                        (Some(_), ottospace_core::routines::Report::Html)
+                            if std::env::var_os("OTTOSPACE_E2E").is_some() =>
+                        {
+                            self.report_opens += 1
+                        }
+                        (Some(path), ottospace_core::routines::Report::Html) => {
+                            drop(ottospace_mac::meeting::open_in_browser(&path))
+                        }
+                        (None, _) => self.error = Some("the run's report is gone".into()),
+                    }
                 }
                 Effect::SaveRoutineArms { kept } => {
                     if let Err(err) = self.routines.save(kept) {
@@ -2908,6 +2937,9 @@ impl Workspace {
         }
         for news in agents {
             self.dispatch(news, Origin::System, window, cx);
+        }
+        for action in users {
+            self.dispatch(action, Origin::User, window, cx);
         }
     }
 
@@ -3141,7 +3173,7 @@ impl Workspace {
             || config::get().home.is_some()
             || model.calendar.on
             || model.inspector.is_some()
-            || matches!(model.sidebar, Some(Section::Marks | Section::Workbook | Section::Repos | Section::Tasks))
+            || matches!(model.sidebar, Some(Section::Marks | Section::Repos | Section::Tasks))
             || talk.is_some()
             || !model.seeking().is_empty()
             || model.listen.shown
@@ -5062,6 +5094,7 @@ impl Workspace {
                 "pr_opens": self.pr_opens,
                 // Terminal links the user's ⌘-click opened (a test run opens none).
                 "link_opens": self.link_opens,
+                "report_opens": self.report_opens,
                 // Frames a copy's or paste's pulse asked for: none once it is over.
                 "clip_frames": self.clip_frames,
                 // "File…" choices: the open panel a test run does not show.
@@ -5220,13 +5253,12 @@ impl Workspace {
             "mark_removed": self.mark_offered(),
             // The workbooks by name: `name`, `panes` (each `kind`: `terminal`, `app` with the
             // `app`'s name, or `empty`), `summary`, `open` with its first open `tab`, and `tabs`
-            // (each `title`, `panes`, `summary`, `open`, `tab`), `unfolded`. No directory.
-            // `row` and `buttons`: where the Workbook section drew it, or null; so for each tab.
+            // (each `title`, `panes`, `summary`, `open`, `tab`). No directory.
             "workbooks": self.workbooks_json(),
             "workbooks_closing": self.closing_json(),
-            // What the Workbook section offers to take back (`deleted`, `updated`), or null.
+            // What the toast offers to take back (`deleted`, `updated`, `closed`), or null.
             "workbook_offer": self.model.workbooks.offered(),
-            // A row's open menu (its …), or null: `workbook` and `tab` (whose row), `selected`
+            // A row's open menu (its …), or null: `workbook` (whose item on the top row), `selected`
             // (the item the keys are on), `items` (each `item`, `label`, `key` and `rect`).
             "row_menu": self.row_menu_json(),
             // Each scroll area whose content does not fit, by its id (`tasks`, `repos`, `apps`,
@@ -6593,16 +6625,6 @@ impl Workspace {
         let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_));
         let action = match pressed.filter(|key| !event.is_held || repeats(key)) {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
-            // A workbook's row opens as a click on it does; space lists its tabs. A tab's row opens that tab.
-            Some(ListKey::Open { .. }) if self.model.selected_workbook().is_some() => {
-                let Some((id, tab)) = self.model.selected_workbook() else { return };
-                let control = match (tab, key.key.as_str()) {
-                    (Some(_), _) => "workbook-tab",
-                    (None, "space") => "workbook-fold",
-                    (None, _) => "workbook",
-                };
-                return self.click_workbook(control, id, tab, window, cx);
-            }
             // In Repos: a new worktree of the selected row's repository.
             Some(ListKey::Add) if self.model.sidebar == Some(Section::Repos) => {
                 if let Some(path) = self.model.selected_repo() {
@@ -6610,10 +6632,7 @@ impl Workspace {
                 }
                 return cx.notify();
             }
-            Some(ListKey::Add) => match self.model.selected_workbook() {
-                Some((id, _)) => return self.click_workbook("workbook-add", id, None, window, cx),
-                None => return,
-            },
+            Some(ListKey::Add) => return,
             Some(ListKey::Open { down }) => {
                 self.check_marks(cx); // a mark's row opens only what is there
                 Action::ListChoose { axis: if down { Axis::Down } else { Axis::Right } }
@@ -7302,7 +7321,6 @@ impl Workspace {
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
-            Section::Workbook => Some(("New workspace", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -7335,12 +7353,11 @@ impl Workspace {
         header.id("bar-head")
     }
 
-    /// The header's +: a new task in Tasks, a repository to list in Repos, a new workspace in Workspaces.
+    /// The header's +: a new task in Tasks, a repository to list in Repos.
     pub(crate) fn bar_add(&mut self, section: Section, window: &Window, cx: &mut Context<Self>) {
         match section {
             Section::Tasks => self.new_task(window, cx),
             Section::Repos => self.open_row_menu(MenuOf::ReposAdd, false, window, cx),
-            Section::Workbook => self.new_workspace(window, cx),
             _ => {}
         }
     }
@@ -7542,7 +7559,6 @@ impl Workspace {
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
-            Section::Workbook => self.render_workbooks(cx).into_any_element(),
         };
         let width = self.slides.sidebar;
         div()
@@ -7579,6 +7595,22 @@ impl Workspace {
         self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
+    /// Page `page`'s file as a `file:` URL, checked as the report's ▤ checks it, once a page.
+    fn page_url(&self, page: &ottospace_core::model::web::Page) -> Option<String> {
+        if let Some(found) = self.page_urls.borrow().get(page) {
+            return found.clone();
+        }
+        let ottospace_core::model::web::Page::Report { task } = page;
+        let run = self.model.tasks.get(*task);
+        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
+        let url = path.map(|path| web::local_url(&path));
+        // Only a file found is kept: one written later is found then.
+        if url.is_some() {
+            self.page_urls.borrow_mut().insert(page.clone(), url.clone());
+        }
+        url
+    }
+
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
     /// for an empty pane, `Slot · Zoom` for a slot that waits.
     fn pane_title(&self, pane: &Pane) -> String {
@@ -7602,6 +7634,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
+            Kind::Page { page } => self.model.page_title(page),
             Kind::Conversation { subject } => self.model.named(subject),
             Kind::Inspector { .. } => "Inspector".into(),
         }
@@ -7653,6 +7686,24 @@ impl Workspace {
             Some(icon) => img(icon.clone()).size(side).flex_none().into_any_element(),
             None => div().size(side).flex_none().into_any_element(),
         }
+    }
+
+    /// The row after a routine's last shown run: `ci · and 3 more`, or once unfolded `ci · show five`.
+    /// A click (list mode's ↵) unfolds or folds them in place.
+    pub(crate) fn run_fold_row(&self, fold: &RunFold, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let said = if fold.open { "show five".to_string() } else { format!("and {} more", fold.more) };
+        let name = fold.routine.clone();
+        list_row(ElementId::Name(format!("run-fold:{name}").into()), selected)
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(div().flex_none().size(px(8.)).child(ui::fold_mark(fold.open).size_full()))
+            .child(cut_text(format!("{name} · {said}")).flex_1())
+            .child(self.controls.mark(format!("run-fold:{name}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::RoutineFold { name: name.clone() }, this.input, window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// A click on a heading of the Tasks section folds or unfolds it.
@@ -7892,6 +7943,10 @@ impl Workspace {
                     group.push(self.task_row(task, row, self.model.list == Some(listed), cx));
                 }
                 listed += 1;
+                if let Some(fold) = &row.fold {
+                    group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
+                    listed += 1;
+                }
             }
             // The terminal sessions under it, after its tasks (`terminal_tasks`).
             for card in &section.cards {
@@ -8280,9 +8335,7 @@ impl Workspace {
             // Released over the list: the repository carried lands; anything else is put back.
             .on_drop(cx.listener(|this, dragged: &reorder::DraggedItem, window, cx| match dragged.item {
                 ReorderItem::Repo { .. } => this.reorder_released(dragged, window, cx),
-                ReorderItem::Workbook { .. } | ReorderItem::Space { .. } | ReorderItem::Project { .. } => {
-                    this.reorder_cancel(window, cx)
-                }
+                ReorderItem::Space { .. } | ReorderItem::Project { .. } => this.reorder_cancel(window, cx),
             }));
         self.bars.tracked(
             "repos",
@@ -8733,6 +8786,13 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::Page { page } = &pane.kind {
+            match self.page_url(page) {
+                Some(url) => self.web_body(id, &url, cx),
+                None => {
+                    div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
+                }
+            }
         } else if let Kind::Conversation { subject } = &pane.kind {
             // The one shown is drawn here; another kept behind waits to be shown.
             let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
@@ -9081,7 +9141,7 @@ impl Workspace {
             if !shown.iter().any(|(_, space)| space.of == *of))
         });
         // The one name typed in an item on the top row, drawn once.
-        let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { top: true, .. }));
+        let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
@@ -9241,7 +9301,7 @@ impl Workspace {
             };
             let renaming = book.is_some_and(|id| {
                 matches!(&self.model.mark_input,
-                    Some(MarkInput::Workbook { workbook, tab: None, top: true, .. }) if *workbook == id)
+                    Some(MarkInput::Workbook { workbook, tab: None, .. }) if *workbook == id)
             });
             let dragged = reorder::DraggedItem { item: ReorderItem::Space { of: of.clone() }, place };
             let bar = bar.filter(|(at, _)| *at == place).map(|(_, after)| reorder::bar(&self.controls, true, after));
@@ -9442,9 +9502,7 @@ impl Workspace {
                     )
                     .on_drop(cx.listener(|this, dragged: &reorder::DraggedItem, window, cx| match dragged.item {
                         ReorderItem::Space { .. } => this.reorder_released(dragged, window, cx),
-                        ReorderItem::Workbook { .. } | ReorderItem::Repo { .. } | ReorderItem::Project { .. } => {
-                            this.reorder_cancel(window, cx)
-                        }
+                        ReorderItem::Repo { .. } | ReorderItem::Project { .. } => this.reorder_cancel(window, cx),
                     })),
             )
             // Blank title bar the window is moved by, then the header's pull request and menu.
@@ -10087,6 +10145,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
+        Kind::Page { .. } => "Page".into(),
         Kind::Conversation { .. } => "Conversation".into(),
         Kind::Inspector { .. } => "Inspector".into(),
     }
@@ -10602,7 +10661,6 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
             .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkbook, window, cx| this.save_workbook(window, cx)))
-            .on_action(cx.listener(|this, _: &AddTabToWorkbook, window, cx| this.pick_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAllWorkbook, window, cx| this.save_all_workbook(window, cx)))
             .on_action(cx.listener(|this, _: &KeepWorkbook, window, cx| this.keep_workspace(window, cx)))
             .on_action(cx.listener(|this, _: &AddToRepos, window, cx| this.add_focused_folder(window, cx)))
@@ -10802,7 +10860,16 @@ impl Render for Workspace {
             Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
             _ => None,
         });
-        self.web.sync(webs.collect(), tools.collect());
+        let pages: Vec<(PaneId, ottospace_core::model::web::Page)> = (self.model.panes.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Page { page } => Some((p.id, page.clone())),
+                _ => None,
+            })
+            .collect();
+        let local =
+            pages.iter().map(|(id, page)| (*id, self.page_url(page), shown.contains(id), keyboard == Some(*id)));
+        let local = local.collect();
+        self.web.sync(webs.collect(), tools.collect(), local);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

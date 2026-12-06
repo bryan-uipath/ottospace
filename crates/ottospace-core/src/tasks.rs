@@ -152,6 +152,20 @@ pub struct TaskRow {
     /// A line under it says what its agent's last reply needs (`Model::needs_line`, `task_names`):
     /// while it needs you and no card waits. Its words are drawn only.
     pub needs: bool,
+    /// The fold row drawn under it: its routine's open runs past `routines::OPEN_CAP`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold: Option<RunFold>,
+}
+
+/// A routine's open runs past the cap, as the row after its last shown run says them: `and 3 more`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RunFold {
+    /// The routine's name, as its runs have it.
+    pub routine: String,
+    /// The runs past the cap.
+    pub more: usize,
+    /// Unfolded: every run shows, and the row folds them again.
+    pub open: bool,
 }
 
 /// The most lines a task's waiting cards take under it; the rest are `+N more`.
@@ -439,6 +453,9 @@ pub struct Task {
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
+    /// The report its run wrote, as found when its turn last ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<crate::routines::Report>,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
@@ -859,6 +876,7 @@ impl Tasks {
             colour: Some(colour_for(&self.list)),
             routine: None,
             verdict: None,
+            report: None,
             extra: Default::default(),
         });
         self.next_id
@@ -880,6 +898,13 @@ impl Tasks {
             _ => {}
         }
         task.verdict = Some(verdict);
+    }
+
+    /// The report its run wrote (none: none found).
+    pub fn set_report(&mut self, id: TaskId, report: Option<crate::routines::Report>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.report = report;
+        }
     }
 
     /// The messages queued in its conversation, kept with it.
@@ -1062,6 +1087,20 @@ impl Tasks {
             if undone == Some(id) {
                 self.undo = None;
             }
+        }
+    }
+
+    /// Task `id` no longer snoozed or dismissed: a run's alert that came back higher. Not the
+    /// user's move: their undo of it goes.
+    pub fn show(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            (task.snoozed_until, task.dismissed) = (None, false);
+        }
+        let undone = self.undo.as_ref().map(|u| match u {
+            Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id } => *id,
+        });
+        if undone == Some(id) {
+            self.undo = None;
         }
     }
 
@@ -1364,6 +1403,7 @@ mod tests {
             colour: None,
             routine: None,
             verdict: None,
+            report: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

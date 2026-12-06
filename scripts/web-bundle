@@ -2,21 +2,26 @@
 # Builds ottospace with web panes (`--features web`) and lays out <target dir>/web/ottospace.app:
 # the app, Chromium's framework and its five helper apps, as CEF needs them, signed ad hoc.
 # A dev build; `--release` a release one (`scripts/package.sh --web`).
-# Needs CMake and Ninja (`brew install cmake ninja`). CEF 156's binaries: CEF_PATH, or downloaded
-# once (~135 MB, checked) into ~/.cache/ottospace/cef-156.
+# Needs CMake and Ninja (`brew install cmake ninja`). CEF 158's binaries: CEF_PATH, or downloaded
+# once (~135 MB, checked) into ~/.cache/ottospace/cef-158.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The archive cef 156.7.0 builds against, as `export-cef-dir` lays it out: Release's files at the top.
-name="cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_macosarm64_minimal"
-sha1="7d1d513c779db3829f69a35567f3fd8e641ed5a9"
+# The archive cef 158.0.0 builds against, as `export-cef-dir` lays it out: Release's files at the top.
+name="cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_macosarm64_minimal"
+sha1="63faae7ccd6a497430c06d26b17c4cac20dca387"
+# Another CEF builds, then aborts at launch ("unsupported CEF API version"): its CEF_VERSION must be the archive's.
+want="${name#cef_binary_}"
+want="${want%_macos*}"
+cef_version() { sed -n 's/^#define CEF_VERSION "\([^"]*\)".*/\1/p' "$1/include/cef_version.h" 2>/dev/null || true; }
 if [ -z "${CEF_PATH:-}" ]; then
   [ "$(uname -m)" = arm64 ] || { echo "web-bundle: no CEF download for $(uname -m): set CEF_PATH" >&2; exit 1; }
-  CEF_PATH="$HOME/.cache/ottospace/cef-156"
-  if [ ! -d "$CEF_PATH/Chromium Embedded Framework.framework" ]; then
+  CEF_PATH="$HOME/.cache/ottospace/cef-158"
+  # Missing, or an older download of another version: fetch the pinned one.
+  if [ ! -d "$CEF_PATH/Chromium Embedded Framework.framework" ] || [ "$(cef_version "$CEF_PATH")" != "$want" ]; then
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
-    echo "Downloading CEF 156 into $CEF_PATH" >&2
+    echo "Downloading CEF 158 into $CEF_PATH" >&2
     curl -fL --proto =https -o "$tmp/cef.tar.bz2" "https://cef-builds.spotifycdn.com/${name//+/%2B}.tar.bz2"
     echo "$sha1  $tmp/cef.tar.bz2" | shasum -a 1 -c - >/dev/null
     tar -xjf "$tmp/cef.tar.bz2" -C "$tmp"
@@ -28,6 +33,8 @@ if [ -z "${CEF_PATH:-}" ]; then
     mv "$tmp/$name" "$CEF_PATH"
   fi
 fi
+got="$(cef_version "$CEF_PATH")"
+[ "$got" = "$want" ] || { echo "web-bundle: CEF_PATH $CEF_PATH is CEF ${got:-unknown}, not $want" >&2; exit 1; }
 export CEF_PATH
 
 profile=debug

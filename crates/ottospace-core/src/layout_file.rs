@@ -38,7 +38,7 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
     /// The left section that was open.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_section")]
     pub section: Option<Section>,
     #[serde(default)]
     pub drawer: Drawer,
@@ -268,6 +268,14 @@ fn empty_unknown_kinds(value: &mut serde_json::Value) {
         if !matches!(known, Some("empty" | "terminal" | "app" | "file" | "explorer")) {
             *kind = serde_json::json!({ "type": "empty" });
         }
+    }
+}
+
+/// The open section: `workbook` (the Workspaces section, since removed) is none; anything else unknown fails.
+fn known_section<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<Section>, D::Error> {
+    match serde_json::Value::deserialize(read)? {
+        serde_json::Value::String(name) if name == "workbook" => Ok(None),
+        value => serde_json::from_value(value).map_err(serde::de::Error::custom),
     }
 }
 
@@ -1638,12 +1646,24 @@ mod tests {
     fn an_empty_tab_comes_back_and_the_open_section_does_not() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
-        m.update(Action::ToggleSection { section: Section::Workbook });
+        m.update(Action::ToggleSection { section: Section::Tasks });
         let (r, _) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Workbook), None));
+        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Tasks), None));
+    }
+
+    /// A file of a build with the Workspaces section, open: it reads, with none open.
+    #[test]
+    fn a_section_this_build_has_not_is_none() {
+        let mut file = serde_json::to_value(workspace().layout_file(&[], &[], 0)).expect("json");
+        file["section"] = "workbook".into();
+        assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(None));
+        file["section"] = "tasks".into();
+        assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(Some(Section::Tasks)));
+        file["section"] = 42.into();
+        assert!(parse(&file.to_string()).is_err());
     }
 
     #[test]
