@@ -6738,7 +6738,7 @@ impl Model {
         self.settle_selected();
         self.settle_zoom();
         // Once the tab on show is known, before what the box's opening changes is settled.
-        self.settle_place_box(origin, &mut effects);
+        let placed = self.settle_place_box(origin, false, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
         for effect in &effects {
             if let Effect::Opened(pane) = effect {
@@ -6755,7 +6755,7 @@ impl Model {
         if self.annotated().is_some() {
             self.settle_capture(&mut effects);
         }
-        self.settle_place_box(origin, &mut effects);
+        self.settle_place_box(origin, placed, &mut effects);
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
@@ -9981,6 +9981,12 @@ impl Model {
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
+        // Its pane (`pane_tabs`) goes with it: else the task's would be a second.
+        for pane in &mut self.panes {
+            if let Kind::Conversation { subject } = &mut pane.kind {
+                rename(subject);
+            }
+        }
         let (was, now) = (Owner::of(&from), Owner::of(&to));
         let owners = self.tabs.iter_mut().map(|tab| &mut tab.space).chain(self.spaces.iter_mut().map(|s| &mut s.of));
         owners.filter(|of| **of == was).for_each(|of| *of = now.clone());
@@ -20392,6 +20398,29 @@ mod tests {
         assert_eq!(adopt(&mut m, "codex", BUSY), []);
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&Subject::Task(1)));
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
+    }
+
+    /// Tabs in panes: an open session's conversation pane is the task's once adopted, never left
+    /// on a session no longer there.
+    #[test]
+    fn with_tabs_in_panes_adopting_a_session_keeps_its_conversation_pane() {
+        let mut m = conversations();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let idle = of_session("claude", IDLE);
+        // Looked at from a workspace: its pane there.
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        started(&mut m, Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
+        let talks = |m: &Model| -> Vec<(PaneId, Kind)> {
+            let kinds = m.panes.iter().map(|p| (p.id, p.kind.clone()));
+            kinds.filter(|(_, kind)| matches!(kind, Kind::Conversation { .. })).collect()
+        };
+        let before = talks(&m);
+        assert_eq!(before.iter().map(|(_, k)| k.clone()).collect::<Vec<_>>(), [Kind::Conversation { subject: idle }]);
+        m.update(Action::SessionAdopt { runner: "claude".into(), id: IDLE.into() });
+        // Its pane where it was looked at is the task's: none left on the session it no longer is.
+        let task = Kind::Conversation { subject: Subject::Task(1) };
+        assert!(talks(&m).iter().all(|(_, kind)| *kind == task), "{:?}", talks(&m));
+        assert!(talks(&m).contains(&(before[0].0, task)));
     }
 
     /// A task kept on disk before conversations were gone on with in the drawer: a click on it
