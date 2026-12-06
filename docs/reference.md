@@ -1716,7 +1716,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
 | `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
-| `pane_tabs` | Experimental | off | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
+| `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 

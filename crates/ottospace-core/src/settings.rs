@@ -1575,7 +1575,6 @@ mod tests {
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
             .with(crate::features::Feature::TaskNames, false)
-            .with(crate::features::Feature::PaneTabs, false)
             .with(crate::features::Feature::TaskSummaries, false)
             .with(crate::features::Feature::CommentAnywhere, false)
             .with(crate::features::Feature::Skills, false);

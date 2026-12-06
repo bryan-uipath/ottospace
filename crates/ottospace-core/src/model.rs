@@ -17531,6 +17531,18 @@ mod tests {
     }
 
     #[test]
+    fn with_tabs_in_panes_and_the_place_box_a_conversation_filling_its_place_puts_the_box_aside() {
+        // Both previews on, as a new install: the task's space is empty only until its pane fills it.
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Captured);
+        m.update(Action::TaskTalk { id: a });
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Conversation { subject: Subject::Task(a) }));
+        assert!(m.compose.is_none(), "the box is not left centred over the conversation");
+    }
+
+    #[test]
     fn with_tabs_in_panes_a_conversation_is_a_pane_and_closing_it_collapses_it() {
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });

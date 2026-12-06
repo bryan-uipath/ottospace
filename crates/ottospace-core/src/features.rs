@@ -103,11 +103,10 @@ impl Feature {
             Feature::Routines
             | Feature::AxMode
             | Feature::TaskNames
-            | Feature::PaneTabs
             | Feature::TaskSummaries
             | Feature::CommentAnywhere
             | Feature::Skills => Stage::Experimental,
-            Feature::PlaceBox => Stage::Preview,
+            Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
         }
     }
 
@@ -294,7 +293,7 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox]), "the one preview today");
+        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs]), "the previews today");
     }
 
     #[test]
@@ -302,10 +301,16 @@ mod tests {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
             Features::from_settings(&set(&[("routines", true)])),
-            Features(vec![Feature::Routines, Feature::PlaceBox])
+            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs])
         );
         assert_eq!(
-            Features::from_settings(&set(&[("routines", false), ("ax_mode", true), ("place_box", false)])).0,
+            Features::from_settings(&set(&[
+                ("routines", false),
+                ("ax_mode", true),
+                ("place_box", false),
+                ("pane_tabs", false)
+            ]))
+            .0,
             [Feature::AxMode]
         );
         assert_eq!(
@@ -375,7 +380,7 @@ mod tests {
                     ("ax_mode", false),
                     ("comment_anywhere", false),
                     ("task_names", false),
-                    ("pane_tabs", false),
+                    ("pane_tabs", true),
                     ("task_summaries", false),
                     ("skills", false)
                 ]
