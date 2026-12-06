@@ -5135,6 +5135,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
+        let paned_was = m.paned_talk();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5191,7 +5192,8 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            ensure!(!collapsed_was || m.drawer_collapsed(), "{action:?} from {origin:?} opened the drawer overlay");
+            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref());
+            ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
         // and a section gone (its flag off, no feed) closes it.
@@ -11723,4 +11725,26 @@ fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
         set_features(&[]).sent_by(Origin::System),
     ])
     .unwrap();
+}
+
+/// As seed 55, but tabs in panes already off: settings ending Decisions' last card leave the fresh
+/// start's box behind the rail, as any client's step does (xreview of #758).
+#[test]
+fn settings_ending_decisions_keep_the_drawer_folded() {
+    let mut run = Run::default();
+    let steps = [
+        set_features(&["decisions", "decision_sources"]).sent_by(Origin::User),
+        Action::SettingPropose {
+            key: "opacity".into(),
+            value: "0.8".into(),
+            why: "w".into(),
+            current: Some("1".into()),
+            now: 200000000,
+        }
+        .sent_by(Origin::User),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        set_features(&["decision_sources"]).sent_by(Origin::System),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    assert!(run.m.drawer_collapsed(), "the drawer opened");
 }
