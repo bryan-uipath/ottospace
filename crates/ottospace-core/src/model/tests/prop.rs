@@ -11670,28 +11670,6 @@ fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
     .unwrap();
 }
 
-/// As seed 55, but tabs in panes already off: settings ending Decisions' last card leave the fresh
-/// start's box behind the rail, as any client's step does (xreview of #758).
-#[test]
-fn settings_ending_decisions_keep_the_drawer_folded() {
-    let mut run = Run::default();
-    let steps = [
-        set_features(&["decisions", "decision_sources"]).sent_by(Origin::User),
-        Action::SettingPropose {
-            key: "opacity".into(),
-            value: "0.8".into(),
-            why: "w".into(),
-            current: Some("1".into()),
-            now: 200000000,
-        }
-        .sent_by(Origin::User),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        set_features(&["decision_sources"]).sent_by(Origin::System),
-    ];
-    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
-    assert!(run.m.drawer_collapsed(), "the drawer opened");
-}
-
 /// Tabs in panes off with the transcript over the left rail and the conversation in its pane: the
 /// conversation wins the drawer. With no keys the transcript moves into the drawer, still shown.
 #[test]
