@@ -458,8 +458,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    message's pictures, ↵ or Open in Pane opens it in a viewer beside, Esc or a click outside closes;
    ⌘-click opens it beside at once. Only your click opens one. The composer at the bottom: ↵ sends, ⇧↵ or ⌥↵ starts a new line (long lines wrap; it grows
    to 8 rows, then scrolls, and ↑ ↓ move a row), Esc leaves; while a
-   turn runs (or a card waits) ↵ queues the message: queued ones show above the composer (Send
-   now, Edit, ×) and each goes on its own, in order, once the agent is done; a question it asks
+   turn runs (or a card waits) ↵ queues the message: queued ones show above the composer under
+   "Queued" (Edit and × on a message's hover) and each goes on its own, in order, once the agent is
+   done; Send now over them, or ⌘↵ on an empty composer, sends them all as one message (as many as
+   fit 5 images; the rest stay queued); a question it asks
    comes first, and after your Stop they wait for your ↵. ⌘↵ sends now, into the turn (in a session no
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches

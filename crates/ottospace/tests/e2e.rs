@@ -14502,7 +14502,8 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     assert_eq!((&mine["queued"], &mine["draft_chars"]), (&json!(2), &json!(0)), "{mine}");
     assert!(!queued.to_string().contains("alpha"), "a queued message's words are never in the state");
     assert!(!stdin().contains("alpha"));
-    assert!(otto.control_opt("talk:queue-now:1").is_some(), "each queued row has Send now");
+    assert!(otto.control_opt("talk:queue-now").is_some(), "one Send now, for them all");
+    assert!(otto.control_opt("talk:queue-edit:1").is_some(), "each row has Edit, shown on its hover");
     // Each goes on its own, in order, once the agent is done.
     let idle = |o: &Otto| chat(o)["transcript"]["turn"].is_null();
     otto.wait_for("both sent", |o| (stdin().contains("beta") && chat(o)["queued"] == 0 && idle(o)).then_some(()));

@@ -1062,8 +1062,9 @@ impl Model {
             Action::TalkSendNow => {
                 let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.deny) else { return };
                 let text = chat.draft.text().to_string();
+                // An empty composer: ⌘↵ sends the queue, as its Send now.
                 if text.trim().is_empty() {
-                    return;
+                    return self.chat_act(Action::QueueSendAll, effects);
                 }
                 chat.draft = Field::lines(MAX_DRAFT);
                 let images = std::mem::take(&mut chat.images);
@@ -1072,7 +1073,23 @@ impl Model {
             // Not while the user's editor has the draft: an edit would be written over by its save.
             Action::QueueEdit { .. } if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
             // By the row's id: a row the queue has moved on from (sent meanwhile) is no other row.
-            act @ (Action::QueueRemove { id } | Action::QueueEdit { id } | Action::QueueSendNow { id }) => {
+            Action::QueueSendAll => {
+                let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) else { return };
+                // From the front, while their images fit one message: "a" and "b" go as "a\n\nb".
+                let (mut taken, mut pictures) = (0, 0);
+                for queued in self.queue_of(&subject) {
+                    if taken > 0 && pictures + queued.images.len() > MAX_IMAGES {
+                        break;
+                    }
+                    (taken, pictures) = (taken + 1, pictures + queued.images.len());
+                }
+                let Some(queue) = self.queue_mut(&subject).filter(|_| taken > 0) else { return };
+                let sent: Vec<Queued> = queue.drain(..taken).collect();
+                let text = sent.iter().map(|queued| queued.text.as_str()).collect::<Vec<_>>().join("\n\n");
+                let images = sent.into_iter().flat_map(|queued| queued.images).collect();
+                self.send_now(text, images, effects);
+            }
+            act @ (Action::QueueRemove { id } | Action::QueueEdit { id }) => {
                 let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) else { return };
                 let Some(index) = self.queue_of(&subject).iter().position(|queued| queued.id == id) else { return };
                 let Queued { text, images, .. } = self.queue_of(&subject)[index].clone();
@@ -1091,11 +1108,7 @@ impl Model {
                         chat.images.extend(images);
                         self.queue_mut(&subject).map(|queue| queue.remove(index));
                     }
-                    Action::QueueRemove { .. } => drop(self.queue_mut(&subject).map(|queue| queue.remove(index))),
-                    _ => {
-                        self.queue_mut(&subject).map(|queue| queue.remove(index));
-                        self.send_now(text, images, effects);
-                    }
+                    _ => drop(self.queue_mut(&subject).map(|queue| queue.remove(index))),
                 }
             }
             Action::ImagePaste { id, kind } => self.paste_image(&id, &kind, effects),
@@ -1940,7 +1953,8 @@ pub(in crate::model) mod tests {
 
     /// While a turn runs ↵ queues; each queued message is a turn of its own, in order, once the
     /// conversation is idle; a card (a question) comes first; the user's Stop holds the queue
-    /// until their ↵; ⌘↵ sends now, stopping the turn where the runner takes nothing mid-turn;
+    /// until their ↵; ⌘↵ sends now, stopping the turn where the runner takes nothing mid-turn, and
+    /// on an empty composer sends the whole queue as one message;
     /// the queue is kept with the task; only the user queues, edits, removes or sends now.
     #[test]
     fn messages_queue_while_a_turn_runs_and_go_in_order() {
@@ -1976,7 +1990,7 @@ pub(in crate::model) mod tests {
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
             Action::QueueEdit { id: 1 },
-            Action::QueueSendNow { id: 1 },
+            Action::QueueSendAll,
         ] {
             assert_eq!(m.refusal(&theirs, Origin::Socket), Some(super::USERS_ALONE));
         }
@@ -2007,6 +2021,15 @@ pub(in crate::model) mod tests {
         assert!(!m.send_now_stops(&one));
         assert_eq!(m.update(Action::TalkSendNow), [Effect::AgentSend { task: one.clone(), text: "sixth".into() }]);
         assert!(queue(&m).is_empty());
+        // Send now with several queued: one message, all of them; ⌘↵ on an empty composer too.
+        for text in ["seventh", "eighth"] {
+            typed(&mut m, text);
+            m.update(Action::TalkSend);
+        }
+        let all = Effect::AgentSend { task: one.clone(), text: "seventh\n\neighth".into() };
+        assert_eq!(m.update(Action::TalkSendNow), [all]);
+        assert!(queue(&m).is_empty());
+        assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
     }
 
     /// Found in review: a card waiting keeps "send now" behind the question (no stop); a full queue
@@ -2105,6 +2128,25 @@ pub(in crate::model) mod tests {
             m.update(Action::ImageRemove { id: image(2).id().into() }),
             [Effect::ImagesDrop { images: vec![image(2)] }]
         );
+    }
+
+    /// Send now takes queued messages from the front while their images fit one message: the
+    /// rest stay queued, in order.
+    #[test]
+    fn send_all_stops_where_images_would_not_fit_one_message() {
+        use crate::tasks::{Pasted, Queued};
+        let mut m = two_live();
+        let one = first(&m);
+        let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
+        let queued = |id: u64, text: &str, images: Vec<Pasted>| Queued { id, text: text.into(), images };
+        let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
+        if let Some(queue) = m.queue_mut(&one) {
+            *queue = vec![queued(1, "a", three(1)), queued(2, "b", vec![]), queued(3, "c", three(4))];
+        }
+        let sent = m.update(Action::QueueSendAll);
+        let with = Effect::AgentSendWith { task: one.clone(), text: "a\n\nb".into(), images: three(1) };
+        assert_eq!(sent.first(), Some(&with), "{sent:?}");
+        assert_eq!(texts(&m, &one), ["c"]);
     }
 
     /// A runner that takes a message mid-turn gets "send now" in the turn: both do (probes).

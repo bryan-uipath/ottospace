@@ -2831,30 +2831,33 @@ impl Workspace {
             .children(strip)
     }
 
-    /// The messages queued while the agent works, above the composer: each on one line, with Send
-    /// now, Edit (back to the composer) and ×; and a line that says when they go.
+    /// The messages queued while the agent works, above the composer: "Queued", Send now (all of
+    /// them as one message), and each on one line with Edit and × on its hover.
     fn queue_rows(&self, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let queue = self.model.queue_of(&chat.subject);
         if queue.is_empty() {
             return None;
         }
-        let n = queue.len();
+        // Said only when they do not simply go once the agent is done.
         let when = match () {
-            _ if !chat.transcript.cards.is_empty() => "after you answer",
-            _ if chat.held => "waiting for you: ↵ on an empty box sends the next",
-            _ if !chat.transcript.live => "once the agent runs again",
-            _ => "each on its own, when the agent is done",
+            _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+            _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
+            _ if !chat.transcript.live => Some("once the agent runs again"),
+            _ => None,
         };
-        let head = format!("{n} queued · {when}");
         let stops = self.model.send_now_stops(&chat.subject);
-        let now_tip = if stops { "Stop this turn, then send this" } else { "Send this into the turn now" };
-        let button = |kind: &'static str, at: u64, label: &'static str, tip: &'static str, action: Action| {
+        let now_tip = if stops {
+            "Stop this turn, then send them as one message (⌘↵)"
+        } else {
+            "Send them into the turn now, as one message (⌘↵)"
+        };
+        let button = |kind: &'static str, label: &'static str, tip: &'static str, action: Action| {
             crate::ui::button(
-                (kind, at),
+                kind,
                 crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
                 crate::ui::State::Rest,
             )
-            .child(self.controls.mark(format!("talk:{kind}:{at}")))
+            .child(self.controls.mark(format!("talk:{kind}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(
@@ -2863,18 +2866,43 @@ impl Workspace {
         };
         let rows = queue.iter().map(|queued| {
             let at = queued.id;
-            // One line of it: the first, cut.
+            let group = format!("queue-row-{at}");
+            let hover = |kind: &'static str, label: &'static str, tip: &'static str, action: Action| {
+                crate::ui::button(
+                    (kind, at),
+                    crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                    crate::ui::State::Rest,
+                )
+                .child(self.controls.mark(format!("talk:{kind}:{at}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(
+                    cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
+                )
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+            };
+            // One line of it: the first, cut; its actions beside it, not at the far edge.
             let line = queued.text.lines().next().unwrap_or_default().to_string();
             div()
+                .group(group.clone())
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().flex_1().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED)).child(line))
-                .child(button("queue-now", at, "Send now", now_tip, Action::QueueSendNow { id: at }))
-                .child(button("queue-edit", at, "Edit", "Back in the composer, unsent", Action::QueueEdit { id: at }))
-                .child(button("queue-remove", at, "×", "Remove it, unsent", Action::QueueRemove { id: at }))
+                .child(div().min_w_0().truncate().text_xs().text_color(rgb(theme::TEXT)).child(line))
+                .child(hover("queue-edit", "Edit", "Back in the composer, unsent", Action::QueueEdit { id: at }))
+                .child(hover("queue-remove", "×", "Remove it, unsent", Action::QueueRemove { id: at }))
         });
-        let head = div().text_xs().text_color(rgb(theme::MUTED)).child(head);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child("Queued")
+            .children(when.map(|when| format!("· {when}")))
+            .child(div().flex_1())
+            .child(button("queue-now", "Send now", now_tip, Action::QueueSendAll));
         Some(div().flex().flex_col().gap_0p5().child(head).children(rows))
     }
 

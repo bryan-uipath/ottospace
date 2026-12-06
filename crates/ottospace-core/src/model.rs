@@ -1981,17 +1981,17 @@ pub enum Action {
     /// takes a message mid-turn (`Structured::mid_turn`) gets it in the turn; another's turn is
     /// stopped and the message goes first. Only the user's.
     TalkSendNow,
-    /// The shown conversation's queued message `id`, by the user: removed; back in the composer
-    /// to edit (`QueueEdit`); or sent now, as `TalkSendNow` sends a draft.
+    /// The shown conversation's queued message `id`, by the user: removed, or back in the composer
+    /// to edit (`QueueEdit`).
     QueueRemove {
         id: u64,
     },
     QueueEdit {
         id: u64,
     },
-    QueueSendNow {
-        id: u64,
-    },
+    /// The shown conversation's whole queue, by the user: one message now, as `TalkSendNow` sends
+    /// a draft (as many as fit `MAX_IMAGES` images; the rest stay queued).
+    QueueSendAll,
     /// A message the shell could not write to its agent (it had ended): back first in the queue,
     /// held, never lost. Only the shell's runner reports it (`Origin::System`).
     AgentSendFailed {
@@ -3414,7 +3414,7 @@ impl Action {
             | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
-            | Action::QueueSendNow { .. }
+            | Action::QueueSendAll
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
@@ -3983,7 +3983,7 @@ impl Action {
             | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
-            | Action::QueueSendNow { .. }
+            | Action::QueueSendAll
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
@@ -6300,7 +6300,7 @@ impl Model {
             | Action::ImageRemove { .. }
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
-            | Action::QueueSendNow { .. }
+            | Action::QueueSendAll
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
@@ -8883,7 +8883,7 @@ impl Model {
             | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
-            | Action::QueueSendNow { .. }
+            | Action::QueueSendAll
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
@@ -13779,7 +13779,7 @@ mod tests {
         Action::TalkSendNow,
         Action::QueueRemove { .. },
         Action::QueueEdit { .. },
-        Action::QueueSendNow { .. },
+        Action::QueueSendAll,
         Action::TalkAnswer { .. },
         Action::TalkExpand { .. },
         Action::DecisionsOpen,
@@ -14279,7 +14279,7 @@ mod tests {
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
             Action::QueueEdit { id: 1 },
-            Action::QueueSendNow { id: 1 },
+            Action::QueueSendAll,
             Action::AgentSendFailed { task: Subject::Task(1), text: "hi".into(), images: Vec::new() },
             Action::ImagePaste { id: "0123456789abcdef".into(), kind: "png".into() },
             Action::ImageRemove { id: "0123456789abcdef".into() },
@@ -14433,7 +14433,7 @@ mod tests {
                 | Action::ImageRemove { .. }
                 | Action::QueueRemove { .. }
                 | Action::QueueEdit { .. }
-                | Action::QueueSendNow { .. }
+                | Action::QueueSendAll
                 | Action::TalkAnswer { .. }
                 | Action::TalkExpand { .. }
                 | Action::TalkAsk { .. }
