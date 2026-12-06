@@ -1431,6 +1431,8 @@ struct Workspace {
     pr_opens: u32,
     /// Terminal links the user's ⌘-click opened (a test run opens none).
     link_opens: u32,
+    /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
+    report_opens: u32,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     folder_picks: u32,
@@ -2196,6 +2198,7 @@ impl Workspace {
             status_said: None,
             pr_opens: 0,
             link_opens: 0,
+            report_opens: 0,
             cloner: clone::Cloner::new(),
             folder_picks: 0,
             filing: Vec::new(),
@@ -2497,6 +2500,8 @@ impl Workspace {
         let mut unhosted: Vec<String> = Vec::new();
         // What became of the agents asked for, told once the effects are carried out.
         let mut agents: Vec<Action> = Vec::new();
+        // What the user's ask leads to, theirs too (a report opened in a viewer).
+        let mut users: Vec<Action> = Vec::new();
         for effect in effects {
             match effect {
                 Effect::StartAgent { task, start, cwd, brief, command } => {
@@ -2741,8 +2746,31 @@ impl Workspace {
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::RoutineVerdictRead { task } => {
-                    let text = self.model.tasks.get(*task).and_then(routines::read_verdict);
-                    agents.push(Action::RoutineVerdict { task: *task, text });
+                    let run = self.model.tasks.get(*task);
+                    let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
+                    agents.push(Action::RoutineVerdict { task: *task, text, report });
+                }
+                Effect::OpenReport { task, report } => {
+                    let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
+                    let path = path.map(|path| path.to_string_lossy().into_owned());
+                    match (path, report) {
+                        (Some(path), ottospace_core::routines::Report::Markdown) => users.push(Action::OpenFile {
+                            path,
+                            axis: Axis::Right,
+                            beside: None,
+                            reuse: true,
+                            at: None,
+                        }),
+                        (Some(_), ottospace_core::routines::Report::Html)
+                            if std::env::var_os("OTTOSPACE_E2E").is_some() =>
+                        {
+                            self.report_opens += 1
+                        }
+                        (Some(path), ottospace_core::routines::Report::Html) => {
+                            drop(ottospace_mac::meeting::open_in_browser(&path))
+                        }
+                        (None, _) => self.error = Some("the run's report is gone".into()),
+                    }
                 }
                 Effect::SaveRoutineArms { kept } => {
                     if let Err(err) = self.routines.save(kept) {
@@ -2903,6 +2931,9 @@ impl Workspace {
         }
         for news in agents {
             self.dispatch(news, Origin::System, window, cx);
+        }
+        for action in users {
+            self.dispatch(action, Origin::User, window, cx);
         }
     }
 
@@ -5057,6 +5088,7 @@ impl Workspace {
                 "pr_opens": self.pr_opens,
                 // Terminal links the user's ⌘-click opened (a test run opens none).
                 "link_opens": self.link_opens,
+                "report_opens": self.report_opens,
                 // Frames a copy's or paste's pulse asked for: none once it is over.
                 "clip_frames": self.clip_frames,
                 // "File…" choices: the open panel a test run does not show.

@@ -570,7 +570,12 @@ export interface Task {
   routine?: string;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
+  /** The report its run wrote, as found when its turn last ended. Absent: none. */
+  report?: RunReport;
 }
+
+/** A routine run's report: `$OTTO_REPORT` (HTML) or `$OTTO_REPORT_MD`. */
+export type RunReport = "html" | "markdown";
 
 /** How much a routine run's outcome needs the user; `unassessed`: no valid verdict. */
 export type VerdictLevel = "normal" | "critical" | "immediate" | "unassessed";
@@ -1036,7 +1041,7 @@ export interface RoutineRow {
   /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
   missed: boolean;
   /** Its latest run's task, or null: none yet. */
-  run: { task: number; state: TaskState; level: VerdictLevel | null } | null;
+  run: { task: number; state: TaskState; level: VerdictLevel | null; report: RunReport | null } | null;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }

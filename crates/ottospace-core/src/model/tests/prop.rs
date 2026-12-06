@@ -28,7 +28,7 @@ use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Armed, Broken, MAX_ROUTINES, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
@@ -884,6 +884,7 @@ impl Gen<'_> {
                 },
                 ..crate::routines::Verdict::unassessed()
             }),
+            report: self.rng.one_in(4).then(|| self.rng.pick(&[Report::Html, Report::Markdown])),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -2444,6 +2445,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -2468,7 +2470,8 @@ const MAKERS: &[Make] = &[
             Some(r#"{"level":"later"}"#),
             Some("not json"),
         ]);
-        Action::RoutineVerdict { task: g.task(), text: text.map(String::from) }
+        let report = g.rng.pick(&[None, Some(Report::Html), Some(Report::Markdown)]);
+        Action::RoutineVerdict { task: g.task(), text: text.map(String::from), report }
     },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -6762,6 +6765,12 @@ impl Run {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
                     ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
                 }
+                // A report is opened by the user's ask alone, the one its run wrote.
+                Effect::OpenReport { task, report } => {
+                    let asked = origin == Origin::User && matches!(action, Action::RoutineReport { .. });
+                    let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
+                    ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
+                }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
                     // Or a read that ended a hide (it worked and asked again): the read decides, as
@@ -7762,6 +7771,7 @@ fn code(sent: &Envelope) -> String {
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
+        ("report", "Report"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -8373,6 +8383,35 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A ⌘E pick into a waiting slot was still pending when the slot filled; the next pane opened (an
+/// explorer) took that pick as its own and ended the filled slot.
+#[test]
+fn seed_825_a_slot_filled_before_its_pick_opens_stays_a_slot() {
+    let look = |windows: &str| {
+        slot_windows(&format!(
+            "{{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{windows}],\"displays\":[{{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}}],\"frontmost\":null}}"
+        ))
+    };
+    let mut run = Run::default();
+    let steps = [
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.into(),
+        slot_make(1, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}").into(),
+        Action::SlotGiveBack { pane: 1 }.into(),
+        look("").sent_by(Origin::System),
+        look("{\"pid\":0,\"window\":2,\"title\":\"w2\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}").sent_by(Origin::System),
+        Action::SetRepos { repos: vec![Repo { name: "Notes".into(), path: "/Users/me/My Notes".into(), branch: None, worktrees: vec![] }] }.sent_by(Origin::System),
+        Action::OpenPicker { axis: Axis::Right, new_tab: false, items: vec![PickItem::Window { app: "app".into(), window: 1, title: "w1".into(), pane: None, frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, subrole: "".into() }] }.sent_by(Origin::System),
+        // Its host is pending (`HostPicked`) when the slot's own window fills it.
+        Action::PickerChoose { index: Some(0) }.into(),
+        slot_hosted(1, "{\"type\":\"app\",\"window\":2,\"title\":\"w2\",\"name\":\"app\"}").sent_by(Origin::System),
+        Action::ExplorerOpen { root: Some("/Users/me/My Notes".into()), axis: Axis::Right }.into(),
+    ];
+    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
+    // Still the slot, its window in it; the explorer beside it.
+    assert!(run.m.slots.contains_key(&1), "the slot ended");
+    assert!(matches!(run.m.pane(1).map(|p| &p.kind), Some(Kind::App { window: 2, .. })), "the slot lost its window");
+}
 
 /// Tabs in panes turned on stacked the open conversation's new pane over the picture being
 /// annotated: annotate mode stayed on, its picture hidden.

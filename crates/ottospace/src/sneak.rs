@@ -442,6 +442,11 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineStop { name })
             }
+            // Its ▤, by its row's place: its last report opens, the user's own act.
+            ("routine-report", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineReport { name })
+            }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name

@@ -164,6 +164,16 @@ pub struct Run {
     pub state: crate::tasks::State,
     /// Its verdict's level, once its turn ended (`Task::verdict`).
     pub level: Option<Level>,
+    /// The report its agent wrote, once its turn ended (`Task::report`).
+    pub report: Option<Report>,
+}
+
+/// The report a run's agent wrote in its folder: `$OTTO_REPORT` (HTML) or `$OTTO_REPORT_MD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Report {
+    Html,
+    Markdown,
 }
 
 /// How much a run's outcome needs the user: ottobot's levels, and `unassessed` for a run that
@@ -644,7 +654,7 @@ mod tests {
         assert!(!routine.bypasses());
         routine.permission = Some(BYPASS.into());
         let routines = Routines { dir: Some("/r".into()), listed: vec![routine], ..Routines::default() };
-        let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None });
+        let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None, report: None });
         let (armed, missed) = (Armed::Off, false);
         let row = Row { kind: "cron", next_fire: Some(3 * 3_600_000), bypass: true, armed, missed, run: run.clone() };
         assert_eq!(routines.rows(|name| run.clone().filter(|_| name == "ci")), [row]);
@@ -740,7 +750,7 @@ mod tests {
         let subject = Subject::Task(task.id);
         m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 5 }.sent_by(Origin::System));
         let rows = m.routines.rows(|name| m.routine_run_of(name));
-        assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running, level: None }));
+        assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running, level: None, report: None }));
         m.update(run.clone());
         assert_eq!(m.tasks.list.len(), 1);
         // Its agent ended (it waits on the user to look): Run now files a new run.
@@ -1005,7 +1015,7 @@ mod tests {
             id
         };
         let verdict = |id, text: Option<&str>| {
-            Action::RoutineVerdict { task: id, text: text.map(String::from) }.sent_by(Origin::System)
+            Action::RoutineVerdict { task: id, text: text.map(String::from), report: None }.sent_by(Origin::System)
         };
         let task = |m: &Model, id| m.tasks.get(id).map(|t| (t.state, t.priority, t.verdict.as_ref().map(|v| v.level)));
         // `normal`: done, its agent stopped, out of the inbox.
@@ -1041,7 +1051,56 @@ mod tests {
         assert_eq!(m.update(verdict(other, Some(r#"{"level":"normal"}"#))), []);
         assert_eq!(task(&m, other), Some((State::NeedsYou, 3, None)));
         // A client's verdict is refused.
-        assert_eq!(m.refusal(&Action::RoutineVerdict { task: other, text: None }, Origin::Socket), Some(SHELLS_ALONE));
+        assert_eq!(
+            m.refusal(&Action::RoutineVerdict { task: other, text: None, report: None }, Origin::Socket),
+            Some(SHELLS_ALONE)
+        );
+    }
+
+    #[test]
+    fn a_runs_report_opens_by_the_users_ask_done_or_not() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let ask = Action::RoutineReport { name: "ci".into() };
+        // No run yet: nothing to open.
+        assert_eq!(m.update(ask.clone()), []);
+        m.update(Action::RoutineRun { name: "ci".into() });
+        let id = m.routine_last("ci").map(|t| t.id).expect("a run");
+        // A run that wrote none: nothing.
+        assert_eq!(m.update(ask.clone()), []);
+        m.tasks.set_state(id, State::NeedsYou);
+        let verdict = |report| Action::RoutineVerdict { task: id, text: None, report }.sent_by(Origin::System);
+        m.update(verdict(Some(Report::Html)));
+        assert_eq!(m.routine_run_of("ci").and_then(|run| run.report), Some(Report::Html));
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        // Done, it opens still, and takes nothing up again.
+        m.tasks.set_state(id, State::Done);
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::Done));
+        // A later run at work, with none yet: the last report still opens.
+        let later = m.tasks.add("ci".into(), 3, State::Running);
+        m.tasks.set_routine(later, "ci");
+        assert_eq!(m.routine_last("ci").map(|t| t.id), Some(later));
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        // Markdown, its viewer open in the tab: focused again, none opened.
+        m.tasks.set_state(id, State::NeedsYou);
+        m.update(
+            Action::RoutineVerdict { task: id, text: None, report: Some(Report::Markdown) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Markdown }]);
+        let folder = m.tasks.get(id).map(run_folder).unwrap_or_default();
+        let path = format!("/home/runs/{folder}/report.md");
+        m.update(Action::OpenFile { path, axis: crate::layout::Axis::Right, beside: None, reuse: true, at: None });
+        let viewer = m.focused;
+        m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
+        assert_ne!(m.focused, viewer);
+        assert!(!m.update(ask.clone()).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
+        assert_eq!(m.focused, viewer);
+        // Only the user asks.
+        assert_eq!(m.refusal(&ask, Origin::Socket), Some(USERS_ALONE));
     }
 
     #[test]

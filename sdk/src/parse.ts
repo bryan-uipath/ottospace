@@ -207,6 +207,7 @@ import type {
   TaskState,
   Verdict,
   VerdictLevel,
+  RunReport,
   TasksBar,
   Terminal,
   StyledSpan,
@@ -791,9 +792,11 @@ function task(value: unknown, at: string): Task {
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
+    ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
 }
 
+const runReport = oneOf(["html", "markdown"] as const, "a run's report");
 const verdictLevel = oneOf(["normal", "critical", "immediate", "unassessed"] as const, "a verdict's level");
 
 function verdict(value: unknown, at: string): Verdict {
@@ -1826,11 +1829,16 @@ function skillRow(value: unknown, at: string): SkillRow {
   };
 }
 
-function routineRun(value: unknown, at: string): { task: number; state: TaskState; level: VerdictLevel | null } {
+function routineRun(
+  value: unknown,
+  at: string,
+): { task: number; state: TaskState; level: VerdictLevel | null; report: RunReport | null } {
   const o = fields(value, at);
   // Absent from a build before verdicts: none.
   const level = o.level === undefined ? null : orNull(verdictLevel)(o.level, `${at}.level`);
-  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`), level };
+  // Absent from a build before reports: none.
+  const report = o.report === undefined ? null : orNull(runReport)(o.report, `${at}.report`);
+  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`), level, report };
 }
 
 function projectRow(value: unknown, at: string): ProjectRow {
