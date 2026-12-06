@@ -1,4 +1,4 @@
-//! Decisions (`decisions` flag): an ephemeral workspace that walks the person through the
+//! Decisions: an ephemeral workspace that walks the person through the
 //! questions their agents wait on, one card at a time. One pane, the card; the drawer and the right
 //! rail are on the card's task. It closes itself after the last card. Only the user opens it,
 //! answers, skips, puts off or closes it. Design: `docs/ai/attention/decisions.md`.
@@ -8,7 +8,6 @@ use serde::Serialize;
 use super::chat::{self, Key};
 use super::{Action, Effect, Kind, Model, Owner, PaneId};
 use crate::ask::Form;
-use crate::features::Feature;
 use crate::layout::Axis;
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
@@ -127,13 +126,10 @@ pub enum On {
 }
 
 impl Model {
-    /// ⌘J, what needs the person next (owner, 2026-11-19): with `decisions` on, Decisions, which
-    /// with no card waiting is the next task too; off, the next task.
+    /// ⌘J, what needs the person next (owner, 2026-11-19): Decisions, which with no card waiting
+    /// is the next task too.
     pub fn next_needs_you(&self) -> Action {
-        match self.features.on(Feature::Decisions) {
-            true => Action::DecisionsOpen,
-            false => Action::TaskGo { id: None },
-        }
+        Action::DecisionsOpen
     }
 
     /// The card on show in Decisions: its task and ticket. None while triage shows.
@@ -141,9 +137,9 @@ impl Model {
         self.decisions.as_ref().and_then(|run| run.task.zip(run.ticket))
     }
 
-    /// Items wait in triage (`decision_sources`): Decisions has a sort card to show.
+    /// Items wait in triage: Decisions has a sort card to show.
     pub fn sortable(&self) -> bool {
-        self.features.on(Feature::DecisionSources) && self.filed.to_sort(self.now) > 0
+        self.filed.to_sort(self.now) > 0
     }
 
     /// The sort card's run state at item `item`: its claims off, its role as suggested.
@@ -191,11 +187,11 @@ impl Model {
         queue
     }
 
-    /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first (`decision_sources`),
+    /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first,
     /// those the user snoozed last, then as before: P1 first, then the oldest.
     pub fn task_inbox(&self) -> Vec<(crate::tasks::Group, &crate::tasks::Task)> {
         let mut rows = self.tasks.inbox();
-        let focus = self.features.on(Feature::DecisionSources) && !self.focus.areas().is_empty();
+        let focus = !self.focus.areas().is_empty();
         let out = |task: &crate::tasks::Task| focus && self.task_area(task).is_none();
         // Stable: within each tier the inbox's own order.
         rows.sort_by_key(|(group, task)| {
@@ -224,18 +220,14 @@ impl Model {
         self.task_inbox().into_iter().find(needs).map(|(_, task)| task.id)
     }
 
-    /// Every card that needs the person, in order (`rank::order`): the agents' questions and,
-    /// with `decision_sources`, the filed decisions sorted or trusted. Focus counts only with
-    /// that flag on.
+    /// Every card that needs the person, in order (`rank::order`): the agents' questions and the
+    /// filed decisions sorted or trusted.
     pub fn ranked(&self) -> Vec<crate::rank::Entry> {
         use crate::filed::{Role, Triage};
         use crate::rank::{Card, Entry, Why};
-        let on = self.features.on(Feature::DecisionSources);
-        let focus_set = on && !self.focus.areas().is_empty();
-        let area = |project: Option<&str>, repo: Option<&str>| {
-            if on { self.focus.area_of(project, repo) } else { None }
-        };
-        let task_area = |id: TaskId| self.tasks.get(id).filter(|_| on).and_then(|task| self.task_area(task));
+        let focus_set = !self.focus.areas().is_empty();
+        let area = |project: Option<&str>, repo: Option<&str>| self.focus.area_of(project, repo);
+        let task_area = |id: TaskId| self.tasks.get(id).and_then(|task| self.task_area(task));
         let since = |task, ticket| {
             let seen = self.waiting.iter().find(|seen| seen.task == task && seen.ticket == ticket);
             seen.map_or(self.now, |seen| seen.since)
@@ -264,7 +256,7 @@ impl Model {
                 }
             })
             .collect();
-        let ready = self.filed.list.iter().filter(|d| on && d.open() && d.triage != Triage::Pending);
+        let ready = self.filed.list.iter().filter(|d| d.open() && d.triage != Triage::Pending);
         entries.extend(ready.map(|d| {
             // Sorted: what the user accepted. Trusted: the filer's word, as filed.
             let trusted = d.triage == Triage::Skipped;
@@ -441,12 +433,10 @@ impl Model {
     fn settle_sort(&mut self) -> bool {
         let now = self.now;
         let Some(sort) = self.decisions.as_ref().and_then(|run| run.sort.as_ref()) else { return false };
-        let on = self.features.on(Feature::DecisionSources);
         let waits = |id: u64| self.filed.get(id).is_some_and(|d| d.to_sort(now));
         // With nothing left it says "All sorted" while Z can still take the last back.
         let all_sorted = || (!sort.undo.is_empty()).then_some(None);
         let item = match sort.item {
-            _ if !on => None,
             Some(id) if waits(id) => Some(Some(id)),
             Some(_) => self.filed.next_to_sort(now).map(Some).or_else(all_sorted),
             None => {
@@ -676,7 +666,7 @@ impl Model {
         let at_home = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|t| t.id == id));
         let hidden = self.spaces.iter().any(|s| s.of == Owner::Decisions && s.hidden);
         let held = at_home.is_some_and(|tab| tab.space == Owner::Decisions);
-        if !self.features.on(Feature::Decisions) || !held || hidden {
+        if !held || hidden {
             return self.end_decisions(effects);
         }
         // One tab: another made or moved here is a stray, for `settle_home` to give a workspace.
@@ -964,8 +954,7 @@ mod tests {
         );
     }
 
-    /// ⌘J with no card waiting goes to the next task that needs the person, by `TaskGo`'s rule;
-    /// with the flag off ⌘J is that rule alone.
+    /// ⌘J with no card waiting goes to the next task that needs the person, by `TaskGo`'s rule.
     #[test]
     fn with_nothing_waiting_it_goes_to_the_next_task_as_next_task_does() {
         let (mut m, a, b) = two();
@@ -987,13 +976,11 @@ mod tests {
         assert!(m.decisions.is_none() && !on_show(&m));
         assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(c)));
         assert_eq!(*m.space(), m.task_space(c));
-        // Nothing needs the person either: nothing happens, as for ⌘J with the flag off.
+        // Nothing needs the person either: nothing happens.
         let mut m = Model::in_workspace();
         let (tabs, active) = (m.tabs.len(), m.active);
         m.update(Action::DecisionsOpen);
         assert_eq!((m.decisions.is_none(), m.talk.is_none(), m.tabs.len(), m.active), (true, true, tabs, active));
-        m.update(Action::SetFeatures { features: crate::features::Features::all().with(Feature::Decisions, false) });
-        assert_eq!(m.next_needs_you(), Action::TaskGo { id: None });
     }
 
     #[test]
@@ -1052,7 +1039,7 @@ mod tests {
     }
 
     #[test]
-    fn a_client_neither_closes_nor_hides_it_and_the_flag_off_ends_it() {
+    fn a_client_neither_closes_nor_hides_it() {
         let (mut m, ..) = two();
         m.update(Action::DecisionsOpen);
         for action in
@@ -1065,11 +1052,6 @@ mod tests {
         // The user's ⌘W on the card closes it.
         m.update(Action::Close { pane: None });
         assert!(m.decisions.is_none());
-        m.update(Action::DecisionsOpen);
-        m.update(Action::SetFeatures { features: crate::features::Features::all().with(Feature::Decisions, false) });
-        assert!(m.decisions.is_none() && !m.tabs.iter().any(|t| t.space == Owner::Decisions));
-        m.update(Action::DecisionsOpen);
-        assert!(m.decisions.is_none(), "off: nothing opens");
     }
 
     /// Task `id` is of project `project`; this week's focus is that project.

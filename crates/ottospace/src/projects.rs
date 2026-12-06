@@ -1,4 +1,4 @@
-//! The Projects section in the shell (`projects` flag): `projects_dir` read on a thread of its own
+//! The Projects section in the shell: `projects_dir` read on a thread of its own
 //! while the section is open, and its rows drawn. Read-only: nothing here writes, follows a link,
 //! or reads more than the core's limits. What is listed, and in which order, is the core's.
 
@@ -8,7 +8,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use ottospace_core::features::Feature;
 use ottospace_core::projects::{self, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::{Action, Origin, Section, theme};
 
@@ -167,7 +166,7 @@ impl Workspace {
             row["row"] = serde_json::json!(marks.get(&Mark::Project(at)).copied().map(rect));
             row
         };
-        let on = self.on(Feature::Projects) && self.model.projects.on;
+        let on = self.model.projects.on;
         let rows: Vec<serde_json::Value> =
             self.model.projects.rows().into_iter().enumerate().filter(|_| on).map(row).collect();
         serde_json::json!({ "on": on, "rows": rows })

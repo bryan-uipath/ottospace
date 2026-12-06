@@ -189,7 +189,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "decisions"
   | "code_city"
   | "city_live_layer"
   | "review"
@@ -202,10 +201,6 @@ export type Feature =
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
-  | "session_waits"
-  | "projects"
-  | "terminal_tasks"
-  | "decision_sources"
   | "routines"
   | "place_box"
   | "skills";
@@ -311,7 +306,7 @@ export type PaneKind =
   | { type: "explorer"; root: string }
   /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
   | { type: "review"; root: string }
-  /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
+  /** The Decisions workspace's card. What it shows: `state.decisions`. */
   | { type: "decision" }
   /** A web page, read-only. Never its URL. */
   | { type: "web" }
@@ -490,7 +485,7 @@ export type Owner =
   | { kind: "task"; id: TaskId }
   | { kind: "session"; runner: string; id: string }
   | { kind: "workbook"; id: number }
-  /** Decisions (the `decisions` flag): ephemeral, never kept. */
+  /** Decisions: ephemeral, never kept. */
   | { kind: "decisions" };
 
 /** What the user's reorder drag carries: a row of the Workspaces section, or a space of the top row (never Home's). */
@@ -999,13 +994,13 @@ export interface SessionRow {
   quoted_title: string | null;
   /** The model in short: `opus-4.7`, `gpt-6`. */
   model: string | null;
-  /** Why it needs you, while it runs in a terminal pane (flag `session_waits`): its runner's reason, or `turn` once quiet. */
+  /** Why it needs you, while it runs in a terminal pane: its runner's reason, or `turn` once quiet. */
   waits_for: "permission" | "question" | "input" | "turn" | null;
 }
 
-/** The Projects section (flag `projects`). Never a project's title or path. */
+/** The Projects section. Never a project's title or path. */
 export interface ProjectsBar {
-  /** `projects_dir` is set and the flag is on. */
+  /** `projects_dir` is set. */
   on: boolean;
   /** In the section's order: those the user placed first. */
   rows: ProjectRow[];
@@ -1225,11 +1220,11 @@ export interface TaskSection {
   collapsed: boolean;
   /** None while collapsed. */
   rows: TaskRow[];
-  /** The terminal sessions under it, after its tasks (flag `terminal_tasks`). None while collapsed. */
+  /** The terminal sessions under it, after its tasks. None while collapsed. */
   cards: SessionCard[];
 }
 
-/** A live terminal session listed with the tasks (flag `terminal_tasks`): not a task; nothing can be sent to it. */
+/** A live terminal session listed with the tasks: not a task; nothing can be sent to it. */
 export interface SessionCard extends SessionRow {
   /** `needs_you` or `running`; `ended`: a read showed it ended, a few minutes ago, counted nowhere. */
   state: "needs_you" | "running" | "ended";
@@ -1766,7 +1761,7 @@ export interface Model {
   slot_dialog: SlotDialog | null;
   /** Each file viewer's view, by pane id. */
   viewers: Record<string, Viewer>;
-  /** The Decisions workspace while it is open (the `decisions` flag), else null. */
+  /** The Decisions workspace while it is open, else null. */
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */
   focus_edit: FocusEdit | null;
@@ -2607,9 +2602,9 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
-  /** Decisions filed from any source (`decision_sources`), null with the flag off. */
+  /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;
-  /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
+  /** The week's focus: never an area's name. Null only from an older build. */
   week_focus: WeekFocusState | null;
   /** Null while the tab on show has a pane. */
   home: Home | null;
