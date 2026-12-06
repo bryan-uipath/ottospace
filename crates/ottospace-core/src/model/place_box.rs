@@ -39,7 +39,9 @@ impl Model {
     /// Only the box opened for this place: one pinned to another (`compose_elsewhere`) stays centred.
     pub fn compose_placed(&self) -> bool {
         let here = self.box_place();
-        self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
+        // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
+        let own = self.compose_centred && !self.edits_compose();
+        own && self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).

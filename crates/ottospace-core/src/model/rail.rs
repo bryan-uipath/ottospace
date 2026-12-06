@@ -133,8 +133,9 @@ impl Model {
     }
 
     /// The fresh start's new-task box is in the drawer: nothing is open yet and the user did not collapse it.
+    /// Tabs in panes: no drawer, so none.
     pub fn welcome_shown(&self) -> bool {
-        self.welcome() && self.folded.is_none()
+        self.welcome() && self.folded.is_none() && !self.tools_left()
     }
 
     /// The user's choice of an item: the drawer shows it, open. The transcript is shown here,

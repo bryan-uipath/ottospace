@@ -259,4 +259,11 @@ never an origin of its own.
    - 7c, as built: the flag a preview, on by default (`features.pane_tabs: false` turns it off).
      With `place_box`, the other preview, a task's space is an empty place only until its
      conversation's pane fills it: the box opened there is put aside (`settle_place_box`).
-   - 7d: the old top-row tabs and the drawer deleted.
+   - 7d: the old top-row tabs and the drawer deleted, in three:
+     - 7d1, as built: nothing the drawer still showed under the flag needs it. A session opened at
+       Home or Decisions has a space of its own, its conversation a pane (no look in place there).
+       Decisions opens on its card alone; ⌘L splits the card's conversation beside it, which
+       Decisions' end closes (the talk going on in its workspace). Every box is centred: a client's,
+       ⌃G's editor in its frame; the fresh start opens no drawer.
+     - 7d2: the flag retired, its off branches deleted, the e2e tests on top-row tabs or the drawer moved.
+     - 7d3: the drawer's and the top row's tabs' code, state fields, SDK and guide deleted.

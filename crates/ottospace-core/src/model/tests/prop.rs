@@ -389,7 +389,12 @@ impl Gen<'_> {
                     Outcome::Failed { kind: "error".into() },
                 ]),
             },
-            10 => Said::Usage { context: Some(10), window: None, cost_micro_usd: None },
+            10 => Said::Usage {
+                context: Some(10),
+                window: None,
+                cost_micro_usd: None,
+                output: Some(self.rng.below(5000) as u64),
+            },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
@@ -8189,9 +8194,9 @@ fn event_code(event: &Said) -> String {
             "Said::AutoDenied {{ tool: {tool:?}.into(), label: {label:?}.into(), reason: {reason:?}.into(), detail: {} }}",
             text(detail)
         ),
-        Said::Usage { context, window, cost_micro_usd } => {
-            format!("Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?} }}")
-        }
+        Said::Usage { context, window, cost_micro_usd, output } => format!(
+            "Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?}, output: {output:?} }}"
+        ),
         Said::Compaction => "Said::Compaction".into(),
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
@@ -12116,6 +12121,66 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
         set_features(&["pane_tabs"]).sent_by(Origin::User),
         Action::TaskFromLine { line: "fix".into(), known: Known::default(), open: true }.sent_by(Origin::User),
         Action::WindowGone { pane: 2, app_running: true, at: 60000, was: Some(gone) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// With `pane_tabs` there is no drawer: a client's step at the fresh start folds no box away.
+#[test]
+fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing() {
+    replay(&[
+        set_features(&["ax_mode", "comment_anywhere", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Seed 68: tabs in panes turned on under visual mode moved the focus to the Decisions card;
+/// visual mode stayed on the terminal it left.
+#[test]
+fn seed_68_visual_mode_ends_when_a_flag_moves_the_focus() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
