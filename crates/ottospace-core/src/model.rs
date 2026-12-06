@@ -6695,6 +6695,8 @@ impl Model {
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar.zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
+        // The user's step releases a held card; a zoom step is only a look and moves nothing.
+        let own = origin == Origin::User && !sent.action.zooms();
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
         // A capture draft's title is in the bar, not the drawer.
         let boxed = self.composing() && self.compose_host() == Some(Host::Drawer);
@@ -6751,7 +6753,7 @@ impl Model {
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_decisions(origin, drawer_keys, &mut effects);
+        self.settle_decisions(own, drawer_keys, &mut effects);
         self.settle_changed(answer);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);

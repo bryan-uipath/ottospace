@@ -12023,3 +12023,40 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
     assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
     assert!(!run.m.listen.shown, "the transcript still shows");
 }
+
+/// A client's restore snoozed the card's task while the user typed to it: the card is held until
+/// the user's next step. Their zoom step, only a look, released it and closed Decisions' tab.
+#[test]
+fn a_zoom_step_leaves_a_held_card_on_show() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::TaskGo { id: None }.into(),
+        restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"session\":null}]", 3).sent_by(Origin::Socket),
+        Action::ZoomPlace { tab: 0, at: [0.0, 1e9] }.into(),
+    ])
+    .unwrap();
+}
