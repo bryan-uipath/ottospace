@@ -411,7 +411,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   `"open":true` starts no agent (only the user does), and a client's new task has no tab to
   show: the reply's `opened` is false.
 - `task_add` takes `agent` and `skills` only if `task_new` would know the names (`claude`,
-  `codex`, a runner's model as `codex-gpt-6-astra`, a saved agent; an installed skill): any other is refused, and the error names it.
+  `codex`, a runner's model as `codex-gpt-6-astra`, a saved agent; an installed skill its runner loads): any other is refused, and the error names it.
   They are kept as their file or folder spells them. `paths` are kept as given, without
   checking them (at most 20 of each, 200 characters each).
 - A task's `paths` are as typed. `resolved` holds, in the same order, the absolute path each
