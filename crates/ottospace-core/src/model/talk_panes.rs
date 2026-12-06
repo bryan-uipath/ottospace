@@ -44,7 +44,8 @@ impl Model {
             }
             return;
         }
-        if !talk.open {
+        // While a picture is annotated its pane keeps the show and the focus: the pane comes after (seed 50).
+        if !talk.open || self.annotated().is_some() {
             return;
         }
         let kind = Kind::Conversation { subject: talk.task.clone() };
@@ -71,12 +72,20 @@ impl Model {
                 self.next_id += 1;
                 let id = self.next_id;
                 self.panes.push(Pane { id, kind, cwd: None, fit: None, owned: false });
-                self.stack_onto(at, id);
+                // A live window stays on show: the conversation waits behind it.
+                match self.live == Some(at) {
+                    true => self.stack_behind(at, id),
+                    false => self.stack_onto(at, id),
+                }
                 id
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        self.focus_talk_pane(id, effects);
+        // A live window keeps the focus (e.g. Back to app ending an annotation).
+        match self.live {
+            Some(live) => self.focused = Some(live),
+            None => self.focus_talk_pane(id, effects),
+        }
         // Its agent's first start, this step, or once its new worktree is made: a new task, which the
         // shell grows into its pane.
         let started =
