@@ -9469,12 +9469,12 @@ impl Workspace {
         let checkout = checkout.as_str();
         let place = self.model.where_at(checkout, None);
         let tip: SharedString = place.full.clone().into();
-        let sep = |c: &'static str| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child(c);
-        let names: Vec<String> = [place.repo, place.worktree].into_iter().flatten().collect();
-        let parts =
-            names.into_iter().enumerate().flat_map(|(i, n)| [sep(if i == 0 { "·" } else { "›" }), div().child(n)]);
+        let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
+        let mut names = [place.repo, place.worktree].into_iter().flatten();
+        let Some(first) = names.next() else { return (None, None) };
+        let parts = std::iter::once(div().child(first)).chain(names.flat_map(|n| [sep(), div().child(n)]));
         let place = div().id("top-where").flex_shrink().min_w_0().overflow_hidden().flex().items_center().gap_1();
-        let place = place.pl_2().text_xs().text_color(rgb(theme::MUTED)).children(parts);
+        let place = place.pl_3().text_xs().text_color(rgb(theme::MUTED)).children(parts);
         let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
         let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (Some(place.into_any_element()), pr)

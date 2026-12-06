@@ -842,6 +842,13 @@ impl Workspace {
         task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
     }
 
+    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`), its task's
+    /// workspace selected.
+    fn header_says_where(&self, subject: &Subject) -> bool {
+        let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
+        self.on(ottospace_core::features::Feature::PaneTabs) && task.is_some() && self.chat_checkout(subject).is_some()
+    }
+
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),
     /// quiet; the folder gives way first, each part whole on hover. Then its checkout's pull request.
     fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -995,7 +1002,8 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .relative()
             .child(title_row)
-            .children(self.talk_where(subject, cx))
+            // Tabs in panes: the workspace's header already says where its task works.
+            .children(self.talk_where(subject, cx).filter(|_| !self.header_says_where(subject)))
             .children(lights)
             .child(controls)
             .children((!covered).then(|| self.context_bar(subject)).flatten());
