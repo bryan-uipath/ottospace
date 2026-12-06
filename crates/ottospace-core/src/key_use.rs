@@ -368,7 +368,6 @@ impl Group {
                 ("S H X U", "Task: snooze, hold, dismiss, undo"),
                 ("R M ⇧J ⇧K", "Mark: rename, letter, move"),
                 ("A space", "Workspace: add tab, list tabs"),
-                ("P /", "Apps: pin, filter"),
                 ("← → T", "Calendar: day back, on, today"),
                 ("← → A", "Repos: fold, unfold, new worktree"),
             ],

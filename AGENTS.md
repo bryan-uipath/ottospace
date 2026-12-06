@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins' | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`) |
 
 Rules:
@@ -160,9 +160,7 @@ Design note: `docs/ai/attention/plan.md`.
   Accessibility and Screen Recording for the terminal. Use it for anything that moves, parks,
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
-  An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
-  paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
-  never reads the user's Dock.
+  An E2E run that names none lists none, and never starts an app.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
@@ -194,7 +192,7 @@ Design note: `docs/ai/attention/plan.md`.
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
     code city's pan).
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
+    client is refused (sneak mode, a mark's wait, the quit question, opening
     the sidebar overlay).
     Every key and pointer event a client sends is otherwise the client's. Zoom-out
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
@@ -481,8 +479,9 @@ Design note: `docs/ai/attention/plan.md`.
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
   `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
-  `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days, never
-  published. A workflow of its own, so its result never touches `build.yml`'s, which osi reads.
+  `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. On
+  `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:
+  not build.yml's). A workflow of its own, so its result never touches `build.yml`'s.
   CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;

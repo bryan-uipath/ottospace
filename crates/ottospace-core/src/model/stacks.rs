@@ -162,9 +162,14 @@ impl Model {
                 .or_else(|| tabs.iter().copied().find(|at| Some(self.tabs[*at].id) == last && holds(self, at)))
                 .or_else(|| tabs.iter().copied().find(|at| holds(self, at)))
                 .unwrap_or(tabs[0]);
-            // The tab on show empty (a new tab): the one kept is shown in its place.
+            // The tab on show empty (a new tab): the one kept is shown in its place. Not the user's
+            // step: the chat typed in keeps the keys.
             if tabs.contains(&self.active) && kept != self.active {
+                let keys = self.talk.as_ref().map(|talk| talk.keys);
                 self.select_tab(kept, effects);
+                if let (Some(talk), Some(keys)) = (&mut self.talk, keys) {
+                    talk.keys = keys;
+                }
             }
             let kept_id = self.tabs[kept].id;
             let shown = leaves(self, kept);
@@ -196,6 +201,18 @@ impl Model {
         // What is on show changed after the step's slots were settled: once more.
         if folded {
             self.settle_slots(effects);
+        }
+    }
+
+    /// A live window or visual mode no longer on show (folded behind a tab, its tab moved) would
+    /// have the keyboard off screen: it leaves.
+    pub(crate) fn settle_keys_on_show(&mut self, effects: &mut Vec<Effect>) {
+        let shown = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        if self.live.is_some_and(|id| !shown.contains(&id)) {
+            self.leave(effects);
+        }
+        if self.visual.is_some_and(|id| !shown.contains(&id)) {
+            self.leave_visual(effects);
         }
     }
 

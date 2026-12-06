@@ -768,14 +768,13 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 9] = [
+const SECTIONS: [(Section, &str, &str); 8] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
-    (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Workbook, "icons/workbook.svg", "Workspaces"),
     (Section::Marks, "icons/marks.svg", "Marks"),
 ];
@@ -1195,7 +1194,6 @@ struct Workspace {
     /// Comment mode's panels and the window under the pointer (`comment.rs`).
     comments: comment::Comments,
     picker_field: field::Shared,
-    apps_field: field::Shared,
     mark_field: field::Shared,
     inspector_field: field::Shared,
     slot_field: field::Shared,
@@ -2084,7 +2082,6 @@ impl Workspace {
             bug_pending: false,
             comments: Default::default(),
             picker_field: field::Shared::default(),
-            apps_field: field::Shared::default(),
             mark_field: field::Shared::default(),
             inspector_field: field::Shared::default(),
             slot_field: field::Shared::default(),
@@ -2291,7 +2288,7 @@ impl Workspace {
             })
             .detach();
         }
-        this.tell_app_settings();
+        config::remove_stale_drafts();
         this.refresh_apps();
         this.offer_installed(cx);
         this.stored = this.kept_tasks(); // what was read needs no writing back
@@ -2382,13 +2379,6 @@ impl Workspace {
         if opens_repos && matches!(action, Action::ToggleSection { section: Section::Repos }) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
-        // Opening the Apps section too: apps start and quit, and the Dock changes.
-        if self.model.sidebar != Some(Section::Apps)
-            && matches!(action, Action::ToggleSection { section: Section::Apps })
-        {
-            self.refresh_apps();
-            self.offer_installed(cx);
-        }
         // A client's key, click or label at the user's draft, the drawer's ⌘⇧R or →, Done and Later, or a
         // done task's Clear: its reply's `notice` says why it did nothing.
         let said = [
@@ -2424,11 +2414,9 @@ impl Workspace {
         let row = matches!(action, Action::RowSnooze { .. } | Action::RowHold { .. } | Action::RowDismiss { .. });
         // And the offer to put a removed mark back.
         let unmarks = matches!(action, Action::MarkRemove { .. } | Action::MarkToggle { .. } | Action::ListDismiss);
-        // And the offer to take a pin, an unpin or a hidden suggestion back.
-        let pins = matches!(action, Action::AppPin { .. } | Action::AppHide { .. } | Action::ListPin);
         // And a paste: its pane pulses from now.
         let pastes = matches!(action, Action::Paste { .. });
-        if files || row || unmarks || pins || captures || pastes {
+        if files || row || unmarks || captures || pastes {
             self.tick_now();
         }
         let name = trace::name(&action);
@@ -2482,7 +2470,6 @@ impl Workspace {
         self.layout_changed();
         // New marks need looking for; what was found is believed a while, so this is cheap.
         self.check_marks(cx);
-        self.load_icons(cx);
         let held = std::mem::take(&mut self.held_effects);
         if !held.is_empty() {
             self.with_origin(Origin::System, |this| this.carry_out(&held, window, cx));
@@ -2644,9 +2631,6 @@ impl Workspace {
                         }
                     }
                 }
-                Effect::HostApp { name, axis, new_tab } => {
-                    let _ = self.open_app(name, *axis, *new_tab, window, cx);
-                }
                 Effect::PickWindows { app } => self.pick_windows(app, window, cx),
                 Effect::NewWindow { app, bundle, recipe } => {
                     self.new_window(app, bundle.as_deref(), *recipe, window, cx)
@@ -2657,7 +2641,6 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
-                Effect::SaveApps { changes } => self.save_apps(changes),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
@@ -2896,9 +2879,8 @@ impl Workspace {
             self.error = (!unhosted.is_empty()).then(|| unhosted.join("; "));
         }
         // The app wrote `settings.json`: the toast speaks of the file as written.
-        let wrote = effects.iter().any(|effect| {
-            matches!(effect, Effect::SaveApps { .. } | Effect::SaveRepos { .. } | Effect::SaveTasksView { .. })
-        });
+        let wrote =
+            effects.iter().any(|effect| matches!(effect, Effect::SaveRepos { .. } | Effect::SaveTasksView { .. }));
         if wrote {
             self.read_settings_now(true, window, cx);
         }
@@ -2921,6 +2903,10 @@ impl Workspace {
     /// Takes in what the reader has read since: for the box (the core drops an answer for a line
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
+        if let Some(saved) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+            self.dispatch(Action::SetSavedAgents { saved }, Origin::System, window, cx);
+        }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
             if call == 0 {
@@ -4258,9 +4244,7 @@ impl Workspace {
                     _ => false,
                 });
                 // A picked app that could not be hosted: `open_app` left the reason in `error`.
-                let picked = |e: &Effect| {
-                    matches!(e, Effect::HostApp { .. } | Effect::HostPicked { .. } | Effect::LaunchApp { .. })
-                };
+                let picked = |e: &Effect| matches!(e, Effect::HostPicked { .. } | Effect::LaunchApp { .. });
                 let unhosted = effects.iter().any(picked) && self.error.is_some();
                 if dead || unhosted {
                     failure = self.error.clone().or(Some("the shell did not start".into()));
@@ -5038,13 +5022,6 @@ impl Workspace {
             // A test run only: the developer's timed typing (`typing_time`): running, and the last
             // run's times by stage (ms).
             "typing": std::env::var_os("OTTOSPACE_E2E").map(|_| self.typing_snapshot()),
-            // The pinned apps that are not running: `open_app` starts one. The Dock's and the
-            // rest are in `apps_bar`: those are the user's to start.
-            "closed_apps": self.pinned_closed().map(|app| app.name).collect::<Vec<_>>(),
-            // The Apps section below the running apps: `not_running` (each with `name`, `path`,
-            // `pinned`, `suggested`), `more` behind "and N more", `all` (every other installed
-            // app, while `all_open`; `all_count` of them) narrowed by `filter`, and `undo`.
-            "apps_bar": self.model.apps_bar(),
             // The Apps list: what can be hosted now. `icon`: its icon was read.
             "apps": self.apps.iter().map(|app| serde_json::json!({
                 "name": app.name, "windows": app.windows, "icon": self.icons.contains_key(&app.name),
@@ -5403,12 +5380,7 @@ impl Workspace {
             Some(_) => return Err("this test run may host only the app it started".into()),
             None => match capture::find(name, window_managed) {
                 Ok(target) => target,
-                // A listed app that is not running: start it, and host its window when it has one.
-                // Only one the user pinned: not every app the Dock or the folders have.
-                Err(err) => match self.pinned_closed().find(|app| app.name == name) {
-                    Some(app) => return self.launch(Installed { name: app.name, path: app.path }, axis, new_tab, None),
-                    None => return Err(err),
-                },
+                Err(err) => return Err(err),
             },
         };
         // Already in a pane: go to it (and its tab) instead of doing nothing.
@@ -6589,9 +6561,6 @@ impl Workspace {
     /// List mode takes every key but ⌘ shortcuts: they move over the bar's rows and act on one.
     fn list_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        if self.model.app_lists.filtering {
-            return self.apps_filter_key(event, window, cx);
-        }
         if key.modifiers.platform {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
@@ -6638,8 +6607,6 @@ impl Workspace {
             Some(ListKey::Hold) => Action::ListHold,
             Some(ListKey::Dismiss) => Action::ListDismiss,
             Some(ListKey::Undo) => Action::ListUndo,
-            Some(ListKey::Pin) => Action::ListPin,
-            Some(ListKey::Filter) => Action::AppsFilter { on: true },
             Some(ListKey::Leave) => Action::LeaveList,
             // On a rail ← and → cross zones; in the Calendar they change its day; elsewhere nothing.
             Some(ListKey::Side(side)) if self.model.rail_focus.is_some() => {
@@ -6685,7 +6652,6 @@ impl Workspace {
                 let field = typed.and_then(|head| self.model.list_rows().iter().position(|row| *row == head));
                 return Some(at + usize::from(field.is_some_and(|field| at > field)));
             }
-            Some(Section::Apps) => return Some(self.apps_child(at)),
             // The offer to put a mark back, if it shows, is above the rows.
             Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
             // A heading over each runner's skills, drawn among the rows.
@@ -6706,7 +6672,7 @@ impl Workspace {
     /// The offer to take a task's move back, while it shows. A removed mark's is the Marks section's.
     fn task_offer(&self) -> Option<ottospace_core::tasks::Notice> {
         let tasks = |moved: ottospace_core::tasks::Moved| moved != ottospace_core::tasks::Moved::MarkRemoved;
-        self.model.undo_offer.filter(|offer| tasks(offer.moved) && !offer.moved.of_apps())
+        self.model.undo_offer.filter(|offer| tasks(offer.moved))
     }
 
     /// ⌘J: the next task that needs you.
@@ -6716,7 +6682,7 @@ impl Workspace {
         self.dispatch(self.model.next_needs_you(), self.input, window, cx);
     }
 
-    /// Reads the Apps and Repos lists again.
+    /// Reads the running apps and the Repos list again.
     fn refresh_lists(&mut self, cx: &mut Context<Self>) {
         self.refresh_apps();
         self.offer_installed(cx);
@@ -6854,12 +6820,11 @@ impl Workspace {
     /// Opens the pane picker: a terminal, then each running app.
     fn open_picker(&mut self, axis: Axis, new_tab: bool, window: &Window, cx: &mut Context<Self>) {
         self.refresh_apps();
-        // What `refresh_apps` just listed: running apps, then the pinned ones that are not.
+        // What `refresh_apps` just listed: running apps.
         let apps = self.apps.iter().map(|app| PickItem::App { name: app.name.clone() });
         // A test run's made-up running apps (it runs none of its own).
         let apps = apps.chain(pick::fixture_apps().into_iter().map(|app| PickItem::App { name: app.name }));
-        let closed = self.pinned_closed().map(|app| PickItem::Closed { name: app.name, path: app.path });
-        let items = [PickItem::Terminal, PickItem::File, PickItem::Web].into_iter().chain(apps).chain(closed).collect();
+        let items = [PickItem::Terminal, PickItem::File, PickItem::Web].into_iter().chain(apps).collect();
         self.offer_installed(cx);
         self.dispatch(Action::OpenPicker { axis, new_tab, items }, self.input, window, cx);
     }
@@ -7244,30 +7209,41 @@ impl Workspace {
             .overflow_hidden()
             .flex()
             .flex_col()
-            // Calendar only while a calendar feed is set.
-            .children(SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate().map(
-                |(i, (section, icon, label))| {
-                    let (section, label) = (*section, *label);
-                    let active = open == Some(section);
-                    let accent = active.then_some(theme::PRIMARY);
-                    let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
-                    ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
-                        .child(svg().path(*icon).size(px(20.)).text_color(rgb(if active {
-                            theme::TEXT
-                        } else {
-                            theme::MUTED
-                        })))
-                        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
-                        .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
-                        .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
-                        .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
-                        .child(self.controls.mark(rail_id(label)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
-                        }))
-                },
-            ))
-            .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER)))
+            // The sections scroll in a short window: the tools under them stay in view.
+            .child(
+                div()
+                    .id("rail-sections")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    // Calendar only while a calendar feed is set.
+                    .children(SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate().map(
+                        |(i, (section, icon, label))| {
+                            let (section, label) = (*section, *label);
+                            let active = open == Some(section);
+                            let accent = active.then_some(theme::PRIMARY);
+                            let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
+                            ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
+                                .child(svg().path(*icon).size(px(20.)).text_color(rgb(if active {
+                                    theme::TEXT
+                                } else {
+                                    theme::MUTED
+                                })))
+                                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
+                                .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+                                .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
+                                .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+                                .child(self.controls.mark(rail_id(label)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
+                                }))
+                        },
+                    ))
+                    .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER))),
+            )
+            .children(self.rail_tools(cx))
     }
 
     /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
@@ -7350,7 +7326,7 @@ impl Workspace {
     /// their work. Not in a test run (it counts the ask): nothing could answer the panel.
     pub(crate) fn pick_repo(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.input != Origin::User {
-            self.error = Some(ottospace_core::apps::USERS_ALONE.into());
+            self.error = Some(ottospace_core::settings::USERS_ALONE.into());
             return;
         }
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -7528,7 +7504,6 @@ impl Workspace {
     fn render_bar(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.bar_header(section, cx);
         let body = match section {
-            Section::Apps => self.render_apps(cx).into_any_element(),
             Section::Repos => self.render_repos(cx).into_any_element(),
             Section::Tasks => self.render_tasks(cx).into_any_element(),
             Section::Marks => self.render_marks(cx).into_any_element(),
@@ -7596,6 +7571,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
+            Kind::Conversation { subject } => self.model.named(subject),
         }
     }
 
@@ -7621,12 +7597,10 @@ impl Workspace {
     }
 
     /// Lists the apps that can be hosted now, and reads the icon of each one not seen before.
-    /// The core is told which bundles run: it lists the pinned and suggested apps that do not.
     fn refresh_apps(&mut self) {
         let before: Vec<String> = self.apps.iter().map(|app| app.name.clone()).collect();
         self.apps = running_apps(self.hosting, self.host_only);
         let running: Vec<String> = self.apps.iter().map(|app| app.name.clone()).collect();
-        self.model.update(Action::SetApps { names: running.clone() }.sent_by(Origin::System));
         self.tell_installed();
         // An app that quit loses its icon: a later app of the same name may have another.
         self.icons.retain(|name, _| running.contains(name) || !before.contains(name));
@@ -8727,6 +8701,12 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::Conversation { subject } = &pane.kind {
+            // The one shown is drawn here; another kept behind waits to be shown.
+            let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+            shown.then(|| self.render_talk(None, cx)).flatten().unwrap_or_else(|| {
+                div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
+            })
         } else if let Kind::WebTools { of } = &pane.kind {
             match self.model.pane(*of) {
                 Some(_) => self.web_body(id, "", cx),
@@ -9673,8 +9653,6 @@ impl Workspace {
             | Mode::Talk => ("", ""),
             Mode::App => ("APP", app_hint.as_str()),
             Mode::Visual => ("SELECT", "esc"),
-            // The Apps filter's field has the keys, not the rows: it shows itself.
-            Mode::List if self.model.app_lists.filtering => ("", "esc"),
             Mode::List => ("LIST", "esc"),
             // Sneak turned the overlay off, and it stays off: say how to get it back.
             Mode::Sneak if self.model.sneak.as_ref().is_some_and(|sneak| sneak.hid_overlay) => {
@@ -10020,6 +9998,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
+        Kind::Conversation { .. } => "Conversation".into(),
     }
 }
 
@@ -10830,7 +10809,7 @@ impl Render for Workspace {
         let drawer = self.model.talk_width.min(half.max(MIN_DRAWER));
         // The editor gets its columns: a narrower drawer widens while it shows, up to half the window.
         let columns =
-            ottospace_core::model::editor::COLUMNS as f32 * f32::from(self.cell.width) + 10. + drawer_rail::WIDTH;
+            ottospace_core::model::editor::COLUMNS as f32 * f32::from(self.cell.width) + 10. + self.drawer_rail_width();
         let drawer = if self.model.editor_shown() { drawer.max(columns.min(half.max(MIN_DRAWER))) } else { drawer };
         // The btw column widens it, the conversation kept as wide, to three quarters of the window at most.
         let most = f32::from(window.viewport_size().width) * 0.75;
@@ -10854,11 +10833,11 @@ impl Render for Workspace {
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();
         let (right, right_width, drawer_over) = self.render_right(drawer, cx);
-        let inner = (drawer - drawer_rail::WIDTH).max(0.);
+        let inner = (drawer - self.drawer_rail_width()).max(0.);
         let (bar_over, drawer_over, left_in, right_in) = self.overlays_drawn(drawer_over, last, inner, window, cx);
         // The toast keeps clear of an overlay drawer or bar, as far in as it is; over a pulled-out
         // one, as clear as of the drawer at its own width.
-        let toast_inner = (drawer.min(normal) - drawer_rail::WIDTH).max(0.);
+        let toast_inner = (drawer.min(normal) - self.drawer_rail_width()).max(0.);
         let toast_right = right_width + if drawer_over.is_some() { toast_inner * right_in } else { 0. };
         let toast_left = match self.docked() {
             Some(width) => width,
