@@ -659,8 +659,9 @@ impl Model {
     /// Only the person's own act on the card (an answer, a skip, a later) closes the panes they
     /// added (`decisions_act`): a card that leaves by another's step leaves them as they are.
     /// While the person types in the drawer to the card's task (`typing`: when the step began),
-    /// another's step moves no card: it is held (`decision_held`) until their own next step.
-    pub(super) fn settle_decisions(&mut self, origin: super::Origin, typing: bool, effects: &mut Vec<Effect>) {
+    /// another's step moves no card: it is held (`decision_held`) until their own next step
+    /// (`own`), a zoom step not counted.
+    pub(super) fn settle_decisions(&mut self, own: bool, typing: bool, effects: &mut Vec<Effect>) {
         let asking = self.asking();
         self.waiting.retain(|seen| asking.contains(&(seen.task, seen.ticket)));
         for (task, ticket) in asking.iter().copied() {
@@ -725,7 +726,7 @@ impl Model {
             let on_card = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(shown.0));
             // Only when the card would move: it left the queue.
             let was = self.decision_held();
-            let held = origin != super::Origin::User
+            let held = !own
                 && (typing || was)
                 && (was || !asking.contains(&shown))
                 && on_card

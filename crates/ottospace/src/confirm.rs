@@ -32,14 +32,14 @@ impl Workspace {
     }
 
     /// × or ⌘⌃W on the space at `index` (default: the selected one): the core asks first if it
-    /// is a temporary workspace whose terminals run something.
+    /// is a workspace whose terminals run something.
     pub fn hide_space(&mut self, index: Option<usize>, window: &Window, cx: &mut Context<Self>) {
         let running = self.running();
         self.dispatch(Action::SpaceHideAsked { index, running }, self.input, window, cx);
     }
 
     /// ⌘⇧W, a tab's × or its label on the tab at `index` (default: the one on show): the core asks
-    /// first if it is the last tab of a temporary workspace whose terminals run something.
+    /// first if it is the last tab of a workspace whose terminals run something.
     pub fn ask_close_tab(&mut self, index: Option<usize>, window: &Window, cx: &mut Context<Self>) {
         let running = self.running();
         self.dispatch(Action::CloseTabAsked { index, running }, self.input, window, cx);

@@ -9,14 +9,14 @@ use super::{Action, Effect, Kind, Model, Section};
 use crate::layout::{Dir, Node};
 use crate::model::PaneId;
 
-/// The left rail's sections, top to bottom, as the shell draws them. Calendar only while a feed is
-/// set: `Model::sections`.
+/// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
+/// last, in its foot. Calendar only while a feed is set: `Model::sections`.
 pub const SECTIONS: [Section; 7] = [
     Section::Repos,
-    Section::Skills,
     Section::Projects,
     Section::Tasks,
     Section::Routines,
+    Section::Skills,
     Section::Calendar,
     Section::Marks,
 ];

@@ -37,10 +37,11 @@ pub enum Feature {
     PaneTabs,
     TaskSummaries,
     Skills,
+    SuggestedReply,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 8] = [
+pub const ALL: [Feature; 9] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -49,6 +50,7 @@ pub const ALL: [Feature; 8] = [
     Feature::PaneTabs,
     Feature::TaskSummaries,
     Feature::Skills,
+    Feature::SuggestedReply,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -95,6 +97,7 @@ impl Feature {
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
             Feature::Skills => "skills",
+            Feature::SuggestedReply => "suggested_reply",
         }
     }
 
@@ -105,7 +108,8 @@ impl Feature {
             | Feature::TaskNames
             | Feature::TaskSummaries
             | Feature::CommentAnywhere
-            | Feature::Skills => Stage::Experimental,
+            | Feature::Skills
+            | Feature::SuggestedReply => Stage::Experimental,
             Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
         }
     }
@@ -126,6 +130,7 @@ impl Feature {
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
             Feature::Skills => "Skills",
+            Feature::SuggestedReply => "Suggested reply",
         }
     }
 
@@ -147,7 +152,7 @@ impl Feature {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
             }
             Feature::CommentAnywhere => {
-                "Pick a block of any window on screen by its accessibility tree (💬), and file it as a task"
+                "Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task"
             }
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
@@ -160,6 +165,9 @@ impl Feature {
             }
             Feature::Skills => {
                 "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
+            }
+            Feature::SuggestedReply => {
+                "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
         }
     }
@@ -179,6 +187,7 @@ impl Feature {
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Skills => "feature off: skills",
+            Feature::SuggestedReply => "feature off: suggested_reply",
         }
     }
 }
@@ -322,7 +331,8 @@ mod tests {
                 Feature::TaskNames,
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
-                Feature::Skills
+                Feature::Skills,
+                Feature::SuggestedReply
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -334,10 +344,12 @@ mod tests {
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
                 .with(Feature::CommentAnywhere, true)
-                .with(Feature::Skills, true),
+                .with(Feature::Skills, true)
+                .with(Feature::SuggestedReply, true),
             Features::all()
         );
-        let list = " skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list =
+            " suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -382,7 +394,8 @@ mod tests {
                     ("task_names", false),
                     ("pane_tabs", true),
                     ("task_summaries", false),
-                    ("skills", false)
+                    ("skills", false),
+                    ("suggested_reply", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -407,7 +420,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

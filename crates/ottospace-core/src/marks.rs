@@ -201,13 +201,8 @@ pub enum MarkInput {
     Rename { mark: MarkId, text: crate::edit::Field },
     /// A mark waits for its letter.
     SetKey { mark: MarkId },
-    /// A workbook's name is being typed, as a mark's is. `tab`: the title of that tab of it.
-    Workbook {
-        workbook: WorkbookId,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        tab: Option<usize>,
-        text: crate::edit::Field,
-    },
+    /// A workbook's name is being typed, as a mark's is.
+    Workbook { workbook: WorkbookId, text: crate::edit::Field },
     /// An open tab's name is being typed in the tab itself (`tab`: its id). The user's alone.
     Tab { tab: u32, text: crate::edit::Field },
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
@@ -1001,6 +996,9 @@ impl Model {
                 if let Kind::WebTools { .. } = pane.kind {
                     return Err("a page's DevTools end with its page: nothing to mark".into());
                 }
+                if let Kind::Inspector { .. } = pane.kind {
+                    return Err("the inspector is opened on its app's pane again: nothing to mark".into());
+                }
                 let record = self.record(pane, cwds);
                 // What the file would not read back is not marked: an app with no name, a
                 // directory that is not absolute.
@@ -1449,9 +1447,9 @@ impl Model {
                 self.marks.rename(mark, &text);
                 self.mark_input = None;
             }
-            Some(MarkInput::Workbook { workbook, tab, text, .. }) => {
-                let (workbook, tab, text) = (*workbook, *tab, text.text().to_string());
-                self.workbook_rename(workbook, tab, &text);
+            Some(MarkInput::Workbook { workbook, text }) => {
+                let (workbook, text) = (*workbook, text.text().to_string());
+                self.workbook_rename(workbook, &text);
                 self.mark_input = None;
             }
             Some(MarkInput::Tab { tab, text }) => {

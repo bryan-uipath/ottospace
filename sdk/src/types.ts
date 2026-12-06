@@ -11,6 +11,8 @@ export interface NativeChat {
   transcript: {
     /** Each entry by kind: `user`, `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
+    /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, and `expanded`: the user opened it. Never its title. */
+    groups: { at: number; entries: number; calls: number; running: number; failed: number; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
     /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
@@ -90,7 +92,12 @@ export interface ChatSummary {
   open: boolean;
   /** How many of its links are checked, on the hosts the settings allow now: drawn as links. */
   links: number;
+  /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
+  suggestion: ChatSuggestion | null;
 }
+
+/** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
+export type ChatSuggestion = { kind: "reply" } | { kind: "choices"; count: number; recommended: number | null };
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
 export interface ChatSelection {
@@ -196,7 +203,8 @@ export type Feature =
   | "task_summaries"
   | "routines"
   | "place_box"
-  | "skills";
+  | "skills"
+  | "suggested_reply";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -509,8 +517,6 @@ export interface SpaceRow {
   glyph: Glyph;
   /** What its item says, by a Repos checkout dot's rule: `needs_you` while a task of it needs the user, `working` while a task's agent (or a session no task has, in its worktree) works, else `idle`. */
   indicator: "idle" | "working" | "needs_you";
-  /** False for a temporary workspace (no task, no default worktree, never renamed or kept): the user's close discards it. True for every other space. */
-  kept: boolean;
 }
 
 /** A top-row item's glyph: Home's house, a task's badges, the icon of the one app pane a workspace of no task holds alone (by the app's name), or the name alone (a workspace's quiet dot). */
@@ -574,6 +580,8 @@ export interface Task {
   colour?: number;
   /** The routine it is a run of, by name. Absent: no routine's. */
   routine?: string;
+  /** Filed from a new routine's line (the Routines section's +): its agent writes the file. Absent: false. */
+  routine_draft?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -1554,39 +1562,18 @@ export type MarkInput =
   | { type: "jump" }
   | { type: "rename"; mark: number; text: string }
   | { type: "set_key"; mark: number }
-  /** A workspace's name is being typed in its row; with `tab`, the title of that tab of it. */
-  | { type: "workbook"; workbook: number; tab?: number; text: string }
+  /** A workspace's name is being typed in its row. */
+  | { type: "workbook"; workbook: number; text: string }
   /** An open tab's name is being typed in the tab (`tab`: its id; the user's alone). */
   | { type: "tab"; tab: number; text: string }
   /** A new worktree's branch is being typed in the rows of the repository at `repo` (the user's alone). */
   | { type: "worktree"; repo: string; text: string };
 
-/** A pane of a workspace's saved tab. `app`: an app pane's app, by name. A terminal's `lines` and
- * `has_command` count the history it kept; the text is never in the state. */
-export interface WorkbookPane {
-  kind: "terminal" | "app" | "empty" | "file" | "explorer";
-  app?: string;
-  lines?: number;
-  has_command?: boolean;
-}
-
-/** One saved tab of a workspace. */
-export interface WorkbookTab {
-  title: string;
-  /** What it holds, in reading order. */
-  panes: WorkbookPane[];
-  /** e.g. "2 terminals · Chrome". */
-  summary: string;
-  /** It is open now: `tab` is that tab's `id`. */
-  open: boolean;
-  tab: number | null;
-}
-
 /** The open menu of a row of the bar (its …), or of the drawer's transcript header (its ⋯): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
 export interface RowMenu {
   /** The workspace whose item on the top row it is of. */
   workbook: number | null;
-  /** The workspace's item on the top row's (Rename; a temporary one's also Keep). */
+  /** The workspace's item on the top row's (Rename). */
   space: boolean;
   /** The transcript header's: Pause, or Resume while paused. */
   transcript: boolean;
@@ -1602,7 +1589,7 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "keep" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model";
@@ -1612,19 +1599,13 @@ export interface RowMenu {
   }[];
 }
 
-/** A workspace of the user's (the user reads "workspace"; the state keeps `workbook`): a named set of saved tabs, none in a new one. No directory is listed: `panes` names kinds only. */
+/** A workspace of the user's (the user reads "workspace"; the state keeps `workbook`). Open at quit, it comes back at the next start. No directory is listed. */
 export interface Workbook {
   /** This run's id for it. */
   id: number;
   name: string;
-  /** What its tabs hold, tab by tab, in reading order. */
-  panes: WorkbookPane[];
-  /** e.g. "3 tabs · 4 terminals · Chrome, Slack"; one tab: "2 terminals · Chrome, Slack". */
-  summary: string;
-  /** Its space is on the top row, or one of its tabs is open now: `tab` is the first open one's `id`. */
+  /** Its space is on the top row. */
   open: boolean;
-  tab: number | null;
-  tabs: WorkbookTab[];
   /** The task it is bound to (started in it by the user's ↵): its space on the top row is that task's, until the task is dismissed. Null: none. */
   task: number | null;
 }
@@ -1912,6 +1893,8 @@ export interface AgentMode {
 export interface Comment {
   outline: { window: number; frame: Frame; role: string } | null;
   reading: boolean;
+  /** The window under the pointer is of an app building its full accessibility tree. */
+  building: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
@@ -1929,7 +1912,7 @@ export interface AxModeApp {
   /** ottospace's write filled the tree: it grew within the settle time. */
   filled: boolean;
   /** Why it is on: the user's sneak mode on one of its panes. */
-  reasons: "sneak"[];
+  reasons: ("sneak" | "comment")[];
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */
@@ -2580,6 +2563,8 @@ export interface Snapshot {
   compose_centred: boolean;
   /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
   compose_placed: boolean;
+  /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
+  compose_routine: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
@@ -2672,12 +2657,12 @@ export interface Snapshot {
   mark_removed: string | null;
   /** Restored or rebuilt panes still empty: why, and where its "Open <App>" is drawn (null: none). */
   unfilled: Array<{ pane: PaneId; why: string; open: Rect | null }>;
-  /** The user's workspaces, by name. Only the user makes, saves, opens, renames or deletes one. */
+  /** The user's workspaces, by name. Only the user makes, opens or renames one. */
   workbooks: Workbook[];
-  /** Temporary workspaces the user closed, until their time is up. The toast's Undo (the user's alone) brings back the last. */
+  /** Workspaces the user closed, until their time is up. The toast's Undo (the user's alone) brings back the last. */
   workbooks_closing: Array<{ id: number; name: string }>;
   /** What the toast offers to take back (`kind` `undo`), while it offers. */
-  workbook_offer: "deleted" | "updated" | "closed" | null;
+  workbook_offer: "closed" | null;
   /** The open menu of a row of the bar, or null. */
   row_menu: RowMenu | null;
   /** Each scroll area whose content does not fit, by id (`tasks`, `picker`, `keys`, `terminal:1`). */

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
 use crate::features::Feature;
 use crate::talk::{Subject, Talk};
-use crate::tasks::{Task, TaskId};
+use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
 
 /// Whose a space is.
@@ -102,8 +102,6 @@ pub struct SpaceRow {
     pub glyph: Glyph,
     /// What its item says of the work in it (`space_activity`): idle, working or needs you.
     pub indicator: super::repo_dots::Activity,
-    /// False for a temporary workspace: closing it discards it. Every other space is true.
-    pub kept: bool,
 }
 
 /// What a space's item on the top row shows before its name (`Model::glyph`).
@@ -190,18 +188,8 @@ impl Model {
             worktree: self.space_worktree(&space.of).map(String::from),
             glyph: self.glyph(&space.of),
             indicator: self.space_activity(&space.of),
-            kept: self.space_kept(&space.of),
         };
         self.spaces.iter().map(row).collect()
-    }
-
-    /// Whether a space is kept: all but a temporary workspace's and Decisions.
-    pub fn space_kept(&self, of: &Owner) -> bool {
-        match of {
-            Owner::Workbook { id } => self.workbooks.is_kept(*id),
-            Owner::Decisions => false,
-            _ => true,
-        }
     }
 
     /// Tabs in panes: before the user's step, the spaces made for a task that hold a pane, each
@@ -219,12 +207,16 @@ impl Model {
     /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
     /// (`held`: those holding one before it, and their panes). A pane moved out closes none. The
     /// task stays, its row opens it again. Any other space, or one a client or a shell's exit
-    /// emptied, stays on show, empty.
+    /// emptied, stays on show, empty. So does one with a task not done, snoozed or held: ⌘W on its
+    /// conversation must not lose it; its header's badge opens it again (task 183).
     pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
         let mut closed = false;
         for (of, panes) in held {
             let tabs = self.space_tabs(of);
             if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
+                continue;
+            }
+            if self.space_pending(of) {
                 continue;
             }
             let ids: Vec<u32> = tabs.iter().map(|at| self.tabs[*at].id).collect();
@@ -241,7 +233,13 @@ impl Model {
         }
     }
 
-    /// Whether a space is a temporary workspace's the user closed, its Undo offered: no tab goes there.
+    /// A task of the space is still the user's to settle: listed, not done, snoozed or held.
+    pub(crate) fn space_pending(&self, of: &Owner) -> bool {
+        let pending = |task: &Task| matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Captured));
+        self.members(of).iter().any(|id| self.tasks.get(*id).is_some_and(pending))
+    }
+
+    /// Whether a space is a workspace's the user closed, its Undo offered: no tab goes there.
     pub(crate) fn closing(&self, of: &Owner) -> bool {
         matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id))
     }
@@ -365,7 +363,7 @@ impl Model {
     pub fn space_title(&self, of: &Owner) -> String {
         match of {
             Owner::Home => HOME.into(),
-            // Several tasks in a kept workspace, or none not done: the workspace's name, else `NO_TASK`.
+            // Several tasks in a workspace, or none not done: the workspace's name, else `NO_TASK`.
             Owner::Task { id } => {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
@@ -482,7 +480,7 @@ impl Model {
         action.sent_by(sent.origin)
     }
 
-    /// The user's close of the last tab of a temporary workspace whose terminals there run
+    /// The user's close of the last tab of a workspace whose terminals there run
     /// something asks first, as its × does (`SpaceHideAsked`): yes closes the workspace, with its
     /// Undo. Any other `CloseTabAsked` is `CloseTab`.
     pub(crate) fn close_tab_asked(&self, sent: Envelope) -> Envelope {
@@ -535,7 +533,7 @@ impl Model {
         shown.get(at).map(|space| space.of.clone()).filter(|of| *of != Owner::Home)
     }
 
-    /// The user's × or ⌘⌃W. A temporary workspace whose terminals run something (`running`) is
+    /// The user's × or ⌘⌃W. A workspace whose terminals run something (`running`) is
     /// asked about first, as quit is: closed, they end once its Undo runs out. Else `hide_space`.
     pub(crate) fn hide_space_asked(
         &mut self,
@@ -703,9 +701,9 @@ impl Model {
             let kept =
                 |space: &&Space| !space.hidden && matches!(space.of, Owner::Task { .. } | Owner::Workbook { .. });
             let any = || self.spaces.iter().filter(|space| open(&&space.of)).find(kept).map(|space| space.of.clone());
-            // Then the last one still kept, though closed: no file is made while one is.
+            // Then the last one still open, though hidden: none is made while one is.
             let kept_last = || self.last_spaces.iter().rfind(|of| self.owner_valid(of) && !self.closing(of)).cloned();
-            // Then any kept workspace of no task: one is made only while there is none.
+            // Then any workspace of no task: one is made only while there is none.
             let book =
                 || self.workbooks.listed().find(|book| book.task.is_none()).map(|book| Owner::Workbook { id: book.id });
             // One on the row before a hidden one: a step of another's unhides none it need not.
@@ -717,12 +715,11 @@ impl Model {
                 Some(of) => of,
                 None => {
                     let to = self.stray_workspace(hint.as_ref().map(|(name, _)| name.clone()));
-                    if let Owner::Workbook { id } = to {
-                        self.workbooks.note_made(&ids, id);
-                        // The user's, for a folder of the Repos list: it is its default.
-                        if made {
-                            self.workbooks.set_worktree(id, hint.map(|(_, path)| path));
-                        }
+                    // The user's, for a folder of the Repos list: it is its default.
+                    if let Owner::Workbook { id } = to
+                        && made
+                    {
+                        self.workbooks.set_worktree(id, hint.map(|(_, path)| path));
                     }
                     to
                 }
@@ -779,7 +776,6 @@ impl Model {
             self.active -= usize::from(at < self.active);
             self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|tab| *tab != id));
             self.marks.forget_tab(id);
-            self.workbooks.forget_tab(id);
         }
         // Home alone: tab ids start again, as with the last tab closed.
         if self.tabs.len() == 1 {

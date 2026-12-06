@@ -200,7 +200,7 @@ impl Workspace {
                         model.as_deref(),
                         resumed(
                             task.is_some(),
-                            task.and_then(|id| self.model.task_instructions(id)),
+                            task.and_then(|id| self.model.task_instructions(id)).as_deref(),
                             *runner,
                             server.as_ref(),
                         ),
@@ -242,7 +242,9 @@ impl Workspace {
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
     /// run, the routines folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
-        let routine = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.routine.is_some());
+        // A run, or a routine's draft: both work in the routines folder.
+        let task = task.and_then(|id| self.model.tasks.get(id));
+        let routine = task.is_some_and(|task| task.routine.is_some() || task.routine_draft);
         let routines = crate::config::routines_dir().and_then(|routines| std::fs::canonicalize(routines).ok());
         let real = std::fs::canonicalize(dir).ok();
         match (routine, routines, real) {
@@ -412,12 +414,16 @@ impl Workspace {
             }
             return true;
         }
-        if kind == "chat-row" {
+        // A group of calls' too: `chat-group:<key>:<its first row's id>`.
+        if kind == "chat-row" || kind == "chat-group" {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
-                self.toggle_row(subject, id, cx);
+                match kind {
+                    "chat-row" => self.toggle_row(subject, id, cx),
+                    _ => self.toggle_group(subject, id, cx),
+                }
             }
             return true;
         }
@@ -427,6 +433,9 @@ impl Workspace {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
+            ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
+            }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())

@@ -228,7 +228,8 @@ impl Model {
     /// the workspace's), not in a folder of its own, and there is a folder for worktrees.
     pub(crate) fn box_worktree(&self) -> Option<NewWorktree> {
         let root = self.repo_dirs.worktrees.clone()?;
-        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() {
+        // A routine's line is written in the routines folder: no worktree (`routine_draft`).
+        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() || self.compose_routine {
             return None;
         }
         let draft = self.compose_draft()?;
@@ -293,7 +294,7 @@ impl Model {
         Some(WorktreeChoice { new: self.compose_worktree, repo, branch })
     }
 
-    /// The user's ↵ with a new worktree chosen: the task gets a new kept workspace, named for
+    /// The user's ↵ with a new worktree chosen: the task gets a new workspace, named for
     /// its branch, selected, its conversation in front; the workspace
     /// it was asked from stays as it was. Git makes the worktree (`Effect::AddWorktree`), the
     /// workspace's default follows, and its agent starts there (`worktree_made`). A saved
@@ -368,7 +369,7 @@ impl Model {
         }
     }
 
-    /// The kept workspace of a space: its own, or the one bound to its task.
+    /// The workspace of a space: its own, or the one bound to its task.
     pub(crate) fn space_book(&self, of: &Owner) -> Option<&Workbook> {
         let id = match of {
             Owner::Workbook { id } => Some(*id),
@@ -414,7 +415,7 @@ impl Model {
 
     /// The space a Repos row's click selects, and the task it puts in front: a workspace whose
     /// default it is, else one that holds a live task working there (the one started last). Of
-    /// several, the one selected last, then the first on the row. `closed`: a kept workspace
+    /// several, the one selected last, then the first on the row. `closed`: a workspace
     /// not on the row counts too (opening it is the user's).
     pub(crate) fn repo_space(&self, path: &str, closed: bool) -> Option<(Owner, Option<TaskId>)> {
         let on_row = |of: &Owner| self.spaces.iter().any(|space| space.of == *of);
@@ -435,14 +436,14 @@ impl Model {
     }
 
     /// A Repos row's click: the workspace of that checkout (`repo_space`), else, the user's, a
-    /// new kept workspace for it (named by `checkout_title`, the checkout its default) with a
+    /// new workspace for it (named by `checkout_title`, the checkout its default) with a
     /// terminal there, selected. A client's opens a terminal as `OpenRepo` does.
     pub(crate) fn repo_click(&mut self, path: String, axis: Axis, user: bool, effects: &mut Vec<Effect>) {
         // Only the user's own step changes the front: git's answer to their + opens as a click, front aside.
         let front = self.by_user;
         match self.repo_space(&path, user) {
             Some((Owner::Workbook { id }, _)) if !self.spaces.iter().any(|s| s.of == Owner::Workbook { id }) => {
-                self.workbook_open(id, None, self.home.clone(), effects)
+                self.workbook_open(id, effects)
             }
             Some((of, task)) => {
                 self.open_space(of, effects);
@@ -455,7 +456,7 @@ impl Model {
         }
     }
 
-    /// A new kept workspace for a listed checkout, after the selected space, selected, with a
+    /// A new workspace for a listed checkout, after the selected space, selected, with a
     /// terminal there: the checkout is its default.
     fn repo_workspace(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
         let Some(name) = self.checkout_title(&path) else { return };

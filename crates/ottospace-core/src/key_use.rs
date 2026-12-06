@@ -44,7 +44,6 @@ pub enum Binding {
     CloseTab,
     /// ⌘⇧\, every tab at once (`zoom_out`).
     ZoomOut,
-    SaveWorkbook,
     NewTask,
     /// ⌘⇧N, the quick note box.
     QuickNote,
@@ -103,7 +102,6 @@ pub const ALL: &[Binding] = &[
     Binding::NextTab,
     Binding::CloseTab,
     Binding::ZoomOut,
-    Binding::SaveWorkbook,
     Binding::NewTask,
     Binding::QuickNote,
     Binding::NextNeedsYou,
@@ -157,7 +155,6 @@ impl Binding {
             Binding::NextTab => &[C::NextTab, C::PrevTab],
             Binding::CloseTab => &[C::CloseTab],
             Binding::ZoomOut => &[C::ZoomOut],
-            Binding::SaveWorkbook => &[C::SaveWorkbook],
             Binding::NewTask => &[C::NewTask],
             Binding::QuickNote => &[C::QuickNote],
             Binding::NextNeedsYou => &[C::NextNeedsYou],
@@ -226,7 +223,6 @@ impl Binding {
             | B::NextTab
             | B::CloseTab
             | B::ZoomOut
-            | B::SaveWorkbook
             | B::MarkJump
             | B::MarkNumber => Group::Tabs,
             B::NewTask
@@ -270,7 +266,6 @@ impl Binding {
             B::NextTab => "Next / previous tab",
             B::CloseTab => "Close tab",
             B::ZoomOut => "Every tab at once / back in",
-            B::SaveWorkbook => "Save tab as workspace",
             B::MarkJump => "Go to mark by letter",
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",

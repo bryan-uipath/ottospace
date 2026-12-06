@@ -268,6 +268,27 @@ pub enum Call {
     Failed,
 }
 
+/// The subtask a call started (a sub-agent, a background shell): its row's state, not a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task {
+    Runs,
+    Ended(Status),
+}
+
+impl Call {
+    /// The state its row shows: its task's end, once it has one, wins over its call's (a turn cut
+    /// before the call's result fails the call, not a task that completed).
+    pub fn with(self, task: Option<Task>) -> Call {
+        match (self, task) {
+            (_, Some(Task::Ended(Status::Failed))) => Call::Failed,
+            (_, Some(Task::Ended(_))) => Call::Done,
+            (Call::Failed, _) => Call::Failed,
+            (_, Some(Task::Runs)) => Call::Running,
+            (state, None) => state,
+        }
+    }
+}
+
 /// Fixed words a transcript says of itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "notice")]
@@ -430,7 +451,7 @@ pub enum Entry {
         streaming: bool,
     },
     /// `parent`: the sub-agent call it ran under, if a sub-agent made it. `gist`: what its row
-    /// shows; `output`: a command's.
+    /// shows; `output`: a command's. `task`: the subtask it started; its row shows `state.with(task)`.
     Tool {
         id: String,
         parent: Option<String>,
@@ -438,6 +459,7 @@ pub enum Entry {
         label: String,
         detail: Text,
         state: Call,
+        task: Option<Task>,
         diff: Option<Diff>,
         gist: Option<Gist>,
         output: Option<Text>,
@@ -484,13 +506,65 @@ impl Item {
     /// standing in whose look changed is drawn again (`shown_rows`).
     pub fn look(&self) -> (usize, Option<Call>, bool) {
         let (state, streaming) = match &self.entry {
-            Entry::Tool { state, .. } => (Some(*state), false),
+            Entry::Tool { state, task, .. } => (Some(state.with(*task)), false),
             Entry::Assistant { streaming, .. } => (None, *streaming),
             _ => (None, false),
         };
         (self.entry.bytes(), state, streaming)
     }
 }
+
+/// A run of calls drawn as one row (`groups`): its items (`at..end` of those given), each of its
+/// own calls' state, its first call's description (`Gist::description`), and whether it is open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub items: std::ops::Range<usize>,
+    pub calls: Vec<Call>,
+    pub title: Option<String>,
+    pub open: bool,
+}
+
+/// Each run of two or more calls of the agent's own, with only calls between: one group. A
+/// sub-agent's calls in a run go with it; before its first call they are rows of their own. Open
+/// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
+/// never by itself.
+pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
+    let mut out = Vec::new();
+    let mut close = |run: Option<Group>, end: usize| {
+        if let Some(group) = run.filter(|group| group.calls.len() > 1) {
+            let open = items[group.items.start..end].iter().any(|item| opened(item.id));
+            out.push(Group { items: group.items.start..end, open, ..group });
+        }
+    };
+    let mut run: Option<Group> = None;
+    for (n, item) in items.iter().enumerate() {
+        match &item.entry {
+            Entry::Tool { parent: None, state, task, gist, .. } => {
+                let group = run.get_or_insert_with(|| Group {
+                    items: n..n,
+                    calls: Vec::new(),
+                    title: gist.as_ref().and_then(Gist::description),
+                    open: false,
+                });
+                group.calls.push(state.with(*task));
+            }
+            Entry::Tool { .. } => {}
+            _ => close(run.take(), n),
+        }
+    }
+    close(run, items.len());
+    out
+}
+
+/// Braille cells of `n` dots, eight to a cell, filled in reading order: `dots(10)` is `⣿⠃`.
+pub fn dots(n: usize) -> String {
+    const BITS: [u32; 8] = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
+    let cell = |k: usize| char::from_u32(0x2800 + BITS[..k].iter().sum::<u32>()).unwrap_or(' ');
+    (0..n.div_ceil(8)).map(|c| cell((n - c * 8).min(8))).collect()
+}
+
+/// A running call's glyph, one a frame.
+pub const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /// A permission request waiting for the user. Allow is refused on a `cut` card until it was
 /// `expanded`: what cannot be shown in full is not approvable in one step. A question card
@@ -805,7 +879,7 @@ impl Transcript {
     pub fn sub_status(&self, id: &str) -> Option<String> {
         let face = self.face(id)?;
         let last = self.items.iter().rev().find_map(|item| match &item.entry {
-            Entry::Tool { parent: Some(of), label, state, .. } if of == id => Some((label, *state)),
+            Entry::Tool { parent: Some(of), label, state, task, .. } if of == id => Some((label, state.with(*task))),
             _ => None,
         });
         // As the chip's line: a label is the model's, cleaned and on one line.
@@ -894,6 +968,7 @@ impl Transcript {
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
         // Subtasks a past process started end with it.
         self.open.clear();
+        self.stop_tasks();
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
         if !resumed {
@@ -1043,7 +1118,7 @@ impl Transcript {
                     turn.tool = Some(label.clone());
                 }
                 let state = Call::Running;
-                self.push(Entry::Tool { id, parent, tool, label, detail, state, diff, gist, output: None });
+                self.push(Entry::Tool { id, parent, tool, label, detail, state, task: None, diff, gist, output: None });
             }
             Event::ToolEnd { id, failed, output } => {
                 self.activity.end(&id, failed, at);
@@ -1076,25 +1151,23 @@ impl Transcript {
                     turn.tool = still;
                 }
             }
-            // The call that started it says so (its gist); else a row of its own.
+            // The call that started it runs on in its row; with no row, a note says so.
             Event::Subtask { id, description } => {
                 if let Some(id) = id.clone().filter(|id| !self.open.contains(id)) {
                     self.open.push(id);
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }
-                // Only a sub-agent's row says it started one: a background shell's call does not.
-                let started = |item: &Item| {
-                    matches!(&item.entry, Entry::Tool { id: of, gist: Some(gist), .. }
-                        if Some(of) == id.as_ref() && gist.kind == gist::Kind::Subtask)
-                };
-                if !self.items.iter().any(started) {
+                if !self.task(id.as_deref(), Task::Runs) {
                     self.aside(Entry::Note { note: NoteKind::Subtask, text: description });
                 }
             }
             Event::SubtaskEnded { id, status, summary } => {
                 self.open.retain(|open| Some(open) != id.as_ref());
-                self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
+                // Only a completed one says nothing more: a failure or a stop keeps its why.
+                if !self.task(id.as_deref(), Task::Ended(status)) || status != Status::Completed {
+                    self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
+                }
             }
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
@@ -1149,6 +1222,7 @@ impl Transcript {
                 self.end_calls();
                 (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
                 self.open.clear();
+                self.stop_tasks();
                 let by_user = std::mem::take(&mut self.stopping);
                 // An end the user did not ask for, by a code or a signal, is the dial's error.
                 let fault = match (code, signal) {
@@ -1196,6 +1270,25 @@ impl Transcript {
         self.settle();
     }
 
+    /// Sets the task of the call `id`'s row; false if no row has that id.
+    fn task(&mut self, id: Option<&str>, to: Task) -> bool {
+        // The newest row with that id, as `ToolEnd` finds it.
+        let row = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
+            Entry::Tool { id: of, task, .. } if Some(of.as_str()) == id => Some(task),
+            _ => None,
+        });
+        row.map(|task| *task = Some(to)).is_some()
+    }
+
+    /// Tasks still running when their process ends never finished: failed, as `end_calls`'s calls.
+    fn stop_tasks(&mut self) {
+        for item in &mut self.items {
+            if let Entry::Tool { task: task @ Some(Task::Runs), .. } = &mut item.entry {
+                *task = Some(Task::Ended(Status::Failed));
+            }
+        }
+    }
+
     /// Calls still running when their turn ends never finished: shown as failed.
     fn end_calls(&mut self) {
         for item in &mut self.items {
@@ -1208,6 +1301,14 @@ impl Transcript {
     /// What the socket's state says of it: structure, counts and labels, never its text.
     pub fn summary(&self) -> Summary {
         let entries = self.items.iter().map(|item| Shape::of(&item.entry)).collect();
+        let items: Vec<&Item> = self.items.iter().collect();
+        let groups = groups(&items, |_| false).into_iter().map(|group| GroupShape {
+            at: group.items.start,
+            entries: group.items.len(),
+            calls: group.calls.len(),
+            running: group.calls.iter().filter(|call| **call == Call::Running).count(),
+            failed: group.calls.iter().filter(|call| **call == Call::Failed).count(),
+        });
         let cards = self.cards.iter().map(|card| CardShape {
             tool: card.tool.clone(),
             label: card.label.clone(),
@@ -1218,6 +1319,7 @@ impl Transcript {
         });
         Summary {
             entries,
+            groups: groups.collect(),
             dropped: self.dropped,
             cards: cards.collect(),
             turn: self.turn.as_ref().map(|turn| turn.tool.clone().unwrap_or_default()),
@@ -1237,6 +1339,8 @@ impl Transcript {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
     pub entries: Vec<Shape>,
+    /// Runs of calls drawn as one row (`groups`), never a title.
+    pub groups: Vec<GroupShape>,
     pub dropped: usize,
     pub cards: Vec<CardShape>,
     /// A turn runs: the label of the call it waits on, else empty.
@@ -1289,10 +1393,10 @@ impl Shape {
         match entry {
             Entry::User { text } => Shape::User { bytes: text.len() },
             Entry::Assistant { text, streaming } => Shape::Assistant { bytes: text.len(), streaming: *streaming },
-            Entry::Tool { tool, label, state, parent, diff, gist, .. } => Shape::Tool {
+            Entry::Tool { tool, label, state, task, parent, diff, gist, .. } => Shape::Tool {
                 tool: tool.clone(),
                 label: label.clone(),
-                state: *state,
+                state: state.with(*task),
                 sub: parent.is_some(),
                 diff: diff.as_ref().map(Diff::shape),
                 summary: gist.as_ref().map(Gist::shape),
@@ -1304,6 +1408,17 @@ impl Shape {
             Entry::Notice(notice) => Shape::Notice(notice.clone()),
         }
     }
+}
+
+/// A group as the state has it: its first entry (in `entries`), how many entries and calls, and
+/// of the calls how many run and how many failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GroupShape {
+    pub at: usize,
+    pub entries: usize,
+    pub calls: usize,
+    pub running: usize,
+    pub failed: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1330,6 +1445,7 @@ mod tests {
                 label: "ls".into(),
                 detail: Text::default(),
                 state,
+                task: None,
                 diff: None,
                 gist: None,
                 output: None,
@@ -1341,6 +1457,122 @@ mod tests {
         assert_ne!(reply("a", true).look(), reply("ab", true).look());
         assert_ne!(reply("ab", true).look(), reply("ab", false).look());
         assert_eq!(reply("ab", false).look(), reply("ab", false).look());
+    }
+
+    /// `c` a call, `s` a sub-agent's call, `x` a failed call, `r` a running one, `t` text.
+    fn run(of: &str) -> Vec<Item> {
+        let call = |n: usize, parent: Option<&str>, state| Entry::Tool {
+            id: format!("t{n}"),
+            parent: parent.map(str::to_string),
+            tool: "Bash".into(),
+            label: "ls".into(),
+            detail: Text::default(),
+            state,
+            task: None,
+            diff: None,
+            gist: gist::claude("Bash", &serde_json::json!({"command": "ls", "description": format!("Look {n}")})),
+            output: None,
+        };
+        let entry = |(n, c): (usize, char)| match c {
+            'c' => call(n, None, Call::Done),
+            'x' => call(n, None, Call::Failed),
+            'r' => call(n, None, Call::Running),
+            's' => call(n, Some("t0"), Call::Done),
+            _ => Entry::Assistant { text: Text::new("said"), streaming: false },
+        };
+        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, entry: entry((n, c)) }).collect()
+    }
+
+    fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
+        let items = run(of);
+        let items: Vec<&Item> = items.iter().collect();
+        groups(&items, |_| false).into_iter().map(|group| (group.items, group.calls.len())).collect()
+    }
+
+    #[test]
+    fn a_run_of_two_or_more_calls_is_one_group_and_one_call_a_row() {
+        assert_eq!(grouped("tctcct"), [(3..5, 2)]);
+        assert_eq!(grouped("ccc"), [(0..3, 3)]);
+        assert_eq!(grouped("tcxtrct"), [(1..3, 2), (4..6, 2)]);
+        assert!(grouped("tctct").is_empty());
+    }
+
+    #[test]
+    fn a_sub_agents_calls_go_with_their_run_and_start_none() {
+        // Inside a run, and at its end: its members. Before any call of the agent's: rows.
+        assert_eq!(grouped("tcsscst"), [(1..6, 2)]);
+        assert_eq!(grouped("tssct"), []);
+        assert_eq!(grouped("tsscc"), [(3..5, 2)]);
+        assert_eq!(grouped("tcss"), []);
+    }
+
+    #[test]
+    fn a_groups_title_is_its_first_calls_description_and_its_calls_their_states() {
+        let items = run("txrc");
+        let items: Vec<&Item> = items.iter().collect();
+        let group = groups(&items, |_| false).remove(0);
+        assert_eq!(group.title.as_deref(), Some("Look 1"));
+        assert_eq!(group.calls, [Call::Failed, Call::Running, Call::Done]);
+        let mut items = run("cc");
+        if let Entry::Tool { gist, .. } = &mut items[0].entry {
+            *gist = None;
+        }
+        let items: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&items, |_| false)[0].title, None, "no description: the shell says how many");
+    }
+
+    #[test]
+    fn a_group_is_open_while_any_of_its_rows_is_opened_and_never_by_itself() {
+        let items = run("tcxtcct");
+        let items: Vec<&Item> = items.iter().collect();
+        let open = |opened: &[u64]| -> Vec<bool> {
+            groups(&items, |id| opened.contains(&id)).into_iter().map(|group| group.open).collect()
+        };
+        // A failure opens nothing.
+        assert_eq!(open(&[]), [false, false]);
+        // A row the user opened before the next call made it a group keeps its group open.
+        assert_eq!(open(&[1]), [true, false]);
+        assert_eq!(open(&[5]), [false, true]);
+        // Rows outside any group open none.
+        assert_eq!(open(&[0, 3, 6]), [false, false]);
+    }
+
+    #[test]
+    fn dots_fill_cells_of_eight_in_braille_order() {
+        assert_eq!(dots(0), "");
+        assert_eq!(dots(1), "⠁");
+        assert_eq!(dots(3), "⠇");
+        assert_eq!(dots(4), "⡇");
+        assert_eq!(dots(8), "⣿");
+        assert_eq!(dots(10), "⣿⠃");
+        assert_eq!(dots(20).chars().count(), 3);
+    }
+
+    #[test]
+    fn the_summary_has_each_group_by_counts_never_its_title() {
+        let mut t = Transcript::default();
+        for (n, failed) in [(0, false), (1, true)] {
+            let gist = gist::claude("Bash", &serde_json::json!({"command": "ls", "description": "Secret title"}));
+            let id = format!("a{n}");
+            let start = Event::ToolStart {
+                id: id.clone(),
+                parent: None,
+                tool: "Bash".into(),
+                station: crate::activity::Station::Shell,
+                label: "ls".into(),
+                detail: text("ls"),
+                diff: None,
+                gist,
+            };
+            t.fold(start, n);
+            t.fold(Event::ToolEnd { id, failed, output: None }, n);
+        }
+        let summary = serde_json::to_value(t.summary()).unwrap();
+        assert_eq!(
+            summary["groups"],
+            serde_json::json!([{"at": 0, "entries": 2, "calls": 2, "running": 0, "failed": 1}])
+        );
+        assert!(!summary.to_string().contains("Secret"));
     }
 
     use super::*;
@@ -1356,7 +1588,7 @@ mod tests {
                 Entry::Assistant { text, streaming } => {
                     format!("{}:{}", if *streaming { "live" } else { "done" }, text.text())
                 }
-                Entry::Tool { label, state, .. } => format!("tool:{label}:{state:?}"),
+                Entry::Tool { label, state, task, .. } => format!("tool:{label}:{:?}", state.with(*task)),
                 Entry::AutoDenied { label, .. } => format!("auto:{label}"),
                 Entry::Note { note, text } => format!("note:{note:?}:{}", text.text()),
                 Entry::Notice(notice) => format!("{notice:?}"),
@@ -1749,8 +1981,8 @@ mod tests {
         assert_eq!(ids(&t)[..3], ["y", "x", "long"]);
     }
 
-    /// A subtask's start is its call's row when there is one, else a row of its own; its end,
-    /// a notification, a denial by settings and a fallback are rows; the state has their kinds.
+    /// A subtask whose call has a row is that row's state; with none, its start and end are notes.
+    /// A notification, a denial by settings and a fallback are rows; the state has their kinds.
     #[test]
     fn subtasks_notes_denials_and_fallbacks_are_rows() {
         let mut t = Transcript::default();
@@ -1770,23 +2002,26 @@ mod tests {
         );
         t.fold(Event::Subtask { id: Some("a".into()), description: text("Find it") }, 2);
         t.fold(Event::Subtask { id: Some("z".into()), description: text("Watch the build") }, 3);
+        assert_eq!(texts(&t)[0], "tool:Explore:Running");
+        t.fold(Event::ToolEnd { id: "a".into(), failed: false, output: None }, 4);
         t.fold(Event::SubtaskEnded { id: Some("a".into()), status: Status::Completed, summary: text("Found it") }, 4);
+        t.fold(Event::SubtaskEnded { id: Some("z".into()), status: Status::Completed, summary: text("Built") }, 4);
         t.fold(Event::Note { text: text("Fast mode is off") }, 5);
         t.fold(Event::DeniedBy { tool: "Bash".into(), by: By::Settings }, 6);
         t.fold(Event::ModelFallback { from: Some("m-1".into()), to: "m-2".into() }, 7);
         assert_eq!(
             texts(&t),
             [
-                "tool:Explore:Running",
+                "tool:Explore:Done",
                 "note:Subtask:Watch the build",
-                "note:Ended { status: Completed }:Found it",
+                "note:Ended { status: Completed }:Built",
                 "note:Notification:Fast mode is off",
                 r#"DeniedBy { tool: "Bash", by: Settings }"#,
                 r#"ModelFallback { from: Some("m-1"), to: "m-2" }"#,
             ]
         );
         assert_eq!(t.model.as_deref(), Some("m-2"));
-        // A background shell's start, though its call has a row: a row of its own.
+        // A background shell: its call ends at once, its row runs until its task ends.
         let shell = serde_json::json!({"command": "cargo build", "run_in_background": true});
         let mut b = Transcript::default();
         b.fold(
@@ -1803,7 +2038,51 @@ mod tests {
             1,
         );
         b.fold(Event::Subtask { id: Some("s".into()), description: text("Build") }, 2);
-        assert_eq!(texts(&b), ["tool:cargo build:Running", "note:Subtask:Build"]);
+        b.fold(Event::ToolEnd { id: "s".into(), failed: false, output: None }, 3);
+        assert_eq!(texts(&b), ["tool:cargo build:Running"]);
+        b.fold(Event::SubtaskEnded { id: Some("s".into()), status: Status::Failed, summary: text("exit 1") }, 4);
+        assert_eq!(texts(&b), ["tool:cargo build:Failed", "note:Ended { status: Failed }:exit 1"], "its why stays");
+        // One still running when its process ends never finished.
+        b.fold(Event::Subtask { id: Some("s".into()), description: text("Build") }, 5);
+        b.fold(Event::Exited { code: Some(0), signal: None, details: false }, 6);
+        assert_eq!(texts(&b)[0], "tool:cargo build:Failed");
+        // A task that completed stays done though its turn is cut before the call's result.
+        let mut c = Transcript::default();
+        c.fold(Event::TurnStarted, 1);
+        c.fold(
+            Event::ToolStart {
+                id: "s".into(),
+                parent: None,
+                tool: "Bash".into(),
+                station: Station::Shell,
+                label: "cargo build".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: crate::gist::claude("Bash", &shell),
+            },
+            2,
+        );
+        c.fold(Event::Subtask { id: Some("s".into()), description: text("Build") }, 3);
+        c.fold(Event::SubtaskEnded { id: Some("s".into()), status: Status::Completed, summary: text("ok") }, 4);
+        c.fold(Event::TurnFinished { outcome: Outcome::Interrupted }, 5);
+        assert_eq!(texts(&c)[0], "tool:cargo build:Done", "{:?}", texts(&c));
+        // A call id seen twice: its task is the newest row's, as its end is.
+        let start = |id: &str| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: Station::Shell,
+            label: "make".into(),
+            detail: Text::default(),
+            diff: None,
+            gist: crate::gist::claude("Bash", &shell),
+        };
+        let mut d = Transcript::default();
+        d.fold(start("a"), 1);
+        d.fold(Event::ToolEnd { id: "a".into(), failed: false, output: None }, 2);
+        d.fold(start("a"), 3);
+        d.fold(Event::Subtask { id: Some("a".into()), description: text("Make") }, 4);
+        assert_eq!(texts(&d), ["tool:make:Done", "tool:make:Running"]);
         // A fallback while a reply streams: the reply goes on, whole, after it.
         let mut r = Transcript::default();
         r.fold(Event::TextDelta { text: text("Look") }, 1);
@@ -1821,12 +2100,12 @@ mod tests {
         assert_eq!(texts(&n).iter().filter(|t| t.starts_with("done:")).count(), 1, "{:?}", texts(&n));
         let summary = serde_json::to_value(t.summary()).unwrap();
         let ended = &summary["entries"][2];
-        assert_eq!(ended, &serde_json::json!({"kind": "note", "note": "ended", "status": "completed", "bytes": 8}));
+        assert_eq!(ended, &serde_json::json!({"kind": "note", "note": "ended", "status": "completed", "bytes": 5}));
         assert_eq!(
             summary["entries"][4],
             serde_json::json!({"kind": "notice", "notice": "denied_by", "tool": "Bash", "by": "settings"})
         );
-        assert!(!summary.to_string().contains("Found"), "{summary}");
+        assert!(!summary.to_string().contains("Built"), "{summary}");
     }
 
     #[test]

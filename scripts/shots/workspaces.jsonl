@@ -1,5 +1,5 @@
 # + makes a new, empty workspace on the top row, twice. Neither takes the tab on show (a task's
-# here). A terminal in the second; closed with ×, temporary, it leaves the row.
+# here). A terminal in the second; closed with ×, it leaves the row.
 {"cmd":"task_new","line":"Fix the login loop #auth p1"}
 {"cmd":"open_space","space":{"kind":"task","id":1}}
 {"shot":"none-yet"}

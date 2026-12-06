@@ -79,11 +79,11 @@ impl Workspace {
     /// back, what a step did, the settings' line, a problem found at start, a key not registered, the editor's note.
     fn notices(&self, line: Option<Notice>) -> Vec<Notice> {
         let said = |kind: Kind, text: Option<String>| text.map(|text| Notice { kind, text });
-        let unsaved = self.unsaved.clone().or(self.kept_marks.unsaved.clone()).or(self.kept_workbooks.unsaved.clone());
+        let unsaved = self.unsaved.clone().or(self.kept_marks.unsaved.clone());
         let unsaved = unsaved.or(self.kept_layout.unsaved.clone());
         let told = self.told.as_ref().filter(|(_, at)| at.elapsed() < TOLD_FOR).map(|(text, _)| text.clone());
         // One line of all that was found at start: none hides another.
-        let start = [&self.notice, &self.kept_marks.notice, &self.kept_workbooks.notice, &self.kept_layout.notice];
+        let start = [&self.notice, &self.kept_marks.notice, &self.kept_layout.notice];
         let start: Vec<String> = start.into_iter().flatten().cloned().collect();
         let start = (!start.is_empty()).then(|| start.join(" · "));
         let meeting = self.model.calendar.banner_line(crate::now_ms()).map(|(_, line, _)| format!("Meeting: {line}"));
@@ -134,7 +134,6 @@ impl Workspace {
             Kind::Unsaved => {
                 self.unsaved = None;
                 self.kept_marks.unsaved = None;
-                self.kept_workbooks.unsaved = None;
                 self.kept_layout.unsaved = None;
             }
             Kind::Keys => self.key_notice = None,
@@ -164,7 +163,7 @@ impl Workspace {
             None => Action::NoticeDismiss { notice: drawn.kind, text: drawn.text.clone() },
         };
         self.dispatch(action, self.input, window, cx);
-        // A closed temporary workspace's offer ended: it goes now, not at the next tick.
+        // A closed workspace's offer ended: it goes now, not at the next tick.
         if drawn.kind == Kind::Undo {
             self.dispatch(Action::Tick { now: crate::now_ms() }, Origin::System, window, cx);
         }

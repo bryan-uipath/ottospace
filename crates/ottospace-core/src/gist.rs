@@ -201,6 +201,14 @@ impl Gist {
         Some(cut(&hide(first), MAX_LINE).to_string())
     }
 
+    /// The model's own words for the call: a command's note, a sub-agent's description.
+    pub fn description(&self) -> Option<String> {
+        match self.kind {
+            Kind::Subtask => Some(self.line(None)),
+            _ => self.note(),
+        }
+    }
+
     /// A command whole, cleaned, credential-shaped parts hidden, for its expanded row (`…` on a
     /// line of its own if it was longer than kept). `None`: not a command.
     pub fn command(&self) -> Option<String> {
