@@ -14493,7 +14493,7 @@ fn finish_fixtures() -> Vec<(&'static str, String)> {
 
 /// While a turn runs ↵ queues: two messages wait (the state counts them, never their words) and
 /// go to the agent in order, each its own turn, once it is done. ⌘↵ mid-turn goes into the turn:
-/// Claude Code takes it (probe 2026-11-25), nothing is stopped.
+/// Claude Code takes it (probe 2026-11-25), nothing is stopped; on an empty box, the queue as one.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
@@ -14516,8 +14516,10 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
         ("turn3.jsonl", [text("Alpha done."), done.into()].join("\n")),
         ("turn4.jsonl", [text("Beta done."), done.into()].join("\n")),
         // A turn that runs until it is stopped.
-        ("turn5.jsonl", working),
+        ("turn5.jsonl", working.clone()),
         ("turn6.jsonl", [text("Now done."), done.into()].join("\n")),
+        ("turn7.jsonl", [working, r#"{"_sleep":4}"#.into(), text("Seven done."), done.into()].join("\n")),
+        ("turn8.jsonl", [text("Both done."), done.into()].join("\n")),
     ];
     let fixtures: Vec<(&str, String)> = fixtures.into_iter().collect();
     let (root, record, env) = native_setup("queue", &fixtures, &[]);
@@ -14539,7 +14541,8 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     assert_eq!((&mine["queued"], &mine["draft_chars"]), (&json!(2), &json!(0)), "{mine}");
     assert!(!queued.to_string().contains("alpha"), "a queued message's words are never in the state");
     assert!(!stdin().contains("alpha"));
-    assert!(otto.control_opt("talk:queue-now:1").is_some(), "each queued row has Send now");
+    assert!(otto.control_opt("talk:queue-now").is_some(), "one Send now, for them all");
+    assert!(otto.control_opt("talk:queue-edit:1").is_some(), "each row has Edit, shown on its hover");
     // Each goes on its own, in order, once the agent is done.
     let idle = |o: &Otto| chat(o)["transcript"]["turn"].is_null();
     otto.wait_for("both sent", |o| (stdin().contains("beta") && chat(o)["queued"] == 0 && idle(o)).then_some(()));
@@ -14552,6 +14555,13 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     otto.user_key("n o w cmd-enter");
     otto.wait_for("sent into the turn", |o| (stdin().contains("\"now\"") && idle(o)).then_some(()));
     assert!(!stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());
+    // ⌘↵ on an empty box mid-turn: the queue goes now, as one message.
+    otto.user_key("g o 3 enter");
+    otto.wait_for("the third long turn", |o| (!chat(o)["transcript"]["turn"].is_null()).then_some(()));
+    otto.user_key("x r a y enter y a n k enter");
+    otto.wait_for("two queued", |o| (chat(o)["queued"] == 2).then_some(()));
+    otto.user_key("cmd-enter");
+    otto.wait_for("sent as one", |o| (stdin().contains(r#""xray\n\nyank""#) && chat(o)["queued"] == 0).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

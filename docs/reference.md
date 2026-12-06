@@ -459,8 +459,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    message's pictures, ↵ or Open in Pane opens it in a viewer beside, Esc or a click outside closes;
    ⌘-click opens it beside at once. Only your click opens one. The composer at the bottom: ↵ sends, ⇧↵ or ⌥↵ starts a new line (long lines wrap; it grows
    to 8 rows, then scrolls, and ↑ ↓ move a row), Esc leaves; while a
-   turn runs (or a card waits) ↵ queues the message: queued ones show above the composer (Send
-   now, Edit, ×) and each goes on its own, in order, once the agent is done; a question it asks
+   turn runs (or a card waits) ↵ queues the message: queued ones show above the composer under
+   "Queued" (Edit and × on a message's hover) and each goes on its own, in order, once the agent is
+   done; Send now over them, or ⌘↵ on an empty composer, sends them all as one message (as many as
+   fit 5 images; the rest stay queued); a question it asks
    comes first, and after your Stop they wait for your ↵. ⌘↵ sends now, into the turn (in a session no
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
@@ -1094,7 +1096,7 @@ the way.
   decline from your calendar, so it is usually not in the feed at all; one kept is marked free,
   and `calendar_hide_free: true` leaves every free entry out. The address stays in
   `settings.json`: it is not sent with the feed's request, shown, logged or in the state.
-- **The Calendar section** (its rail cell, second, is there only while `calendar_ics` is set):
+- **The Calendar section** (its rail cell, at the rail's foot under the divider, is there only while `calendar_ics` is set):
   one day drawn as Outlook's day view. Its all-day events sit in a strip at the top; under it
   an hour column (`9`, `10`, `11`…) with a line across at each hour, and each meeting a block as
   tall as it lasts, one point a minute (a 09:00 to 17:00 day is about 480 points), at least 20
@@ -1813,7 +1815,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 
 ### Skills
 
-With `skills` on, Skills on the rail, under Repos, lists the skills your agents can load: each
+With `skills` on, Skills, at the rail's foot under the divider, lists the skills your agents can load: each
 folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
