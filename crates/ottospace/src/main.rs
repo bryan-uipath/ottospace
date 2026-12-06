@@ -2438,7 +2438,11 @@ impl Workspace {
         for (side, _) in opened.into_iter().filter(|(_, opened)| *opened && origin != Origin::User) {
             event_log::event("overlay_opened", serde_json::json!({ "side": side, "by": format!("{origin:?}") }));
         }
-        self.fly_after(boxed, entered);
+        let into = effects.iter().find_map(|effect| match effect {
+            Effect::TaskFill(pane) => Some(*pane),
+            _ => None,
+        });
+        self.fly_after(boxed, entered, into);
         if answering.is_some() && self.model.decision_card().is_some_and(|card| Some(card) != answering) {
             if let Some(pane) = self.model.decisions.as_ref().map(|run| run.pane) {
                 self.card_seal_start(pane);
@@ -2554,6 +2558,8 @@ impl Workspace {
                 Effect::SlotSwapped { a, b } => self.swap_hosted(*a, *b),
                 // The log's line is written where the offer was sent (`offer_window`).
                 Effect::Placed { .. } => {}
+                // Played where the step was sent (`fly_after`).
+                Effect::TaskFill(_) => {}
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {
                     if self.model.pane(*id).is_some_and(|p| p.kind == Kind::Terminal) {
@@ -5088,6 +5094,7 @@ impl Workspace {
                 "seal_frames": self.seals.frames,
                 // Frames the centred new-task box's grow or fade asked for: none at rest or under Reduce Motion.
                 "fly_frames": self.fly.frames,
+                "task_fill_frames": self.fly.fill_frames,
                 // Frames a side overlay's slide in or back asked for: none under Reduce Motion.
                 "overlay_frames": self.slides.frames,
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.

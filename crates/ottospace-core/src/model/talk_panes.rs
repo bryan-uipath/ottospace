@@ -3,6 +3,7 @@
 //! "open" is "it has its pane".
 
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+use crate::agents::Start;
 use crate::features::Feature;
 use crate::talk::{Subject, Talk};
 
@@ -46,7 +47,7 @@ impl Model {
         if !talk.open {
             return;
         }
-        let kind = Kind::Conversation { subject: talk.task };
+        let kind = Kind::Conversation { subject: talk.task.clone() };
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let at = self.focused.filter(|id| shown.contains(id));
         // An empty pane on show (a workbook's kept conversation comes back as one): the focused first.
@@ -76,6 +77,14 @@ impl Model {
             (None, None) => self.add(kind, None, Axis::Right),
         };
         self.focus_talk_pane(id, effects);
+        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
+        // shell grows into its pane.
+        let started =
+            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
+        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
+        if matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started)) {
+            effects.push(Effect::TaskFill(id));
+        }
         effects.push(Effect::Opened(id));
     }
 

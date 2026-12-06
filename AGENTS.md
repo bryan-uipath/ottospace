@@ -459,7 +459,7 @@ Design note: `docs/ai/attention/plan.md`.
   times each, tallied; the nightly run keeps the issue "Flaky tests", one of its own (never one a
   person opened; `issues: write` on that job only). Never on pull requests.
 - A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md` or `LICENSE` runs no
-  workflow on the pull request. Such a pull request has no checks to wait
+  workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
@@ -498,6 +498,10 @@ Design note: `docs/ai/attention/plan.md`.
   With the label `pr-bench-large` as well, it also spins the code city of 50,000 to 600,000 made-up
   files (`--city-large`). With `pr-bench-release`, both sides are built in release (`--release`), as the app
   ships; its spins also hold the live layer to a few repeated frames at 9,500 files.
+- `.github/workflows/pr-title.yml`, on every pull request (docs-only too) and each edit of its title,
+  on `ubuntu-latest`, no checkout, no permissions: fails a title that is not `type(area): summary`
+  (see "Pull requests"); GitHub's `Revert "…"` passes. Dependabot's titles are `build(deps): …`
+  (`dependabot.yml`). Not a required check: it has no `merge_group` run.
 - `.github/workflows/duped.yml`, on pull requests (not docs-only ones), on `ubuntu-latest`:
   `duped check --base origin/<base>` (a merge group: its `base_sha`; the release binary, pinned by version and checksum) fails on an
   added helper identical to one already there, or an identical file of 10 lines or more. A deliberate
@@ -523,6 +527,12 @@ Design note: `docs/ai/attention/plan.md`.
 
 ## Pull requests
 
+- **Titles and commits are semantic** (Conventional Commits): `type(area): summary`, e.g.
+  `feat(web): profiles, each pane's own logins`, `fix(city): beam drawn under its label`. The
+  squash merge takes the pull request's title, so the title is what release notes read. Types:
+  `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`. The area is the
+  feature or crate a reader knows (`web`, `city`, `sneak`, `agents`, `core`, `osi`); omit it only
+  when none fits. A breaking change adds `!` (`feat(ctl)!: ...`). `pr-title.yml` checks the title.
 - **Every pull request shows evidence.** Screenshots are required: a change to anything on screen has a
   before and an after picture in its body (or a short recording when the change is motion), taken
   locally (`scripts/shot --compare`) before it is opened or marked ready. A tool, CLI, parser or CI change has

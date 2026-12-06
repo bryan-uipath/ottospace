@@ -275,6 +275,9 @@ whether the regression is real and accepted.
   prerelease. `osi install pr <n>` adds the label.
 - `.github/workflows/scripts.yml`, on pull requests that change `install.sh`, `scripts/osi`,
   `scripts/test-osi.sh` or `scripts/package.sh`: tests the installer.
+- `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
+  is not `type(area): summary` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`,
+  `chore`; see `AGENTS.md`). Not a required check.
 - `.github/workflows/duped.yml`, on pull requests (not docs-only ones) and `merge_group`, on Linux:
   `duped check --base origin/<base>` (a merge group: its `base_sha`) fails when the change adds a helper identical to one
   already there, or an identical file of 10 lines or more. A deliberate copy is acknowledged in
