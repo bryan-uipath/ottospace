@@ -135,7 +135,8 @@ impl Model {
             | Kind::Decision
             | Kind::Web { .. }
             | Kind::WebTools { .. }
-            | Kind::Conversation { .. } => None,
+            | Kind::Conversation { .. }
+            | Kind::Inspector { .. } => None,
             Kind::Terminal => Some(Source::Terminal {
                 cwd: read.and_then(|f| f.cwd.clone()).or_else(|| pane.cwd.clone()),
                 program: read.and_then(|f| f.program.clone()),

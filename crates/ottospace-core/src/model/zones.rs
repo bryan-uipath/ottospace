@@ -125,7 +125,7 @@ impl Model {
                         Some(section) => self.open_section(section, effects),
                         None => self.rail_focus = Some(RailFocus::Left(self.sections()[0])),
                     }
-                } else if self.inspector.is_some() {
+                } else if self.inspector.is_some() && !self.tools_left() {
                     // The inspector has the drawer's place: its rows take the keys.
                     self.act(Action::InspectorFilter { on: true }, effects);
                 } else if !self.listen.shown

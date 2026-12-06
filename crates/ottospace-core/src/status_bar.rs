@@ -41,7 +41,12 @@ pub fn place(pane: Option<&Pane>, cwd: Option<&str>) -> Option<Place> {
         }
         Kind::Explorer { root } | Kind::Review { root } => Some(Place::Folder(root.clone())),
         Kind::App { name, .. } | Kind::Slot { name, .. } => Some(Place::App(name.clone())),
-        Kind::Empty | Kind::Decision | Kind::Web { .. } | Kind::WebTools { .. } | Kind::Conversation { .. } => None,
+        Kind::Empty
+        | Kind::Decision
+        | Kind::Web { .. }
+        | Kind::WebTools { .. }
+        | Kind::Conversation { .. }
+        | Kind::Inspector { .. } => None,
     }
 }
 

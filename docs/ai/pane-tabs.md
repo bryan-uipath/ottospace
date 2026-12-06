@@ -249,10 +249,7 @@ never an origin of its own.
      with ⌘T at Home, to make a blank workspace once the Workspaces section goes.
    - 7b, as built: the capture key's draft is the new-task box's, as ✎'s (`capture_start`): the box
      opens centred if closed, no bar opens, ↵ after marking is the box with the capture a pill.
-   - 7b': the inspector a tab of the focused pane.
+   - 7b', as built: the inspector is a pane beside the one it reads (`Kind::Inspector`,
+     `settle_inspector_pane`), not a tab of it: a tab would hide the app it outlines. Focused, its
+     rows take the keys; closing its pane closes it; the drawer never shows it under the flag.
    - 7c: the flag on by default. 7d: the old top-row tabs and the drawer deleted.
-
-## Open questions
-
-- **The drawer's other surface.** The accessibility inspector (Developer: a hosted app's tree)
-  shows in the drawer today (a capture's draft is the box's, 7b). Proposed: a pane of its own.

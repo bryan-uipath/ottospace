@@ -7603,6 +7603,7 @@ impl Workspace {
             }
             Kind::WebTools { .. } => "DevTools".into(),
             Kind::Conversation { subject } => self.model.named(subject),
+            Kind::Inspector { .. } => "Inspector".into(),
         }
     }
 
@@ -8738,6 +8739,10 @@ impl Workspace {
             shown.then(|| self.render_talk(None, cx)).flatten().unwrap_or_else(|| {
                 div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
             })
+        } else if let Kind::Inspector { .. } = &pane.kind {
+            // The inspector in its pane (`pane_tabs`), as wide as the pane was last drawn.
+            let width = self.cells.get(&id).map_or(360., |c| f32::from(c.get().size.width));
+            self.render_inspector(width, cx).unwrap_or_else(|| div().into_any_element())
         } else if let Kind::WebTools { of } = &pane.kind {
             match self.model.pane(*of) {
                 Some(_) => self.web_body(id, "", cx),
@@ -10082,6 +10087,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
         Kind::Conversation { .. } => "Conversation".into(),
+        Kind::Inspector { .. } => "Inspector".into(),
     }
 }
 
