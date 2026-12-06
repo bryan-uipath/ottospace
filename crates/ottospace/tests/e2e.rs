@@ -14037,11 +14037,15 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let heads = drawn(&otto, "chat-group:1:");
     assert_eq!(heads.len(), shut.len(), "{heads:?}");
     let rows_shut = drawn(&otto, "chat-row:1:").len();
-    // The user's click opens the first: its rows drawn. Each other's sneak label opens it.
-    otto.user_click(at(heads[0].1, 0.5, 0.5));
-    assert_eq!(groups(&otto)[0]["expanded"], true);
+    // The user's click opens the last, its rows drawn; another closes it; its sneak label opens it.
+    let (last_head, last) = (&heads[heads.len() - 1].0, shut.len() - 1);
+    otto.user_click(at(otto.control(last_head), 0.5, 0.5));
+    assert_eq!(groups(&otto)[last]["expanded"], true);
     assert!(drawn(&otto, "chat-row:1:").len() >= rows_shut + 2, "its rows drawn");
-    for (id, _) in &heads[1..] {
+    otto.user_click(at(otto.control(last_head), 0.5, 0.5));
+    assert_eq!(groups(&otto)[last]["expanded"], false);
+    assert_eq!(drawn(&otto, "chat-row:1:").len(), rows_shut);
+    for (id, _) in &heads {
         sneak_to(&otto, id);
     }
     assert!(groups(&otto).iter().all(|g| g["expanded"] == true), "{:?}", groups(&otto));
