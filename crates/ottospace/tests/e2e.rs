@@ -313,6 +313,8 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     let before = otto.drawn();
     let at = selected(&before).expect("a workspace selected");
     assert_eq!((before["spaces"].as_array().map(Vec::len), drawn(&before)), (Some(4), vec![0, at]));
+    // The header, not a tab: no × to hide it (⌘⌃W does).
+    assert!(!otto.controls().iter().any(|(id, _)| id.starts_with("space-hide:")), "no ×");
     // The space keys are retired: they select nothing.
     for key in ["cmd-ctrl-]", "cmd-ctrl-[", "cmd-ctrl-1"] {
         assert_eq!(selected(&otto.user_key(key)), Some(at), "{key}");
