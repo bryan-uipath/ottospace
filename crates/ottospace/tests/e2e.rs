@@ -14096,6 +14096,55 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A call's row the user opened stays open when the next call makes it a group: the group opens
+/// with it, by the user's act, not by itself.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_row_the_user_opened_keeps_its_group_open_when_the_next_call_comes() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let call = |id: &str, name: &str, input: Value| {
+        let block = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": name, "input": input});
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let result = |id: &str| {
+        let block =
+            json!({"type": "tool_result", "tool_use_id": format!("toolu_{id}"), "content": "ok", "is_error": false});
+        format!(r#"{{"type":"user",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    let turn = [
+        init.to_string(),
+        call("a", "Bash", json!({"command": "ls", "description": "List made-up files"})),
+        result("a"),
+        r#"{"_sleep":6}"#.into(),
+        call("b", "Bash", json!({"command": "pwd", "description": "Say where"})),
+        result("b"),
+        r#"{"type":"result","subtype":"success","is_error":false}"#.to_string(),
+    ];
+    let (root, _record, env) = native_setup("row-group", &[("turn1.jsonl", turn.join("\n"))], &[]);
+    let otto = launch_env("row-group", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "look around >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+    otto.start_task(1);
+    // One call: a row of its own, which the user opens.
+    let row = otto.wait_for("the first call's row", |o| {
+        o.controls().into_iter().find(|(id, _)| id.starts_with("chat-row:1:")).map(|(id, _)| id)
+    });
+    assert_eq!(chat(&otto)["groups"], json!([]));
+    otto.user_click(at(otto.control(&row), 0.5, 0.5));
+    let first = |o: &Otto| chat(o)["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "tool").cloned();
+    assert_eq!(first(&otto).map(|e| e["expanded"].clone()), Some(json!(true)));
+    // The next call makes the two a group: open, its first row still open and drawn.
+    let group = otto.wait_for("the group", |o| chat(o)["groups"].as_array().and_then(|g| g.first().cloned()));
+    assert_eq!((&group["calls"], &group["expanded"]), (&json!(2), &json!(true)), "{group}");
+    assert_eq!(first(&otto).map(|e| e["expanded"].clone()), Some(json!(true)));
+    assert!(otto.control_opt(&row).is_some(), "its row still drawn");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Made-up stream-json for selecting: a reply of two paragraphs, then an `AskUserQuestion` call
 /// whose input is long JSON.
 fn select_fixtures() -> Vec<(&'static str, String)> {

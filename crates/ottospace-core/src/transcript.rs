@@ -515,21 +515,25 @@ impl Item {
 }
 
 /// A run of calls drawn as one row (`groups`): its items (`at..end` of those given), each of its
-/// own calls' state, and its first call's description (`Gist::description`).
+/// own calls' state, its first call's description (`Gist::description`), and whether it is open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub items: std::ops::Range<usize>,
     pub calls: Vec<Call>,
     pub title: Option<String>,
+    pub open: bool,
 }
 
 /// Each run of two or more calls of the agent's own, with only calls between: one group. A
-/// sub-agent's calls in a run go with it; before its first call they are rows of their own.
-pub fn groups(items: &[&Item]) -> Vec<Group> {
+/// sub-agent's calls in a run go with it; before its first call they are rows of their own. Open
+/// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
+/// never by itself.
+pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut out = Vec::new();
     let mut close = |run: Option<Group>, end: usize| {
         if let Some(group) = run.filter(|group| group.calls.len() > 1) {
-            out.push(Group { items: group.items.start..end, ..group });
+            let open = items[group.items.start..end].iter().any(|item| opened(item.id));
+            out.push(Group { items: group.items.start..end, open, ..group });
         }
     };
     let mut run: Option<Group> = None;
@@ -540,6 +544,7 @@ pub fn groups(items: &[&Item]) -> Vec<Group> {
                     items: n..n,
                     calls: Vec::new(),
                     title: gist.as_ref().and_then(Gist::description),
+                    open: false,
                 });
                 group.calls.push(state.with(*task));
             }
@@ -1297,7 +1302,7 @@ impl Transcript {
     pub fn summary(&self) -> Summary {
         let entries = self.items.iter().map(|item| Shape::of(&item.entry)).collect();
         let items: Vec<&Item> = self.items.iter().collect();
-        let groups = groups(&items).into_iter().map(|group| GroupShape {
+        let groups = groups(&items, |_| false).into_iter().map(|group| GroupShape {
             at: group.items.start,
             entries: group.items.len(),
             calls: group.calls.len(),
@@ -1481,7 +1486,7 @@ mod tests {
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
         let items = run(of);
         let items: Vec<&Item> = items.iter().collect();
-        groups(&items).into_iter().map(|group| (group.items, group.calls.len())).collect()
+        groups(&items, |_| false).into_iter().map(|group| (group.items, group.calls.len())).collect()
     }
 
     #[test]
@@ -1505,7 +1510,7 @@ mod tests {
     fn a_groups_title_is_its_first_calls_description_and_its_calls_their_states() {
         let items = run("txrc");
         let items: Vec<&Item> = items.iter().collect();
-        let group = groups(&items).remove(0);
+        let group = groups(&items, |_| false).remove(0);
         assert_eq!(group.title.as_deref(), Some("Look 1"));
         assert_eq!(group.calls, [Call::Failed, Call::Running, Call::Done]);
         let mut items = run("cc");
@@ -1513,7 +1518,23 @@ mod tests {
             *gist = None;
         }
         let items: Vec<&Item> = items.iter().collect();
-        assert_eq!(groups(&items)[0].title, None, "no description: the shell says how many");
+        assert_eq!(groups(&items, |_| false)[0].title, None, "no description: the shell says how many");
+    }
+
+    #[test]
+    fn a_group_is_open_while_any_of_its_rows_is_opened_and_never_by_itself() {
+        let items = run("tcxtcct");
+        let items: Vec<&Item> = items.iter().collect();
+        let open = |opened: &[u64]| -> Vec<bool> {
+            groups(&items, |id| opened.contains(&id)).into_iter().map(|group| group.open).collect()
+        };
+        // A failure opens nothing.
+        assert_eq!(open(&[]), [false, false]);
+        // A row the user opened before the next call made it a group keeps its group open.
+        assert_eq!(open(&[1]), [true, false]);
+        assert_eq!(open(&[5]), [false, true]);
+        // Rows outside any group open none.
+        assert_eq!(open(&[0, 3, 6]), [false, false]);
     }
 
     #[test]

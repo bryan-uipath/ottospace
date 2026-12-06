@@ -586,7 +586,7 @@ to a cell), done ones green, failed ones their own red cells and `<n> failed`, a
 (`transcript::SPINNER`, a frame each 100 ms on the working line's frames, `counts.shimmer_frames`;
 still while the working line is: Reduce Motion, waiting on the user, no turn) while one runs. A call's own mark is the same cell: `⠿` dim green
 done, red failed, the spinner running. Closed until the user's click or its sneak label
-(`chat-group:<key>:<first row's id>`) opens it, never by itself, a failure included. The state's
+(`chat-group:<key>:<first row's id>`) opens it, never by itself, a failure included; a row the user opened before the next call made it a group keeps it open, and closing a group closes its rows. Drawn as a raised card, its rows under a rule. The state's
 `transcript.groups`: each one's `at`, `entries`, `calls`, `running`, `failed` and `expanded`,
 never its title. Not built: icons for a call's kind, a group's duration (the transcript keeps no
 call times).
