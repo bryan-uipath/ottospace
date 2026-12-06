@@ -279,7 +279,6 @@ class Instance:
                 "OTTOSPACE_SOCKET": self.socket,
                 "OTTOSPACE_SHELL": "/bin/sh",
                 "OTTOSPACE_APPS_DIRS": "",
-                "OTTOSPACE_DOCK_APPS": "",
                 "OTTOSPACE_AGENTS_DIR": FAKES,
                 "FAKE_DIR": os.path.join(self.root, "agent-record"),
                 "FAKE_FIXTURES": os.path.join(self.root, "fixtures"),

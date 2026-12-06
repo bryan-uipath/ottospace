@@ -174,8 +174,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       running: false,
       result: { keys: 250, missed: 0, key_write: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, write_echo: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, echo_taken: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, taken_painted: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, app: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, total: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, full: false, busy: false, done: true, hz: 75 },
     },
-    closed_apps: [],
-    apps_bar: { not_running: [], more: 0, more_open: false, all_count: 0, all_open: false, all: [], filter: "", filtering: false, undo: null },
     apps: [],
     ax_overlay: overlay,
     sneak: null,
@@ -377,13 +375,13 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
   assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
-test("the field of each owner parses: the Apps section's filter too", () => {
+test("the field of each owner parses", () => {
   const field = (of: string) => ({
     of, text: "sk", cursor: 2, selection: [2, 2], selected: "", marked: null, bounds: [0, 0, 100, 20], cursor_x: 12,
   });
   // `note`: a note being typed on a capture. Every reply has it while one is.
   // `talk`: a native conversation's composer.
-  for (const owner of ["compose", "picker", "palette", "inspector", "apps", "note", "talk", "btw"]) {
+  for (const owner of ["compose", "picker", "palette", "inspector", "note", "talk", "btw"]) {
     assert.equal(snapshot({ ...replyWith(null), field: field(owner) }).field?.of, owner);
   }
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);

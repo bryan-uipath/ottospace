@@ -22,7 +22,7 @@ block2 = "0.6"
 objc2 = "0.6"
 # The code city's live layer (`live_layer`): a Metal layer under GPUI's view. Already in the lock (wgpu-hal).
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSPropertyList", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSString", "NSURL", "NSValue"] }
 # App icons are drawn to a CGImage, then encoded as PNG. CGEvent: a test run's wheel and held-key
 # events, made and never posted, and the pointer's place; CGEventSource: when the last scroll, click or key came.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "libc"] }

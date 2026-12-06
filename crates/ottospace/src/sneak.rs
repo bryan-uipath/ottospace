@@ -396,18 +396,6 @@ impl Workspace {
                 self.remove_repo(name, window, cx);
                 None
             }
-            ("app", _) => {
-                let _ = self.open_app(name, Axis::Right, false, window, cx);
-                None
-            }
-            ("closed-app" | "app-pin" | "app-hide", _) => {
-                self.click_app_control(kind, name, Axis::Right, window, cx);
-                None
-            }
-            ("apps-more" | "apps-all" | "apps-filter" | "apps-undo", _) => {
-                self.click_apps_control(kind, window, cx);
-                None
-            }
             ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("repo-add", _) => {
