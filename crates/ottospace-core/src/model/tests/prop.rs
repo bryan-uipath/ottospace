@@ -8377,6 +8377,32 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
+/// then filled it, still listed as waiting.
+#[test]
+fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        slot_make(
+            2,
+            1,
+            "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}",
+        )
+        .sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::SetFeatures { features: Features::all().with(Feature::Slots, false) }.sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Restored tasks dropped an adopted session's task: its pane went empty, but the box missed the
 /// arrival, so the next step, a refused one too, took it in (`place_seen`).
 #[test]

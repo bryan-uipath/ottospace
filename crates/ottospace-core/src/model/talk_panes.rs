@@ -49,9 +49,11 @@ impl Model {
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let at = self.focused.filter(|id| shown.contains(id));
         // An empty pane on show (a workbook's kept conversation comes back as one): the focused first.
+        // Not one a mark's pane waits to fill (seed 1497).
         let empty = |id: &PaneId| {
             self.pane(*id).is_some_and(|p| p.kind == Kind::Empty)
                 && !self.offer_waits(*id)
+                && !self.marks.unfilled().iter().any(|waiting| waiting.pane == *id)
                 && self.stack_of(*id).is_none()
         };
         let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
