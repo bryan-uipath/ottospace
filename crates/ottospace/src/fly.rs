@@ -15,8 +15,6 @@ const WIDTH: f32 = 680.;
 const MARGIN: f32 = 24.;
 /// How dark the dim over the panes is.
 const DIM: f32 = 0.45;
-/// How long a grow waits for its pane's first frame: past it the box is just gone.
-const WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, and the pane it
 /// grows into (a new task's, `pane_tabs`).
@@ -98,27 +96,16 @@ impl Workspace {
             into.and_then(|pane| self.frames.get(&pane)).map(|cell| cell.get()).filter(|b| b.size.width > px(1.));
         let flying = self.fly.now.as_mut()?;
         // A new pane is drawn a frame or more after its step: the fill's clock starts at its first frame.
-        let late = flying.left.elapsed() > WAIT;
         match (into, drawn) {
-            (Some(_), Some(_)) if flying.since.is_none() && !late => flying.since = Some(Instant::now()),
-            // Drawn late (a grow then would pop up after the box is gone), Reduce Motion, or closed
-            // mid-way: it ends.
-            (Some(_), _) if flying.since.is_none() && (late || calm) => {
-                self.fly.now = None;
-                return None;
-            }
-            (Some(_), None) if flying.since.is_some() => {
+            (Some(_), Some(_)) if flying.since.is_none() => flying.since = Some(Instant::now()),
+            // Closed mid-way, not drawn in a moment, or Reduce Motion: it ends.
+            (Some(_), None) if flying.since.is_some() || calm || flying.left.elapsed().as_millis() > 500 => {
                 self.fly.now = None;
                 return None;
             }
             _ => {}
         }
         let flying = self.fly.now.as_ref()?;
-        // Until the pane is drawn, nothing: a ghost held where the box was looks like a box left open.
-        if flying.into.is_some() && flying.since.is_none() {
-            window.request_animation_frame();
-            return None;
-        }
         let t = flying.since.map_or(0., |since| since.elapsed().as_secs_f32() * 1000.);
         let frame = match flying.into {
             Some(_) => fly::fill(t, calm),

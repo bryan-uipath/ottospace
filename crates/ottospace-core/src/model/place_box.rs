@@ -21,7 +21,13 @@ impl Model {
                 self.tab_leaves().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
             }
         };
-        empty.then_some(tab.id)
+        // A conversation about to fill it (`settle_talk_pane`, later in the step): a new task's, an
+        // undone Done's. Not an empty place, or the box would open over it.
+        let filling = self.features.on(Feature::PaneTabs)
+            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+            && self.talk.as_ref().is_some_and(|talk| talk.open)
+            && self.annotated().is_none();
+        (empty && !filling).then_some(tab.id)
     }
 
     /// The line put aside at an empty place's foot, as its blurred box shows it.
