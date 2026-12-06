@@ -38,7 +38,7 @@ impl Model {
             }
             if talk.keys && self.focused != Some(id) {
                 self.reveal(id, effects);
-                self.focused = Some(id);
+                self.focus_talk_pane(id, effects);
             }
             return;
         }
@@ -72,8 +72,14 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        self.focused = Some(id);
+        self.focus_talk_pane(id, effects);
         effects.push(Effect::Opened(id));
+    }
+
+    /// Its pane takes the focus: visual mode (a terminal's, behind or beside it) ends.
+    fn focus_talk_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        self.leave_visual(effects);
+        self.focused = Some(id);
     }
 
     /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,

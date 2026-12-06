@@ -1013,7 +1013,7 @@ impl Workspace {
             .id("right-bar")
             .relative()
             .flex_none()
-            .w(px((self.drawer.width - crate::drawer_rail::WIDTH).max(0.)))
+            .w(px((self.drawer.width - self.drawer_rail_width()).max(0.)))
             .h_full()
             .flex()
             .flex_col()

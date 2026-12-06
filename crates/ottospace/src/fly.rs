@@ -58,11 +58,11 @@ impl Workspace {
         }
         if self.model.compose_centred() {
             self.fly.now = None;
-            let width = WIDTH.min(w - crate::RAIL - crate::drawer_rail::WIDTH - 2. * MARGIN).max(200.);
+            let width = WIDTH.min(w - crate::RAIL - self.drawer_rail_width() - 2. * MARGIN).max(200.);
             let dim = div().absolute().size_full().bg(hsla(0., 0., 0., DIM));
             // Centred over the panes, a little below the middle's top: near where the eye rests.
             let place = div().absolute().top(px(crate::TOP_BAR)).bottom_0().flex().justify_center().items_start();
-            let place = place.left(px(crate::RAIL)).right(px(crate::drawer_rail::WIDTH));
+            let place = place.left(px(crate::RAIL)).right(px(self.drawer_rail_width()));
             let place = place.pt(px((h * 0.4).max(MARGIN))).child(self.render_new_task_centred(px(width).into(), cx));
             return Some(div().absolute().size_full().child(dim).child(place).into_any_element());
         }
@@ -84,7 +84,7 @@ impl Workspace {
         self.fly.frames += 1;
         window.request_animation_frame();
         // Where the drawer lies at rest: against its rail, under the top row.
-        let inner = (self.drawer.width - crate::drawer_rail::WIDTH).max(0.);
+        let inner = (self.drawer.width - self.drawer_rail_width()).max(0.);
         let to = Bounds::new(
             gpui::point(px(w - self.drawer.width), px(crate::TOP_BAR)),
             gpui::size(px(inner), px(h - crate::TOP_BAR - crate::STATUS_BAR)),
