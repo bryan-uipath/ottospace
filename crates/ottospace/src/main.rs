@@ -9260,11 +9260,12 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap_2()
-                .border_r_1()
-                .border_color(rgb(theme::BORDER))
+                // As the header: a title, not a tab (no divider, no raised fill, no line).
+                .when(!header, |d| d.border_r_1().border_color(rgb(theme::BORDER)))
                 .cursor_pointer()
                 .text_sm()
-                .when(on, |d| {
+                .when(on && header, |d| d.text_color(rgb(theme::TEXT)))
+                .when(on && !header, |d| {
                     let line = div().absolute().top_0().left_0().right_0().h(px(2.)).bg(rgb(colour));
                     d.bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(line)
                 })
@@ -9287,7 +9288,7 @@ impl Workspace {
                 )
                 .children(dots)
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
-                .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
+                .children(hide.filter(|_| !header && !small && (on || share >= NARROW_SPACE)))
                 // ⌘⌃1–9 select the first nine (`SpaceSelect`), as a click on one not selected.
                 .child(
                     self.controls.mark_key(

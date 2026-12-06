@@ -243,7 +243,12 @@ never an origin of its own.
      frame (it ends if the pane closes, or is not drawn in 500 ms); it fades into the conversation
      under it. A task in a new worktree grows at the ↵ too. Reopening a conversation, or a task
      started with no box open, grows nothing. `counts.task_fill_frames`.
-7. Flag on by default; the old top-row tabs and drawer deleted.
+7. Flag on by default; the old top-row tabs and drawer deleted. Split:
+   - 7a, as built: the top row's selected workspace is its header, not a tab: its title and
+     badges, no raised fill, no colour line, no divider, no × (⌘⌃W still hides it). The + stays:
+     the one way left to make a blank workspace once the Workspaces section goes.
+   - 7b: the drawer's other surfaces leave it (the open question below).
+   - 7c: the flag on by default. 7d: the old top-row tabs and the drawer deleted.
 
 ## Open questions
 
