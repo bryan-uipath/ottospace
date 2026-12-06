@@ -6387,7 +6387,7 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // Only the shell's runner reports events (System); a client never does.
-            // Only the shell's runner reports an agent's events (a user's is dropped in `chat_act`).
+            // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),

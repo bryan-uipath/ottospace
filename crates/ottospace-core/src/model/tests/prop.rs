@@ -12030,7 +12030,7 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
 fn a_users_session_read_reports_no_agents_events() {
     let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
     replay(&[
-        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":null,\"repo\":null,\"folder\":\"/tmp\",\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":0,\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}},\"title_generated\":false,\"materials\":[],\"refs\":[]}}]"), 1).sent_by(Origin::Socket),
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
         Action::TaskCard { id: 1, ticket: None }.into(),
         Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
     ])
