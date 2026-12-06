@@ -2474,6 +2474,8 @@ const MAKERS: &[Make] = &[
             Some(r#"{"severity":"critical","summary":"Red. Again."}"#),
             Some(r#"{"level":"immediate","evidence":["5xx 9% vs 0.1%"]}"#),
             Some(r#"{"level":"later"}"#),
+            Some(r#"{"level":"critical","incident_key":"main-red"}"#),
+            Some(r#"{"level":"normal","incident_key":"main-red"}"#),
             Some("not json"),
         ]);
         let report = g.rng.pick(&[None, Some(Report::Html), Some(Report::Markdown)]);
@@ -6697,9 +6699,24 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    // Or a run's own `normal` verdict, read by ottospace: it is done.
+                    // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
+                    // alert speaks for it); or its `normal` clears an earlier run on its key.
+                    let key = |t: TaskId| m.tasks.get(t).and_then(|t| Some(t.verdict.as_ref()?.incident_key.clone()));
+                    let routine = |t: TaskId| m.tasks.get(t).and_then(|t| t.routine.as_ref().map(|r| r.to_lowercase()));
+                    let cleared = |t: TaskId| match task {
+                        Subject::Task(other) => {
+                            let keyed = key(t).is_some_and(|k| !k.is_empty()) && key(*other) == key(t);
+                            keyed && routine(*other).is_some() && routine(*other) == routine(t)
+                        }
+                        _ => false,
+                    };
+                    let normal = |text: &Option<String>| {
+                        text.as_deref()
+                            .and_then(crate::routines::Verdict::read)
+                            .is_some_and(|v| v.level == crate::routines::Level::Normal)
+                    };
                     let done = origin == Origin::System
-                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task);
+                        && matches!(&action, Action::RoutineVerdict { task: t, text, .. } if Subject::Task(*t) == *task || (normal(text) && cleared(*t)));
                     ensure!(
                         (user || done) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"

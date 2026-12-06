@@ -1847,7 +1847,10 @@ done, out of the inbox (its conversation stays open if it is on show); `critical
 the level while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
-Markdown in a viewer beside the focused pane (the same viewer next time), HTML in your browser. Only you open one (`$OTTO_MEMORY` and
+Markdown in a viewer beside the focused pane (the same viewer next time), HTML in your browser.
+A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
+open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
+higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
 `$OTTO_LEDGER` are not set).
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is

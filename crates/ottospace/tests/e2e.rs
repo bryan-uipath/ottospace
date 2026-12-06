@@ -23780,6 +23780,33 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     otto.wait_for("its report opened", |o| {
         (o.call(json!({"cmd": "state"}))["counts"]["report_opens"] == 1).then_some(())
     });
+
+    // An incident key: one open task, the earlier run's; the later run on it updates it, done.
+    let stop = || {
+        show();
+        let last = std::cell::Cell::new(None);
+        let stop = otto.wait_for("■ at rest", |o| {
+            let now = o.control_opt("routine-stop:0")?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        });
+        otto.user_click(stop);
+        otto.wait_for("its agent stopped", |o| {
+            o.call(json!({"cmd": "state"}))["state"]["agents"].as_array()?.is_empty().then_some(())
+        });
+    };
+    std::fs::write(&verdict, r#"{"level":"critical","incident_key":"made-up-red","headline":"Made-up red"}"#).unwrap();
+    stop();
+    let earlier = run_now(3)["run"]["task"].clone();
+    stop();
+    let row = run_now(4);
+    let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let state =
+        |id: &Value| list.as_array().and_then(|l| l.iter().find(|t| t["id"] == *id)).map(|t| t["state"].clone());
+    assert_eq!(
+        (state(&earlier), state(&row["run"]["task"])),
+        (Some(json!("needs_you")), Some(json!("done"))),
+        "{list}"
+    );
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

@@ -63,7 +63,8 @@ Slices, each behind the `routines` flag, each shippable:
 | 3c. Pause all, Stop | Built | |
 | 4a. Verdicts | Built | |
 | 4b-1. Reports opened: Markdown in a viewer, HTML in the browser | Built | |
-| 4b-2. Incident keys, five-open cap, a higher level back; HTML in a web pane | Planned | |
+| 4b-2. Incident keys, a higher level back | Built | |
+| 4b-3. Five-open cap; HTML in a web pane | Planned | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -192,12 +193,20 @@ Known gaps, none blocking:
 | Found | With the verdict (`RoutineVerdictRead`), the shell looks for `report.html`, then `report.md`, in the run's folder: a plain file with something in it, no link (`routines::report_found`), and answers it in `RoutineVerdict { report }`. Kept on the task (`Task::report`); the state's `routines_bar.rows[].run.report` |
 | Opened | The row's ▤ (sneak label `routine-report:<row>`) while a run of it has one: `Action::RoutineReport { name }` (the user's alone) opens the latest run's that wrote one (`Model::routine_report`: a run at work hides none), done or not, taking nothing up again; `Effect::OpenReport`, its path checked again. Markdown: a viewer beside the focused pane, the same one again on the next ▤ (`OpenFile` with `reuse`, as the user's). HTML: the default browser, not the app for `.html` files (`open_in_browser`); a test run opens none and counts it (`counts.report_opens`) |
 
-### Next: slice 4b-2, alerts
+**Slice 4b-2: incident keys.**
 
+| Rule | As built |
+|---|---|
+| One open a key | A verdict with an `incident_key` (`Model::open_incident`): the oldest open run of its routine on that key (not done or cleaned; put away counts) says it: it takes the new verdict (headline, priority) at the highest level since, and this run is done (`verdict_done`). Its put-away state (snoozed, dismissed, held, Later) is the user's and stays. Another key, or none, stands apart. ▤ opens the newest report either way |
+| Higher | A level above the open run's (`Level::rank`: normal, unassessed, critical, immediate) brings it back (`Model::bring_back`): no longer snoozed, dismissed, held or Later; an undo of the user's put-away goes. A dip and back is not higher: the level kept is the highest |
+| Cleared | `normal` on the key: every open run on it done too, but one the user is at work in (its agent runs, or a start or resume is on its way) |
+| Later turns | A turn that wrote no verdict file (a reply to the user) keeps the run's verdict and key; only a run with none yet is `unassessed` |
+
+### Next: slice 4b-3
+
+- At most five open a routine, the rest folded into one "and N more" row.
 - HTML reports in a web pane under a `reports` profile with no logins, only the run's own checked
   path; the browser stays for a build without web panes.
-- Incident keys (one open task per key), at most five open a routine, a higher level bringing back
-  a dismissed or snoozed run.
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).

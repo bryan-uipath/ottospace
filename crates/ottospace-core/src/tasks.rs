@@ -1076,6 +1076,20 @@ impl Tasks {
         }
     }
 
+    /// Task `id` no longer snoozed or dismissed: a run's alert that came back higher. Not the
+    /// user's move: their undo of it goes.
+    pub fn show(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            (task.snoozed_until, task.dismissed) = (None, false);
+        }
+        let undone = self.undo.as_ref().map(|u| match u {
+            Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id } => *id,
+        });
+        if undone == Some(id) {
+            self.undo = None;
+        }
+    }
+
     /// A snooze, hold or dismiss that changes nothing is no move: `undo` still takes back the
     /// one before it.
     pub fn snooze(&mut self, id: TaskId, until: u64) {

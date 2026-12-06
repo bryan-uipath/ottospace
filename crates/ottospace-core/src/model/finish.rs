@@ -306,10 +306,13 @@ impl Model {
         self.set_aside(id, effects);
     }
 
-    /// A routine run whose verdict is `normal`: done, its agent stopped, off the rail, with no
+    /// A routine run whose verdict is `normal`, or one an earlier run's alert speaks for (or `normal`
+    /// cleared): done, its agent stopped, off the rail, with no
     /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
     /// away, its space would move the drawer on (`follow_space`) under the user.
     pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // As Done's: a Later ends, else its agent stopped would wake it.
+        self.finish.snoozed.retain(|snooze| snooze.task != id);
         self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
         self.tasks.set_state(id, State::Done);
         if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
