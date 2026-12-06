@@ -15,6 +15,15 @@ pub(crate) const SHELLS_ALONE: &str = "only the page says where it went";
 /// The longest address typed: a browser's own limit is near this.
 const MAX_ADDRESS: usize = 8192;
 
+/// A page of ottospace's own in a pane (`Kind::Page`): where its file is, the shell resolves and
+/// checks; it loads nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum Page {
+    /// A routine run's `report.html` (`routines::report_path`).
+    Report { task: crate::tasks::TaskId },
+}
+
 /// A step through a page's history, or a reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,6 +207,37 @@ impl Model {
             }
             self.agent.chosen.insert(pane, crate::agent_mode::Level::Off);
         }
+    }
+
+    /// The pane showing `page`: one on show first. Not a closing workspace's.
+    pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
+        let on = |p: &&super::Pane| matches!(&p.kind, Kind::Page { page: of } if of == page) && !self.in_closing(p.id);
+        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
+        let shown = self.shown_panes();
+        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+    }
+
+    /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
+    /// has an HTML one.
+    pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
+        let Page::Report { task } = &page;
+        if self.tasks.get(*task).and_then(|t| t.report) != Some(crate::routines::Report::Html) {
+            return;
+        }
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        match self.page_pane(&page) {
+            Some(id) => self.focus(id, effects),
+            None => drop(self.open(Kind::Page { page }, crate::layout::Axis::Right, None, effects)),
+        }
+    }
+
+    /// What a page's header says in place of an address: `report · made-up-ci`.
+    pub fn page_title(&self, page: &Page) -> String {
+        let Page::Report { task } = page;
+        let run = self.tasks.get(*task);
+        let name = run.map(|t| t.routine.clone().unwrap_or_else(|| t.title.clone())).unwrap_or_default();
+        format!("report · {name}")
     }
 
     /// An address typed for a pane that closed meanwhile: the typing ends.

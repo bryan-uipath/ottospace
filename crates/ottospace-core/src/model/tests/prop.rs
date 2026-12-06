@@ -2406,6 +2406,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
+    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -4909,6 +4910,8 @@ impl Run {
         let box_folder = m.compose_folder().map(String::from);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
+        // A draft started now, tabs in panes: it is the box's, never the drawer's.
+        let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
         let owned_before: Vec<(PaneId, u32)> = m
             .panes
@@ -6238,6 +6241,11 @@ impl Run {
                 | Action::Fill { .. }
                 | Action::NewEmptyTab
                 | Action::PickerChoose { .. }
+        );
+        let pane_tabs = m.features.on(crate::features::Feature::PaneTabs);
+        ensure!(
+            !(undrafted && pane_tabs && m.bar_draft().is_some()),
+            "{origin:?}'s {action:?} put a draft in the drawer"
         );
         for pane in m.panes.iter().filter(|p| unnamed && p.kind == Kind::Terminal) {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
@@ -7782,6 +7790,7 @@ fn code(sent: &Envelope) -> String {
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
         ("report", "Report"),
+        ("page", "crate::model::web::Page"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -11739,4 +11748,53 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
     steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
     assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
     assert!(!run.m.listen.shown, "the transcript still shows");
+}
+
+/// A client's restore snoozed the card's task while the user typed to it: the card is held until
+/// the user's next step. Their zoom step, only a look, released it and closed Decisions' tab.
+#[test]
+fn a_zoom_step_leaves_a_held_card_on_show() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::TaskGo { id: None }.into(),
+        restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null}]", 3).sent_by(Origin::Socket),
+        Action::ZoomPlace { tab: 0, at: [0.0, 1e9] }.into(),
+    ])
+    .unwrap();
+}
+
+/// A user's session read, answering the resume a done task's card asked for, put the agent's events
+/// it carried in the conversation: only the shell's runner reports them.
+#[test]
+fn a_users_session_read_reports_no_agents_events() {
+    let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+    replay(&[
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
+    ])
+    .unwrap();
 }

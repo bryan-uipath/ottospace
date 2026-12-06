@@ -65,7 +65,7 @@ Slices, each behind the `routines` flag, each shippable:
 | 4b-1. Reports opened: Markdown in a viewer, HTML in the browser | Built | |
 | 4b-2. Incident keys, a higher level back | Built | |
 | 4b-3a. Five open runs listed, the rest folded | Built | |
-| 4b-3b. HTML reports in a web pane | Planned | |
+| 4b-3b. HTML reports in a page pane | Built | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -211,10 +211,14 @@ Known gaps, none blocking:
 | Fold row | `TaskRow::fold` (`RunFold { routine, more, open }`) on the last shown run: `made-up-ci · and 3 more`. ↵ on it (`ListRow::RunFold`), a click, or its sneak label `run-fold:<routine>`: `Action::RoutineFold { name }` unfolds in place (`Model::runs_unfolded`, not kept between runs), the row then after the last run, `show five`; again folds back |
 | Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a run folded in the view on show: finish a shown run and the next takes its place. A question card of a folded run is still Decisions' (⌘J with cards waiting): the fold hides a row, never a question |
 
-### Next: slice 4b-3b
+**Slice 4b-3b: HTML reports in a page pane.**
 
-- HTML reports in a web pane under a `reports` profile with no logins, only the run's own checked
-  path; the browser stays for a build without web panes.
+| Rule | As built |
+|---|---|
+| Kind | `Kind::Page { page: web::Page }`, a page of ottospace's own drawn by Chromium. `Page` is a source the shell resolves (`Report { task }` now); a bespoke page later is another variant. Never made from an action's kind; a mark keeps it as empty |
+| Opened | ▤ on an HTML report, in a build whose Chromium runs (`Pages::running`): `Effect::OpenReport` answered with `Action::PageOpen` (the user's alone), which opens it beside the focused pane, or focuses the pane showing it (`Model::page_pane`; ▤ again does the same). Without Chromium: the browser, as 4b-1 |
+| Shut | The shell resolves the run's `report.html` as ▤ checks it (`routines::report_path`), kept once found, to a `file:` URL (`web::local_url`). Its page loads that URL and `data:` alone (`web::local_allows`, every request on Chromium's IO thread): no other file, no request through Chromium's loader. Not shut: a script's WebSocket, WebRTC (STUN) and a `preconnect` go around the request handlers (seen with a probe); a context's network preferences would shut them, but `set_preference` fails in cef 158's binding. A link the user clicks, or a new window the user's click opens, opens in the browser; a script's opens nothing. Its context is in memory: no logins, nothing written. JavaScript on |
+| Header | `report · <routine>` (`Model::page_title`), never an address |
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).
