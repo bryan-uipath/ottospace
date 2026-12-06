@@ -11987,3 +11987,13 @@ fn a_users_session_read_reports_no_agents_events() {
     ])
     .unwrap();
 }
+
+/// With `pane_tabs` there is no drawer: a client's step at the fresh start folds no box away.
+#[test]
+fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing() {
+    replay(&[
+        set_features(&["ax_mode", "comment_anywhere", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
