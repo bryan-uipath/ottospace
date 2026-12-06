@@ -253,6 +253,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       ],
       width: 470,
       collapsed: false,
+      transcript_left: false,
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {

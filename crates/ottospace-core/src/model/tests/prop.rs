@@ -4562,12 +4562,16 @@ fn check_zones(m: &Model) -> Result<(), String> {
     let tasks: Vec<TaskId> = rail.iter().filter_map(task).collect();
     let transcript = rail.iter().position(|item| *item == RailItem::Transcript);
     let placed = transcript.is_none_or(|at| at + 1 == rail.len());
-    ensure!(placed && transcript.is_some() == m.listen_item(), "the transcript on {rail:?}");
+    ensure!(placed && transcript.is_some() == (m.listen_item() && !m.tools_left()), "the transcript on {rail:?}");
+    // Tabs in panes: no right rail; over the left one, a section or the transcript.
+    ensure!(!m.tools_left() || rail.is_empty(), "with tabs in panes, a right rail {rail:?}");
+    let both = m.transcript_left() && m.sidebar.is_some();
+    ensure!(!both, "the transcript and section {:?} both over the left rail", m.sidebar);
     let sections = rail.windows(2).all(|two| two[0].section() <= two[1].section());
     ensure!(sections, "the rail's sections out of order: {rail:?}");
     let ordered = tasks.windows(2).all(|two| m.urgency(two[0]) <= m.urgency(two[1]));
     ensure!(unique(&tasks) && ordered, "the rail's tasks out of order: {tasks:?}");
-    if m.listen.shown {
+    if m.listen.shown && !m.tools_left() {
         ensure!(m.rail_selected() == Some(RailItem::Transcript), "the transcript shown, the rail on {rail:?}");
     }
     Ok(())
@@ -8364,6 +8368,77 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
+/// then filled it, still listed as waiting.
+#[test]
+fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        slot_make(
+            2,
+            1,
+            "{\"select\":{},\"pick\":\"any\",\"matching\":\"automatic\",\"absent\":\"wait\",\"closed\":\"keep\"}",
+        )
+        .sent_by(Origin::User),
+        Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::SetFeatures { features: Features::all() }.sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Restored tasks dropped an adopted session's task: its pane went empty, but the box missed the
+/// arrival, so the next step, a refused one too, took it in (`place_seen`).
+#[test]
+fn seed_265_a_gone_tasks_pane_emptied_is_seen_by_the_place_box() {
+    let found = Found {
+        runner: "codex".into(),
+        id: "s1".into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: None,
+        last_activity: None,
+        len: None,
+        active: true,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found], day: 0 }.sent_by(Origin::System),
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::SessionAdopt { runner: "codex".into(), id: "s1".into() }.sent_by(Origin::User),
+        restore_tasks("[]", 0).sent_by(Origin::User),
+        Action::ReorderCancel.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
+#[test]
+fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
 /// conversation's pane in front: the app kept the keyboard off screen.
