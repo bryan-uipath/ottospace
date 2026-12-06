@@ -2583,6 +2583,8 @@ const MAKERS: &[Make] = &[
             r##"{"status":"Fix committed","next":"Merge","needs_you":"Approve the merge","artifacts":[{"kind":"pr","ref":"#12","url":"https://github.com/o/r/pull/12"}]}"##,
             r#"{"status":""}"#,
             "not a brief",
+            r#"{"status":"Asked","reply":"Merge it","choices":["Close it","Both"],"recommended":1}"#,
+            r#"{"status":"Asked","reply":"Merge it"}"#,
         ];
         let answer = if g.rng.coin() { Ok(g.rng.pick(&answers).to_string()) } else { Err(g.text()) };
         // Mostly a brief asked and not answered, so its row reads.
@@ -2595,8 +2597,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::summary::Act;
-        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3)]);
-        Action::Brief { id: g.task(), does }
+        let takes = [Act::Take(None), Act::Take(Some(0)), Act::Take(Some(2)), Act::Take(Some(3))];
+        let take = g.rng.pick(&takes);
+        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3), take]);
+        // Mostly the shown composer's task, whose suggestion a take may fill.
+        let shown = g.m.shown_draft_chat().and_then(|chat| chat.subject.task());
+        let id = shown.filter(|_| g.rng.coin()).unwrap_or_else(|| g.task());
+        Action::Brief { id, does }
     },
     |g| Action::AgentLevel { pane: g.rng.coin().then(|| g.app_pane()), level: g.rng.pick(&Level::ALL) },
     |g| Action::AgentMenu { pane: g.rng.coin().then(|| g.app_pane()), keys: g.rng.coin() },
@@ -2986,10 +2993,19 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 }
 
 /// A brief is kept only with `task_summaries` on, of a reply it was asked for, its links among
-/// those its input held.
+/// those its input held; a suggestion shows only in an empty composer, a recommended choice one
+/// it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
         ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
+        if let Some(brief) = brief {
+            ensure!(brief.choices.len() <= crate::summary::CHOICES_MAX, "task {task}'s brief has too many choices");
+            ensure!(brief.recommended.is_none_or(|n| n < brief.choices.len()), "task {task} recommends no choice");
+        }
+        if m.suggestion(*task).is_some() {
+            let chat = m.chat(&crate::talk::Subject::Task(*task));
+            ensure!(chat.is_some_and(|chat| chat.draft.text().is_empty()), "task {task}'s suggestion over a draft");
+        }
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
         let linked = brief.iter().flat_map(|brief| &brief.artifacts).filter_map(|a| a.url.as_ref());
@@ -6335,8 +6351,9 @@ impl Run {
                     let line = m.features.on(Feature::TaskNames) && !m.features.on(Feature::TaskSummaries);
                     ensure!(asked && !wants && last && line, "{action:?} asked what {id} needs");
                 }
-                // A brief likewise, with `task_summaries`, its input's links kept to judge its answer.
-                Effect::SummarizeTask { id, item, input } => {
+                // A brief likewise, with `task_summaries`, its input's links kept to judge its answer;
+                // a suggested reply asked for only with `suggested_reply`.
+                Effect::SummarizeTask { id, item, input, suggest } => {
                     let wants = m.needs_wanted().any(|(task, at, _)| (task, at) == (*id, *item));
                     let asked = m.needs_asked.contains(&(*id, *item));
                     let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
@@ -6345,7 +6362,12 @@ impl Run {
                         .iter()
                         .any(|(task, at, urls)| (*task, *at) == (*id, *item) && *urls == crate::summary::urls(input));
                     ensure!(
-                        asked && !wants && last && urls && m.features.on(Feature::TaskSummaries),
+                        asked
+                            && !wants
+                            && last
+                            && urls
+                            && m.features.on(Feature::TaskSummaries)
+                            && *suggest == m.features.on(Feature::SuggestedReply),
                         "{action:?} asked for {id}'s brief"
                     );
                 }

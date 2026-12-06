@@ -810,14 +810,16 @@ impl Workspace {
         if event.is_held && key == "enter" && chat.form().is_some() {
             return cx.stop_propagation();
         }
-        let what = chat.key(key, mods);
+        // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
+        let what = self.model.suggestion_key(key, mods).map_or_else(|| chat.key(key, mods), Key::Act);
         if self.transcript_escape(key, mods) {
             cx.notify();
             return cx.stop_propagation();
         }
         let key = what;
         // Typing goes to the composer: the keys are no longer the transcript's.
-        if matches!(key, Key::Field | Key::Newline | Key::Act(Action::BtwOpen))
+        let took = matches!(key, Key::Act(Action::Brief { does: summary::Act::Take(_), .. }));
+        if (took || matches!(key, Key::Field | Key::Newline | Key::Act(Action::BtwOpen)))
             && let Some(look) = self.drawer.looks.get_mut(&subject)
         {
             look.select.keys = false;
@@ -2186,7 +2188,15 @@ impl Workspace {
         };
         let id = subject.task().unwrap_or_default();
         let links = self.model.brief_links(id).into_iter().flatten().count();
-        serde_json::json!({ "state": state, "artifacts": artifacts, "open": self.model.brief_open(id), "links": links })
+        let suggestion = match self.model.suggestion(id) {
+            Some(summary::Suggestion::Reply(_)) => serde_json::json!({ "kind": "reply" }),
+            Some(summary::Suggestion::Choices(choices, recommended)) => {
+                serde_json::json!({ "kind": "choices", "count": choices.len(), "recommended": recommended })
+            }
+            None => serde_json::Value::Null,
+        };
+        let open = self.model.brief_open(id);
+        serde_json::json!({ "state": state, "artifacts": artifacts, "open": open, "links": links, "suggestion": suggestion })
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
@@ -2752,9 +2762,19 @@ impl Workspace {
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
+        // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
+        let suggestion = subject.task().and_then(|id| Some((id, self.model.suggestion(id)?)));
+        let (placeholder, hint): (gpui::SharedString, &'static str) = match suggestion {
+            Some((_, summary::Suggestion::Reply(text))) => (text.to_string().into(), "⇥ takes the suggestion"),
+            Some((_, summary::Suggestion::Choices(..))) if hint.is_empty() => {
+                (placeholder.into(), "⌥1–3 take a choice")
+            }
+            _ => (placeholder.into(), hint),
+        };
+        let chips = suggestion.and_then(|(id, suggestion)| self.suggestion_chips(id, suggestion, cx));
         let open = chat.transcript.live || self.model.shown_draft_chat().is_some();
-        let field =
-            (open && (!card || chat.deny) && editing.is_none()).then(|| self.render_field_of("talk", placeholder, cx));
+        let field = (open && (!card || chat.deny) && editing.is_none())
+            .then(|| self.render_field_with("talk", placeholder, cx));
         // Stop is the header's, in Done's slot (`talk_header`).
         let button = self.model.composer_button().and_then(|primary| match primary {
             Primary::Stop => None,
@@ -2804,6 +2824,7 @@ impl Workspace {
                 )
             })
             .children(self.queue_rows(chat, cx))
+            .children(chips)
             // The images pasted for the message being written.
             .when(!chat.images.is_empty(), |composer| {
                 composer.child(div().flex().flex_wrap().gap_1().children(self.image_chips(
@@ -2832,6 +2853,40 @@ impl Workspace {
             )
             .children(foot)
             .children(strip)
+    }
+
+    /// The brief's choices over the empty composer, the recommended one lit: a click or ⌥1–3 puts
+    /// that one in the composer, unsent. Model text: drawn only.
+    fn suggestion_chips(&self, id: TaskId, suggestion: summary::Suggestion, cx: &mut Context<Self>) -> Option<Div> {
+        let summary::Suggestion::Choices(choices, recommended) = suggestion else { return None };
+        let chips = choices.iter().enumerate().map(|(n, text)| {
+            let lit = recommended == Some(n);
+            div()
+                .id(("suggest", n))
+                .h(px(theme::CONTROL))
+                .px(px(theme::SPACE_1_5))
+                .min_w_0()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap_1()
+                .rounded(px(theme::RADIUS_SM))
+                .border_1()
+                .border_color(rgb(if lit { theme::PRIMARY } else { theme::BORDER_STRONG }))
+                .bg(rgb(if lit { theme::SELECTED } else { theme::RAISED }))
+                .text_xs()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("⌥{}", n + 1)))
+                .child(div().min_w_0().truncate().child(text.clone()))
+                .child(self.controls.mark(format!("talk:suggest:{n}")))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Take(Some(n)), window, cx)),
+                )
+        });
+        Some(div().flex().flex_wrap().gap_1().children(chips))
     }
 
     /// The messages queued while the agent works, above the composer: "Queued", Send now (all of
