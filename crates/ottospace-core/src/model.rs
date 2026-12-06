@@ -12287,8 +12287,9 @@ impl Model {
         self.leave_visual(effects);
         let target = beside.or(self.focused);
         // What the user picked into a slot that waits: its pane takes it, and the slot ends unless
-        // it is a window of the slot's own app.
-        if let Some(slot) = self.slot_pick.take().filter(|slot| self.by_user && target == Some(*slot)) {
+        // it is a window of the slot's own app. One filled meanwhile waits no more: the pick is stale.
+        let pick = self.slot_pick.take().filter(|slot| self.by_user && target == Some(*slot));
+        if let Some(slot) = pick.filter(|slot| self.pane(*slot).is_some_and(|p| matches!(p.kind, Kind::Slot { .. }))) {
             self.slot_picked(slot, &kind);
         }
         let empty = target.filter(|t| self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
