@@ -17328,15 +17328,17 @@ fn a_terminal_opened_on_home_is_in_a_new_workspace_and_home_holds_none() {
     let second = otto.user_key("cmd-d");
     assert_eq!(workspace_names(&second), ["Workspace 2"]);
     assert_eq!((top_row(&second), pane_ids(&second)), (vec![home(false), book(true, json!([0]))], vec![2]));
-    // A client's close of its last tab: off the row, Home on show, and still listed: only the
-    // user discards a workspace.
+    // A client's close of its last tab: off the row and discarded, no Undo offered (#780), Home on show.
     let closed = otto.call(json!({"cmd": "close_tab"}));
-    assert_eq!((top_row(&closed), pane_ids(&closed), workspace_names(&closed).len()), (vec![home(true)], vec![], 1));
-    assert!(closed["home"].is_object(), "{closed}");
-    // ⌘T on Home: a workspace with one tab of an empty pane; ⌘⌃1 is Home.
+    assert_eq!((top_row(&closed), pane_ids(&closed), workspace_names(&closed).len()), (vec![home(true)], vec![], 0));
+    assert!(closed["home"].is_object() && closed["workbook_offer"].is_null(), "{closed}");
+    // ⌘T on Home: a workspace with one tab of an empty pane, the number free again; ⌘⌃1 is Home.
     let tab = otto.user_key("cmd-t");
     let empty = json!({"leaf": 3});
-    assert_eq!((top_row(&tab).len(), &tab["state"]["layout"], workspace_names(&tab).len()), (2, &empty, 2));
+    assert_eq!(
+        (top_row(&tab).len(), &tab["state"]["layout"], workspace_names(&tab)),
+        (2, &empty, vec!["Workspace 2".to_string()])
+    );
     assert!(tab["home"].is_null(), "a workspace is not Home: {tab}");
     let back = otto.user_key("cmd-ctrl-1");
     assert!(back["home"].is_object() && top_row(&back)[0].1, "{back}");
