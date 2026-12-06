@@ -2397,6 +2397,11 @@ pub enum Action {
     WorktreeDelete {
         path: String,
     },
+    /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
+    WorktreeLock {
+        path: String,
+        lock: bool,
+    },
     /// ⌘⇧R: collapse the drawer into its rail, or open it again (the conversation, else the transcript).
     TalkToggle,
     /// The user's click outside the side overlays and their rails: each closes.
@@ -3258,6 +3263,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoFold { .. }
@@ -3909,6 +3915,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoFold { .. }
@@ -4237,6 +4244,9 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Opened(PaneId),
+    /// A task started now has its conversation in pane `0`: the new-task box grows into it
+    /// (`pane_tabs`, `docs/ai/pane-tabs.md`, "The new task's animation").
+    TaskFill(PaneId),
     Closed(Pane),
     /// Write the clipboard's text the user pasted (`Action::Paste`) to terminal `pane`.
     Paste {
@@ -4439,6 +4449,13 @@ pub enum Effect {
         repo: String,
         path: String,
         force: Option<String>,
+    },
+    /// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of the linked
+    /// worktree at `path`, of the repository at `repo`; then the list read again.
+    LockWorktree {
+        repo: String,
+        path: String,
+        lock: bool,
     },
     /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
     Seal {
@@ -6277,6 +6294,7 @@ impl Model {
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } => Some(repos::DELETE_USERS),
+            Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(Confirm::destroys) => {
                 Some(repos::DELETE_USERS)
             }
@@ -6322,7 +6340,9 @@ impl Model {
                         || matches!(action, Action::TalkToggle | Action::FocusList)
                         // With tabs in panes the chat is a pane: moving one focuses it.
                         || self.features.on(Feature::PaneTabs)
-                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })) =>
+                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })
+                        // Closing its pane takes the keys too (seed 237).
+                        || self.closes_talk_pane(action)) =>
             {
                 Some(spaces::CHAT_TYPING)
             }
@@ -6765,6 +6785,10 @@ impl Model {
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         self.settle_talk_pane(&mut effects);
+        // Its pane may now hide the picture being annotated, which ends the markup (seed 296).
+        if self.annotated().is_some() {
+            self.settle_capture(&mut effects);
+        }
         self.settle_place_box(origin, &mut effects);
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
@@ -7282,6 +7306,7 @@ impl Model {
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
+            Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -13696,6 +13721,7 @@ mod tests {
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
         Action::WorktreeDelete { .. },
+        Action::WorktreeLock { .. },
         Action::LocalDay { .. },
         Action::TalkToggle,
         Action::OverlayDismiss,
@@ -14204,6 +14230,7 @@ mod tests {
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
+            Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
             Action::TalkToggle,
             Action::OverlayDismiss,
@@ -15110,6 +15137,7 @@ mod tests {
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -17275,6 +17303,7 @@ mod tests {
             name: name.into(),
             path: path.into(),
             branch: Some(name.into()),
+            locked: false,
         };
         repos[0].worktrees.push(listed("swift-robin", &path));
         let made = |path: &str, repos: &[Repo]| Action::WorktreeAdded {
@@ -17438,7 +17467,12 @@ mod tests {
     fn a_subagents_worktree_and_a_runner_that_never_moves_move_no_task() {
         let mut repos = branched();
         let sub = "/code/app/.claude/worktrees/agent-a1b2";
-        repos[0].worktrees.push(repos::Worktree { name: "agent-a1b2".into(), path: sub.into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "agent-a1b2".into(),
+            path: sub.into(),
+            branch: None,
+            locked: false,
+        });
         let mut m = one_task_in_app("claude");
         m.update(Action::SetRepos { repos: repos.clone() });
         let effects = agent_in(&mut m, "claude", &format!("{sub}/src"));
@@ -17471,7 +17505,12 @@ mod tests {
         assert!(m.update(Action::Tick { now: 1_000 + MOVE_RETRY_MS }).contains(&Effect::ReadRepos));
         // Listed now: the task works there.
         let mut repos = branched();
-        repos[0].worktrees.push(repos::Worktree { name: "fix-zoom".into(), path: fresh.into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix-zoom".into(),
+            path: fresh.into(),
+            branch: None,
+            locked: false,
+        });
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         assert_eq!(m.task_worktree(1), Some(fresh));
         assert!(!m.update(Action::Tick { now: 1_000 + 2 * MOVE_RETRY_MS }).contains(&Effect::ReadRepos));
@@ -17485,7 +17524,12 @@ mod tests {
         assert_eq!(m.task_worktree(1), Some(fresh));
         // Listed later, by a read for another reason (the user's +): it still follows.
         let mut repos = branched();
-        repos[0].worktrees.push(repos::Worktree { name: "app-9".into(), path: "/code/app-9".into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "app-9".into(),
+            path: "/code/app-9".into(),
+            branch: None,
+            locked: false,
+        });
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         assert_eq!(m.task_worktree(1), Some("/code/app-9"));
     }
@@ -17629,6 +17673,44 @@ mod tests {
         m.tasks.list.retain(|task| task.id != a);
         m.update(Action::Focus { pane: shell.unwrap_or_default() });
         assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Conversation { .. })));
+    }
+
+    #[test]
+    fn with_tabs_in_panes_a_new_task_grows_into_its_conversations_pane_and_only_a_new_one() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetRepos { repos: listed() });
+        term(&mut m);
+        let fills = |effects: &[Effect]| -> Vec<PaneId> {
+            effects.iter().filter_map(|e| if let Effect::TaskFill(id) = e { Some(*id) } else { None }).collect()
+        };
+        // The box's ↵: a task started, its conversation's pane the one it grows into.
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        let effects = m.update(Action::ComposeEnter);
+        let conv = m.talk.as_ref().and_then(|talk| m.talk_pane(&talk.task));
+        assert!(conv.is_some(), "{effects:?}");
+        assert_eq!(fills(&effects), conv.into_iter().collect::<Vec<_>>());
+        // Its pane closed and opened again (⌘⇧R): no new task, nothing grows.
+        m.update(Action::Close { pane: conv });
+        assert!(fills(&m.update(Action::TalkToggle)).is_empty());
+        // A captured task's row: it opens, nothing starts, nothing grows.
+        let a = add_task(&mut m, "a", State::Captured);
+        assert!(fills(&m.update(Action::TaskTalk { id: a })).is_empty());
+        // The flag off: the drawer, none.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        m.update(Action::OpenCompose { text: "another".into() });
+        assert!(fills(&m.update(Action::ComposeEnter)).is_empty());
+        // In a new worktree, its agent started once it is made: it grows at the box's ↵.
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetRepos { repos: branched() });
+        let dirs = repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::OpenCompose { text: "in a worktree".into() });
+        let effects = m.update(Action::ComposeEnter);
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        let conv = m.talk.as_ref().and_then(|talk| m.talk_pane(&talk.task));
+        assert_eq!(fills(&effects), conv.into_iter().collect::<Vec<_>>());
     }
 
     #[test]
@@ -20805,7 +20887,12 @@ mod tests {
     #[test]
     fn a_folder_is_placed_by_its_listed_repository_and_worktree() {
         let mut m = Model::default();
-        let tree = repos::Worktree { name: "app-wt".into(), path: "/tmp/wt/app-wt".into(), branch: Some("fix".into()) };
+        let tree = repos::Worktree {
+            name: "app-wt".into(),
+            path: "/tmp/wt/app-wt".into(),
+            branch: Some("fix".into()),
+            locked: false,
+        };
         let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![tree] };
         m.update(Action::SetRepos { repos: vec![repo] });
         let at = |dir: &str| {
@@ -21974,7 +22061,8 @@ mod tests {
     }
 
     fn listed() -> Vec<Repo> {
-        let worktree = repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let worktree =
+            repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
         vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![worktree] }]
     }
 
@@ -22071,7 +22159,12 @@ mod tests {
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
         // Made: the list as read again, and a terminal there in a workspace named for it.
         let mut repos = listed();
-        repos[0].worktrees.push(repos::Worktree { name: "fix-zoom".into(), path: path.into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix-zoom".into(),
+            path: path.into(),
+            branch: None,
+            locked: false,
+        });
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: path.into(),
@@ -23458,6 +23551,7 @@ mod tests {
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

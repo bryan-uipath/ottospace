@@ -410,6 +410,49 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
 }
 
+/// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the
+/// box growing into it over that, not into the drawer; the box at an empty place's foot too.
+/// Frames only while it plays; none under Reduce Motion.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
+    for (name, features, calm) in [
+        ("task-fill", "pane_tabs", false),
+        ("task-fill-calm", "pane_tabs", true),
+        ("task-fill-place", "pane_tabs,place_box", false),
+    ] {
+        let mut env = vec![("OTTOSPACE_FEATURES", features)];
+        env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
+        let otto = Otto::launch_with(name, &env);
+        // An empty tab's box at its foot (⌘T), else ⌘N's centred over a terminal.
+        match features.contains("place_box") {
+            true => drop(otto.user_key("cmd-t")),
+            false => drop(otto.call(json!({"cmd": "split"}))),
+        }
+        let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
+        let frames = |o: &Otto| counts(o)["task_fill_frames"].as_u64().unwrap_or(0);
+        if !features.contains("place_box") {
+            otto.user_key("cmd-n");
+        }
+        otto.wait_for("the box open", |o| (!o.drawn()["overlays"]["box"].is_null()).then_some(()));
+        assert_eq!(frames(&otto), 0, "nothing plays while it waits");
+        let entered = otto.user_key("f i x enter");
+        let panes = entered["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let conv = panes.iter().find(|p| p["kind"]["type"] == "conversation").map(|p| p["id"].clone());
+        assert_eq!(conv.as_ref(), Some(&entered["state"]["focused"]), "its pane at once: {}", entered["state"]);
+        let grown = otto.wait_for("the grow at rest", |o| {
+            let was = frames(o);
+            std::thread::sleep(Duration::from_millis(300));
+            (frames(o) == was).then_some(was)
+        });
+        match calm {
+            true => assert_eq!(grown, 0, "no frames under Reduce Motion"),
+            false => assert!(grown > 2, "{name}: the grow played: {grown}"),
+        }
+        assert_eq!(counts(&otto)["fly_frames"], 0, "not into the drawer");
+    }
+}
+
 /// Tabs in panes (`pane_tabs`): no drawer rail; the transcript at the left rail's foot, shown over
 /// the panes from it, taking turns with a section.
 #[test]
@@ -1385,8 +1428,8 @@ fn repos_are_listed_and_open_a_terminal_there() {
     let repos = otto.call(json!({"cmd": "repos"}))["state"]["repos"].clone();
     // Each worktree is under its repository, not listed a second time, however it is linked.
     let worktrees = json!([
-        {"name": "app-2", "path": at("app-2"), "branch": "fix/zoom"},
-        {"name": "app-3", "path": at("app-3"), "branch": "feat/map"},
+        {"name": "app-2", "path": at("app-2"), "branch": "fix/zoom", "locked": false},
+        {"name": "app-3", "path": at("app-3"), "branch": "feat/map", "locked": false},
     ]);
     assert_eq!(repos, json!([{"name": "app", "path": at("app"), "branch": "main", "worktrees": worktrees}]));
 
@@ -1985,7 +2028,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 }
 
 /// The user's right click on a linked worktree's row: its menu, Delete worktree…, the question
-/// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said.
+/// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said; a locked one is never asked about, and its menu unlocks or locks it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_one() {
@@ -1995,9 +2038,10 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     let root = root.canonicalize().unwrap();
-    let (clean, dirty) = (root.join("app-clean"), root.join("app-dirty"));
+    let (clean, dirty, locked) = (root.join("app-clean"), root.join("app-dirty"), root.join("app-locked"));
     git(&app, &["worktree", "add", "-q", "-b", "clean", clean.to_str().unwrap()]);
     git(&app, &["worktree", "add", "-q", "-b", "dirty", dirty.to_str().unwrap()]);
+    git(&app, &["worktree", "add", "-q", "-b", "locked", locked.to_str().unwrap()]);
     std::fs::write(dirty.join("notes.md"), "made-up").unwrap();
     let settings = json!({"repos": [root.join("app")], "restore_layout": false}).to_string();
     let home = user_folder("worktree-menu", &settings);
@@ -2110,6 +2154,36 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
     let state = otto.drawn();
     assert!(state["row_menu"].is_null(), "{}", state["row_menu"]);
     assert_eq!(state["notice"], "only the user deletes a worktree", "{}", state["notice"]);
+
+    // Locked while the section is open (another tool's agent): the item says why, choosing it asks nothing.
+    git(&app, &["worktree", "lock", "--reason", "another tool's", locked.to_str().unwrap()]);
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    let item = &state["row_menu"]["items"][0];
+    let why = json!("Locked (git worktree lock): unlock it first");
+    assert_eq!((&item["label"], &item["why"]), (&json!("Delete worktree…"), &why));
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(state["state"]["confirm"].is_null() && locked.exists(), "{}", state["state"]["confirm"]);
+    // Unlock worktree: git unlocks it, Delete offered again; Lock worktree locks it again.
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    let item = &state["row_menu"]["items"][1];
+    assert_eq!(item["item"], "unlock_worktree", "{}", state["row_menu"]);
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    // git runs off the main thread: the list says when it is done.
+    let locked_is = |o: &Otto, want: bool| {
+        let repos = o.call(json!({"cmd": "repos"}))["state"]["repos"].clone();
+        let tree = repos[0]["worktrees"].as_array()?.iter().find(|w| w["path"].as_str() == locked.to_str())?.clone();
+        (tree["locked"] == want).then_some(repos)
+    };
+    otto.wait_for("unlocked", |o| locked_is(o, false));
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    assert_eq!(state["row_menu"]["items"][0]["why"], Value::Null, "{}", state["row_menu"]);
+    let item = &state["row_menu"]["items"][1];
+    assert_eq!(item["item"], "lock_worktree", "{}", state["row_menu"]);
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("locked", |o| locked_is(o, true));
+    let state = right_click(at(row(&otto.drawn(), &locked).unwrap(), 0.3, 0.5));
+    assert_eq!(state["row_menu"]["items"][0]["why"], why, "{}", state["row_menu"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

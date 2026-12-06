@@ -782,7 +782,8 @@ impl Gen<'_> {
         let branch = |g: &mut Self| g.rng.maybe(|rng| rng.pick(&["main", "fix/zoom"]).to_string());
         // A sub-agent's worktree may be listed too.
         let path = |g: &mut Self| if g.rng.one_in(3) { g.name(CWDS) } else { g.name(DIRS) };
-        let worktree = |g: &mut Self| Worktree { name: g.name(REPOS), path: path(g), branch: branch(g) };
+        let worktree =
+            |g: &mut Self| Worktree { name: g.name(REPOS), path: path(g), branch: branch(g), locked: g.rng.one_in(4) };
         let repo = |g: &mut Self| Repo {
             name: g.name(REPOS),
             path: g.name(DIRS),
@@ -2373,6 +2374,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
+    |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -3677,8 +3679,12 @@ fn check(m: &Model) -> Result<(), String> {
         let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
         let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
         ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
-        // And the conversation open has its pane in the tab on show.
-        let open = m.talk.as_ref().filter(|talk| talk.open && !matches!(m.space(), Owner::Home | Owner::Decisions));
+        // And the conversation open has its pane in the tab on show, once no picture is annotated.
+        let annotating = m.annotated().is_some();
+        let open = m
+            .talk
+            .as_ref()
+            .filter(|talk| talk.open && !annotating && !matches!(m.space(), Owner::Home | Owner::Decisions));
         ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
     }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
@@ -6454,6 +6460,16 @@ impl Run {
                     let users = origin == Origin::User;
                     ensure!(users && listen_before.as_ref() == Some(id), "{origin:?}'s {action:?} paused or resumed")
                 }
+                // Grows into a task's conversation just put in a pane: new, or an empty place it filled.
+                Effect::TaskFill(pane) => {
+                    let conv = matches!(
+                        m.pane(*pane).map(|p| &p.kind),
+                        Some(Kind::Conversation { subject: Subject::Task(_) })
+                    );
+                    let held =
+                        kinds_before.iter().any(|(id, kind)| id == pane && matches!(kind, Kind::Conversation { .. }));
+                    ensure!(conv && !held, "{origin:?}'s {action:?} grew into pane {pane}");
+                }
                 Effect::Opened(pane) => {
                     ensure!(m.pane(*pane).is_some(), "pane {pane} was opened and is not there");
                     self.shell.panes.retain(|id| id != pane);
@@ -6969,6 +6985,11 @@ impl Run {
                         && m.removing(path).is_none();
                     ensure!(yes && linked && free && repo != path, "{origin:?}'s {action:?} deleted {path}");
                 }
+                // Only the user locks or unlocks, a listed linked worktree not so already.
+                Effect::LockWorktree { repo, path, lock } => {
+                    let linked = m.linked_worktree(path).is_some_and(|(of, w)| of.path == *repo && w.locked != *lock);
+                    ensure!(user && linked, "{origin:?}'s {action:?} locked {path}: {lock}");
+                }
                 Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());
                     // In the worktrees folder the setting names, whatever the record says.
@@ -7394,7 +7415,8 @@ const BASES: &[(&str, Setup)] = &[
         "tasks",
         &[
             |_| {
-                let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+                let worktree =
+                    Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
                 let app = Repo {
                     name: "app".into(),
                     path: "/code/app".into(),
@@ -8399,6 +8421,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Tabs in panes turned on stacked the open conversation's new pane over the picture being
+/// annotated: annotate mode stayed on, its picture hidden.
+#[test]
+fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
+    replay(&[
+        // After the restore, tabs in panes is off.
+        restore_layout("{\"version\":1,\"selected\":0,\"tabs\":[{\"title\":\"Tab 1\",\"focused\":1,\"layout\":{\"leaf\":1},\"panes\":[{\"id\":1,\"kind\":{\"type\":\"terminal\"}}]}]}", "[]", "\"/code/app\"", false).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
+            .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
 /// next step, even a refused one, opened it.
 #[test]
@@ -8541,6 +8578,102 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
             "skills",
         ])
         .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on while a capture was annotated: the conversation's pane was stacked over the
+/// picture's pane, hiding it. Now the pane waits for the annotation's end.
+#[test]
+fn seed_50_pane_tabs_on_keeps_the_annotated_pane_on_show() {
+    let capture = || Action::CaptureStart {
+        pane: None,
+        draft: "d1".into(),
+        word: "k3f9a2c41b7d".into(),
+        facts: vec![],
+        images: true,
+    };
+    let steps = [
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        capture().sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        capture().sent_by(Origin::User),
+        Action::AnnotateLeave { title: false }.sent_by(Origin::User),
+    ];
+    replay(&steps).unwrap();
+
+    let mut m = Model::default();
+    for sent in &steps[..5] {
+        m.update(sent.clone());
+    }
+    // The annotated pane stays focused and on show, and the capture key takes it again.
+    let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+    assert_eq!((m.focused, shown), (Some(1), vec![1]));
+    let effects = m.update(steps[5].clone());
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Snapshot { pane: 1, .. })), "{effects:?}");
+    // Annotation over, the conversation has its pane.
+    m.update(steps[6].clone());
+    assert!(m.talk_pane(&Subject::Task(1)).is_some());
+}
+
+/// Back to app ended an annotation the chat's pane waited for: the pane was stacked over the app
+/// and parked it, or filled the empty pane beside it and took the focus from the live app.
+#[test]
+fn seed_50_back_to_app_keeps_the_app_live() {
+    for beside in [false, true] {
+        let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
+        let mut steps = vec![
+            Action::TaskAdd {
+                title: "b".into(),
+                priority: 1,
+                state: State::Triaged,
+                tab: None,
+                assign: Assign::default(),
+            }
+            .sent_by(Origin::User),
+            Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        ];
+        if beside {
+            steps.push(Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User));
+        }
+        steps.extend([
+            Action::Enter { pane: 1 }.sent_by(Origin::User),
+            Action::CaptureStart {
+                pane: None,
+                draft: "d1".into(),
+                word: "k3f9a2c41b7d".into(),
+                facts: vec![],
+                images: true,
+            }
+            .sent_by(Origin::User),
+            set_features(&["pane_tabs"]).sent_by(Origin::User),
+            Action::CaptureBack.sent_by(Origin::User),
+        ]);
+        replay(&steps).unwrap();
+
+        let mut m = Model::default();
+        for sent in &steps {
+            m.update(sent.clone());
+        }
+        let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        assert!(shown.contains(&1), "beside {beside}: {shown:?}");
+        assert_eq!((m.live, m.focused), (Some(1), Some(1)), "beside {beside}");
+        assert!(m.talk_pane(&Subject::Task(1)).is_some(), "beside {beside}");
+    }
+}
+
+/// A client closed the pane of the chat the user typed in: it took the keys from the chat.
+#[test]
+fn seed_237_a_client_leaves_the_chats_pane_open() {
+    replay(&[
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::Close { pane: Some(2) }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -9005,7 +9138,12 @@ fn seed_527_heads_read_with_repos_closed_are_not_kept() {
                 name: "app".into(),
                 path: "/code/app".into(),
                 branch: Some("main".into()),
-                worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }],
+                worktrees: vec![Worktree {
+                    name: "app-2".into(),
+                    path: "/code/app-2".into(),
+                    branch: None,
+                    locked: false,
+                }],
             }],
         }
         .sent_by(Origin::User),
@@ -9176,12 +9314,12 @@ fn seed_83240_a_refused_inspector_filter_changes_nothing() {
 #[test]
 fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
     replay(&[
-        Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None }] }] }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false }] }] }.sent_by(Origin::User),
         Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
         Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
-        Action::WorktreeAdded { repo: "relative".into(), path: "/code/app".into(), asked: "/code/app-2".into(), fresh: true, repos: vec![Repo { name: "canvas".into(), path: "relative".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "/code/app".into(), branch: None }] }, Repo { name: "app".into(), path: "/tmp".into(), branch: Some("main".into()), worktrees: vec![] }, Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "canvas".into(), path: "/Users/me/My Notes".into(), branch: None }, Worktree { name: "$#".into(), path: "İ#".into(), branch: Some("fix/zoom".into()) }] }] }.sent_by(Origin::System),
+        Action::WorktreeAdded { repo: "relative".into(), path: "/code/app".into(), asked: "/code/app-2".into(), fresh: true, repos: vec![Repo { name: "canvas".into(), path: "relative".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "/code/app".into(), branch: None, locked: false }] }, Repo { name: "app".into(), path: "/tmp".into(), branch: Some("main".into()), worktrees: vec![] }, Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "canvas".into(), path: "/Users/me/My Notes".into(), branch: None, locked: false }, Worktree { name: "$#".into(), path: "İ#".into(), branch: Some("fix/zoom".into()), locked: false }] }] }.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -9254,7 +9392,7 @@ fn dismissing_a_closed_workspaces_offer_closes_no_pane_itself() {
 /// rule took only a joined workspace as sharing its repository (seed 1664).
 #[test]
 fn a_task_that_makes_a_workspace_its_own_shares_its_default() {
-    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo { name: "app".into(), path: "".into(), branch: None, worktrees: vec![tree("$", "/code/app-2")] };
     replay(&[
         Action::WorktreeAdded {
@@ -10219,7 +10357,7 @@ fn seed_356_a_task_that_takes_over_a_workspace_works_in_its_default() {
                 name: "2048".into(),
                 path: "ß.İ".into(),
                 branch: None,
-                worktrees: vec![Worktree { name: "canvas".into(), path: "/tmp".into(), branch: None }],
+                worktrees: vec![Worktree { name: "canvas".into(), path: "/tmp".into(), branch: None, locked: false }],
             }],
         }
         .sent_by(Origin::Socket),
@@ -10395,6 +10533,7 @@ fn seed_977_no_pane_is_dropped_into_a_closing_workspace() {
         name: name.into(),
         path: path.into(),
         branch: branch.map(Into::into),
+        locked: false,
     };
     let repos = vec![
         Repo {
@@ -10500,7 +10639,7 @@ fn seed_4049_no_pane_is_dropped_out_of_a_closing_workspace() {
         branch: Some("main".into()),
         worktrees,
     };
-    let wt = Worktree { name: "canvas".into(), path: "@z".into(), branch: Some("fix/zoom".into()) };
+    let wt = Worktree { name: "canvas".into(), path: "@z".into(), branch: Some("fix/zoom".into()), locked: false };
     let repos = vec![repo("Ottospace", "/code/canvas", vec![]), repo("Ottospace", "İ>y", vec![wt])];
     replay(&[
         Action::Open { kind: app(1, "w1"), axis: Axis::Right, beside: None }.into(),
@@ -10631,8 +10770,12 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
         sub_files: Vec::new(),
     };
     let work = r#"{"runner":"claude","session":"s2","clock":{"ms":0,"last":1,"day":6001,"day_ms":0},"tokens":[],"context":null,"window":null}"#;
-    let worktree =
-        |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: Some("main".into()) };
+    let worktree = |name: &str, path: &str| Worktree {
+        name: name.into(),
+        path: path.into(),
+        branch: Some("main".into()),
+        locked: false,
+    };
     let repo = Repo {
         name: "".into(),
         path: "/tmp".into(),
@@ -10655,7 +10798,8 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
 #[test]
 fn seed_28003_a_stray_tab_goes_to_a_bound_workspaces_task() {
     let task = r#"[{"id":7,"title":"fix","state":"parked","priority":0,"snoozed_until":null,"dismissed":false,"project":null,"repo":null,"agent":null,"paths":[],"resolved":[],"skills":[],"created":null,"session":null,"title_generated":false,"materials":[],"refs":[]}]"#;
-    let worktree = Worktree { name: "canvas".into(), path: "/code/canvas".into(), branch: Some("main".into()) };
+    let worktree =
+        Worktree { name: "canvas".into(), path: "/code/canvas".into(), branch: Some("main".into()), locked: false };
     let repo =
         Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![worktree] };
     replay(&[
@@ -11022,8 +11166,13 @@ fn seed_47160_a_delete_question_is_about_its_worktree() {
                     path: "/tmp".into(),
                     branch: Some("fix/zoom".into()),
                     worktrees: vec![
-                        Worktree { name: "My Project".into(), path: "/Users/me/My Notes".into(), branch: None },
-                        Worktree { name: "2048".into(), path: "/code/app-2".into(), branch: None },
+                        Worktree {
+                            name: "My Project".into(),
+                            path: "/Users/me/My Notes".into(),
+                            branch: None,
+                            locked: false,
+                        },
+                        Worktree { name: "2048".into(), path: "/code/app-2".into(), branch: None, locked: false },
                     ],
                 },
                 Repo {
@@ -11034,6 +11183,7 @@ fn seed_47160_a_delete_question_is_about_its_worktree() {
                         name: "My Project".into(),
                         path: "".into(),
                         branch: Some("main".into()),
+                        locked: false,
                     }],
                 },
             ],
@@ -11063,7 +11213,12 @@ fn seed_42535_a_drafts_task_starts_where_the_user_is() {
                 name: "canvas".into(),
                 path: notes(),
                 branch: None,
-                worktrees: vec![Worktree { name: "Ottospace".into(), path: "/pp1/p".into(), branch: None }],
+                worktrees: vec![Worktree {
+                    name: "Ottospace".into(),
+                    path: "/pp1/p".into(),
+                    branch: None,
+                    locked: false,
+                }],
             }],
         }
         .sent_by(Origin::System),
@@ -11123,7 +11278,7 @@ fn seed_2522_a_read_of_sessions_writes_a_hide_that_is_over() {
 /// Go to's ↵ on a checkout: its Repos row's click selects the space made for it.
 #[test]
 fn seed_240_go_tos_choice_selects_the_places_tab() {
-    let worktree = Worktree { name: "My Project".into(), path: "/code/app-2".into(), branch: None };
+    let worktree = Worktree { name: "My Project".into(), path: "/code/app-2".into(), branch: None, locked: false };
     let repos =
         vec![Repo { name: "canvas".into(), path: "/code/app-2".into(), branch: None, worktrees: vec![worktree] }];
     replay(&[
@@ -11145,8 +11300,12 @@ mod done_worktree_races {
     const WT: &str = "/home/.ottospace/worktrees/app/swift-robin";
 
     fn app(trees: &[&str]) -> Vec<crate::repos::Repo> {
-        let tree =
-            |p: &&str| Worktree { name: "swift-robin".into(), path: p.to_string(), branch: Some("swift-robin".into()) };
+        let tree = |p: &&str| Worktree {
+            name: "swift-robin".into(),
+            path: p.to_string(),
+            branch: Some("swift-robin".into()),
+            locked: false,
+        };
         let worktrees = trees.iter().map(tree).collect();
         vec![crate::repos::Repo {
             name: "app".into(),
@@ -11241,6 +11400,7 @@ fn seed_2900_a_click_on_an_explorer_in_a_hidden_tab_does_nothing() {
                     name: "My Project".into(),
                     path: "/code/app/.claude/worktrees/agent-x".into(),
                     branch: None,
+                    locked: false,
                 }],
             }],
         }
