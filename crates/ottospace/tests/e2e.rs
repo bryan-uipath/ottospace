@@ -14077,8 +14077,9 @@ fn row_fixtures(repo: &Path) -> Vec<(&'static str, String)> {
 }
 
 /// Each call's row shows what ran (a command, a path, a pattern, a host, a query, a subtask),
-/// and what the CLI said besides is a row; the state has their shapes, never their words. The
-/// user's click opens a command's row, and again closes it; its sneak label opens it too.
+/// and what the CLI said besides is a row; the state has their shapes, never their words. A run of
+/// calls is one group, closed; the user's click or its sneak label opens it. The user's click opens
+/// a command's row, and again closes it; its sneak label opens it too.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
@@ -14160,6 +14161,42 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     {
         assert!(!said.contains(word), "{word}: {said}");
     }
+    // Each run of calls is one group, closed: its head drawn, none of its rows.
+    let groups = |o: &Otto| chat(o)["transcript"]["groups"].as_array().cloned().unwrap_or_default();
+    let shut = groups(&otto);
+    assert!(!shut.is_empty(), "{ended}");
+    assert!(shut.iter().all(|g| g["expanded"] == false && g["calls"].as_u64() >= Some(2)), "{ended}");
+    let drawn = |o: &Otto, kind: &str| -> Vec<(String, [f64; 4])> {
+        let mut ids: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with(kind)).collect();
+        ids.sort_by_key(|(id, _)| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()));
+        ids
+    };
+    let heads = drawn(&otto, "chat-group:1:");
+    assert_eq!(heads.len(), shut.len(), "{heads:?}");
+    let rows_shut = drawn(&otto, "chat-row:1:").len();
+    // The user's click opens the last, its rows drawn; another closes it; its sneak label opens it.
+    let (last_head, last) = (&heads[heads.len() - 1].0, shut.len() - 1);
+    otto.user_click(at(otto.control(last_head), 0.5, 0.5));
+    assert_eq!(groups(&otto)[last]["expanded"], true);
+    assert!(drawn(&otto, "chat-row:1:").len() >= rows_shut + 2, "its rows drawn");
+    // Opened, the view follows the latest: back up to its head.
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    for _ in 0..40 {
+        if otto.control_opt(last_head).is_some() {
+            break;
+        }
+        otto.wheel([body[0] + body[2] / 2., body[1] + body[3] / 2.], 5., false);
+    }
+    otto.user_click(at(otto.control(last_head), 0.5, 0.5));
+    assert_eq!(groups(&otto)[last]["expanded"], false);
+    assert_eq!(drawn(&otto, "chat-row:1:").len(), rows_shut);
+    for (id, _) in &heads {
+        sneak_to(&otto, id);
+    }
+    assert!(groups(&otto).iter().all(|g| g["expanded"] == true), "{:?}", groups(&otto));
+    if otto.control_opt("talk:chat-latest").is_some() {
+        otto.user_click(at(otto.control("talk:chat-latest"), 0.5, 0.5));
+    }
     // The user's click opens the command's row; another closes it.
     let rows = otto.controls();
     let row = |rows: &[(String, [f64; 4])]| {
@@ -14192,6 +14229,55 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     };
     sneak_to(&otto, &id(otto.controls()));
     assert_eq!(bash(&otto)["expanded"], true);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A call's row the user opened stays open when the next call makes it a group: the group opens
+/// with it, by the user's act, not by itself.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_row_the_user_opened_keeps_its_group_open_when_the_next_call_comes() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let call = |id: &str, name: &str, input: Value| {
+        let block = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": name, "input": input});
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let result = |id: &str| {
+        let block =
+            json!({"type": "tool_result", "tool_use_id": format!("toolu_{id}"), "content": "ok", "is_error": false});
+        format!(r#"{{"type":"user",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    let turn = [
+        init.to_string(),
+        call("a", "Bash", json!({"command": "ls", "description": "List made-up files"})),
+        result("a"),
+        r#"{"_sleep":6}"#.into(),
+        call("b", "Bash", json!({"command": "pwd", "description": "Say where"})),
+        result("b"),
+        r#"{"type":"result","subtype":"success","is_error":false}"#.to_string(),
+    ];
+    let (root, _record, env) = native_setup("row-group", &[("turn1.jsonl", turn.join("\n"))], &[]);
+    let otto = launch_env("row-group", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "look around >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+    otto.start_task(1);
+    // One call: a row of its own, which the user opens.
+    let row = otto.wait_for("the first call's row", |o| {
+        o.controls().into_iter().find(|(id, _)| id.starts_with("chat-row:1:")).map(|(id, _)| id)
+    });
+    assert_eq!(chat(&otto)["groups"], json!([]));
+    otto.user_click(at(otto.control(&row), 0.5, 0.5));
+    let first = |o: &Otto| chat(o)["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "tool").cloned();
+    assert_eq!(first(&otto).map(|e| e["expanded"].clone()), Some(json!(true)));
+    // The next call makes the two a group: open, its first row still open and drawn.
+    let group = otto.wait_for("the group", |o| chat(o)["groups"].as_array().and_then(|g| g.first().cloned()));
+    assert_eq!((&group["calls"], &group["expanded"]), (&json!(2), &json!(true)), "{group}");
+    assert_eq!(first(&otto).map(|e| e["expanded"].clone()), Some(json!(true)));
+    assert!(otto.control_opt(&row).is_some(), "its row still drawn");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21365,8 +21451,13 @@ fn a_face_opens_its_sub_agents_own_calls_and_esc_goes_back() {
     otto.start_task(1);
     let dial = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["dial"].clone();
     let rows = |o: &Otto| o.controls().iter().filter(|(id, _)| id.starts_with("chat-row:")).count();
+    // All ten calls, one group: its head drawn, closed.
+    let grouped = |o: &Otto| {
+        let groups = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["groups"].clone();
+        groups[0]["entries"] == 10 && o.controls().iter().any(|(id, _)| id.starts_with("chat-group:")) && rows(o) == 0
+    };
     otto.wait_for("five running, their calls", |o| {
-        (dial(o)["faces"] == 3 && dial(o)["faces_more"] == 2 && rows(o) == 10).then_some(())
+        (dial(o)["faces"] == 3 && dial(o)["faces_more"] == 2 && grouped(o)).then_some(())
     });
     // A client's click opens nothing; the user's shows that sub-agent's one call.
     otto.click(at(otto.control("talk:face:0"), 0.5, 0.5), 1);
@@ -21377,7 +21468,7 @@ fn a_face_opens_its_sub_agents_own_calls_and_esc_goes_back() {
     otto.control("talk:talk-back");
     assert!(otto.control_opt("talk:talk-snooze").is_none(), "no actions in a sub-agent's view");
     otto.user_key("escape");
-    otto.wait_for("back", |o| (dial(o)["drilled"] == 0 && rows(o) == 10).then_some(()));
+    otto.wait_for("back", |o| (dial(o)["drilled"] == 0 && grouped(o)).then_some(()));
     // "+2": the list of all five; a row drills in as a face does.
     otto.user_click(at(otto.control("talk:faces-more"), 0.5, 0.5));
     assert_eq!(dial(&otto)["switcher"], true);

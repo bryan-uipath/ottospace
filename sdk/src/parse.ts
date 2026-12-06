@@ -1478,6 +1478,17 @@ function nativeChat(value: unknown, at: string): NativeChat {
     const e = fields(value, at);
     return { ...e, kind: str(e.kind, `${at}.kind`) };
   };
+  const group = (value: unknown, at: string) => {
+    const g = fields(value, at);
+    return {
+      at: num(g.at, `${at}.at`),
+      entries: num(g.entries, `${at}.entries`),
+      calls: num(g.calls, `${at}.calls`),
+      running: num(g.running, `${at}.running`),
+      failed: num(g.failed, `${at}.failed`),
+      expanded: bool(g.expanded, `${at}.expanded`),
+    };
+  };
   const form = (value: unknown, at: string) => {
     const f = fields(value, at);
     const question = (value: unknown, at: string) => {
@@ -1523,6 +1534,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     native: bool(o.native, `${at}.native`),
     transcript: {
       entries: list(entry)(t.entries, `${at}.transcript.entries`),
+      groups: list(group)(t.groups, `${at}.transcript.groups`),
       dropped: num(t.dropped, `${at}.transcript.dropped`),
       cards: list(card)(t.cards, `${at}.transcript.cards`),
       turn: orNull(str)(t.turn, `${at}.transcript.turn`),
