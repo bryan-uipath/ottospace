@@ -9289,9 +9289,9 @@ impl Workspace {
                         if temporary { name.text_color(rgb(theme::MUTED)).italic() } else { name }
                     }
                 }))
-                .children(context.take().filter(|_| on))
+                .children(on.then(|| context.take()).flatten())
                 .when(on && header, |d| d.child(div().flex_1()))
-                .children(pr.take().filter(|_| on))
+                .children(on.then(|| pr.take()).flatten())
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9460,11 +9460,13 @@ impl Workspace {
     /// The header's context (`pane_tabs`): after the title, the workspace's checkout, repository ›
     /// worktree, quiet, whole on hover; at the right, its pull request. None outside a listed checkout.
     fn header_where(&self, of: &Owner, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
+        // A task's: its conversation's checkout (`chat_checkout`), as its pane's header says.
         let checkout = match of {
-            Owner::Task { id } => self.model.task_worktree(*id),
-            other => self.model.space_worktree(other),
+            Owner::Task { id } => self.chat_checkout(&ottospace_core::talk::Subject::Task(*id)),
+            other => self.model.space_worktree(other).map(String::from),
         };
         let Some(checkout) = checkout else { return (None, None) };
+        let checkout = checkout.as_str();
         let place = self.model.where_at(checkout, None);
         let tip: SharedString = place.full.clone().into();
         let sep = |c: &'static str| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child(c);
