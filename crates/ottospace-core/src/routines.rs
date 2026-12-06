@@ -1143,6 +1143,10 @@ mod tests {
         let effects = m.update(Action::RoutineReport { name: "made-up-ci".into() });
         assert!(!effects.iter().any(|e| matches!(e, Effect::OpenReport { .. })), "{effects:?}");
         assert_eq!((m.focused, m.panes.len()), (pane, before + 2));
+        // ▤ from the list over its own page: the page takes the keyboard back.
+        m.list = Some(0);
+        m.update(Action::RoutineReport { name: "made-up-ci".into() });
+        assert_eq!((m.focused, m.list), (pane, None));
         // Only the user's ▤ opens one.
         assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
     }

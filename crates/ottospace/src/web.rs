@@ -468,7 +468,7 @@ mod cef_pages {
                 target_url: Option<&CefString>,
                 _target_frame_name: Option<&CefString>,
                 target_disposition: WindowOpenDisposition,
-                _user_gesture: ::std::os::raw::c_int,
+                user_gesture: ::std::os::raw::c_int,
                 _popup_features: Option<&PopupFeatures>,
                 _window_info: Option<&mut WindowInfo>,
                 _client: Option<&mut Option<Client>>,
@@ -482,9 +482,10 @@ mod cef_pages {
                 }
                 let url = target_url.map(|url| url.to_string()).unwrap_or_default();
                 let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
-                // A page of ours loads nothing more: its links open in the browser.
+                // A page of ours loads nothing more: its links open in the browser, on a click only
+                // (a script's `window.open` carries nothing out).
                 if self.local {
-                    if web {
+                    if web && user_gesture != 0 {
                         drop(ottospace_mac::meeting::open_url(&url));
                     }
                     return 1;

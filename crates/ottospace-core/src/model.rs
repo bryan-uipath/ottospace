@@ -3542,7 +3542,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineReport { .. }
-| Action::PageOpen { .. }
+            | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -3651,7 +3651,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
             | Action::RoutineReport { .. }
-| Action::PageOpen { .. }
+            | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
@@ -9317,11 +9317,15 @@ impl Model {
                     self.talk_to(Subject::Task(id), false, effects);
                 }
             }
+            Action::PageOpen { page } => self.page_open(page, effects),
             // A done run's too: reading its report takes nothing up again.
             // A viewer of it in the focused tab already: focused, not a second one.
-            Action::PageOpen { page } => self.page_open(page, effects),
             Action::RoutineReport { name } => match self.routine_report(&name) {
                 Some((task, report)) => match self.report_viewer(task, report) {
+                    // Its page takes the keyboard from the list, as when it opened.
+                    Some(_) if report == crate::routines::Report::Html => {
+                        self.page_open(web::Page::Report { task }, effects)
+                    }
                     Some(id) => self.focus(id, effects),
                     None => effects.push(Effect::OpenReport { task, report }),
                 },
