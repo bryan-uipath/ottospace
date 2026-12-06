@@ -190,7 +190,7 @@ Known gaps, none blocking:
 | Rule | As built |
 |---|---|
 | Found | With the verdict (`RoutineVerdictRead`), the shell looks for `report.html`, then `report.md`, in the run's folder: a plain file with something in it, no link (`routines::report_found`), and answers it in `RoutineVerdict { report }`. Kept on the task (`Task::report`); the state's `routines_bar.rows[].run.report` |
-| Opened | The row's ▤ (sneak label `routine-report:<row>`) while its latest run has one: `Action::RoutineReport { name }` (the user's alone), done or not, takes nothing up again; `Effect::OpenReport`, its path checked again. Markdown: a viewer beside the focused pane (`OpenFile`, as the user's). HTML: the browser (`open_file`); a test run opens none and counts it (`counts.report_opens`) |
+| Opened | The row's ▤ (sneak label `routine-report:<row>`) while a run of it has one: `Action::RoutineReport { name }` (the user's alone) opens the latest run's that wrote one (`Model::routine_report`: a run at work hides none), done or not, taking nothing up again; `Effect::OpenReport`, its path checked again. Markdown: a viewer beside the focused pane, the same one again on the next ▤ (`OpenFile` with `reuse`, as the user's). HTML: the default browser, not the app for `.html` files (`open_in_browser`); a test run opens none and counts it (`counts.report_opens`) |
 
 ### Next: slice 4b-2, alerts
 

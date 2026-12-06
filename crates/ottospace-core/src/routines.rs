@@ -1080,6 +1080,25 @@ mod tests {
         m.tasks.set_state(id, State::Done);
         assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
         assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::Done));
+        // A later run at work, with none yet: the last report still opens.
+        let later = m.tasks.add("ci".into(), 3, State::Running);
+        m.tasks.set_routine(later, "ci");
+        assert_eq!(m.routine_last("ci").map(|t| t.id), Some(later));
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Html }]);
+        // Markdown, its viewer open in the tab: focused again, none opened.
+        m.tasks.set_state(id, State::NeedsYou);
+        m.update(
+            Action::RoutineVerdict { task: id, text: None, report: Some(Report::Markdown) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Markdown }]);
+        let folder = m.tasks.get(id).map(run_folder).unwrap_or_default();
+        let path = format!("/home/runs/{folder}/report.md");
+        m.update(Action::OpenFile { path, axis: crate::layout::Axis::Right, beside: None, reuse: true, at: None });
+        let viewer = m.focused;
+        m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
+        assert_ne!(m.focused, viewer);
+        assert!(!m.update(ask.clone()).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
+        assert_eq!(m.focused, viewer);
         // Only the user asks.
         assert_eq!(m.refusal(&ask, Origin::Socket), Some(USERS_ALONE));
     }

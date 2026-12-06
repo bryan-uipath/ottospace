@@ -2748,7 +2748,7 @@ impl Workspace {
                             path,
                             axis: Axis::Right,
                             beside: None,
-                            reuse: false,
+                            reuse: true,
                             at: None,
                         }),
                         (Some(_), ottospace_core::routines::Report::Html)
@@ -2757,7 +2757,7 @@ impl Workspace {
                             self.report_opens += 1
                         }
                         (Some(path), ottospace_core::routines::Report::Html) => {
-                            drop(ottospace_mac::meeting::open_file(&path))
+                            drop(ottospace_mac::meeting::open_in_browser(&path))
                         }
                         (None, _) => self.error = Some("the run's report is gone".into()),
                     }

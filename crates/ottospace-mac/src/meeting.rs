@@ -183,9 +183,17 @@ pub fn open_url(url: &str) -> bool {
     NSURL::URLWithString(&NSString::from_str(url)).is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
 }
 
-/// Opens the file at `path` with the app that handles its kind (the browser for an HTML file).
-pub fn open_file(path: &str) -> bool {
-    NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)))
+/// Opens the file at `path` in the default browser: the app for web links, not for its kind
+/// (`.html` may open in an editor).
+pub fn open_in_browser(path: &str) -> bool {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let web = NSURL::URLWithString(&NSString::from_str("https://example.com"));
+    let Some(browser) = web.and_then(|web| workspace.URLForApplicationToOpenURL(&web)) else { return false };
+    let file = NSURL::fileURLWithPath(&NSString::from_str(path));
+    let config = objc2_app_kit::NSWorkspaceOpenConfiguration::new();
+    let urls = objc2_foundation::NSArray::from_retained_slice(&[file]);
+    workspace.openURLs_withApplicationAtURL_configuration_completionHandler(&urls, &browser, &config, None);
+    true
 }
 
 #[cfg(test)]

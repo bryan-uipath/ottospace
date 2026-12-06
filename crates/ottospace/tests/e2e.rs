@@ -23621,8 +23621,14 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     ];
     let otto = Otto::launch_with("routine-verdict", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
+    // The section on show: `section` toggles it, so only while the sidebar is closed.
+    let show = || {
+        if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
+            otto.call(json!({"cmd": "section", "section": "routines"}));
+        }
+    };
     let run_now = |n: usize| {
-        otto.call(json!({"cmd": "section", "section": "routines"}));
+        show();
         // The same rect twice: the sidebar sliding in moves what it holds.
         let last = std::cell::Cell::new(None);
         let play = otto.wait_for("▶ at rest", |o| {
@@ -23656,7 +23662,7 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     // Its Markdown report, done or not: ▤ opens it in a viewer.
     assert_eq!(row["run"]["report"], "markdown", "{row}");
     let open_report = || {
-        otto.call(json!({"cmd": "section", "section": "routines"}));
+        show();
         // The same rect twice, as ▶'s: the sidebar sliding in moves it.
         let last = std::cell::Cell::new(None);
         let report = otto.wait_for("▤ at rest", |o| {
@@ -23676,6 +23682,14 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
         viewed.canonicalize().is_ok_and(|path| path.starts_with(&runs) && path.ends_with("report.md")),
         "{viewed:?}"
     );
+    // ▤ again, by its sneak label: the same viewer, no second one.
+    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map_or(0, Vec::len);
+    let before = panes(&otto);
+    show();
+    otto.wait_for("▤ drawn", |o| o.control_opt("routine-report:0"));
+    let (_, labels) = sneak(&otto);
+    otto.user_key(&letters(&labels["routine-report:0"]));
+    otto.wait_for("the same viewer", |o| (panes(o) == before).then_some(()));
 
     // `critical`: the next run needs the user, at P2.
     std::fs::write(&verdict, r#"{"level":"critical","summary":"Made-up red. Since 9:00."}"#).unwrap();

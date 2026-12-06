@@ -2492,8 +2492,8 @@ pub enum Action {
     RoutineOpen {
         name: String,
     },
-    /// Open the report the routine `name`'s latest run wrote (`Task::report`), done or not. Only
-    /// the user's.
+    /// Open the report the routine `name`'s latest run that wrote one wrote (`Task::report`), done
+    /// or not. Only the user's.
     RoutineReport {
         name: String,
     },
@@ -9299,11 +9299,14 @@ impl Model {
                 }
             }
             // A done run's too: reading its report takes nothing up again.
-            Action::RoutineReport { name } => {
-                if let Some((task, report)) = self.routine_last(&name).and_then(|t| Some((t.id, t.report?))) {
-                    effects.push(Effect::OpenReport { task, report });
-                }
-            }
+            // A viewer of it in the focused tab already: focused, not a second one.
+            Action::RoutineReport { name } => match self.routine_report(&name) {
+                Some((task, report)) => match self.report_viewer(task, report) {
+                    Some(id) => self.focus(id, effects),
+                    None => effects.push(Effect::OpenReport { task, report }),
+                },
+                None => {}
+            },
             Action::SetCalendar { on, notify, links_only, hide_free, colors } => {
                 (self.calendar.on, self.calendar.notify, self.calendar.links_only) = (on, notify, links_only);
                 self.calendar.options(hide_free, colors);
@@ -10950,6 +10953,21 @@ impl Model {
     /// The routine `name`'s latest run: its newest task.
     pub fn routine_last(&self, name: &str) -> Option<&Task> {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
+    }
+
+    /// The routine `name`'s latest run that wrote a report, and which: one at work hides none.
+    pub fn routine_report(&self, name: &str) -> Option<(TaskId, crate::routines::Report)> {
+        let runs = self.tasks.list.iter().filter(|task| routine_of(task, name));
+        runs.filter_map(|task| Some((task.id, task.report?))).max_by_key(|(id, _)| *id)
+    }
+
+    /// A viewer in the focused tab of run `task`'s Markdown report (`<runs>/<run_folder>/report.md`).
+    fn report_viewer(&self, task: TaskId, report: crate::routines::Report) -> Option<PaneId> {
+        let run = self.tasks.get(task).filter(|_| report == crate::routines::Report::Markdown)?;
+        let file = format!("/{}/report.md", crate::routines::run_folder(run));
+        let tab = self.tab_of(self.focused?)?;
+        let shows = |pane: &&Pane| matches!(&pane.kind, Kind::File { path } if path.ends_with(&file));
+        self.panes.iter().filter(shows).map(|pane| pane.id).find(|id| self.tab_of(*id) == Some(tab))
     }
 
     /// The routine `name`'s latest run, as its row says it.

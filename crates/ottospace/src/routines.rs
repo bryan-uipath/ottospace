@@ -217,8 +217,8 @@ impl Workspace {
                             let act = if at_work { Action::RoutineStop { name } } else { Action::RoutineRun { name } };
                             this.dispatch(act, this.input, window, cx);
                         }));
-                    // ▤ opens its last run's report: Markdown beside, HTML in the browser.
-                    let report = last.is_some_and(|run| run.report.is_some()).then(|| {
+                    // ▤ opens its last report: Markdown beside, HTML in the browser.
+                    let report = self.model.routine_report(&routine.name).is_some().then(|| {
                         let name = routine.name.clone();
                         div()
                             .id(("routine-report", at))
