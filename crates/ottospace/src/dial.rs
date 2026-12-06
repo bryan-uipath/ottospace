@@ -239,7 +239,9 @@ impl Workspace {
     /// row): the badge and its widest state word (`Needs you`), the same for every label, so the
     /// spaces never move for a call (a longer label is cut to it, `agent_chip`).
     pub(crate) fn chip_reserve(&self, window: &Window) -> f32 {
-        if self.model.space_tabs(self.model.space()).len() > 1 || self.model.agent_chip().is_none() {
+        // Tabs in panes: none; the header's badge is the chip (its click opens the conversation).
+        let header = self.on(ottospace_core::features::Feature::PaneTabs);
+        if header || self.model.space_tabs(self.model.space()).len() > 1 || self.model.agent_chip().is_none() {
             return 0.;
         }
         let words = [Pulse::Running, Pulse::NeedsYou, Pulse::Idle, Pulse::Ended, Pulse::Error];

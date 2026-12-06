@@ -200,7 +200,7 @@ impl Workspace {
                         model.as_deref(),
                         resumed(
                             task.is_some(),
-                            task.and_then(|id| self.model.task_instructions(id)),
+                            task.and_then(|id| self.model.task_instructions(id)).as_deref(),
                             *runner,
                             server.as_ref(),
                         ),
@@ -242,7 +242,9 @@ impl Workspace {
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
     /// run, the routines folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
-        let routine = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.routine.is_some());
+        // A run, or a routine's draft: both work in the routines folder.
+        let task = task.and_then(|id| self.model.tasks.get(id));
+        let routine = task.is_some_and(|task| task.routine.is_some() || task.routine_draft);
         let routines = crate::config::routines_dir().and_then(|routines| std::fs::canonicalize(routines).ok());
         let real = std::fs::canonicalize(dir).ok();
         match (routine, routines, real) {

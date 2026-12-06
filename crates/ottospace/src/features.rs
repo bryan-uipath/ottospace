@@ -56,7 +56,7 @@ impl Workspace {
 
     fn set_features(&mut self, features: Features, cx: &mut App) {
         let effects = self.model.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        // The flag off: each accessibility mode ottospace turned on goes off now.
+        // The flag on or off: each accessibility mode ottospace has a reason for is checked, or goes off.
         self.ax_mode_effects(&effects);
         cx.set_menus(menus::app_menus(&self.model.features));
     }

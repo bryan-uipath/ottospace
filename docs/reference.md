@@ -212,7 +212,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| 💬 (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken |
+| Comment button (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
@@ -1195,7 +1195,10 @@ with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing)
 (⌘T's) is that tab's empty state: all its rows, and ⌘D or ⌘⇧D puts a terminal in it. A pane smaller than 240 × 160 points shows its row without the lattice. A
 click in an empty pane focuses it. What differs, on purpose: Home has its heading, its tasks and
 its legend; a pane a mark could not fill says why first (and Open *app*, for an app's pane); a
-slot that waits says what for; an app's replaced window offers the new one.
+slot that waits says what for; an app's replaced window offers the new one. A workspace whose task's
+conversation you closed (⌘W) offers it, in New task's place: Reopen conversation (⌘⇧R). With tabs in panes, a
+task's workspace emptied by your close stays on show while its task is pending (not done, snoozed
+or held).
 
 With `place_box`, an empty tab (or ⌘T's empty pane alone in it) keeps the new-task box at its foot
 instead of the New task row, and its city fits above it. Your own arrival there (⌘T, a tab's last
@@ -1660,7 +1663,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
-| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (💬), and file it as a task |
+| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Experimental | off | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
@@ -1744,6 +1747,15 @@ name) and when it fires next: `in 3h` for a cron, in local time; `event every 30
 `bypassPermissions`. Hover a row for its trigger, model, permissions and file. A file that did not
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
+
+**New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
+new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
+9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
+routines folder (a `>repo` or folder in the line: there), and its instructions say how (the
+frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the
+routine's, and to ask you when the schedule or the check is unclear). It never arms or runs it: the
+new row is unarmed until your ○. Its conversation's `ottospace context` lists `Routine`. Only you
+open one; a client's + opens nothing.
 
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.

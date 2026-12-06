@@ -576,6 +576,8 @@ export interface Task {
   colour?: number;
   /** The routine it is a run of, by name. Absent: no routine's. */
   routine?: string;
+  /** Filed from a new routine's line (the Routines section's +): its agent writes the file. Absent: false. */
+  routine_draft?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -1887,6 +1889,8 @@ export interface AgentMode {
 export interface Comment {
   outline: { window: number; frame: Frame; role: string } | null;
   reading: boolean;
+  /** The window under the pointer is of an app building its full accessibility tree. */
+  building: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
@@ -1904,7 +1908,7 @@ export interface AxModeApp {
   /** ottospace's write filled the tree: it grew within the settle time. */
   filled: boolean;
   /** Why it is on: the user's sneak mode on one of its panes. */
-  reasons: "sneak"[];
+  reasons: ("sneak" | "comment")[];
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */
@@ -2555,6 +2559,8 @@ export interface Snapshot {
   compose_centred: boolean;
   /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
   compose_placed: boolean;
+  /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
+  compose_routine: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */

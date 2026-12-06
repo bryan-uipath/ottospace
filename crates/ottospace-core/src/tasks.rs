@@ -450,6 +450,9 @@ pub struct Task {
     /// The routine it is a run of, by name (`Model::routine_run`). None: no routine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
+    /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routine_draft: bool,
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
@@ -875,11 +878,19 @@ impl Tasks {
             work: Vec::new(),
             colour: Some(colour_for(&self.list)),
             routine: None,
+            routine_draft: false,
             verdict: None,
             report: None,
             extra: Default::default(),
         });
         self.next_id
+    }
+
+    /// Filed from the box's routine line: its agent writes a routine's file.
+    pub fn set_routine_draft(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.routine_draft = true;
+        }
     }
 
     /// Makes it a run of the routine `name`.
@@ -1402,6 +1413,7 @@ mod tests {
             work: Vec::new(),
             colour: None,
             routine: None,
+            routine_draft: false,
             verdict: None,
             report: None,
             extra: Default::default(),

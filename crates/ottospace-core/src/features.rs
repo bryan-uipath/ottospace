@@ -153,7 +153,7 @@ impl Feature {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
             }
             Feature::CommentAnywhere => {
-                "Pick a block of any window on screen by its accessibility tree (💬), and file it as a task"
+                "Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task"
             }
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
