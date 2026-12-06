@@ -1,5 +1,5 @@
-# The left rail in a short window (300 tall): its tools (Skills, Calendar, Marks) fold into one …
-# over the transcript, so Repos and Tasks keep their cells.
+# The left rail in a short window (300 tall): its tools (Skills, Calendar, Marks) and the
+# transcript fold into one …, so Repos and Tasks keep their cells.
 {"env":{"OTTOSPACE_E2E_WINDOW":"1024x300","OTTOSPACE_FEATURES":"pane_tabs,skills","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
 {"cmd":"split","kind":"empty"}
 {"settle":400}
