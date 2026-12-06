@@ -4716,14 +4716,8 @@ fn secondary_bar_opens_and_closes_beside_the_panes() {
     assert_eq!((otto.drawn()["state"]["sidebar"].as_str(), otto.bounds(&[1])[0]), (Some("tasks"), closed));
 
     // Another section replaces it; the same section closes it.
-    assert_eq!(
-        otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"],
-        "repos"
-    );
-    assert_eq!(
-        otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"],
-        Value::Null
-    );
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"], "repos");
+    assert_eq!(otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}))["state"]["sidebar"], Value::Null);
     assert_eq!(otto.bounds(&[1])[0], closed);
 }
 
