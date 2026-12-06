@@ -10,7 +10,7 @@ use crate::gist::{self, Gist, Kind};
 use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Transcript, clean};
 
 /// What the page shows of one conversation, top to bottom.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct View {
     /// Entries dropped from memory: the session's file has them.
     pub dropped: usize,
@@ -288,6 +288,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         return Err("too long".into());
     }
     let value: Value = serde_json::from_str(message).map_err(|_| "not JSON".to_string())?;
+    // A click on another conversation's page, heard after the switch: its ids are not this one's.
+    if value["t"] != "ready" && value["key"].as_str() != Some(key) {
+        return Err("another conversation's".into());
+    }
     let id = || value["id"].as_u64().ok_or_else(|| "no id".to_string());
     let groups = || {
         view.rows.iter().filter_map(|row| match row {
@@ -487,7 +491,10 @@ mod tests {
         let view = view(&t, &look(&|_| false, &|_| false));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let (say, group, lone) = (ids[0], ids[1], ids[4]);
-        let asked = |m: Value| ask(&m.to_string(), &view, "1");
+        let asked = |mut m: Value| {
+            m.as_object_mut().map(|m| m.insert("key".into(), json!("1")));
+            ask(&m.to_string(), &view, "1")
+        };
         assert_eq!(asked(json!({"t": "ready"})), Ok(Ask::Ready));
         assert_eq!(asked(json!({"t": "group", "id": group})), Ok(Ask::Group(group)));
         assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
@@ -499,6 +506,10 @@ mod tests {
         assert!(asked(json!({"t": "row", "id": ids[2]})).is_err());
         assert!(asked(json!({"t": "group", "id": lone})).is_err());
         assert!(asked(json!({"t": "link", "id": lone, "n": 0})).is_err());
+        // Another conversation's click, or one that names none, is not this one's.
+        for stale in [json!({"t": "group", "id": group, "key": "2"}), json!({"t": "group", "id": group})] {
+            assert!(ask(&stale.to_string(), &view, "1").is_err(), "{stale}");
+        }
         // Nothing outside the set: no action by name, no URL, no key.
         for refused in [
             json!({"t": "action", "action": "Quit"}),
@@ -519,19 +530,20 @@ mod tests {
         let view = view(&t, &look(&|_| false, &|_| false));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let rect = |name: String| json!([name, 1.0, 2.0, 30.0, 4.0]);
-        let m = json!({"t": "controls", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
+        let m = json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
         let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
         assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
         for wrong in [
-            json!({"t": "controls", "rects": [rect("talk:talk-start".into())]}),
-            json!({"t": "controls", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
-            json!({"t": "controls", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
-            json!({"t": "controls", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
-            json!({"t": "controls", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
+            json!({"t": "controls", "key": "1", "rects": [rect("talk:talk-start".into())]}),
+            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
+            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
+            json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
+            json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
         ] {
             assert!(ask(&wrong.to_string(), &view, "1").is_err(), "{wrong}");
         }
-        let many = json!({"t": "controls", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
+        let many =
+            json!({"t": "controls", "key": "1", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
         assert!(ask(&many.to_string(), &view, "1").is_err());
     }
 }

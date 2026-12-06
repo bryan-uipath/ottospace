@@ -205,7 +205,8 @@ export type Feature =
   | "routines"
   | "place_box"
   | "skills"
-  | "suggested_reply";
+  | "suggested_reply"
+  | "web_conversation";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */

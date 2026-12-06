@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use ottospace_core::Origin;
 use ottospace_core::chat_page::{self, Ask, Row, View};
@@ -43,9 +43,7 @@ pub(crate) fn url() -> &'static str {
     use base64::Engine;
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
-        let mut hasher = std::hash::DefaultHasher::new();
-        (std::process::id(), std::time::SystemTime::now()).hash(&mut hasher);
-        let nonce = format!("{:016x}", hasher.finish());
+        let nonce = crate::marks::new_uid();
         format!("data:text/html;base64,{}", base64::engine::general_purpose::STANDARD.encode(document(&nonce)))
     })
 }
@@ -252,7 +250,8 @@ impl Workspace {
     /// The page in the drawer, in place of the native rows, with the pointer handed to it (only
     /// the user's hand). None while it is not open or has not loaded: the native rows draw meanwhile.
     pub(crate) fn chat_page_body(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.drawer.page.borrow().ready {
+        // The flag turned off: the page is hidden, the native rows draw.
+        if !self.chat_page_on() || !self.drawer.page.borrow().ready {
             return None;
         }
         let page = self.web.chat_body()?;
@@ -263,27 +262,29 @@ impl Workspace {
             }
         };
         let rects = self.drawer.page.borrow().rects.clone();
-        let mut body = div().id("chat-page").relative().flex_1().min_h_0().min_w_0().cursor(self.web.chat_cursor());
-        for button in [MouseButton::Left, MouseButton::Right] {
-            body = body
-                .on_mouse_down(
-                    button,
-                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                        send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
-                    }),
-                )
-                .on_mouse_up(
-                    button,
-                    cx.listener(move |this, e: &gpui::MouseUpEvent, _, _| {
-                        send(
-                            this,
-                            e.position,
-                            Pointer::Release { button: e.button, clicks: e.click_count },
-                            e.modifiers,
-                        )
-                    }),
-                );
-        }
+        // As a web pane's (`web_body`): no page cursor while a click captures.
+        let cursor = if self.model.annotated().is_none() { self.web.chat_cursor() } else { CursorStyle::Arrow };
+        let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
+            send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
+        };
+        // The left button only: Chromium's menu (Reload, Inspect) has no place in the transcript.
+        let left = MouseButton::Left;
+        let body = div()
+            .id("chat-page")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .cursor(cursor)
+            .on_mouse_down(
+                left,
+                cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
+                }),
+            )
+            .on_mouse_up(left, cx.listener(move |this, e, _, _| release(this, e)))
+            // Let go outside the drawer: a selection the page started still ends.
+            .on_mouse_up_out(left, cx.listener(move |this, e, _, _| release(this, e)));
         let body = body
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
                 send(this, e.position, Pointer::Move(e.pressed_button), e.modifiers)
@@ -309,16 +310,21 @@ impl Workspace {
         if heard.is_empty() {
             return;
         }
-        let Some(subject) = self.chat_page_subject() else { return };
-        let key = crate::talk::key(&subject);
+        let subject = self.chat_page_subject();
+        let key = subject.as_ref().map(crate::talk::key).unwrap_or_default();
         for message in heard {
+            // Loaded (again), the drawer open or not: everything is sent anew.
+            if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
+                *self.drawer.page.borrow_mut() = Sent { ready: true, ..Default::default() };
+                continue;
+            }
+            let Some(subject) = subject.clone() else { continue };
             let sent = self.drawer.page.borrow();
-            let empty = View { dropped: 0, rows: Vec::new(), working: None, still: false };
+            let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
             drop(sent);
             match asked {
-                // Loaded (again): everything is sent anew.
-                Ok(Ask::Ready) => *self.drawer.page.borrow_mut() = Sent { ready: true, ..Default::default() },
+                Ok(Ask::Ready) => {}
                 Ok(Ask::Group(id)) => self.toggle_group(&subject, id, cx),
                 Ok(Ask::Row(id)) => self.toggle_row(&subject, id, cx),
                 Ok(Ask::Link { id, n, cmd }) => {

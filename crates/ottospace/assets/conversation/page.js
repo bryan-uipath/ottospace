@@ -15,7 +15,8 @@
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
 
-  const post = m => console.log("ottospace-chat:" + JSON.stringify(m));
+  // Each says whose page it was: a click heard after a switch is refused, not read as the next one's.
+  const post = m => console.log("ottospace-chat:" + JSON.stringify({ ...m, key }));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
   const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -174,7 +175,9 @@
   function tick() {
     if (!working || !workingEl) return;
     const s = Math.floor((working.elapsed_ms + performance.now() - working.at) / 1000);
-    const e = workingEl.querySelector(".elapsed"), said = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    // As the core's `activity::clock`: 0:14, 12:05, from an hour 1h02.
+    const said = s < 3600 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : Math.floor(s / 3600) + "h" + String(Math.floor(s / 60) % 60).padStart(2, "0");
+    const e = workingEl.querySelector(".elapsed");
     if (e.textContent !== said) e.textContent = said;
   }
 
@@ -198,7 +201,12 @@
     const order = patch.order.map(String);
     const on = new Set(order);
     for (const [id, r] of rows) if (!on.has(id)) { r.el.remove(); rows.delete(id); }
-    if (patch.dropped && !droppedEl) droppedEl = el("div", "dropped", patch.dropped + " earlier entries are not kept here; the session's file has them.");
+    // Its count as of this push; gone at none.
+    if (droppedEl && !patch.dropped) { droppedEl.remove(); droppedEl = null; }
+    if (patch.dropped) {
+      droppedEl = droppedEl || el("div", "dropped");
+      droppedEl.textContent = patch.dropped + " earlier entries are not kept here; the session's file has them.";
+    }
     let at = 0;
     const place = e => { if (stream.children[at] !== e) stream.insertBefore(e, stream.children[at] || null); at++; };
     if (patch.dropped && droppedEl) place(droppedEl);

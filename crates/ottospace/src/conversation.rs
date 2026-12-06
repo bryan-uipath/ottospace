@@ -1044,8 +1044,15 @@ impl Workspace {
             let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
             let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(page).children(brief);
             let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-            // What ottospace added stays native, over the page: it is not the transcript's.
-            let context = chat.added.as_ref().map(|added| self.context_dot(subject, &key, added, cx));
+            // What ottospace added stays native, over the page, and the offer and unread lines under
+            // it: slice 1's page draws neither.
+            let drilled = chat.drilled().is_some();
+            let context =
+                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();
+            let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
+            let foot = (offer.is_some() || unread.is_some())
+                .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
             return div()
                 .flex_1()
                 .min_h_0()
@@ -1057,6 +1064,7 @@ impl Workspace {
                 .children(watching)
                 .children(context.map(|dot| div().px_3().pt_2().child(dot)))
                 .child(list)
+                .children(foot)
                 .children(self.chat_summary(subject, chat, cx))
                 .children(self.chat_card(subject, chat, cx))
                 .children(self.chat_ended(subject, chat, cx))
