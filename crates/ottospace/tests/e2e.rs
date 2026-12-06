@@ -298,6 +298,20 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn with_both_previews_a_tasks_conversation_fills_its_place_and_no_box_covers_it() {
+    // As a new install (7c): tabs in panes and the box in an empty place, both on.
+    let otto = Otto::launch_with("previews", &[("OTTOSPACE_FEATURES", "place_box,pane_tabs")]);
+    otto.call(json!({"cmd": "task_new", "line": "made-up task"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let r = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let kinds: Vec<String> =
+        r["state"]["panes"].as_array().into_iter().flatten().map(|p| p["kind"]["type"].to_string()).collect();
+    assert_eq!(kinds, ["\"conversation\""], "its conversation fills its place");
+    assert!(r["state"]["compose"].is_null(), "no box over it: {}", r["state"]["compose"]);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
     for _ in 0..3 {

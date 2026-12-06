@@ -56,7 +56,14 @@ impl Model {
         if here == self.place_seen {
             return;
         }
-        self.place_seen = here;
+        let left = std::mem::replace(&mut self.place_seen, here);
+        // The place its box opened at filled while on show (a conversation's pane, `pane_tabs`): the
+        // box is put aside, as when the user fills it; not one moved away from, which stays pinned.
+        let on_show = self.tabs.get(self.active).map(|tab| tab.id);
+        let opened_here = self.compose.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == left;
+        if left.is_some() && here.is_none() && on_show == left && opened_here && self.capture.is_none() {
+            self.put_compose_aside();
+        }
         // Only the user's own move takes the keyboard, and only from nothing else holding it.
         let free = self.compose.is_none()
             && self.mode() == Mode::Normal

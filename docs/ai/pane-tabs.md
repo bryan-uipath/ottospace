@@ -256,4 +256,7 @@ never an origin of its own.
    - 7b', as built: the inspector is a pane beside the one it reads (`Kind::Inspector`,
      `settle_inspector_pane`), not a tab of it: a tab would hide the app it outlines. Focused, its
      rows take the keys; closing its pane closes it; the drawer never shows it under the flag.
-   - 7c: the flag on by default. 7d: the old top-row tabs and the drawer deleted.
+   - 7c, as built: the flag a preview, on by default (`features.pane_tabs: false` turns it off).
+     With `place_box`, the other preview, a task's space is an empty place only until its
+     conversation's pane fills it: the box opened there is put aside (`settle_place_box`).
+   - 7d: the old top-row tabs and the drawer deleted.
