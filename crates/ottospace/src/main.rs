@@ -10578,12 +10578,8 @@ impl Workspace {
                 }
             }))
             // ⌘↵ is the new-task box's "start" while it has the keyboard; in a conversation, its Done;
-            // while its turn runs with a message written, "send now".
+            // "send now" while there is one to send (`talk_sends`).
             .on_action(cx.listener(|this, _: &TalkGo, window, cx| {
-                let writing = this
-                    .model
-                    .shown_chat()
-                    .is_some_and(|chat| chat.transcript.turn.is_some() && !chat.draft.text().trim().is_empty());
                 // ⌘↵ in Go to's files: the file below (its binding comes before the palette's keys).
                 let files =
                     this.model.palette.as_ref().is_some_and(|p| p.view() == ottospace_core::commands::View::Files);
@@ -10591,7 +10587,7 @@ impl Workspace {
                     this.dispatch(Action::GoToSplit, this.input, window, cx);
                 } else if this.model.bug.is_some() {
                     this.bug_send(window, cx);
-                } else if writing && this.model.talk_typing() {
+                } else if this.model.talk_sends() && this.model.talk_typing() {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);

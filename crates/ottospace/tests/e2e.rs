@@ -14456,7 +14456,7 @@ fn finish_fixtures() -> Vec<(&'static str, String)> {
 
 /// While a turn runs ↵ queues: two messages wait (the state counts them, never their words) and
 /// go to the agent in order, each its own turn, once it is done. ⌘↵ mid-turn goes into the turn:
-/// Claude Code takes it (probe 2026-11-25), nothing is stopped.
+/// Claude Code takes it (probe 2026-11-25), nothing is stopped; on an empty box, the queue as one.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
@@ -14479,8 +14479,10 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
         ("turn3.jsonl", [text("Alpha done."), done.into()].join("\n")),
         ("turn4.jsonl", [text("Beta done."), done.into()].join("\n")),
         // A turn that runs until it is stopped.
-        ("turn5.jsonl", working),
+        ("turn5.jsonl", working.clone()),
         ("turn6.jsonl", [text("Now done."), done.into()].join("\n")),
+        ("turn7.jsonl", [working, r#"{"_sleep":4}"#.into(), text("Seven done."), done.into()].join("\n")),
+        ("turn8.jsonl", [text("Both done."), done.into()].join("\n")),
     ];
     let fixtures: Vec<(&str, String)> = fixtures.into_iter().collect();
     let (root, record, env) = native_setup("queue", &fixtures, &[]);
@@ -14516,6 +14518,13 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     otto.user_key("n o w cmd-enter");
     otto.wait_for("sent into the turn", |o| (stdin().contains("\"now\"") && idle(o)).then_some(()));
     assert!(!stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());
+    // ⌘↵ on an empty box mid-turn: the queue goes now, as one message.
+    otto.user_key("g o 3 enter");
+    otto.wait_for("the third long turn", |o| (!chat(o)["transcript"]["turn"].is_null()).then_some(()));
+    otto.user_key("x r a y enter y a n k enter");
+    otto.wait_for("two queued", |o| (chat(o)["queued"] == 2).then_some(()));
+    otto.user_key("cmd-enter");
+    otto.wait_for("sent as one", |o| (stdin().contains(r#""xray\n\nyank""#) && chat(o)["queued"] == 0).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

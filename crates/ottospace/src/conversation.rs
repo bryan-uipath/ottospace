@@ -2851,41 +2851,31 @@ impl Workspace {
         } else {
             "Send them into the turn now, as one message (⌘↵)"
         };
-        let button = |kind: &'static str, label: &'static str, tip: &'static str, action: Action| {
+        let button = |mark: String, label: &'static str, tip: &'static str, action: Action| {
             crate::ui::button(
-                kind,
+                ElementId::Name(mark.clone().into()),
                 crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
                 crate::ui::State::Rest,
             )
-            .child(self.controls.mark(format!("talk:{kind}")))
+            .child(self.controls.mark(mark))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(
                 cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
             )
         };
+        // A row's Edit and × show on its hover; all of them while sneak labels them.
+        let labelled = self.model.sneak.is_some();
         let rows = queue.iter().map(|queued| {
             let at = queued.id;
-            let group = format!("queue-row-{at}");
-            let hover = |kind: &'static str, label: &'static str, tip: &'static str, action: Action| {
-                crate::ui::button(
-                    (kind, at),
-                    crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                    crate::ui::State::Rest,
-                )
-                .child(self.controls.mark(format!("talk:{kind}:{at}")))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(
-                    cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
-                )
-                .invisible()
-                .group_hover(group.clone(), |s| s.visible())
+            let hover = |kind: &str, label, tip, action| {
+                button(format!("talk:{kind}:{at}"), label, tip, action)
+                    .when(!labelled, |b| b.invisible().group_hover("queue-row", |s| s.visible()))
             };
             // One line of it: the first, cut; its actions beside it, not at the far edge.
             let line = queued.text.lines().next().unwrap_or_default().to_string();
             div()
-                .group(group.clone())
+                .group("queue-row")
                 .flex()
                 .items_center()
                 .gap_1()
@@ -2902,7 +2892,9 @@ impl Workspace {
             .child("Queued")
             .children(when.map(|when| format!("· {when}")))
             .child(div().flex_1())
-            .child(button("queue-now", "Send now", now_tip, Action::QueueSendAll));
+            .when(self.model.queue_sends(&chat.subject), |head| {
+                head.child(button("talk:queue-now".into(), "Send now", now_tip, Action::QueueSendAll))
+            });
         Some(div().flex().flex_col().gap_0p5().child(head).children(rows))
     }
 

@@ -598,6 +598,25 @@ impl Model {
         Queued { id, text, images }
     }
 
+    /// The queue's Send now sends now: its agent runs, no card waits and it does not end. Else
+    /// the rows would only merge, queued again unsent.
+    pub fn queue_sends(&self, subject: &Subject) -> bool {
+        let ready = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.cards.is_empty());
+        ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty()
+    }
+
+    /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a message written while its
+    /// turn runs, or with the box empty, a queue Send now sends.
+    pub fn talk_sends(&self) -> bool {
+        self.shown_chat().filter(|chat| !chat.deny).is_some_and(|chat| {
+            if chat.draft.text().trim().is_empty() {
+                self.queue_sends(&chat.subject)
+            } else {
+                chat.transcript.turn.is_some()
+            }
+        })
+    }
+
     /// What "send now" (⌘↵) does in `subject` while its turn runs: true, it stops the turn first
     /// (its runner takes no message mid-turn); false, the message goes into the turn.
     pub fn send_now_stops(&self, subject: &Subject) -> bool {
@@ -1075,6 +1094,9 @@ impl Model {
             // By the row's id: a row the queue has moved on from (sent meanwhile) is no other row.
             Action::QueueSendAll => {
                 let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) else { return };
+                if !self.queue_sends(&subject) {
+                    return;
+                }
                 // From the front, while their images fit one message: "a" and "b" go as "a\n\nb".
                 let (mut taken, mut pictures) = (0, 0);
                 for queued in self.queue_of(&subject) {
@@ -1986,12 +2008,9 @@ pub(in crate::model) mod tests {
         let counted: crate::tasks::Task = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}"));
         assert!(counted.queued.is_empty(), "a count brings no words back");
         // A client queues, edits, removes and sends nothing.
-        for theirs in [
-            Action::TalkSendNow,
-            Action::QueueRemove { id: 1 },
-            Action::QueueEdit { id: 1 },
-            Action::QueueSendAll,
-        ] {
+        for theirs in
+            [Action::TalkSendNow, Action::QueueRemove { id: 1 }, Action::QueueEdit { id: 1 }, Action::QueueSendAll]
+        {
             assert_eq!(m.refusal(&theirs, Origin::Socket), Some(super::USERS_ALONE));
         }
         // A card first: what is queued waits behind the question.
@@ -2147,6 +2166,34 @@ pub(in crate::model) mod tests {
         let with = Effect::AgentSendWith { task: one.clone(), text: "a\n\nb".into(), images: three(1) };
         assert_eq!(sent.first(), Some(&with), "{sent:?}");
         assert_eq!(texts(&m, &one), ["c"]);
+    }
+
+    /// ⌘↵ on an empty box sends the queue while it would go now; with a card waiting or the agent
+    /// gone it neither sends nor merges the rows, and ⌘↵ is left to Done.
+    #[test]
+    fn send_all_waits_for_a_card_and_a_live_agent() {
+        use crate::tasks::Queued;
+        let mut m = two_live();
+        let one = first(&m);
+        if let Some(queue) = m.queue_mut(&one) {
+            *queue = ["a", "b"]
+                .iter()
+                .zip(1..)
+                .map(|(text, id)| Queued { id, text: (*text).into(), images: vec![] })
+                .collect();
+        }
+        assert!(m.talk_sends(), "an empty box with a queue: ⌘↵ sends it");
+        events(&mut m, &one, vec![card(9, false)]);
+        assert!(!m.talk_sends());
+        assert!(m.update(Action::QueueSendAll).is_empty());
+        assert_eq!(texts(&m, &one), ["a", "b"], "not merged while a card waits");
+        let mut gone = two_live();
+        if let Some(queue) = gone.queue_mut(&one) {
+            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![] }];
+        }
+        gone.chat_exited(&one);
+        assert!(!gone.talk_sends());
+        assert!(gone.update(Action::QueueSendAll).is_empty());
     }
 
     /// A runner that takes a message mid-turn gets "send now" in the turn: both do (probes).
