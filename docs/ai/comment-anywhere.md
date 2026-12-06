@@ -56,8 +56,9 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
   Comment mode is one (`ax_mode::Reason::Comment`, with `ax_mode` on): an Electron or Chromium app
   (Slack) shows one web area until asked, so each such app whose window the pointer goes over has
   its mode turned on while comment mode lasts, and off when it ends (a take or Esc); a mode already
-  on is never written. Once its tree fills (`AxModeFilled`), the window under the pointer is read
-  again (Bryan, 2026-12-06: "for slack, i can't pick a conversation - i can only pick the whole
+  on is never written. Such an app is not in the state's `ax_mode` (which windows the pointer
+  visited is not a client's to see). Once the write's watch ends (`AxModeFilled`), the window under
+  the pointer is read again (Bryan, 2026-12-06: "for slack, i can't pick a conversation - i can only pick the whole
   screen").
 - A window the window rules ignore is never picked; nor a secure text field's value (macOS gives
   none).

@@ -7559,8 +7559,8 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
 }
 
 /// Comment mode over an Electron app's window (Slack's), with `ax_mode`: its tree is one web area
-/// until its accessibility mode is on; the mode goes on, the window is read again once it fills,
-/// and a message is outlined; the mode ends and it goes off.
+/// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
+/// read again once it fills, and a message is outlined; the mode ends and it goes off.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() {
@@ -7583,10 +7583,10 @@ fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() 
         let outline = state["state"]["comment"]["outline"].clone();
         (outline["frame"]["y"] == 200.0).then_some(state)
     });
-    let apps = &outline["state"]["ax_mode"]["apps"];
-    assert_eq!((&apps[0]["reasons"], &apps[0]["by"]), (&json!(["comment"]), &json!("ottospace")), "{apps}");
+    // Its mode is on, but which app the pointer went over is not in the state.
+    assert_eq!(outline["state"]["ax_mode"]["apps"], json!([]));
+    assert_eq!(outline["counts"]["ax_mode_ons"].as_u64(), Some(1));
     let ended = otto.call(json!({"cmd": "comment_input", "input": {"key": "escape"}}));
-    assert_eq!(ended["state"]["ax_mode"]["apps"], json!([]));
     assert_eq!((ended["counts"]["ax_mode_ons"].as_u64(), ended["counts"]["ax_mode_offs"].as_u64()), (Some(1), Some(1)));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);

@@ -2495,8 +2495,8 @@ function axMode(value: unknown, at: string): AxMode {
     const a = fields(value, at);
     const by = a.by;
     if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
-    const reason = (value: unknown, at: string): "sneak" => {
-      if (value === "sneak") return value;
+    const reason = (value: unknown, at: string): "sneak" | "comment" => {
+      if (value === "sneak" || value === "comment") return value;
       throw wrong(at, "a reason", value);
     };
     return {

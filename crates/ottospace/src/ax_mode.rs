@@ -254,11 +254,18 @@ impl Workspace {
         self.ax_modes.send(Job::Check { pid, check, attribute, full_nodes, count, fixture });
     }
 
-    /// The accessibility writes among `effects` (from outside `dispatch`: a flag turned off).
+    /// The accessibility checks and writes among `effects` (from outside `dispatch`: a flag turned
+    /// on or off).
     pub(crate) fn ax_mode_effects(&mut self, effects: &[Effect]) {
         for effect in effects {
-            if let Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } = effect {
-                self.ax_mode_write(*pid, *attribute, *on, *settle_ms, *animates_moves);
+            match *effect {
+                Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } => {
+                    self.ax_mode_write(pid, attribute, on, settle_ms, animates_moves)
+                }
+                Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
+                    self.ax_mode_check(pid, check, attribute, full_nodes, count)
+                }
+                _ => {}
             }
         }
     }

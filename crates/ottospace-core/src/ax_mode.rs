@@ -163,9 +163,11 @@ pub struct Facts {
 }
 
 /// The mode of every app ottospace has a reason for. In the state as `ax_mode`: apps, who has
-/// the mode on, and why; no text of any app.
+/// the mode on, and why; no text of any app. An app comment mode alone went over is not listed:
+/// which windows the user's pointer visited is not a client's to see.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AxMode {
+    #[serde(serialize_with = "listed")]
     pub apps: Vec<App>,
     /// Each app pane's process, as the shell said when it hosted the window.
     #[serde(skip)]
@@ -180,6 +182,11 @@ pub struct AxMode {
     /// (Chrome may keep its tree).
     #[serde(skip)]
     pub wrote_off: std::collections::BTreeSet<i32>,
+}
+
+/// The apps the state lists: those with the user's sneak among their reasons.
+fn listed<S: serde::Serializer>(apps: &[App], to: S) -> Result<S::Ok, S::Error> {
+    to.collect_seq(apps.iter().filter(|app| app.reasons.contains(&Reason::Sneak)))
 }
 
 impl AxMode {

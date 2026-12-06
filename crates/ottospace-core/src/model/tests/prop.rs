@@ -3016,8 +3016,13 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
         let sneak = facts.is_some_and(|facts| facts.pid == app.pid);
         let comment = m.comment.as_ref().is_some_and(|comment| comment.apps.contains_key(&app.pid));
         ensure!(sneak || comment, "{app:?} with no sneak on its pane and no comment over its window");
-        ensure!(sneak == app.reasons.contains(&crate::ax_mode::Reason::Sneak), "{app:?}: sneak reason wrong");
-        ensure!(comment == app.reasons.contains(&crate::ax_mode::Reason::Comment), "{app:?}: comment reason wrong");
+        // A reason only where it holds (sneak on an AppKit pane gives none, so not the converse).
+        ensure!(sneak || !app.reasons.contains(&crate::ax_mode::Reason::Sneak), "{app:?}: sneak reason without one");
+        ensure!(
+            comment || !app.reasons.contains(&crate::ax_mode::Reason::Comment),
+            "{app:?}: comment reason without one"
+        );
+        ensure!(!app.reasons.is_empty(), "{app:?} has no reason");
     }
     for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
         ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");

@@ -120,12 +120,10 @@ impl Model {
                     if let Some(w) = window.as_ref().filter(|w| !w.ignored) {
                         comment.read += 1;
                         effects.push(Effect::CommentRead { window: w.id, pid: w.pid, read: comment.read });
+                        if let Source::App { name, bundle, .. } = &w.source {
+                            comment.apps.insert(w.pid, (name.clone(), bundle.clone(), w.family));
+                        }
                     }
-                }
-                if let Some(w) = window.as_ref().filter(|w| !w.ignored)
-                    && let Source::App { name, bundle, .. } = &w.source
-                {
-                    comment.apps.insert(w.pid, (name.clone(), bundle.clone(), w.family));
                 }
                 comment.under = window;
                 comment.repick();

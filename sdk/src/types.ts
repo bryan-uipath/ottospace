@@ -1923,7 +1923,7 @@ export interface AxModeApp {
   /** ottospace's write filled the tree: it grew within the settle time. */
   filled: boolean;
   /** Why it is on: the user's sneak mode on one of its panes. */
-  reasons: "sneak"[];
+  reasons: ("sneak" | "comment")[];
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */

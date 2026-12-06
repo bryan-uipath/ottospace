@@ -97,7 +97,9 @@ impl Model {
             Action::AxModeFilled { pid, filled } => {
                 if let Some(app) = self.ax_mode.apps.iter_mut().find(|app| app.pid == pid && app.ours()) {
                     app.filled = filled;
-                    if filled && app.reasons.contains(&Reason::Comment) {
+                    // Read again even if not seen to fill: the count is of its main window, and a
+                    // slow tree may fill after the watch.
+                    if app.reasons.contains(&Reason::Comment) {
                         self.comment_filled(pid, effects);
                     }
                 }
@@ -324,12 +326,15 @@ mod tests {
         assert!(effects.contains(&Effect::CommentRead { window: 7, pid: SLACK, read: 1 }), "{effects:?}");
         assert!(effects.iter().any(|e| matches!(e, Effect::AxModeCheck { pid: SLACK, .. })), "{effects:?}");
         assert_eq!(m.ax_mode.app(SLACK).map(|app| app.reasons.clone()), Some(vec![Reason::Comment]));
+        // Which apps the pointer went over is not in the state.
+        assert_eq!(serde_json::to_value(&m.ax_mode).unwrap_or_default()["apps"], serde_json::json!([]));
         assert_eq!(writes(&checked(&mut m, SLACK, false)), [(SLACK, true)]);
         // The first tree came back thin; the filled one is asked for.
         let read = m.comment.as_ref().map_or(0, |c| c.read);
         let root = crate::ax::Node { role: "AXWindow".into(), frame: Some(frame), ..Default::default() };
         m.update(Action::CommentTree { window: 7, read, root, truncated: false }.sent_by(Origin::System));
-        let effects = m.update(Action::AxModeFilled { pid: SLACK, filled: true }.sent_by(Origin::System));
+        // Read again even if the watch did not see it fill (a slow tree, another window).
+        let effects = m.update(Action::AxModeFilled { pid: SLACK, filled: false }.sent_by(Origin::System));
         assert_eq!(effects, [Effect::CommentRead { window: 7, pid: SLACK, read: 2 }]);
         assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none()));
         // Over another app, the mode stays on: the pointer may come back.
