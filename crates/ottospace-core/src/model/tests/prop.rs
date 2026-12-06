@@ -8373,6 +8373,61 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
+/// conversation's pane in front: the app kept the keyboard off screen.
+#[test]
+fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::Enter { pane: 2 }.sent_by(Origin::User),
+        set_features(&[
+            "code_city",
+            "web_panes",
+            "city_goto",
+            "routines",
+            "place_box",
+            "comment_anywhere",
+            "task_names",
+            "pane_tabs",
+            "task_summaries",
+            "skills",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
 /// from the chat typed in.
 #[test]

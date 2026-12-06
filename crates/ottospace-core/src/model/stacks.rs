@@ -204,6 +204,18 @@ impl Model {
         }
     }
 
+    /// A live window or visual mode no longer on show (folded behind a tab, its tab moved) would
+    /// have the keyboard off screen: it leaves.
+    pub(crate) fn settle_keys_on_show(&mut self, effects: &mut Vec<Effect>) {
+        let shown = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        if self.live.is_some_and(|id| !shown.contains(&id)) {
+            self.leave(effects);
+        }
+        if self.visual.is_some_and(|id| !shown.contains(&id)) {
+            self.leave_visual(effects);
+        }
+    }
+
     /// Keeps `id` behind `at`, which stays on show: the last of its stack's tabs.
     fn stack_behind(&mut self, at: PaneId, id: PaneId) {
         match self.stacks.iter_mut().find(|stack| stack.shown == at) {

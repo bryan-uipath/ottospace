@@ -6710,6 +6710,7 @@ impl Model {
         if self.settle_talk_pane(&mut effects) {
             self.settle_place_box(origin, &mut effects);
         }
+        self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
