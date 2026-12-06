@@ -34,7 +34,7 @@ use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{
-    By, Call, Entry, Event, Item, MAX_CARDS, NoteKind, Notice, Status, Text, View, clean,
+    By, Call, Entry, Event, Group, Item, MAX_CARDS, NoteKind, Notice, Status, Text, View, clean,
 };
 use ottospace_core::{Action, Origin, compose, theme, working};
 
@@ -93,6 +93,8 @@ pub struct Look {
     /// The user scrolled up: new text does not pull the view down.
     away: bool,
     open: HashSet<u64>,
+    /// Groups of calls the user opened, by their first row's id (`transcript::groups`).
+    groups: HashSet<u64>,
     /// Each reply's blocks, by entry, with the length of text they were made from and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
     parsed: HashMap<u64, ((usize, usize), Rc<Vec<Block>>)>,
@@ -985,6 +987,14 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
+        let groups = &mut self.drawer.looks.entry(subject.clone()).or_default().groups;
+        if !groups.remove(&id) {
+            groups.insert(id);
+        }
+        cx.notify();
+    }
+
     /// The conversation drawn natively: the transcript, the working row, the first card, the composer.
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
@@ -1007,7 +1017,14 @@ impl Workspace {
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
         };
-        let items: Vec<&ottospace_core::transcript::Item> = t.items().filter(mine).collect();
+        let all: Vec<&Item> = t.items().filter(mine).collect();
+        // A closed group's rows are not drawn: its head stands for them.
+        let groups = ottospace_core::transcript::groups(&all);
+        let group_open = |group: &Group| look.is_some_and(|look| look.groups.contains(&all[group.items.start].id));
+        let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
+        let (at, items): (Vec<usize>, Vec<&Item>) =
+            all.iter().enumerate().filter(|(n, _)| in_group(*n).is_none_or(group_open)).map(|(n, i)| (n, *i)).unzip();
+        let mut heads = groups.iter().peekable();
         // Rows far from the view stand in at their last height: a frame lays out what is seen.
         let was = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
         let view = scroll.bounds();
@@ -1032,7 +1049,10 @@ impl Workspace {
         self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
         let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
         let (mut children, mut placed) = (Vec::new(), Vec::new());
-        for ((item, shown), row) in items.iter().zip(shown).zip(&rows) {
+        for (((item, shown), row), n) in items.iter().zip(shown).zip(&rows).zip(&at) {
+            while let Some(group) = heads.next_if(|group| group.items.start <= *n) {
+                children.push(self.group_head(subject, &key, all[group.items.start].id, group, group_open(group), cx));
+            }
             // Only a row whose texts are kept stands in: ⌘A and ⌘C still take all of them.
             let stand = row.filter(|_| !shown && self.drawer.texts.kept(subject, item.id));
             placed.push((
@@ -1044,9 +1064,14 @@ impl Workspace {
                 Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
                 None => {
                     children.push(self.drawer.texts.row(subject, item.id));
-                    children.push(self.chat_item(subject, &key, item, cx));
+                    let row = self.chat_item(subject, &key, item, cx);
+                    let row = if in_group(*n).is_some() { div().pl_4().child(row).into_any_element() } else { row };
+                    children.push(row);
                 }
             }
+        }
+        for group in heads {
+            children.push(self.group_head(subject, &key, all[group.items.start].id, group, group_open(group), cx));
         }
         if let Some(look) = look {
             look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
@@ -1352,11 +1377,7 @@ impl Workspace {
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
             Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
-                let (glyph, color) = match state.with(*task) {
-                    Call::Running => ("●", theme::PRIMARY),
-                    Call::Done => ("✓", theme::PICK),
-                    Call::Failed => ("✕", theme::ERROR),
-                };
+                let mark = self.call_mark(state.with(*task));
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
                 let row = match gist {
                     Some(gist) => {
@@ -1402,11 +1423,11 @@ impl Workspace {
                                 .id(ElementId::Name(format!("chat-row-body:{key}:{id}").into()))
                                 .child(self.tool_part(subject, key, id, Part::Input, detail.text(), cx)),
                         });
-                        self.gist_row(subject, key, id, (glyph, color), head, body, cx)
+                        self.gist_row(subject, key, id, mark, head, body, cx)
                     }
                     None => {
                         let line = format!("{tool} · {label}");
-                        self.row(subject, key, id, (glyph, color), line, detail.text(), cx)
+                        self.row(subject, key, id, mark, line, detail.text(), cx)
                     }
                 };
                 // A sub-agent's calls sit under the row that started it.
@@ -1447,7 +1468,7 @@ impl Workspace {
             }
             Entry::AutoDenied { tool, label, reason, detail } => {
                 let line = format!("Denied without asking ({reason}): {tool} · {label}");
-                self.row(subject, key, id, ("✕", theme::ERROR), line, detail.text(), cx)
+                self.row(subject, key, id, div().text_color(rgb(theme::ERROR)).child("✕"), line, detail.text(), cx)
             }
             Entry::Notice(notice) => match divider(notice) {
                 Some((word, tip)) => {
@@ -1471,6 +1492,82 @@ impl Workspace {
         }
     }
 
+    /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.
+    fn call_mark(&self, state: Call) -> Div {
+        let cell = |color| div().font_family(crate::terminal::font_family()).text_color(rgb(color)).child("⠿");
+        match state {
+            Call::Running => self.spinner(),
+            Call::Done => cell(theme::PICK).opacity(0.6),
+            Call::Failed => cell(theme::ERROR),
+        }
+    }
+
+    /// A running call's spinner: a frame each 100 ms while on show (`ui::Sweep`), still under Reduce Motion.
+    fn spinner(&self) -> Div {
+        let calm = crate::dial::calm();
+        let frame = if calm { 0 } else { (crate::now_ms() / 100 % 10) as usize };
+        let next = self.sweep.now(calm).map(|(_, next)| next);
+        let glyph = ottospace_core::transcript::SPINNER[frame];
+        div()
+            .relative()
+            .font_family(crate::terminal::font_family())
+            .text_color(rgb(theme::PRIMARY))
+            .child(glyph.to_string())
+            .children(next)
+    }
+
+    /// A group's head: its title (else its count), a dot a call (`transcript::dots`), done ones
+    /// green, failed ones red, a spinner while one runs. Only the user's click or label opens it.
+    fn group_head(
+        &self,
+        subject: &Subject,
+        key: &str,
+        id: u64,
+        group: &Group,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = |state| group.calls.iter().filter(|call| **call == state).count();
+        let (done, failed, n) = (count(Call::Done), count(Call::Failed), group.calls.len());
+        let calls = format!("{n} calls");
+        let (title, meta) = match &group.title {
+            Some(title) => (title.clone(), Some(calls)),
+            None => (calls, None),
+        };
+        let dots = |n, color| div().text_color(rgb(color)).child(ottospace_core::transcript::dots(n));
+        let meter = div()
+            .flex()
+            .flex_none()
+            .font_family(crate::terminal::font_family())
+            .child(dots(done, theme::PICK))
+            .child(dots(failed, theme::ERROR))
+            .children((count(Call::Running) > 0).then(|| self.spinner()));
+        let failures = (failed > 0).then(|| div().text_color(rgb(theme::ERROR)).child(format!("{failed} failed")));
+        let (who, control) = (subject.clone(), format!("chat-group:{key}:{id}"));
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .cursor_pointer()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(self.controls.mark(control))
+            .child(div().flex_none().w(px(10.)).child(if open { "▾" } else { "▸" }))
+            .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(title))
+            .child(meter)
+            .children(meta.map(|meta| div().flex_none().child(meta)))
+            .children(failures.map(|d| d.flex_none()))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                if !crate::chat_select::dragged(e) {
+                    this.toggle_group(&who, id, cx)
+                }
+            }))
+            .into_any_element()
+    }
+
     /// A call whose gist shows: its words as the core gave them, its body below while open. A
     /// click (or its sneak label) opens and closes it; nothing in it is a link.
     #[allow(clippy::too_many_arguments)]
@@ -1479,7 +1576,7 @@ impl Workspace {
         subject: &Subject,
         key: &str,
         id: u64,
-        (glyph, color): (&str, u32),
+        mark: Div,
         head: Div,
         body: Option<gpui::Stateful<Div>>,
         cx: &mut Context<Self>,
@@ -1502,7 +1599,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_xs()
                     .text_color(rgb(theme::MUTED))
-                    .child(div().flex_none().text_color(rgb(color)).child(glyph.to_string()))
+                    .child(mark.flex_none())
                     .child(head.flex_1())
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         if !crate::chat_select::dragged(e) {
@@ -1521,7 +1618,7 @@ impl Workspace {
         subject: &Subject,
         key: &str,
         id: u64,
-        (glyph, color): (&str, u32),
+        mark: Div,
         line: String,
         detail: &str,
         cx: &mut Context<Self>,
@@ -1545,7 +1642,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_xs()
                     .text_color(rgb(theme::MUTED))
-                    .child(div().text_color(rgb(color)).child(glyph.to_string()))
+                    .child(mark)
                     .child(div().truncate().child(clean(&line)))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         if !crate::chat_select::dragged(e) {
@@ -2932,6 +3029,15 @@ impl Workspace {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
                     }
+                }
+            }
+            // And each group, whether the user opened it.
+            let items: Vec<&Item> = chat.transcript.items().collect();
+            if let Some(groups) = transcript["groups"].as_array_mut() {
+                for group in groups {
+                    let first = group["at"].as_u64().and_then(|at| items.get(at as usize));
+                    let open = first.is_some_and(|item| look.is_some_and(|look| look.groups.contains(&item.id)));
+                    group["expanded"] = open.into();
                 }
             }
             out.insert(

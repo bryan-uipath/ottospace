@@ -268,6 +268,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
                 { kind: "tool", tool: "Bash", label: "git", state: "running", sub: false },
                 { kind: "notice", notice: "interrupted" },
               ],
+              groups: [{ at: 2, entries: 3, calls: 2, running: 1, failed: 0, expanded: false }],
               dropped: 0,
               cards: [
                 { tool: "Bash", label: "git", cut: false, expanded: false, len: 22, ask: null },

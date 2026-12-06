@@ -412,12 +412,16 @@ impl Workspace {
             }
             return true;
         }
-        if kind == "chat-row" {
+        // A group of calls' too: `chat-group:<key>:<its first row's id>`.
+        if kind == "chat-row" || kind == "chat-group" {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
-                self.toggle_row(subject, id, cx);
+                match kind {
+                    "chat-row" => self.toggle_row(subject, id, cx),
+                    _ => self.toggle_group(subject, id, cx),
+                }
             }
             return true;
         }
