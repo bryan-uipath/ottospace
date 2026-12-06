@@ -20,7 +20,6 @@ pub enum Group {
     Panes,
     Tabs,
     Tasks,
-    Workbook,
     Marks,
     View,
     Developer,
@@ -33,7 +32,6 @@ impl Group {
             Group::Panes => "Panes",
             Group::Tabs => "Tabs",
             Group::Tasks => "Tasks",
-            Group::Workbook => "Workspace",
             Group::Marks => "Marks",
             Group::View => "View",
             Group::Developer => "Developer",
@@ -140,9 +138,6 @@ commands! {
     DrawerWide: "Pull the Drawer Out or Back", Tasks;
     StopAgent: "Stop the Agent", Tasks;
     DialToggle: "Toggle Agent Dial", Tasks;
-    SaveWorkbook: "Save Tab as Workspace", Workbook;
-    SaveAllWorkbook: "Save All Tabs as Workspace", Workbook;
-    KeepWorkbook: "Keep Workspace", Workbook;
     AddToRepos: "Add Folder to Repos", Panes;
     StartFresh: "Start Fresh", App;
     Features: "Features…", App;

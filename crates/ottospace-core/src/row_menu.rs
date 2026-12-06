@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename; Keep while temporary), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -24,8 +24,6 @@ pub const MENU_OPEN: &str = "a row's menu is open";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
-    /// A temporary workspace kept.
-    Keep,
     /// The transcript on: its streams stop, or start again.
     Pause,
     Resume,
@@ -82,7 +80,6 @@ impl Item {
     pub fn name(self) -> &'static str {
         match self {
             Item::Rename => "rename",
-            Item::Keep => "keep",
             Item::Pause => "pause",
             Item::Resume => "resume",
             Item::DeleteWorktree => "delete_worktree",
@@ -116,7 +113,6 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Rename => "Rename",
-            Item::Keep => "Keep",
             Item::Pause => "Pause",
             Item::Resume => "Resume",
             Item::DeleteWorktree => "Delete worktree…",
@@ -237,8 +233,7 @@ impl Model {
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
             MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
             MenuOf::Row(_) => &[],
-            // On the top row: Rename, and Keep while it is temporary.
-            MenuOf::Space(id) if !self.workbooks.is_kept(*id) => &[Item::Rename, Item::Keep],
+            // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
@@ -417,14 +412,10 @@ impl Model {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
                 return Some(Action::CloseTab { index });
             }
-            (MenuOf::Space(id), _) => *id,
+            (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
-        match item {
-            Item::Rename => Some(Action::WorkbookEdit { workbook, tab: None }),
-            Item::Keep => Some(Action::WorkbookKeep { workbook }),
-            _ => None,
-        }
+        Some(Action::WorkbookEdit { workbook })
     }
 
     /// Takes an item: the menu closes, and the row is renamed (its name typed in place) or
@@ -455,11 +446,10 @@ impl Model {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
-            Action::WorkbookEdit { workbook, tab } => self.workbook_edit(workbook, tab),
+            Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
-            Action::WorkbookKeep { workbook } => self.workbook_keep(workbook),
             action @ (Action::ListenPause { .. } | Action::ListenResume { .. }) => self.listen_act(action, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
@@ -503,7 +493,7 @@ mod tests {
     const UID_2: &str = "1b7c0e9a55d2f346";
     const DOTS: Option<Rect> = Some(Rect { x: 280., y: 150., w: 20., h: 16. });
 
-    /// One temporary workspace, "Workspace 2", on the top row.
+    /// One workspace, "Workspace 2", on the top row.
     fn listed() -> Model {
         let mut m = Model::default();
         m.update(Action::WorkbookNew { uid: UID.into() });
@@ -550,11 +540,11 @@ mod tests {
         m.update(menu_key("down"));
         assert_eq!(selected(&m), Some(Item::Rename));
         m.update(menu_key("up"));
-        assert_eq!(selected(&m), Some(Item::Keep));
+        assert_eq!(selected(&m), Some(Item::Rename));
         m.update(open(row.clone(), false));
         m.update(open(row.clone(), false));
         m.update(menu_key("up"));
-        assert_eq!(selected(&m), Some(Item::Keep));
+        assert_eq!(selected(&m), Some(Item::Rename));
         // By a key: on the first. ↵ on Rename: the menu closes, and the name is typed in its item.
         let mut m = opened();
         assert_eq!(selected(&m), Some(Item::Rename));
@@ -567,10 +557,10 @@ mod tests {
         let mut m = listed();
         m.update(open(row.clone(), false));
         m.update(Action::RowMenuChoose { index: Some(7) });
-        assert_eq!((m.row_menu(), m.workbooks.is_kept(1)), (None, false));
+        assert_eq!((m.row_menu(), m.mark_input.is_none()), (None, true));
         m.update(open(row, false));
-        m.update(Action::RowMenuChoose { index: Some(1) });
-        assert!(m.workbooks.is_kept(1));
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.field().map(|(of, _)| of), Some("workbook"));
     }
 
     /// Review: `x` in the menu deleted. A client's picker over the menu, the user typing
@@ -579,10 +569,8 @@ mod tests {
     fn no_letter_takes_an_item_any_other_key_only_closes_the_menu() {
         for key in ["x", "r", "j", "k", "escape", "space", "a", "backspace"] {
             let mut m = opened();
-            m.update(menu_key("down")); // on Keep
             m.update(menu_key(key));
-            let after = (m.row_menu(), m.workbooks.is_kept(1), m.mark_input.is_none());
-            assert_eq!(after, (None, false, true), "{key}");
+            assert_eq!((m.row_menu(), m.mark_input.is_none()), (None, true), "{key}");
         }
     }
 
@@ -655,7 +643,7 @@ mod tests {
         for action in theirs {
             m.update(action.sent_by(Origin::Socket));
         }
-        assert_eq!((m.row_menu().map(|(menu, _)| menu.selected), m.workbooks.is_kept(1)), (Some(Some(0)), false));
+        assert_eq!((m.row_menu().map(|(menu, _)| menu.selected), m.mark_input.is_none()), (Some(Some(0)), true));
     }
 
     /// Review: a client's `picker` opened over the user's menu, whose keys the menu still took.
@@ -681,22 +669,17 @@ mod tests {
         assert!(m.row_menu().is_none() && m.picker.is_some());
     }
 
-    /// A workspace's item on the top row has a menu too: Rename, and Keep while temporary. Off
-    /// the row, none.
+    /// A workspace's item on the top row has a menu too: Rename. Off the row, none.
     #[test]
-    fn a_workspaces_item_on_the_top_row_offers_rename_and_keep_while_temporary() {
+    fn a_workspaces_item_on_the_top_row_offers_rename() {
         let mut m = Model::default();
         m.update(Action::WorkbookNew { uid: UID.into() });
         m.update(Action::RowMenu { row: MenuOf::Space(1), dots: DOTS, keys: true });
         let items = |m: &Model| m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
-        assert_eq!(items(&m), [Item::Rename, Item::Keep]);
-        m.update(Action::RowMenuChoose { index: Some(1) });
-        assert!(m.workbooks.is_kept(1) && m.row_menu().is_none());
-        m.update(Action::RowMenu { row: MenuOf::Space(1), dots: DOTS, keys: true });
         assert_eq!(items(&m), [Item::Rename]);
         // Rename types the name in the item on the top row.
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Workbook { workbook: 1, tab: None, .. })));
+        assert!(matches!(m.mark_input, Some(MarkInput::Workbook { workbook: 1, .. })));
         m.update(Action::MarkCancel);
         // Off the row (a client's × leaves it listed): no menu there.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
@@ -728,9 +711,8 @@ mod tests {
     #[test]
     fn what_an_item_stands_for_is_the_action_the_shell_asks_about() {
         let mut m = opened();
-        assert_eq!(m.row_menu_action(None), Some(Action::WorkbookEdit { workbook: 1, tab: None }));
-        assert_eq!(m.row_menu_action(Some(1)), Some(Action::WorkbookKeep { workbook: 1 }));
-        assert_eq!(m.row_menu_action(Some(2)), None);
+        assert_eq!(m.row_menu_action(None), Some(Action::WorkbookEdit { workbook: 1 }));
+        assert_eq!(m.row_menu_action(Some(1)), None);
         // By a click the keys are on none: ↵ stands for nothing.
         m.update(open(MenuOf::Space(1), true));
         m.update(open(MenuOf::Space(1), false));
@@ -744,7 +726,7 @@ mod tests {
         assert!(m.visual.is_some());
         m.update(open(MenuOf::Space(1), true));
         let rename = m.row_menu_action(None);
-        assert_eq!(rename, Some(Action::WorkbookEdit { workbook: 1, tab: None }));
+        assert_eq!(rename, Some(Action::WorkbookEdit { workbook: 1 }));
         assert_eq!(rename.and_then(|rename| m.waits(&rename)), Some("visual mode is on"));
     }
 

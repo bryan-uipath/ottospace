@@ -1,4 +1,4 @@
-# Two temporary workspaces closed one after the other: a toast offers the latest back; a third
+# Two workspaces closed one after the other: a toast offers the latest back; a third
 # still open.
 {"click":"top:new_workspace"}
 {"click":"top:new_workspace"}

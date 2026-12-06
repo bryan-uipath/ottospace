@@ -961,9 +961,6 @@ actions!(ottospace, [OpenDecisions]);
 actions!(ottospace, [QuickNote]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
-// Save the tab on show as a workbook, add it to one, or save all the tabs as one; keep the
-// selected temporary workspace.
-actions!(ottospace, [SaveWorkbook, SaveAllWorkbook, KeepWorkbook]);
 // The repository of the focused pane's folder, to the Repos list.
 actions!(ottospace, [AddToRepos]);
 // The next start is empty: the layout is not kept this run.
@@ -1051,7 +1048,6 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new("cmd-shift-w", CloseTab, None),
-        KeyBinding::new("cmd-shift-s", SaveWorkbook, None),
         // Terminal selection. ⌘C never sends ^C: that is ⌃C.
         KeyBinding::new("cmd-c", CopySelection, None),
         KeyBinding::new("cmd-v", PasteText, None),
@@ -1310,15 +1306,13 @@ struct Workspace {
     stored: Vec<Task>,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
-    /// The workbooks' files as last read and written.
-    kept_workbooks: workbook::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
     /// A key closed a row's menu: held on, it is not for what was under the menu.
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
-    /// closed temporary workspace's panes, its Undo run out.
+    /// closed workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
     /// Runs of the tick so far, for a test run's state.
     ticks: u64,
@@ -2234,7 +2228,6 @@ impl Workspace {
             unsaved: None,
             stored: Vec::new(),
             kept_marks: marks::Kept::default(),
-            kept_workbooks: workbook::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
             held_effects: Vec::new(),
@@ -2297,9 +2290,8 @@ impl Workspace {
         this.offer_installed(cx);
         this.stored = this.kept_tasks(); // what was read needs no writing back
         this.restore_key_use();
-        this.restore_workbooks();
         this.restore_marks(cx);
-        // After the tasks, workbooks and marks it names; the windows a run left were given back already.
+        // After the tasks and marks it names; the windows a run left were given back already.
         if !this.restore_layout(window, cx) && hosting {
             // Repos is the way in while there are no panes: most work starts in a repository.
             this.model.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::System));
@@ -2480,7 +2472,6 @@ impl Workspace {
         self.dispatched_at = self.renders;
         self.store_tasks();
         self.store_marks();
-        self.store_workbooks();
         self.layout_changed();
         // New marks need looking for; what was found is believed a while, so this is cheap.
         self.check_marks(cx);
@@ -5251,12 +5242,10 @@ impl Workspace {
             "marks": self.marks_json(),
             // The name of the mark just taken off, while the Marks section offers to put it back.
             "mark_removed": self.mark_offered(),
-            // The workbooks by name: `name`, `panes` (each `kind`: `terminal`, `app` with the
-            // `app`'s name, or `empty`), `summary`, `open` with its first open `tab`, and `tabs`
-            // (each `title`, `panes`, `summary`, `open`, `tab`). No directory.
+            // The workbooks by name: `id`, `name`, `open` (on the top row) and `task` (bound to). No directory.
             "workbooks": self.workbooks_json(),
             "workbooks_closing": self.closing_json(),
-            // What the toast offers to take back (`deleted`, `updated`, `closed`), or null.
+            // What the toast offers to take back (`closed`), or null.
             "workbook_offer": self.model.workbooks.offered(),
             // A row's open menu (its …), or null: `workbook` (whose item on the top row), `selected`
             // (the item the keys are on), `items` (each `item`, `label`, `key` and `rect`).
@@ -9149,13 +9138,12 @@ impl Workspace {
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
-            // A temporary workspace's name is muted and italic (selected or not); its tip says it closes without saving.
-            let temporary = !self.model.space_kept(&of);
+            // A workspace's × closes it, Undo offered; another space's hides it.
+            let closes = matches!(of, Owner::Workbook { .. });
             // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
-            let tip: SharedString =
-                if temporary { format!("{title} · {}", workbook::TEMPORARY_TIP) } else { title.clone() }.into();
+            let tip: SharedString = title.clone().into();
             let colour = self.space_colour(&of);
             let count = self.model.space_tabs(&of).len();
             // Home's house, a task's badge, a lone app's icon, a workbook's glyph; a session's chat
@@ -9212,7 +9200,6 @@ impl Workspace {
                             .items_center()
                             .justify_center()
                             .text_xs()
-                            .when(temporary, |d| d.italic())
                             .child(letters[place].clone())
                             .when(activity != repo_dots::Activity::Idle, |d| {
                                 d.child(dot.absolute().top(px(-6.)).right(px(-6.)))
@@ -9241,9 +9228,8 @@ impl Workspace {
                     .child("×")
                     .child(self.controls.mark(format!("space-hide:{place}")))
                     .tooltip(move |_, cx| {
-                        // A temporary workspace's × discards it, Undo aside.
-                        let tip = if temporary {
-                            "Close (⌘⌃W): not kept, Undo on the toast"
+                        let tip = if closes {
+                            "Close (⌘⌃W): Undo on the toast"
                         } else {
                             "Hide (⌘⌃W): nothing in it stops"
                         };
@@ -9254,9 +9240,9 @@ impl Workspace {
                         this.hide_space(Some(place), window, cx);
                     }))
             });
-            // A temporary workspace's …: its menu, Keep (`MenuOf::Space`).
+            // A workspace's …: its menu, Rename (`MenuOf::Space`).
             let dots = match &of {
-                Owner::Workbook { id } if temporary && !small && (on || share >= NARROW_SPACE) => {
+                Owner::Workbook { id } if !small && (on || share >= NARROW_SPACE) => {
                     let (id, control) = (*id, format!("space-menu:{id}"));
                     let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Space(id));
                     Some(
@@ -9295,7 +9281,7 @@ impl Workspace {
             };
             let renaming = book.is_some_and(|id| {
                 matches!(&self.model.mark_input,
-                    Some(MarkInput::Workbook { workbook, tab: None, .. }) if *workbook == id)
+                    Some(MarkInput::Workbook { workbook, .. }) if *workbook == id)
             });
             let dragged = reorder::DraggedItem { item: ReorderItem::Space { of: of.clone() }, place };
             let bar = bar.filter(|(at, _)| *at == place).map(|(_, after)| reorder::bar(&self.controls, true, after));
@@ -9354,8 +9340,7 @@ impl Workspace {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
                     None => {
                         let name = cut_text(title);
-                        let name = if header { name.flex_initial().min_w_0() } else { name.flex_1() };
-                        if temporary { name.text_color(rgb(theme::MUTED)).italic() } else { name }
+                        if header { name.flex_initial().min_w_0() } else { name.flex_1() }
                     }
                 }))
                 .children(on.then(|| context.take()).flatten())
@@ -9375,7 +9360,7 @@ impl Workspace {
                     ),
                 )
                 .children(bar)
-                // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
+                // A workspace's right click: its menu at the pointer (Rename).
                 .when_some(book, |d, id| {
                     d.on_mouse_down(
                         MouseButton::Right,
@@ -9693,13 +9678,6 @@ impl Workspace {
                             .mark_of(MarkOf::Tab(Some(id)))
                             .map(|_| div().text_color(rgb(theme::MARK)).child("◆")),
                     )
-                    // A tab of a workbook: its icon, and the workbook's name on hover.
-                    .when_some(self.workbook_of(id), |d, book| {
-                        let icon = svg().path("icons/workbook.svg").size(px(12.)).flex_none();
-                        d.child(icon.text_color(rgb(theme::MUTED))).tooltip(move |_, cx| {
-                            AnyView::from(cx.new(|_| Tooltip(format!("Workspace: {book}").into())))
-                        })
-                    })
                     .child(match renaming {
                         true => div()
                             .flex()
@@ -10653,9 +10631,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
             .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
-            .on_action(cx.listener(|this, _: &SaveWorkbook, window, cx| this.save_workbook(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveAllWorkbook, window, cx| this.save_all_workbook(window, cx)))
-            .on_action(cx.listener(|this, _: &KeepWorkbook, window, cx| this.keep_workspace(window, cx)))
             .on_action(cx.listener(|this, _: &AddToRepos, window, cx| this.add_focused_folder(window, cx)))
             .on_action(cx.listener(|this, _: &StartFresh, window, cx| {
                 drop(this.dispatch(Action::StartFresh, this.input, window, cx))

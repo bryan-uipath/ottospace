@@ -194,7 +194,6 @@ impl Model {
                 self.active -= usize::from(at < self.active);
                 self.unlinked.iter_mut().for_each(|(_, tabs, _)| tabs.retain(|tab| *tab != id));
                 self.marks.retarget_tab(id, kept_id);
-                self.workbooks.forget_tab(id);
                 folded = true;
             }
         }
