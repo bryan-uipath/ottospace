@@ -65,7 +65,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see" } }, default: "act", menu: null },
       ax_mode: { apps: [{ pid: 501, app: "Slack", by: "ottospace", filled: true, reasons: ["sneak"] }] },
-      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false },
+      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false, building: false },
       slots: {},
       offers: [],
       offer_list: null,
@@ -200,9 +200,9 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null },
     bug: { icon: false, report: null, blanked: null, pixels: null, controls: null },
     spaces: [
-      { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },
-      { of: { kind: "workbook", id: 1 }, hidden: false, selected: true, tabs: [0], tasks: [], front: null, worktree: "/code/app", glyph: { kind: "app", name: "Notes" }, indicator: "working", kept: true },
-      { of: { kind: "task", id: 1 }, hidden: true, selected: false, tabs: [1], tasks: [1], front: 1, worktree: null, glyph: { kind: "tasks" }, indicator: "needs_you", kept: true },
+      { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle" },
+      { of: { kind: "workbook", id: 1 }, hidden: false, selected: true, tabs: [0], tasks: [], front: null, worktree: "/code/app", glyph: { kind: "app", name: "Notes" }, indicator: "working" },
+      { of: { kind: "task", id: 1 }, hidden: true, selected: false, tabs: [1], tasks: [1], front: 1, worktree: null, glyph: { kind: "tasks" }, indicator: "needs_you" },
     ],
     badges: { "1": "FL" },
     status_bar: {

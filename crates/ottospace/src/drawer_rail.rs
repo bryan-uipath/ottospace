@@ -236,24 +236,26 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| this.rail_click(item, window, cx)))
     }
 
-    /// With tabs in panes, the left rail's foot: under a divider, the transcript, its face as the
-    /// drawer rail's was; a click shows it over the panes, again hides it (`tools_left`).
-    pub(crate) fn rail_tools(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.model.tools_left() || !self.model.listen_item() {
-            return None;
-        }
-        let (face, tip) = self.rail_face(RailItem::Transcript)?;
-        let shown = self.model.transcript_left();
+    /// The left rail's foot, under a divider: the tool sections (`tools`), then with tabs in panes
+    /// the transcript, its face as the drawer rail's was; a click shows it over the panes, again
+    /// hides it (`tools_left`).
+    pub(crate) fn rail_tools(&self, tools: Vec<Stateful<Div>>, cx: &mut Context<Self>) -> Div {
+        let transcript = (self.model.tools_left() && self.model.listen_item())
+            .then(|| self.rail_face(RailItem::Transcript))
+            .flatten()
+            .map(|(face, tip)| {
+                let shown = self.model.transcript_left();
+                let accent = shown.then_some(theme::PRIMARY);
+                ui::rail_cell("rail-transcript", ui::Side::Left, accent, ui::State::Rest)
+                    .child(face)
+                    .child(self.controls.mark("rail:transcript"))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+                    .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx)))
+            });
         let line = div().w(px(20.)).h(px(1.)).bg(rgb(theme::BORDER));
         let divider = div().flex_none().w_full().py(px(8.)).flex().justify_center().border_r_1();
-        let cell = ui::rail_cell("rail-transcript", ui::Side::Left, shown.then_some(theme::PRIMARY), ui::State::Rest)
-            .child(face)
-            .child(self.controls.mark("rail:transcript"))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
-            .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx)));
-        Some(
-            div().flex_none().flex().flex_col().child(divider.border_color(rgb(theme::BORDER)).child(line)).child(cell),
-        )
+        let divider = divider.border_color(rgb(theme::BORDER)).child(line);
+        div().flex_none().flex().flex_col().child(divider).children(tools).children(transcript)
     }
 
     /// The left rail's transcript, clicked or its sneak label: shown, or hidden again.

@@ -1,0 +1,525 @@
+{
+  "version": 1,
+  "selected": null,
+  "home": true,
+  "section": null,
+  "drawer": {
+    "task": null,
+    "open": false,
+    "width": 480.0,
+    "wide": false
+  },
+  "tabs": [
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 1
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 2
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 3
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 4
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 5
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 6
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 7
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 8
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 9
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 10
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 11
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 12
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 13
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 14
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 15
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 16
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 17
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 18
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 19
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 20
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 21
+    },
+    {
+      "title": "t",
+      "layout": {
+        "leaf": 1
+      },
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "terminal"
+          },
+          "cwd": "/tmp"
+        }
+      ],
+      "space": 22
+    }
+  ],
+  "spaces": [
+    {
+      "kind": "workspace"
+    },
+    {
+      "kind": "workbook",
+      "workbook": "000000000000000b",
+      "name": "Analytics events",
+      "hidden": true,
+      "tab": 0
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000006",
+      "name": "Billing export",
+      "hidden": true,
+      "tab": 1
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000010",
+      "name": "Build image",
+      "hidden": true,
+      "tab": 2
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000011",
+      "name": "Calendar sync",
+      "hidden": true,
+      "tab": 3
+    },
+    {
+      "kind": "workbook",
+      "workbook": "000000000000000d",
+      "name": "Canvas minimap",
+      "hidden": true,
+      "tab": 4
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000015",
+      "name": "Dark mode",
+      "hidden": true,
+      "tab": 5
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000002",
+      "name": "Design review",
+      "hidden": true,
+      "tab": 6
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000007",
+      "name": "Docs site",
+      "hidden": true,
+      "tab": 7
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000016",
+      "name": "Error toasts",
+      "hidden": true,
+      "tab": 8
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000013",
+      "name": "Hiring loop",
+      "hidden": true,
+      "tab": 9
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000008",
+      "name": "Infra upgrade",
+      "hidden": true,
+      "tab": 10
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000009",
+      "name": "Login loop",
+      "hidden": true,
+      "tab": 11
+    },
+    {
+      "kind": "workbook",
+      "workbook": "000000000000000a",
+      "name": "Mobile nav",
+      "hidden": true,
+      "tab": 12
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000012",
+      "name": "Notes",
+      "hidden": true,
+      "tab": 13
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000004",
+      "name": "Onboarding flow",
+      "hidden": true,
+      "tab": 14
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000001",
+      "name": "Payments webhook",
+      "hidden": true,
+      "tab": 15
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000014",
+      "name": "Perf budget",
+      "hidden": true,
+      "tab": 16
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000003",
+      "name": "Release 2.4",
+      "hidden": true,
+      "tab": 17
+    },
+    {
+      "kind": "workbook",
+      "workbook": "000000000000000c",
+      "name": "Retry bug",
+      "hidden": true,
+      "tab": 18
+    },
+    {
+      "kind": "workbook",
+      "workbook": "0000000000000005",
+      "name": "Search ranking",
+      "hidden": true,
+      "tab": 19
+    },
+    {
+      "kind": "workbook",
+      "workbook": "000000000000000e",
+      "name": "Socket guide",
+      "hidden": true,
+      "tab": 20
+    },
+    {
+      "kind": "workbook",
+      "workbook": "000000000000000f",
+      "name": "Zoom flicker",
+      "hidden": true,
+      "tab": 21
+    }
+  ]
+}

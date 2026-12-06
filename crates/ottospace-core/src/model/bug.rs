@@ -237,6 +237,18 @@ mod tests {
     }
 
     #[test]
+    fn send_opens_no_new_task_box() {
+        let mut m = model();
+        let features = crate::features::Features::all();
+        m.update(Action::SetFeatures { features });
+        m.update(start());
+        m.update(Action::BugWhole);
+        m.update(Action::FieldEdit { edit: Edit::Insert("the box stays".into()) });
+        m.update(send());
+        assert_eq!(m.compose_line(), None, "its conversation fills its new workspace");
+    }
+
+    #[test]
     fn send_files_a_task_in_a_new_worktree_of_the_repository_with_its_brief() {
         let mut m = model();
         m.update(start());

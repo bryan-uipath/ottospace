@@ -1,5 +1,5 @@
 # The top row with many workspaces open, as Chrome's tabs: a few, then 22 sharing the row. Each
-# opened by go-to (⌘P).
+# from the layout, hidden, opened by go-to (⌘P).
 {"until":"workbooks","len":22}
 {"cmd": "key", "keys": "cmd-p", "as": "user"}
 {"cmd": "key", "keys": "P a y m e n t s space w e b h o o k", "as": "user"}
