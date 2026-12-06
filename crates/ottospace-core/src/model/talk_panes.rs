@@ -2,7 +2,7 @@
 //! (`docs/ai/pane-tabs.md`, "The model"). The drawer's state stays the one shown conversation:
 //! "open" is "it has its pane".
 
-use super::{Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::features::Feature;
 use crate::talk::{Subject, Talk};
 
@@ -91,6 +91,18 @@ impl Model {
         let Kind::Conversation { subject } = kind else { return };
         if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == *subject) {
             (talk.open, talk.keys) = (false, false);
+        }
+    }
+
+    /// Whether `action` closes the shown conversation's pane: a pane close or a tab close.
+    pub(super) fn closes_talk_pane(&self, action: &Action) -> bool {
+        let Some(id) = self.talk.as_ref().and_then(|talk| self.talk_pane(&talk.task)) else { return false };
+        match action {
+            Action::Close { pane } => pane.or(self.focused) == Some(id),
+            Action::CloseTab { index } => {
+                self.tab_panes().get(index.unwrap_or(self.active)).is_some_and(|panes| panes.contains(&id))
+            }
+            _ => false,
         }
     }
 

@@ -6305,7 +6305,9 @@ impl Model {
                         || matches!(action, Action::TalkToggle | Action::FocusList)
                         // With tabs in panes the chat is a pane: moving one focuses it.
                         || self.features.on(Feature::PaneTabs)
-                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })) =>
+                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })
+                        // Closing its pane takes the keys too (seed 237).
+                        || self.closes_talk_pane(action)) =>
             {
                 Some(spaces::CHAT_TYPING)
             }
