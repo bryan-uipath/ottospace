@@ -576,16 +576,18 @@ Design note: `docs/ai/attention/plan.md`.
 
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
-- `osi` reads the asset names, the `main-latest` tag, the workflow file name, the artifact name and
-  the label `pr-build`; for `--web`, `build-web.yml`, its artifact, the web zip and `pr-build-web`.
+- `osi` reads the asset names, the `main-latest` tag, the workflow file names, the artifact names
+  and the labels: the web build's (the default) `build-web.yml`, the web zip, `osi`, `BUILD-web`,
+  `SHA256SUMS-web` and `pr-build-web`; `--lite`'s `build.yml`, the tarball and `pr-build`.
   Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
-- `osi install main --web` / `pr <n> --web`: the web build as its own app, `ottospace Web.app`, and
-  the command `ottospace-web` (a script that runs the app's binary in place), recorded in `install/web`;
-  update and rollback leave it alone, uninstall removes it.
+- The web build installs `ottospace.app` into `~/Applications` and the command `ottospace`, a script
+  that runs the app's binary in place. `--lite`: the bare binary (`--app` adds its app). The record
+  says the `kind`; update follows it (a record without one is lite). An install of the web build
+  removes the `ottospace Web.app` / `ottospace-web` pair osi 4 installed (`install/web`).
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).
-- Each build's tarball carries `scripts/osi`; an install replaces the installed `osi` with it
+- Each build carries `scripts/osi` (the tarball; beside the web zip); an install replaces the installed `osi` with it
   when its `OSI_VERSION` is higher. **Bump `OSI_VERSION` in `scripts/osi` on every change to it**,
   or installs will not deliver the change.
 - Test with `scripts/test-osi.sh`: fixture builds, a temp `HOME`, no network. Never run

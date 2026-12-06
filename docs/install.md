@@ -10,10 +10,12 @@ Apple Silicon, macOS 14 or later:
 curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
 ```
 
-This installs two commands into `~/.local/bin`, with no `sudo`:
+This installs, with no `sudo`:
 
-- `osi`, the ottospace installer.
-- `ottospace`, the latest build of `main`. There is no tagged release yet.
+- `osi`, the ottospace installer, in `~/.local/bin`.
+- The latest build of `main`, with web panes (Chromium inside, ~400 MB): `ottospace.app` in
+  `~/Applications`, and the command `ottospace` in `~/.local/bin`, which runs the app's binary in
+  place (Chromium must sit beside it). There is no tagged release yet.
 
 Then run `ottospace` from a terminal. It uses that terminal's permissions: grant the terminal
 Accessibility and Screen Recording once (see [Permissions](reference.md#requirements-and-permissions)), and updates never ask again.
@@ -22,11 +24,14 @@ Accessibility and Screen Recording once (see [Permissions](reference.md#requirem
 
 ```sh
 osi install main      # the latest build of main
+osi install main --lite  # the build without web panes: the bare binary as the command
 osi install pr 30     # the build of a pull request. Needs gh, signed in. Without a build it
-                      # adds the label pr-build, which asks for one. Waits for a build that is
-                      # requested, queued or running (--no-wait: say its state and stop)
+                      # adds the label pr-build-web (pr-build with --lite), which asks for
+                      # one. Waits for a build that is requested, queued or running
+                      # (--no-wait: say its state and stop)
 osi list              # builds you can install: main, and each open pull request with its state
-osi install stable    # the latest release; osi install v0.1.0 for one release
+osi install stable    # the latest release; osi install v0.1.0 for one release. Releases
+                      # have no web build yet: add --lite
 osi current           # what is installed: channel, version, commit, date; osi's version
 osi --version         # osi's version, and the build it installed
 osi update            # install the channel's newer build, if there is one (waits like install)
@@ -63,29 +68,20 @@ osi self-update       # replace osi with the one on main
 - `ottospace --version` prints the version, the commit and the commit's date.
 - `osi` keeps its records in `~/.ottospace/install`.
 
-To also get `ottospace.app` in `~/Applications`, add `--app` (with the one-liner:
-`... | OTTOSPACE_APP=1 sh`). The app has a Dock icon and its own identity, so macOS asks for both
-permissions for ottospace itself. Builds are signed ad hoc, not with a Developer ID, and not
-notarized: each build is a new identity, so expect to grant both again after every update. That
-is why the bare command is the default. A zip downloaded in a browser gets a quarantine flag and
+Opened from Finder or Spotlight instead, `ottospace.app` has a Dock icon and its own identity, so
+macOS asks for both permissions for ottospace itself. Builds are signed ad hoc, not with a
+Developer ID, and not notarized: each build is a new identity, so expect to grant both again after
+every update. That is why the command, run from a terminal, is the way to start it. A zip downloaded in a browser gets a quarantine flag and
 Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. `osi` will not
 replace an `ottospace.app` it did not install (one from `scripts/bundle.sh`, say) without
-`--force`. Once it has installed the app, `osi update` keeps it at the same build as the command.
+`--force`.
 
-### With web panes
+### Without web panes
 
-The build with web panes (Chromium inside, ~400 MB) is its own app, beside the normal install:
-
-```sh
-osi install main --web      # or: osi install pr 30 --web. Needs gh, signed in.
-ottospace-web               # starts it from a terminal, with that terminal's permissions
-open -a "ottospace Web"     # or from Finder or Spotlight
-```
-
-It installs `~/Applications/ottospace Web.app` and the command `ottospace-web`, which runs the app's
-binary in place (Chromium must sit beside it). The `ottospace` command, `ottospace.app`, `osi update`
-and `osi rollback` are left alone: run the install again to update it. Quit any other ottospace
-first: both use `~/.ottospace` and the control socket. Its builds are workflow artifacts of
-`build-web.yml`, kept 5 days; `osi uninstall` removes it too.
+`--lite` installs the build without Chromium (~18 MB): the bare binary as the command
+(`... | OTTOSPACE_LITE=1 sh`). Add `--app` (`OTTOSPACE_APP=1`) to also get its `ottospace.app`;
+once it has, `osi update` keeps the app at the same build as the command. `osi update` follows the
+kind installed. An install from before osi 5 is lite; `osi install main` moves it to web panes, and
+removes the `ottospace Web.app` and `ottospace-web` an older osi installed beside it.
 
 How this works and why: [docs/ai/install-and-update.md](ai/install-and-update.md).

@@ -40,6 +40,12 @@ app="$target/web/ottospace.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 
+# The main app's keys, as scripts/bundle.sh's: its icon, and the usage strings macOS needs before
+# it asks (without NSMicrophoneUsageDescription a mic request ends the app).
+main_keys() {
+  sed -n '/<key>CFBundleIconFile</p; /UsageDescription</p' scripts/bundle.sh
+}
+
 # An Info.plist: $1 the executable, $2 1 for a helper (no Dock icon).
 plist() {
   cat <<PLIST
@@ -47,18 +53,21 @@ plist() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>$1</string>
-  <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace.web</string>
+  <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace</string>
   <key>CFBundleName</key><string>ottospace</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><$([ "$2" = 1 ] && echo true || echo false)/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+$([ "$2" = 1 ] || main_keys)
 </dict></plist>
 PLIST
 }
 
 cp "$target/$profile/ottospace" "$app/Contents/MacOS/"
+mkdir -p "$app/Contents/Resources"
+cp crates/ottospace/assets/ottospace.icns "$app/Contents/Resources/"
 plist ottospace 0 >"$app/Contents/Info.plist"
 cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
 for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do

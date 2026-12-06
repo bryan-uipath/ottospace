@@ -150,8 +150,8 @@ td.w { white-space: normal; }
 <span class="p">$ </span>osi uninstall<span class="d">        # remove ottospace and osi; settings and tasks are kept</span></pre>
   <p>A running ottospace keeps the build it started with. Quit it and start it again to use the new one.</p>
   <p class="note"><b>What the checksum covers.</b> Every download is checked against the SHA-256 published with it, and a failed check changes nothing. That catches a damaged download. It does not catch a compromised release: whoever can replace the build can replace its checksum. The install script and <code>osi</code> itself come from <code>main</code> over HTTPS with no checksum. A pull request build runs that pull request's code with your terminal's permissions: read the diff first.</p>
-  <p>To also get <code>ottospace.app</code> in <code>~/Applications</code>, with a Dock icon:</p>
-  <pre class="block"><span class="p">$ </span>curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | OTTOSPACE_APP=1 sh</pre>
+  <p>The build has web panes (Chromium inside): <code>ottospace.app</code> in <code>~/Applications</code>, started by the <code>ottospace</code> command. Without them, the bare binary (~18 MB):</p>
+  <pre class="block"><span class="p">$ </span>curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | OTTOSPACE_LITE=1 sh</pre>
   <p>To build from source instead, you need a Rust toolchain:</p>
   <pre class="block"><span class="p">$ </span>git clone https://github.com/bryan-uipath/ottospace
 <span class="p">$ </span>cd ottospace

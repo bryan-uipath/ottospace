@@ -2,7 +2,7 @@
 # Installs `osi`, the ottospace installer, into ~/.local/bin, then runs `osi install main`. No sudo.
 #   curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
 # Another build:  ... | OTTOSPACE_CHANNEL=stable sh   (or v0.1.0)
-# With the app:   ... | OTTOSPACE_APP=1 sh
+# Without web panes (the bare binary):  ... | OTTOSPACE_LITE=1 sh   (OTTOSPACE_APP=1 adds the app)
 set -eu
 
 # System tools only; osi finds what else it needs.
@@ -70,10 +70,10 @@ main() {
   tmp=""
   PATH="$user_path"
   export PATH
-  if [ -n "${OTTOSPACE_APP:-}" ]; then
-    exec "$dest" install "$channel" --app
-  fi
-  exec "$dest" install "$channel"
+  set -- install "$channel"
+  if [ -n "${OTTOSPACE_LITE:-}" ]; then set -- "$@" --lite; fi
+  if [ -n "${OTTOSPACE_APP:-}" ]; then set -- "$@" --app; fi
+  exec "$dest" "$@"
 }
 
 main "$@"
