@@ -1093,7 +1093,7 @@ the way.
   decline from your calendar, so it is usually not in the feed at all; one kept is marked free,
   and `calendar_hide_free: true` leaves every free entry out. The address stays in
   `settings.json`: it is not sent with the feed's request, shown, logged or in the state.
-- **The Calendar section** (its rail cell, second, is there only while `calendar_ics` is set):
+- **The Calendar section** (its rail cell, at the rail's foot under the divider, is there only while `calendar_ics` is set):
   one day drawn as Outlook's day view. Its all-day events sit in a strip at the top; under it
   an hour column (`9`, `10`, `11`…) with a line across at each hour, and each meeting a block as
   tall as it lasts, one point a minute (a 09:00 to 17:00 day is about 480 points), at least 20
@@ -1812,7 +1812,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 
 ### Skills
 
-With `skills` on, Skills on the rail, under Repos, lists the skills your agents can load: each
+With `skills` on, Skills, at the rail's foot under the divider, lists the skills your agents can load: each
 folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for

@@ -768,10 +768,10 @@ pub(crate) fn rail_id(label: &str) -> String {
 /// Rail sections in order, with their icon and label.
 const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
-    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
+    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
 ];
@@ -7230,8 +7230,13 @@ impl Workspace {
         // Cells as wide as the rail, as tall as the list's header. The open section's cell has the
         // list's background, an accent bar at its left edge and no border on its right: it reads as
         // joined to the list.
-        let open = self.model.sidebar;
         let sections = self.model.sections();
+        // Calendar only while a calendar feed is set. The tools go to the foot (`Section::tool`).
+        let (mut top, mut tools) = (Vec::new(), Vec::new());
+        for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
+            let cell = self.rail_section_cell(i, *section, icon, label, cx);
+            if section.tool() { tools.push(cell) } else { top.push(cell) }
+        }
         div()
             .id("rail")
             .w(px(RAIL))
@@ -7249,32 +7254,34 @@ impl Workspace {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    // Calendar only while a calendar feed is set.
-                    .children(SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate().map(
-                        |(i, (section, icon, label))| {
-                            let (section, label) = (*section, *label);
-                            let active = open == Some(section);
-                            let accent = active.then_some(theme::PRIMARY);
-                            let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
-                            ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
-                                .child(svg().path(*icon).size(px(20.)).text_color(rgb(if active {
-                                    theme::TEXT
-                                } else {
-                                    theme::MUTED
-                                })))
-                                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
-                                .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
-                                .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
-                                .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
-                                .child(self.controls.mark(rail_id(label)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
-                                }))
-                        },
-                    ))
+                    .children(top)
                     .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER))),
             )
-            .children(self.rail_tools(cx))
+            .child(self.rail_tools(tools, cx))
+    }
+
+    /// A section's cell of the left rail: the open one raised, with an accent bar.
+    fn rail_section_cell(
+        &self,
+        i: usize,
+        section: Section,
+        icon: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.model.sidebar == Some(section);
+        let accent = active.then_some(theme::PRIMARY);
+        let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
+        ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
+            .child(svg().path(icon).size(px(20.)).text_color(rgb(if active { theme::TEXT } else { theme::MUTED })))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
+            .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+            .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
+            .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+            .child(self.controls.mark(rail_id(label)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
+            }))
     }
 
     /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
