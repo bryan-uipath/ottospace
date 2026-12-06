@@ -185,8 +185,6 @@ import type {
   RepoDirs,
   CheckoutRow,
   PullRequest,
-  AppsBar,
-  ClosedApp,
   Sneak,
   SneakApp,
   SneakTarget,
@@ -318,7 +316,7 @@ function mode(value: unknown, at: string): Mode {
 }
 
 function section(value: unknown, at: string): Section {
-  if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
+  if (value === "workbook" || value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   if (value === "skills") return value;
   throw wrong(at, "a section", value);
@@ -1762,31 +1760,6 @@ function pullRequest(value: unknown, at: string): PullRequest {
   };
 }
 
-function closedApp(value: unknown, at: string): ClosedApp {
-  const o = fields(value, at);
-  return {
-    name: str(o.name, `${at}.name`),
-    path: str(o.path, `${at}.path`),
-    pinned: bool(o.pinned, `${at}.pinned`),
-    suggested: bool(o.suggested, `${at}.suggested`),
-  };
-}
-
-function appsBar(value: unknown, at: string): AppsBar {
-  const o = fields(value, at);
-  return {
-    not_running: list(closedApp)(o.not_running, `${at}.not_running`),
-    more: num(o.more, `${at}.more`),
-    more_open: bool(o.more_open, `${at}.more_open`),
-    all_count: num(o.all_count, `${at}.all_count`),
-    all_open: bool(o.all_open, `${at}.all_open`),
-    all: list(closedApp)(o.all, `${at}.all`),
-    filter: str(o.filter, `${at}.filter`),
-    filtering: bool(o.filtering, `${at}.filtering`),
-    undo: orNull(str)(o.undo, `${at}.undo`),
-  };
-}
-
 function projectsBar(value: unknown, at: string): ProjectsBar {
   const o = fields(value, at);
   return { on: bool(o.on, `${at}.on`), rows: list(projectRow)(o.rows, `${at}.rows`) };
@@ -1901,9 +1874,9 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "apps", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot"];
+  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
-    throw wrong(`${at}.of`, "compose, picker, apps, mark, workbook, note or talk", o.of);
+    throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
   return {
     of: o.of as Field["of"],
@@ -3115,8 +3088,6 @@ export function snapshot(value: unknown): Snapshot {
     city: orNull(cityDrawn)(o.city, "city"),
     // Absent from an older build's reply.
     typing: o.typing === undefined ? null : orNull(typingState)(o.typing, "typing"),
-    closed_apps: list(str)(o.closed_apps, "closed_apps"),
-    apps_bar: appsBar(o.apps_bar, "apps_bar"),
     apps: list(appEntry)(o.apps, "apps"),
     ax_overlay: orNull(axOverlay)(o.ax_overlay, "ax_overlay"),
     sneak: orNull(sneak)(o.sneak, "sneak"),

@@ -2054,9 +2054,9 @@ mod tests {
         m.update(Action::ListUndo);
         assert_eq!(names(&m), ["Workspace 2"]);
         assert_eq!((m.update(Action::ListChoose { axis: Right }), m.mode()), (opened(4, 5), Mode::Normal));
-        // Tab reaches the section between Apps and Tasks.
+        // Tab reaches the section after Tasks.
         // The user's opening gives the list the keyboard.
-        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::ListSection { delta: 1 });
         assert_eq!(m.sidebar, Some(Section::Workbook));
     }
