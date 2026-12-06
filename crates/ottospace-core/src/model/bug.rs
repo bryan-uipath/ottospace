@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn send_opens_no_new_task_box() {
         let mut m = model();
-        let features = crate::features::Features::all().with(crate::features::Feature::PlaceBox, true);
+        let features = crate::features::Features::all();
         m.update(Action::SetFeatures { features });
         m.update(start());
         m.update(Action::BugWhole);
