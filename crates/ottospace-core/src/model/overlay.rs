@@ -194,7 +194,9 @@ impl Model {
                 self.close_overlay_sidebar();
                 self.sidebar = None;
             }
-            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) {
+            // Nor a flag turned off at launch: the fresh start's box is the drawer's again (no `pane_tabs`).
+            let flag = matches!(before.action, Action::SetFeatures { .. }) && self.welcome_shown();
+            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) && !flag {
                 self.fold_drawer(effects);
             }
         }
@@ -571,6 +573,18 @@ mod tests {
         assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());
         m.update(Action::OpenCompose { text: String::new() });
         assert!(m.compose_centred());
+    }
+
+    /// The previews on by default, then turned off at launch (a settings file, a test run): the
+    /// fresh start's box is in the drawer, not folded away.
+    #[test]
+    fn tabs_in_panes_turned_off_at_launch_leaves_the_fresh_starts_box_in_the_drawer() {
+        use crate::features::{Feature, Features};
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
+        let off = Features::default().with(Feature::PaneTabs, false).with(Feature::PlaceBox, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert!(m.welcome_shown() && !m.drawer_collapsed(), "{:?}", m.folded);
     }
 
     /// A client's draft opens the drawer with its box: an agent offers a line for the user to file.
