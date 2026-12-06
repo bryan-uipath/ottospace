@@ -160,9 +160,7 @@ Design note: `docs/ai/attention/plan.md`.
   Accessibility and Screen Recording for the terminal. Use it for anything that moves, parks,
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
-  An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
-  paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
-  never reads the user's Dock.
+  An E2E run that names none lists none, and never starts an app.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
@@ -194,7 +192,7 @@ Design note: `docs/ai/attention/plan.md`.
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
     code city's pan).
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
+    client is refused (sneak mode, a mark's wait, the quit question, opening
     the sidebar overlay).
     Every key and pointer event a client sends is otherwise the client's. Zoom-out (`zoom_out`)
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.

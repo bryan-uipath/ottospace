@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
-use ottospace_core::settings::{ListChange, Settings, expand_home, repos_of, with_changes, with_repos};
+use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
 
@@ -444,22 +444,16 @@ pub fn save_task(task: &Task) -> io::Result<()> {
     write_whole(&dir, &format!("{}.json", task.id), &text)
 }
 
-/// Makes `changes` to `apps` and `apps_hidden` in `settings.json`, as the file is now: read
-/// again here, so an entry written since the start (by hand, by another ottospace) stays.
+/// Writes the Repos list's entries, in order, as `repos` in `settings.json`, as the file is now:
+/// read again here, so a key written since the start (by hand, by another ottospace) stays.
 /// Nothing is written in a test run that named no folder, or if the file would not change.
-/// `Err`: the file could not be read as settings, a list in it is not a list of names, or it
-/// is a link to nowhere. It is left as it is.
-pub fn save_apps(changes: &[ListChange]) -> Result<(), String> {
-    save_settings(|text| with_changes(text, changes))
-}
-
-/// Writes the Repos list's entries, in order, as `repos` in `settings.json`, as `save_apps`
-/// changes its lists. A `repos` that is not a list of entries is left as it is.
+/// `Err`: the file could not be read as settings, its `repos` is not a list of entries, or it is
+/// a link to nowhere. It is left as it is.
 pub fn save_repos(dirs: &[RepoDir]) -> Result<(), String> {
     save_settings(|text| with_repos(text, dirs))
 }
 
-/// Sets one key of `settings.json` to `value`, as `save_apps` changes its lists.
+/// Sets one key of `settings.json` to `value`, as `save_repos` writes its list.
 pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_value(text, key, value))
 }
