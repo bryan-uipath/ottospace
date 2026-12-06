@@ -77,11 +77,9 @@ impl Model {
         true
     }
 
-    /// Its pane takes the focus: visual mode on another pane (now behind or beside it) ends.
+    /// Its pane takes the focus: visual mode (a terminal's, behind or beside it) ends.
     fn focus_talk_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
-        if self.visual.is_some_and(|pane| pane != id) {
-            self.leave_visual(effects);
-        }
+        self.leave_visual(effects);
         self.focused = Some(id);
     }
 

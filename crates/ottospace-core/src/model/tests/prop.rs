@@ -8359,8 +8359,7 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
-/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
-
+/// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
 #[test]
 fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
     replay(&[
@@ -8373,6 +8372,8 @@ fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
     ])
     .unwrap();
 }
+
+/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
 #[test]
 fn seed_1663_a_pages_devtools_are_not_marked() {
     replay(&[
