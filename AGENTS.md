@@ -500,7 +500,8 @@ Design note: `docs/ai/attention/plan.md`.
   ships; its spins also hold the live layer to a few repeated frames at 9,500 files.
 - `.github/workflows/pr-title.yml`, on every pull request (docs-only too) and each edit of its title,
   on `ubuntu-latest`, no checkout, no permissions: fails a title that is not `type(area): summary`
-  (see "Pull requests").
+  (see "Pull requests"); GitHub's `Revert "…"` passes. Dependabot's titles are `build(deps): …`
+  (`dependabot.yml`). Not a required check: it has no `merge_group` run.
 - `.github/workflows/duped.yml`, on pull requests (not docs-only ones), on `ubuntu-latest`:
   `duped check --base origin/<base>` (a merge group: its `base_sha`; the release binary, pinned by version and checksum) fails on an
   added helper identical to one already there, or an identical file of 10 lines or more. A deliberate
