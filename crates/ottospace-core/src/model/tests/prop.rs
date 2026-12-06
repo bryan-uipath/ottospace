@@ -8564,6 +8564,53 @@ fn seed_50_pane_tabs_on_keeps_the_annotated_pane_on_show() {
     assert!(m.talk_pane(&Subject::Task(1)).is_some());
 }
 
+/// Back to app ended an annotation the chat's pane waited for: the pane was stacked over the app
+/// and parked it, or filled the empty pane beside it and took the focus from the live app.
+#[test]
+fn seed_50_back_to_app_keeps_the_app_live() {
+    for beside in [false, true] {
+        let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
+        let mut steps = vec![
+            Action::TaskAdd {
+                title: "b".into(),
+                priority: 1,
+                state: State::Triaged,
+                tab: None,
+                assign: Assign::default(),
+            }
+            .sent_by(Origin::User),
+            Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        ];
+        if beside {
+            steps.push(Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User));
+        }
+        steps.extend([
+            Action::Enter { pane: 1 }.sent_by(Origin::User),
+            Action::CaptureStart {
+                pane: None,
+                draft: "d1".into(),
+                word: "k3f9a2c41b7d".into(),
+                facts: vec![],
+                images: true,
+            }
+            .sent_by(Origin::User),
+            set_features(&["pane_tabs"]).sent_by(Origin::User),
+            Action::CaptureBack.sent_by(Origin::User),
+        ]);
+        replay(&steps).unwrap();
+
+        let mut m = Model::default();
+        for sent in &steps {
+            m.update(sent.clone());
+        }
+        let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        assert!(shown.contains(&1), "beside {beside}: {shown:?}");
+        assert_eq!((m.live, m.focused), (Some(1), Some(1)), "beside {beside}");
+        assert!(m.talk_pane(&Subject::Task(1)).is_some(), "beside {beside}");
+    }
+}
+
 /// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
 /// from the chat typed in.
 #[test]
