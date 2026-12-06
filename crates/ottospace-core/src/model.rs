@@ -2492,6 +2492,11 @@ pub enum Action {
     RoutineOpen {
         name: String,
     },
+    /// Open the report the routine `name`'s latest run wrote (`Task::report`), done or not. Only
+    /// the user's.
+    RoutineReport {
+        name: String,
+    },
     /// Arm the listed cron routine `name` as its file is now (`on`): it fires by itself while the
     /// file stays so. Or disarm it. Only the user's.
     RoutineArm {
@@ -2516,10 +2521,12 @@ pub enum Action {
     /// may, to arm a file of its own). The arms in memory are written back. The shell's alone.
     RoutineArmsChanged,
     /// Routine run `task`'s turn ended (`Effect::RoutineVerdictRead`): its `$OTTO_VERDICT` file's
-    /// text (none: no file, or too large). The core reads it (`Model::routine_verdict`). The shell's alone.
+    /// text (none: no file, or too large), and the report found in its folder. The core reads it
+    /// (`Model::routine_verdict`). The shell's alone.
     RoutineVerdict {
         task: TaskId,
         text: Option<String>,
+        report: Option<crate::routines::Report>,
     },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
@@ -3071,6 +3078,7 @@ impl Action {
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineOpen { .. }
+                | Action::RoutineReport { .. }
                 | Action::ViewerEdit { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
@@ -3538,6 +3546,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineReport { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -3645,6 +3654,7 @@ impl Action {
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineReport { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -4409,6 +4419,12 @@ pub enum Effect {
     /// most `routines::MAX_VERDICT` bytes, opened plain, and answer `RoutineVerdict`.
     RoutineVerdictRead {
         task: TaskId,
+    },
+    /// Open run `task`'s report, re-checked as `RoutineVerdictRead` reads: Markdown in a viewer
+    /// beside the focused pane (`OpenFile`, as the user's), HTML in the browser.
+    OpenReport {
+        task: TaskId,
+        report: crate::routines::Report,
     },
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
@@ -6024,6 +6040,7 @@ impl Model {
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineOpen { .. }
+            | Action::RoutineReport { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
@@ -9271,12 +9288,20 @@ impl Model {
             }
             // The shell's read alone: a key or click of the user's is none.
             Action::RoutineVerdict { .. } if self.by_user => {}
-            Action::RoutineVerdict { task, text } => self.routine_verdict(task, text.as_deref(), effects),
+            Action::RoutineVerdict { task, text, report } => {
+                self.routine_verdict(task, text.as_deref(), report, effects)
+            }
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
                 if let Some(id) = self.routine_last(&name).filter(|task| task.undone()).map(|task| task.id) {
                     self.talk_to(Subject::Task(id), false, effects);
+                }
+            }
+            // A done run's too: reading its report takes nothing up again.
+            Action::RoutineReport { name } => {
+                if let Some((task, report)) = self.routine_last(&name).and_then(|t| Some((t.id, t.report?))) {
+                    effects.push(Effect::OpenReport { task, report });
                 }
             }
             Action::SetCalendar { on, notify, links_only, hide_free, colors } => {
@@ -10807,7 +10832,13 @@ impl Model {
     /// Run `id`'s verdict file as its turn ended, kept on it (`Task::verdict`): `normal`, done and
     /// out of the inbox; `critical` or `immediate`, it needs the user at P2 or P1; none valid, it
     /// needs the user, unassessed. Only while it still needs the user and was not put away.
-    fn routine_verdict(&mut self, id: TaskId, text: Option<&str>, effects: &mut Vec<Effect>) {
+    fn routine_verdict(
+        &mut self,
+        id: TaskId,
+        text: Option<&str>,
+        report: Option<crate::routines::Report>,
+        effects: &mut Vec<Effect>,
+    ) {
         use crate::routines::{Level, Verdict};
         let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
         if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
@@ -10816,6 +10847,7 @@ impl Model {
         let verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
         let normal = verdict.level == Level::Normal;
         self.tasks.set_verdict(id, verdict);
+        self.tasks.set_report(id, report);
         if normal {
             self.verdict_done(id, effects);
         }
@@ -10924,7 +10956,7 @@ impl Model {
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
         let run = |task: &Task| {
             let level = task.verdict.as_ref().map(|verdict| verdict.level);
-            crate::routines::Run { task: task.id, state: task.state, level }
+            crate::routines::Run { task: task.id, state: task.state, level, report: task.report }
         };
         self.routine_last(name).map(run)
     }
@@ -13628,6 +13660,7 @@ mod tests {
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineOpen { .. },
+        Action::RoutineReport { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
@@ -14136,12 +14169,13 @@ mod tests {
             Action::SetSavedAgents { saved: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineReport { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::RoutineArmsChanged,
-            Action::RoutineVerdict { task: 1, text: None },
+            Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14875,6 +14909,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
+                    | Action::RoutineReport { .. }
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
@@ -23222,6 +23257,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineOpen { .. }
+                    | Action::RoutineReport { .. }
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),

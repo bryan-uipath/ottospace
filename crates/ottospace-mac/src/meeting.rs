@@ -183,6 +183,11 @@ pub fn open_url(url: &str) -> bool {
     NSURL::URLWithString(&NSString::from_str(url)).is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
 }
 
+/// Opens the file at `path` with the app that handles its kind (the browser for an HTML file).
+pub fn open_file(path: &str) -> bool {
+    NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -28,7 +28,7 @@ use crate::model::web::WebStep;
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Armed, Broken, MAX_ROUTINES, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
@@ -886,6 +886,7 @@ impl Gen<'_> {
                 },
                 ..crate::routines::Verdict::unassessed()
             }),
+            report: self.rng.one_in(4).then(|| self.rng.pick(&[Report::Html, Report::Markdown])),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -2448,6 +2449,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -2472,7 +2474,8 @@ const MAKERS: &[Make] = &[
             Some(r#"{"level":"later"}"#),
             Some("not json"),
         ]);
-        Action::RoutineVerdict { task: g.task(), text: text.map(String::from) }
+        let report = g.rng.pick(&[None, Some(Report::Html), Some(Report::Markdown)]);
+        Action::RoutineVerdict { task: g.task(), text: text.map(String::from), report }
     },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
@@ -6771,6 +6774,12 @@ impl Run {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
                     ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
                 }
+                // A report is opened by the user's ask alone, the one its run wrote.
+                Effect::OpenReport { task, report } => {
+                    let asked = origin == Origin::User && matches!(action, Action::RoutineReport { .. });
+                    let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
+                    ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
+                }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
                     // Or a read that ended a hide (it worked and asked again): the read decides, as
@@ -7765,6 +7774,7 @@ fn code(sent: &Envelope) -> String {
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
+        ("report", "Report"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.

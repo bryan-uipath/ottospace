@@ -23582,7 +23582,8 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     // A made-up routine whose stand-in agent writes a made-up verdict to `$OTTO_VERDICT` and ends
-    // its turn: `normal` is done, out of the inbox; `critical` needs the user, at P2.
+    // its turn: `normal` is done, out of the inbox; `critical` needs the user, at P2. Its report's
+    // ▤ opens it: Markdown in a viewer, HTML in the browser (none in a test run: counted).
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let root = support::temp(&format!("ottospace-e2e-routine-verdict-{}", std::process::id()));
     let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
@@ -23600,6 +23601,8 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     std::fs::write(fixtures.join("turn1.jsonl"), [init, said, done.to_string()].join("\n") + "\n").unwrap();
     let verdict = root.join("verdict.json");
     std::fs::write(&verdict, r#"{"level":"normal","headline":"made-up all green"}"#).unwrap();
+    let (report, report_md) = (root.join("report.html"), root.join("report.md"));
+    std::fs::write(&report_md, "# Made-up report\n").unwrap();
     let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
     let home = user_folder("routine-verdict", &settings.to_string());
     let dir = home.join("routines");
@@ -23612,6 +23615,8 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
         ("FAKE_VERDICT", verdict.to_str().unwrap()),
+        ("FAKE_REPORT", report.to_str().unwrap()),
+        ("FAKE_REPORT_MD", report_md.to_str().unwrap()),
         ROUTINES,
     ];
     let otto = Otto::launch_with("routine-verdict", &env);
@@ -23648,15 +23653,45 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     otto.wait_for("its agent stopped", |o| {
         o.call(json!({"cmd": "state"}))["state"]["agents"].as_array()?.is_empty().then_some(())
     });
+    // Its Markdown report, done or not: ▤ opens it in a viewer.
+    assert_eq!(row["run"]["report"], "markdown", "{row}");
+    let open_report = || {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+        // The same rect twice, as ▶'s: the sidebar sliding in moves it.
+        let last = std::cell::Cell::new(None);
+        let report = otto.wait_for("▤ at rest", |o| {
+            let now = o.control_opt("routine-report:0")?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        });
+        otto.user_click(report);
+    };
+    open_report();
+    let viewed = otto.wait_for("its report in a viewer", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        let file =
+            panes.as_array()?.iter().find_map(|p| (p["kind"]["type"] == "file").then(|| p["kind"]["path"].clone()));
+        file.and_then(|path| path.as_str().map(PathBuf::from))
+    });
+    assert!(
+        viewed.canonicalize().is_ok_and(|path| path.starts_with(&runs) && path.ends_with("report.md")),
+        "{viewed:?}"
+    );
 
     // `critical`: the next run needs the user, at P2.
     std::fs::write(&verdict, r#"{"level":"critical","summary":"Made-up red. Since 9:00."}"#).unwrap();
+    std::fs::write(&report, "<h1>Made-up report</h1>\n").unwrap();
     let row = run_now(2);
     assert_eq!((&row["run"]["state"], &row["run"]["level"]), (&json!("needs_you"), &json!("critical")), "{row}");
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let task = list.as_array().and_then(|l| l.iter().find(|t| t["id"] == row["run"]["task"]).cloned());
     let task = task.unwrap_or_default();
     assert_eq!((&task["priority"], &task["verdict"]["headline"]), (&json!(2), &json!("Made-up red")), "{task}");
+    // Both written: HTML first, opened in the browser.
+    assert_eq!(row["run"]["report"], "html", "{row}");
+    open_report();
+    otto.wait_for("its report opened", |o| {
+        (o.call(json!({"cmd": "state"}))["counts"]["report_opens"] == 1).then_some(())
+    });
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

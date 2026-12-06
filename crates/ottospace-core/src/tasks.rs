@@ -439,6 +439,9 @@ pub struct Task {
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
+    /// The report its run wrote, as found when its turn last ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<crate::routines::Report>,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
@@ -859,6 +862,7 @@ impl Tasks {
             colour: Some(colour_for(&self.list)),
             routine: None,
             verdict: None,
+            report: None,
             extra: Default::default(),
         });
         self.next_id
@@ -880,6 +884,13 @@ impl Tasks {
             _ => {}
         }
         task.verdict = Some(verdict);
+    }
+
+    /// The report its run wrote (none: none found).
+    pub fn set_report(&mut self, id: TaskId, report: Option<crate::routines::Report>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.report = report;
+        }
     }
 
     /// The messages queued in its conversation, kept with it.
@@ -1364,6 +1375,7 @@ mod tests {
             colour: None,
             routine: None,
             verdict: None,
+            report: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();
