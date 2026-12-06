@@ -737,6 +737,10 @@ struct DraggedSidebarEdge;
 const PANE_HEADER: f32 = 28.;
 /// The least width a pane header keeps for its tag and title, e.g. `APP Calc…`.
 const HEADER_TITLE_MIN: f32 = 72.;
+/// A pane narrower than this has a narrow header: its title keeps `HEADER_NARROW_TITLE_MIN` (icon
+/// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
+const HEADER_NARROW: f32 = 240.;
+const HEADER_NARROW_TITLE_MIN: f32 = 40.;
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -2263,11 +2267,9 @@ impl Workspace {
             focus,
             _subscriptions: subscriptions,
         };
-        // Chromium for web panes starts with the app, when the flag is on (`web::Pages::start`); a
-        // page's paint draws the workspace again.
-        if this.model.features.on(Feature::WebPanes) {
-            this.web.start();
-        }
+        // Chromium for web panes starts with the app (`web::Pages::start`); a page's paint draws
+        // the workspace again.
+        this.web.start();
         if this.web.running() {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
@@ -3763,10 +3765,6 @@ impl Workspace {
                 Request::AxTree { pane, depth, nodes } => {
                     // The canary's seam is a test run's alone: outside one, `ax_tree` is gated.
                     let canary = self.host_only.filter(|_| std::env::var_os("OTTOSPACE_E2E").is_some());
-                    if canary.is_none() && !self.on(Feature::AgentMode) {
-                        let _ = reply.send(control::error(Feature::AgentMode.off()));
-                        continue;
-                    }
                     let Some(pane) = pane.or(self.model.focused) else {
                         let _ = reply.send(control::error("not an app pane"));
                         continue;
@@ -6401,7 +6399,7 @@ impl Workspace {
         }
         let Some(at) = self.cell_under(id, event.position) else { return };
         // ⌘-click on a link: the browser, if the core says so (the user's click, a web page).
-        // ⌘⇧-click: with `web_panes`, a pane beside.
+        // ⌘⇧-click: a pane beside.
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
@@ -6832,8 +6830,7 @@ impl Workspace {
         let apps = self.apps.iter().map(|app| PickItem::App { name: app.name.clone() });
         // A test run's made-up running apps (it runs none of its own).
         let apps = apps.chain(pick::fixture_apps().into_iter().map(|app| PickItem::App { name: app.name }));
-        let web = self.on(Feature::WebPanes).then_some(PickItem::Web);
-        let items = [PickItem::Terminal, PickItem::File].into_iter().chain(web).chain(apps).collect();
+        let items = [PickItem::Terminal, PickItem::File, PickItem::Web].into_iter().chain(apps).collect();
         self.offer_installed(cx);
         self.dispatch(Action::OpenPicker { axis, new_tab, items }, self.input, window, cx);
     }
@@ -8467,6 +8464,12 @@ impl Workspace {
             }))
     }
 
+    /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
+    pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
+        width > 1. && width < HEADER_NARROW
+    }
+
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> impl IntoElement {
         let id = pane.id;
         let cell = self.cells.get(&id).cloned().unwrap_or_default();
@@ -8567,7 +8570,7 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_1()
-                    .min_w(px(HEADER_TITLE_MIN))
+                    .min_w(px(if self.header_narrow(id) { HEADER_NARROW_TITLE_MIN } else { HEADER_TITLE_MIN }))
                     .gap_2()
                     .overflow_hidden()
                     .items_center()
@@ -8595,7 +8598,7 @@ impl Workspace {
             .child(self.controls.mark(format!("header:{id}")))
             // A transcript's indicator never shrinks: it shows while one is on.
             .children(self.listen_header(id, cx))
-            // Agent mode's robot: what the workspace's task may do here. Never shrinks.
+            // Agent mode's robot: what the workspace's task may do here. Shrinks to its glyph.
             .children(self.agent_header(id, cx))
             // The app's fuller accessibility tree, while ottospace (or someone) has it on.
             .children(self.ax_header(id, cx))
@@ -8616,7 +8619,7 @@ impl Workspace {
                     .children(word)
                     .children(edit)
                     .children(strip)
-                    // ⋯: keep this pane as a slot, or edit the slot it is (the `slots` flag).
+                    // ⋯: keep this pane as a slot, or edit the slot it is.
                     .children(self.slot_dots(id, cx))
                     .child(
                         div()
@@ -10482,12 +10485,9 @@ impl Workspace {
                     this.done(id, window, cx);
                 }
             }))
-            .on_action(cx.listener(
-                |this, _: &agent_mode::AgentMenuKey, window, cx| match this.on(Feature::AgentMode) {
-                    true => this.agent_open(None, true, window, cx),
-                    false => cx.propagate(),
-                },
-            ))
+            .on_action(
+                cx.listener(|this, _: &agent_mode::AgentMenuKey, window, cx| this.agent_open(None, true, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &agent_mode::AgentOff, window, cx| {
                 this.agent_level(ottospace_core::agent_mode::Level::Off, window, cx)
             }))
@@ -10622,29 +10622,17 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.ask_close_tab(None, window, cx);
             }))
-            .on_action(cx.listener(
-                |this, _: &crate::commands::NewWebPage, window, cx| match this.on(Feature::WebPanes) {
-                    true => drop(this.dispatch(Action::WebNew { axis: Axis::Right }, this.input, window, cx)),
-                    false => cx.propagate(),
-                },
-            ))
-            .on_action(cx.listener(|this, _: &crate::commands::NewWebPageBelow, window, cx| {
-                match this.on(Feature::WebPanes) {
-                    true => drop(this.dispatch(Action::WebNew { axis: Axis::Down }, this.input, window, cx)),
-                    false => cx.propagate(),
-                }
+            .on_action(cx.listener(|this, _: &crate::commands::NewWebPage, window, cx| {
+                this.dispatch(Action::WebNew { axis: Axis::Right }, this.input, window, cx);
             }))
-            .on_action(cx.listener(
-                |this, _: &crate::commands::WebTools, window, cx| match this.on(Feature::WebPanes) {
-                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Right }, this.input, window, cx)),
-                    false => cx.propagate(),
-                },
-            ))
+            .on_action(cx.listener(|this, _: &crate::commands::NewWebPageBelow, window, cx| {
+                this.dispatch(Action::WebNew { axis: Axis::Down }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::WebTools, window, cx| {
+                this.dispatch(Action::WebTools { axis: Axis::Right }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::WebToolsBelow, window, cx| {
-                match this.on(Feature::WebPanes) {
-                    true => drop(this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx)),
-                    false => cx.propagate(),
-                }
+                this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
@@ -10666,9 +10654,8 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &zoom::CanvasFit, window, cx| {
                 this.canvas_key(ottospace_core::model::canvas::CanvasStep::Fit, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &zoom::ZoomToggle, window, cx| match this.on(Feature::ZoomOut) {
-                true => drop(this.dispatch(Action::ZoomOut, this.input, window, cx)),
-                false => cx.propagate(),
+            .on_action(cx.listener(|this, _: &zoom::ZoomToggle, window, cx| {
+                this.dispatch(Action::ZoomOut, this.input, window, cx);
             }))
             // ⌘W: the focused pane closes.
             .on_action(cx.listener(|this, _: &ClosePane, window, cx| {

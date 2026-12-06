@@ -260,7 +260,6 @@ impl Model {
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
                 return (0..count as u8).map(Item::Model).collect();
             }
-            MenuOf::Pane(_) if !self.features.on(Feature::Slots) => &[],
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
@@ -853,13 +852,8 @@ mod tests {
         assert_eq!(menu(&mut m, Origin::User), [Item::SlotEdit, Item::SlotClear]);
         m.update(Action::RowMenuChoose { index: Some(1) });
         assert!(m.slots.is_empty() && m.pane(1).is_some_and(|p| p.kind == Kind::Empty), "cleared");
-        // An empty pane has no ⋯ menu; nor has any pane with `slots` off.
+        // An empty pane has no ⋯ menu.
         assert!(menu(&mut m, Origin::User).is_empty());
-        let mut off = Model::default();
-        off.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
-        let app = Kind::App { window: 2, title: String::new(), bundle: None, name: "Zoom".into() };
-        off.update(Action::Open { kind: app, axis: Right, beside: None });
-        assert!(menu(&mut off, Origin::User).is_empty());
     }
 
     #[test]

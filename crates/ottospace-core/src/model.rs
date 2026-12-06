@@ -3610,6 +3610,19 @@ impl Action {
         }
     }
 
+    /// A step of the overview (zoom-out): the user's alone.
+    pub(crate) fn zooms(&self) -> bool {
+        matches!(
+            self,
+            Action::ZoomOut
+                | Action::ZoomMove { .. }
+                | Action::ZoomEnter { .. }
+                | Action::ZoomCamera { .. }
+                | Action::ZoomPlace { .. }
+                | Action::ZoomTidy
+        )
+    }
+
     /// The feature the action is of: while it is off the action does nothing, whoever sent it
     /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
@@ -3617,9 +3630,6 @@ impl Action {
         match self {
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
-            }
-            Action::WebNew { .. } | Action::WebTools { .. } | Action::WebProfile { .. } | Action::WebPopOut { .. } | Action::WebAddressEdit { .. } | Action::WebStep { .. } | Action::WebAt { .. } => {
-                Some(Feature::WebPanes)
             }
             Action::ToggleSection { section: Section::Projects } | Action::ProjectOpen { .. } => Some(Feature::Projects),
             Action::ToggleSection { section: Section::Routines }
@@ -3665,20 +3675,8 @@ impl Action {
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. } => Some(Feature::DecisionSources),
             Action::SessionUnhide { .. } | Action::HiddenPeek { .. } => Some(Feature::TerminalTasks),
-            Action::ZoomOut
-            | Action::ZoomMove { .. }
-            | Action::ZoomEnter { .. }
-            | Action::ZoomCamera { .. }
-            | Action::ZoomPlace { .. }
-            | Action::ZoomTidy => Some(Feature::ZoomOut),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
-            Action::AgentLevel { .. }
-            | Action::AgentMenu { .. }
-            | Action::AgentMenuMove { .. }
-            | Action::AgentMenuChoose { .. }
-            | Action::AgentMenuClose
-            | Action::AppUsed { .. } => Some(Feature::AgentMode),
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
                 Some(Feature::AxMode)
             }
@@ -3689,22 +3687,6 @@ impl Action {
             | Action::CommentNarrow
             | Action::CommentTake
             | Action::CommentEnd => Some(Feature::CommentAnywhere),
-            Action::SlotMake { .. }
-            | Action::SlotDialogOpen { .. }
-            | Action::SlotDialogSet { .. }
-            | Action::SlotDialogClose
-            | Action::SlotDialogKeep
-            | Action::SlotClear { .. }
-            | Action::SlotAccept { .. }
-            | Action::SlotDecline { .. }
-            | Action::SlotNext { .. }
-            | Action::SlotLookAgain { .. }
-            | Action::SlotGiveBack { .. }
-            | Action::SlotSwap { .. }
-            | Action::SlotResort { .. }
-            | Action::SlotWindows { .. }
-            | Action::SlotHosted { .. }
-            | Action::SlotTick { .. } => Some(Feature::Slots),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -3770,6 +3752,41 @@ impl Action {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }
+            | Action::WebNew { .. }
+            | Action::WebTools { .. }
+            | Action::WebProfile { .. }
+            | Action::WebPopOut { .. }
+            | Action::WebAddressEdit { .. }
+            | Action::WebStep { .. }
+            | Action::WebAt { .. }
+            | Action::ZoomOut
+            | Action::ZoomMove { .. }
+            | Action::ZoomEnter { .. }
+            | Action::ZoomCamera { .. }
+            | Action::ZoomPlace { .. }
+            | Action::ZoomTidy
+            | Action::AgentLevel { .. }
+            | Action::AgentMenu { .. }
+            | Action::AgentMenuMove { .. }
+            | Action::AgentMenuChoose { .. }
+            | Action::AgentMenuClose
+            | Action::AppUsed { .. }
+            | Action::SlotMake { .. }
+            | Action::SlotDialogOpen { .. }
+            | Action::SlotDialogSet { .. }
+            | Action::SlotDialogClose
+            | Action::SlotDialogKeep
+            | Action::SlotClear { .. }
+            | Action::SlotAccept { .. }
+            | Action::SlotDecline { .. }
+            | Action::SlotNext { .. }
+            | Action::SlotLookAgain { .. }
+            | Action::SlotGiveBack { .. }
+            | Action::SlotSwap { .. }
+            | Action::SlotResort { .. }
+            | Action::SlotWindows { .. }
+            | Action::SlotHosted { .. }
+            | Action::SlotTick { .. }
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::Adopt { .. }
@@ -6200,7 +6217,7 @@ impl Model {
                 Some(focus::SHELLS_ALONE)
             }
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
-            _ if action.feature() == Some(Feature::ZoomOut) => Some(zoom::USERS_ALONE),
+            _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
             action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
@@ -6791,7 +6808,7 @@ impl Model {
             self.sneak = None;
         }
         // Zoomed out, any other move of the user's ends the overview, and does what it does.
-        let zooms = action.feature() == Some(Feature::ZoomOut);
+        let zooms = action.zooms();
         if user && !own && !zooms {
             self.zoom = None;
         }
@@ -7154,10 +7171,10 @@ impl Model {
         effects.push(Effect::PressApp { pane, path, role, at, focus });
     }
 
-    /// With `web_panes` a web page opens in a pane beside `pane` (the clicked one), else (or `browser`) in the browser.
+    /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
     pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
         match crate::links::target(&url, None) {
-            Some(crate::links::Target::Web(url)) if self.features.on(Feature::WebPanes) && !browser => {
+            Some(crate::links::Target::Web(url)) if !browser => {
                 // A pane takes the keyboard: the list and the rail give it up.
                 (self.list, self.rail_focus) = (None, None);
                 // A pane already open on it is focused, not opened again: one on show first.
@@ -8249,9 +8266,9 @@ impl Model {
                         }
                         self.open(Kind::Terminal, picker.axis, None, effects);
                     }
-                    // The user's alone (`web_panes`): a link's page is theirs, so is a typed one.
+                    // The user's alone: a link's page is theirs, so is a typed one.
                     Some(PickItem::Web) => {
-                        if self.by_user && self.features.on(Feature::WebPanes) {
+                        if self.by_user {
                             if picker.new_tab {
                                 self.park_active();
                                 self.push_tab_of(self.space().clone());
@@ -9845,10 +9862,9 @@ impl Model {
         };
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
-        let see = self.features.on(crate::features::Feature::AgentMode);
         let added = match &start {
             agents::Start::New(launch) if subject.task().is_some() => {
-                Some(agents::added(launch, see, true, brief.is_some(), cwd.clone()))
+                Some(agents::added(launch, true, brief.is_some(), cwd.clone()))
             }
             _ => None,
         };
@@ -14949,7 +14965,7 @@ mod tests {
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
-                    _ if action.feature() == Some(Feature::ZoomOut) => Some(zoom::USERS_ALONE),
+                    _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
@@ -15724,16 +15740,12 @@ mod tests {
         // Closed, it is forgotten.
         m.update(Action::Close { pane: Some(slack) });
         assert!(!m.agent.chosen.contains_key(&slack) && !m.agent.panes.contains_key(&slack));
-        // The settings' default; the flag off grants nothing and reads nothing, picks kept.
+        // The settings' default.
         m.update(Action::AgentLevel { pane: Some(empty), level: Level::See });
         m.update(
             Action::SettingsRead { text: r#"{"agent_mode": "see"}"#.into(), written: false }.sent_by(Origin::System),
         );
         assert_eq!(m.agent.default, Level::See);
-        m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
-        assert!(m.agent.panes.values().all(|grant| grant.level == Level::Off));
-        assert_eq!(read(&m, empty, Caller::Task(other), 9_000), Err(Feature::AgentMode.off().into()));
-        m.update(Action::SetFeatures { features: crate::features::Features::all() }.sent_by(Origin::System));
         assert_eq!(level(&m, empty), Some(Level::See));
         let unpicked = m.panes.iter().find(|p| p.kind == app(20)).map(|p| p.id).unwrap_or_default();
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
@@ -15790,7 +15802,7 @@ mod tests {
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let shell = m.focused.unwrap_or_default();
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
-        assert_eq!((view.task, view.agent_mode, view.tabs.len()), (Some(task), true, 1));
+        assert_eq!((view.task, view.tabs.len()), (Some(task), 1));
         let panes: Vec<_> = view.tabs[0].panes.iter().map(|pane| (pane.id, pane.kind.clone(), pane.grant)).collect();
         let act = Grant { level: Level::Act };
         assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None)]);
@@ -21929,9 +21941,8 @@ mod tests {
     #[test]
     fn only_the_users_click_opens_a_terminals_link_and_only_a_web_page() {
         let mut m = Model::default();
-        // Without `web_panes`: in the browser.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
-        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: false };
+        // Asked for the browser: there.
+        let open = |url: &str| Action::LinkOpen { url: url.into(), pane: None, browser: true };
         let web = || [Effect::OpenWeb { url: "https://example.com/a".into() }];
         assert_eq!(m.update(open("https://example.com/a")), web());
         for origin in [Origin::Socket, Origin::System] {
@@ -21962,10 +21973,6 @@ mod tests {
         let split =
             Action::Split { axis: Axis::Right, kind: Kind::Web { url: "https://example.com/b".into(), profile: None } };
         m.update(split.sent_by(Origin::Socket));
-        assert_eq!(webs(&m), 1);
-        // Off, the browser opens it, as before.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::WebPanes, false) });
-        assert_eq!(m.update(open("https://example.com/c")), [Effect::OpenWeb { url: "https://example.com/c".into() }]);
         assert_eq!(webs(&m), 1);
         // Its URL is never in the state: a link may carry a token.
         let json = serde_json::to_string(&m.panes).unwrap_or_default();
@@ -23237,7 +23244,7 @@ mod tests {
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
-                    _ if action.feature() == Some(Feature::ZoomOut) => Some(zoom::USERS_ALONE),
+                    _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)

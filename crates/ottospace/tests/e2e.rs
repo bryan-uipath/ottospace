@@ -5574,7 +5574,7 @@ fn the_picker_filter_is_a_field_and_offers_apps_that_are_not_running() {
     };
     // Nothing typed: what the picker showed before. The folders are read on another thread.
     let reply = otto.call(json!({"cmd": "picker"}));
-    let none_typed = vec!["terminal ".to_string(), "file ".to_string()];
+    let none_typed = vec!["terminal ".to_string(), "file ".to_string(), "web ".to_string()];
     assert_eq!((rows(&reply), reply["field"]["of"].as_str()), (none_typed, Some("picker")));
     otto.wait_for("the scan of the apps folder", |o| {
         let reply = o.call(json!({"cmd": "picker_query", "query": "sk"}));
@@ -5625,9 +5625,9 @@ fn choosing_an_app_in_the_picker_lists_new_window_then_its_windows() {
         reply["picker_rows"].as_array().map(|rows| rows.iter().map(row).collect()).unwrap_or_default()
     };
     let reply = otto.call(json!({"cmd": "picker"}));
-    assert_eq!(rows(&reply), ["terminal ", "file ", "app Lumen", "app Quill", "app Pebble"]);
+    assert_eq!(rows(&reply), ["terminal ", "file ", "web ", "app Lumen", "app Quill", "app Pebble"]);
     // The app: "New window", then its windows, in the picker's place. Titles are drawn, never in the state.
-    let reply = otto.call(json!({"cmd": "picker_choose", "index": 2}));
+    let reply = otto.call(json!({"cmd": "picker_choose", "index": 3}));
     assert_eq!(
         (reply["mode"].as_str(), reply["state"]["picker"]["app"].as_str(), rows(&reply)),
         (Some("pick"), Some("Lumen"), vec!["new_window ".to_string(), "window 7 null".into(), "window 8 null".into()])
@@ -5643,7 +5643,7 @@ fn choosing_an_app_in_the_picker_lists_new_window_then_its_windows() {
     // "New window" presses in another app: a client's is refused. The user's is asked by the
     // app's recipe (Chrome's `--new-window`), then waited for.
     otto.call(json!({"cmd": "picker"}));
-    otto.call(json!({"cmd": "picker_choose", "index": 2}));
+    otto.call(json!({"cmd": "picker_choose", "index": 3}));
     let reply = otto.raw(&json!({"cmd": "picker_choose", "index": 0}).to_string());
     assert_eq!(reply["error"], "only the user asks an app for a new window", "{reply}");
     let reply = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
@@ -5658,7 +5658,7 @@ fn choosing_an_app_in_the_picker_lists_new_window_then_its_windows() {
     // An app the table does not name: a new window only by its "New Window" menu item, which
     // an app with no window to host offers still. One with neither, none.
     otto.call(json!({"cmd": "picker"}));
-    let reply = otto.call(json!({"cmd": "picker_choose", "index": 3}));
+    let reply = otto.call(json!({"cmd": "picker_choose", "index": 4}));
     assert_eq!(
         (reply["state"]["picker"]["app"].as_str(), rows(&reply)),
         (Some("Quill"), vec!["new_window ".to_string()])
@@ -5666,7 +5666,7 @@ fn choosing_an_app_in_the_picker_lists_new_window_then_its_windows() {
     let reply = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     assert_eq!(reply["counts"]["new_windows_menu_item"].as_u64(), Some(1), "{reply}");
     otto.call(json!({"cmd": "picker"}));
-    let reply = otto.call(json!({"cmd": "picker_choose", "index": 4}));
+    let reply = otto.call(json!({"cmd": "picker_choose", "index": 5}));
     assert_eq!(
         (reply["state"]["picker"]["app"].as_str(), rows(&reply)),
         (Some("Pebble"), vec!["window 9 null".to_string()])
@@ -5786,12 +5786,11 @@ fn bad_requests_are_refused_and_quit_exits() {
 
     // Accessibility requests need an app pane: others are refused, and nothing toggles.
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    // `ax_tree` is agent mode's, off by its flag here: refused for anyone.
+    // `ax_tree` is agent mode's: refused with no pass.
     for bad in [r#"{"cmd":"ax_tree"}"#, r#"{"cmd":"ax_tree","pane":1}"#, r#"{"cmd":"ax_overlay"}"#] {
         let reply = otto.raw(bad);
         assert_eq!(reply["ok"], false, "{bad} -> {reply}");
-        let why = |e: &str| e.contains("app pane") || e == "feature off: agent_mode";
-        assert!(reply["error"].as_str().is_some_and(why), "{bad} -> {reply}");
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains("app pane")), "{bad} -> {reply}");
     }
     assert_eq!(otto.raw(r#"{"cmd":"ax_tree","limit":1}"#)["ok"], false, "unknown field");
     let reply = otto.call(json!({"cmd": "state"}));
@@ -16030,7 +16029,7 @@ fn a_live_pass_is_hidden_from_every_client() {
     }
 }
 
-/// Agent mode (flag `agent_mode`): every app pane is at the default (Act) for every task, whoever
+/// Agent mode: every app pane is at the default (Act) for every task, whoever
 /// opened it and in whatever workspace. `app_read`, `app_look` and `ax_tree` answer any task's
 /// agent (its pass) at See or more, each one a row in its conversation; refused with no pass, a
 /// made-up or dead one, at Off. Only the user sets a level: the robot's menu by their click or
@@ -16039,7 +16038,7 @@ fn a_live_pass_is_hidden_from_every_client() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
-    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode")];
+    let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, env) = native_setup("agent-mode", &[], &extra);
     let otto = launch_env("agent-mode", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -16118,13 +16117,36 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     says(ask("app_look", theirs, Some(&first)), "no picture");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
 
-    // The flag off: no level, and no read of any app pane by anyone.
-    let otto = Otto::launch("agent-mode-off");
-    let reply = otto.raw(r#"{"cmd":"app_read","pane":1}"#);
-    assert_eq!(reply["error"], "feature off: agent_mode", "{reply}");
-    assert_eq!(otto.raw(r#"{"cmd":"ax_tree"}"#)["error"], "feature off: agent_mode");
-    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["agent_mode"]["panes"], json!({}));
+/// A narrow app pane's header, in CI's window: the robot keeps its glyph (its level word goes) and
+/// ⋯ and × stay inside the pane; wide, the robot has its word.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_narrow_app_panes_header_keeps_its_robot_dots_and_close_inside_the_pane() {
+    let otto = Otto::launch_with("narrow-header", &[("OTTOSPACE_E2E_WINDOW", "1024x674")]);
+    let reply = otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
+    let pane = reply["state"]["focused"].as_u64().expect("the app pane");
+    let wide = otto.control(&format!("agent:{pane}"));
+    // Halved twice, then narrower, as narrow as CI's fit test's (164 pt; the header is narrow under 240).
+    let frame = |o: &Otto| rect(&o.drawn()["frames"][pane.to_string()]);
+    for _ in 0..2 {
+        otto.call(json!({"cmd": "focus", "pane": pane}));
+        otto.call(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
+    }
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    for _ in 0..3 {
+        otto.call(json!({"cmd": "resize", "dir": "left"}));
+    }
+    let bounds = frame(&otto);
+    assert!(bounds[2] < 200., "pane {pane} narrow: {bounds:?}");
+    let robot = otto.control(&format!("agent:{pane}"));
+    assert!(robot[2] >= 13. && robot[2] < wide[2] - 10., "the robot is its glyph: {robot:?}, wide {wide:?}");
+    let close = rect(&otto.drawn()["closes"][pane.to_string()]);
+    for (what, r) in [("robot", robot), ("⋯", otto.control(&format!("slot-dots:{pane}"))), ("×", close)] {
+        let inside = r[2] > 1. && r[0] >= bounds[0] && r[0] + r[2] <= bounds[0] + bounds[2];
+        assert!(inside, "{what} {r:?} in pane {bounds:?}");
+    }
 }
 
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
@@ -16134,7 +16156,7 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
-    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode")];
+    let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, env) = native_setup("mcp", &[], &extra);
     let otto = launch_env("mcp", &env);
     // A terminal of the user's, in a workspace of no task: not the task's to read.
@@ -16287,7 +16309,7 @@ fn a_task_agents_wait_ends_when_its_reach_does() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes() {
-    let (root, _, env) = native_setup("agent-ahead", &[], &[("OTTOSPACE_FEATURES", "agent_mode")]);
+    let (root, _, env) = native_setup("agent-ahead", &[], &[]);
     let otto = launch_env("agent-ahead", &env);
     let mode = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["agent_mode"].clone();
     otto.call(json!({"cmd": "app_fixture", "name": "Slack", "user": true}));
@@ -16317,7 +16339,7 @@ fn agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
-    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode,web_panes")];
+    let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, env) = native_setup("agent-web", &[], &extra);
     let otto = launch_env("agent-web", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -16379,7 +16401,7 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_brings_a_kept_level_back_to_its_app() {
-    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agent_mode")];
+    let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, env) = native_setup("agent-kept", &[], &extra);
     let home = PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1);
     let file = record.join("pass");
@@ -19286,7 +19308,7 @@ fn a_code_file_is_coloured_by_its_grammar_or_the_lexer_when_it_has_none_or_is_to
 }
 
 /// A right click on a link: its menu at the pointer (Open link, Copy link), the link not opened.
-/// Copy link puts its address on the clipboard; Open link opens it as its click does. A
+/// Copy link puts its address on the clipboard; Open link opens it as its click does (a web pane). A
 /// client's right click opens no menu and no link.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -19329,12 +19351,21 @@ fn a_right_click_on_a_link_offers_open_link_and_copy_link() {
     assert_eq!((&copied["copied"], &copied["row_menu"]), (&json!(url), &Value::Null));
     let state = right(p, true);
     otto.user_click(item(&state, 0));
-    assert_eq!(otto.drawn()["counts"]["link_opens"], 1, "Open link");
+    // As a click does: in a web pane, not the browser.
+    let webs = |state: &Value| {
+        state["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "web").count()
+    };
+    let opened = otto.drawn();
+    assert_eq!((webs(&opened), &opened["counts"]["link_opens"]), (1, &json!(0)), "Open link");
     let state = right(p, false);
-    assert_eq!((&state["row_menu"], &state["counts"]["link_opens"]), (&Value::Null, &json!(1)), "a client's");
+    assert_eq!(
+        (&state["row_menu"], webs(&state), &state["counts"]["link_opens"]),
+        (&Value::Null, 1, &json!(0)),
+        "a client's"
+    );
 }
 
-/// With `web_panes` a viewer's link opens in a web pane on the user's click, and in the browser on
+/// A viewer's link opens in a web pane on the user's click, and in the browser on
 /// their ⌘-click.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -19344,7 +19375,7 @@ fn with_web_panes_a_cmd_click_on_a_viewers_link_opens_the_browser() {
     let file = std::fs::canonicalize(&dir).unwrap().join("links.md");
     std::fs::write(&file, "[made-up words of a link across the first line](https://example.com/docs)\n\nMore text.\n")
         .unwrap();
-    let otto = Otto::launch_with("link-cmd", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    let otto = Otto::launch("link-cmd");
     otto.call(json!({"cmd": "open_file", "path": file}));
     viewer_read(&otto, 1, 3);
     let pane = rect(&otto.drawn()["bounds"]["1"]);
@@ -19508,13 +19539,13 @@ fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
     assert_eq!(click(&["cmd"], true), Some(1), "the user's ⌘-click");
 }
 
-/// With `web_panes` the user's ⌘⇧-click on a terminal's link opens it in a web pane beside, and
+/// The user's ⌘⇧-click on a terminal's link opens it in a web pane beside, and
 /// ⌘-click in the browser; a client's opens nothing. Its URL is not in the state: the title is the
 /// host. Clicked again, its pane is focused. A test run starts no browser: the pane says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_web_panes_a_cmd_shift_click_on_a_terminal_link_opens_a_web_pane() {
-    let otto = Otto::launch_with("web-pane", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    let otto = Otto::launch("web-pane");
     let on = printed_link(&otto);
     let webs = |reply: &Value| -> Vec<Value> {
         let panes = reply["state"]["panes"].as_array().unwrap();
@@ -19534,11 +19565,11 @@ fn with_web_panes_a_cmd_shift_click_on_a_terminal_link_opens_a_web_pane() {
     assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
 }
 
-/// With `web_panes` the user's ⌘B opens a web page right of the focused pane, ⌘⇧B below it.
+/// The user's ⌘B opens a web page right of the focused pane, ⌘⇧B below it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
-    let otto = Otto::launch_with("web-new", &[("OTTOSPACE_FEATURES", "web_panes")]);
+    let otto = Otto::launch("web-new");
     // A terminal: ⌘B on an empty pane fills it.
     let term = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].as_u64().unwrap();
     let opened = |keys: &str| {
@@ -19555,12 +19586,12 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
 }
 
-/// With `web_panes` the user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
+/// The user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
 /// the page, and on the page again to the DevTools open, no second. A client's key opens none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn with_web_panes_cmd_alt_i_opens_a_pages_devtools_once() {
-    let otto = Otto::launch_with("web-tools", &[("OTTOSPACE_FEATURES", "web_panes")]);
+fn cmd_alt_i_opens_a_pages_devtools_once() {
+    let otto = Otto::launch("web-tools");
     otto.call(json!({"cmd": "split", "kind": "terminal"}));
     otto.user_key("cmd-b");
     let page = otto.user_key("e x a m p l e . c o m enter")["state"]["focused"].as_u64().unwrap();
@@ -19745,7 +19776,7 @@ fn slot_menu(otto: &Otto, pane: u64, item: &str) -> Value {
     otto.user_click(at(otto.control(&format!("row-menu:{index}")), 0.5, 0.5))
 }
 
-/// Slots on screen (`slots` flag): ⋯ on an app pane's header opens its menu, whose Keep opens the dialog, on any
+/// Slots on screen: ⋯ on an app pane's header opens its menu, whose Keep opens the dialog, on any
 /// window of the app (an id is the user's choice); Keep makes the pane a filled slot, marked `slot`. ⋯'s Give back the window
 /// leaves it waiting, saying what for; a window the slot selects is offered there, not in a
 /// chip, and only the user's Bring it here fills it. No title or id the looks carried is in the
@@ -19753,7 +19784,7 @@ fn slot_menu(otto: &Otto, pane: u64, item: &str) -> Value {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_slot_is_made_from_the_dialog_waits_says_what_for_and_only_the_user_fills_it() {
-    let otto = Otto::launch_with("slot-dialog", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-dialog");
     let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
     let pane = reply["state"]["focused"].as_u64().unwrap();
     let window = reply["state"]["panes"][0]["kind"]["window"].as_u64().unwrap();
@@ -19810,7 +19841,7 @@ fn a_slot_is_made_from_the_dialog_waits_says_what_for_and_only_the_user_fills_it
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_title_slot_is_offered_a_dialog_of_that_title_and_bring_it_here_fills_it() {
-    let otto = Otto::launch_with("slot-chat", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-chat");
     let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
     let main = reply["state"]["focused"].as_u64().unwrap();
     let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
@@ -19838,7 +19869,7 @@ fn a_title_slot_is_offered_a_dialog_of_that_title_and_bring_it_here_fills_it() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn two_slots_of_one_title_each_get_a_window_and_swap_exchanges_them() {
-    let otto = Otto::launch_with("slot-pair", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-pair");
     let app = |otto: &Otto| {
         otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}))["state"]["focused"].as_u64().unwrap()
     };
@@ -19900,7 +19931,7 @@ fn two_slots_of_one_title_each_get_a_window_and_swap_exchanges_them() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_slot_by_id_takes_a_window_whose_id_comes_later() {
-    let otto = Otto::launch_with("slot-late-id", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-late-id");
     let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
     let pane = reply["state"]["focused"].as_u64().unwrap();
     otto.call(json!({"cmd": "slot_make", "pane": pane, "slot": {"select": {"identifier": "meetings.main"}}}));
@@ -19925,7 +19956,7 @@ fn a_slot_by_id_takes_a_window_whose_id_comes_later() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_slot_dialog_tightens_its_rule_by_title_and_keep_saves_it() {
-    let otto = Otto::launch_with("slot-form", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-form");
     let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
     let pane = reply["state"]["focused"].as_u64().unwrap();
     let window = reply["state"]["panes"][0]["kind"]["window"].as_u64().unwrap();
@@ -19987,7 +20018,7 @@ fn the_slot_dialog_tightens_its_rule_by_title_and_keep_saves_it() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_users_app_pane_whose_window_closes_stays_a_waiting_slot() {
-    let otto = Otto::launch_with("slot-kept", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-kept");
     let theirs = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": false}));
     let theirs = theirs["state"]["panes"][0]["kind"]["window"].as_u64().unwrap();
     let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
@@ -20022,7 +20053,7 @@ fn a_users_app_pane_whose_window_closes_stays_a_waiting_slot() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn three_app_only_slots_take_three_windows_one_by_one() {
-    let otto = Otto::launch_with("slot-three", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = Otto::launch("slot-three");
     let mut panes = Vec::new();
     for _ in 0..3 {
         let reply = otto.call(json!({"cmd": "app_fixture", "name": "Meetings", "user": true}));
@@ -22424,8 +22455,7 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn zoomed_out_the_tabs_are_tiles_on_a_grid_and_the_keys_go_in_and_back() {
     for size in ["1024x674", "1400x900"] {
-        let env =
-            [("OTTOSPACE_FEATURES", "zoom_out"), ("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
+        let env = [("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
         let otto = Otto::launch_with(&format!("zoom-{size}"), &env);
         // Four tabs of one terminal each; the first on show.
         otto.call(json!({"cmd": "split"}));
@@ -22515,7 +22545,7 @@ fn zoomed_out_the_tabs_are_tiles_on_a_grid_and_the_keys_go_in_and_back() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_zoom_plays_both_ways_and_asks_for_no_frame_at_rest() {
-    let otto = Otto::launch_with("zoom-motion", &[("OTTOSPACE_FEATURES", "zoom_out")]);
+    let otto = Otto::launch("zoom-motion");
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "new_tab"}));
     otto.call(json!({"cmd": "split"}));
@@ -22692,8 +22722,7 @@ fn filed_decisions_are_sorted_one_key_each_by_the_user_alone() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn zoomed_out_the_canvas_zooms_about_the_pointer_pans_and_fits() {
     for size in ["1024x674", "1400x900"] {
-        let env =
-            [("OTTOSPACE_FEATURES", "zoom_out"), ("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
+        let env = [("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
         let otto = Otto::launch_with(&format!("canvas-{size}"), &env);
         otto.call(json!({"cmd": "split"}));
         for _ in 1..4 {
@@ -22781,8 +22810,7 @@ fn zoomed_out_the_canvas_zooms_about_the_pointer_pans_and_fits() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn zoomed_out_a_dragged_tile_stays_placed_and_tidy_puts_it_back() {
     for size in ["1024x674", "1400x900"] {
-        let env =
-            [("OTTOSPACE_FEATURES", "zoom_out"), ("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
+        let env = [("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
         let otto = Otto::launch_with(&format!("place-{size}"), &env);
         otto.call(json!({"cmd": "split"}));
         for _ in 1..4 {

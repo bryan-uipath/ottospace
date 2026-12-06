@@ -387,12 +387,12 @@ test("the field of each owner parses", () => {
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
 });
 
-test("a web pane parses, and its flag: never a URL", () => {
+test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["web_panes", "routines"]);
+  assert.deepEqual(parsed.state.features, ["routines"]);
 });
 
 test("task_names parses as a flag, and a task's name as its row's words", () => {
