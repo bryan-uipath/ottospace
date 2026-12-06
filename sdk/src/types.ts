@@ -189,8 +189,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "slots"
-  | "agent_mode"
   | "decisions"
   | "code_city"
   | "city_live_layer"
@@ -207,9 +205,7 @@ export type Feature =
   | "session_waits"
   | "projects"
   | "terminal_tasks"
-  | "zoom_out"
   | "decision_sources"
-  | "web_panes"
   | "routines"
   | "place_box"
   | "skills";
@@ -307,7 +303,7 @@ export type PaneKind =
   | { type: "terminal" }
   /** `window`: the window-server id of the hosted window. `bundle`, `name`: whose it is. */
   | { type: "app"; window: number; title: string; bundle?: string; name: string }
-  /** A slot that waits for a window of this app (the `slots` flag). Where it is: `slots`. */
+  /** A slot that waits for a window of this app. Where it is: `slots`. */
   | { type: "slot"; name: string; bundle?: string }
   /** A file, read only (`open_file`). Its view: `state.viewers`. */
   | { type: "file"; path: string }
@@ -317,9 +313,9 @@ export type PaneKind =
   | { type: "review"; root: string }
   /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
   | { type: "decision" }
-  /** A web page (the `web_panes` flag), read-only. Never its URL. */
+  /** A web page, read-only. Never its URL. */
   | { type: "web" }
-  /** Web pane `of`'s DevTools (the `web_panes` flag): the user's ⌥⌘I. */
+  /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
   | { type: "web_tools"; of: number };
 
 /** What the viewer read of its file: never its text. */
@@ -748,8 +744,8 @@ export interface WorkspaceReply {
   }[];
   /** The app panes of every other workspace: every task may read them too. */
   elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
-  /** The `agent_mode` flag. */
-  agent_mode: boolean;
+  /** @deprecated Always true: agent mode was a flag. Absent from builds between. */
+  agent_mode?: boolean;
 }
 
 export interface NoteReply {
@@ -1277,6 +1273,8 @@ export interface RepoDirs {
 
 export type PickItem =
   | { type: "terminal" }
+  /** "Web page": a web pane, its address to type. */
+  | { type: "web" }
   /** "File…": the open panel, then the file in a viewer. */
   | { type: "file" }
   /** A running app. Choosing it lists its windows: the picker's second step (`Picker.app`). */
@@ -1573,7 +1571,7 @@ export interface RowMenu {
   transcript: boolean;
   /** A linked worktree's row of the Repos section, by path (a right click opened it). */
   worktree: string | null;
-  /** An app pane's or a slot's ⋯ (`slots` on), by pane: Create slot…, or Edit slot… and Clear slot. */
+  /** An app pane's or a slot's ⋯, by pane: Create slot…, or Edit slot… and Clear slot. */
   pane: PaneId | null;
   /** A tab of the tab row, by its `id` (a right click opened it): Rename, Close. */
   open_tab: number | null;
@@ -1772,7 +1770,7 @@ export interface Model {
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */
   focus_edit: FocusEdit | null;
-  /** Zoomed out (the `zoom_out` flag): the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
+  /** Zoomed out: the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
   zoom: Zoom | null;
 }
 
@@ -1886,7 +1884,7 @@ export interface AgentGrant {
 }
 
 export interface AgentMode {
-  /** By pane id: its level for every task: the user's pick, else the default (Off while the flag is off). */
+  /** By pane id: its level for every task: the user's pick, else the default. */
   panes: Record<string, AgentGrant>;
   /** The level of a pane the user did not pick one for (`agent_mode` in the settings). */
   default: AgentLevel;
@@ -2492,7 +2490,7 @@ export interface Snapshot {
   overlays: { sidebar: Rect | null; drawer: Rect | null; box: Rect | null };
   /** The Tasks rail cell's needs-you dot, whichever section is open (null: no task needs you). */
   tasks_dot: Rect | null;
-  /** Zoomed out, or zooming back in (the `zoom_out` flag): each tile as drawn, by tab id; else null. */
+  /** Zoomed out, or zooming back in: each tile as drawn, by tab id; else null. */
   zoom_tiles: Record<string, Rect> | null;
   /** While a pane is dragged: where a drop would land, both null over anything else. */
   drag: { target: PaneId | null; zone: Zone | null } | null;

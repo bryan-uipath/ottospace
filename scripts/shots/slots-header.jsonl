@@ -1,5 +1,4 @@
-# An app pane's header with the `slots` flag on: ⋯ opens its menu: Create slot….
-{"env":{"OTTOSPACE_FEATURES":"slots"}}
+# An app pane's header: ⋯ opens its menu: Create slot….
 {"cmd":"app_fixture","name":"Meetings","user":true}
 {"shot":"header"}
 {"click":"slot-dots:1"}
