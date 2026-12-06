@@ -14267,7 +14267,9 @@ fn launch_web(bin: &Path, name: &str, env: &[(&str, &str)]) -> Otto {
     let scrubbed = scrubbed.into_iter().chain(["OTTOSPACE_FEATURES", "OTTOSPACE_SKILLS_HOME", "OTTOSPACE_SHELL"]);
     let mut command = Command::new(bin);
     command.env("OTTOSPACE_E2E", "1").env("OTTOSPACE_SOCKET", &socket);
-    scrubbed.for_each(|name| drop(command.env_remove(name)));
+    for name in scrubbed {
+        command.env_remove(name);
+    }
     let child = command.envs(env.iter().copied()).spawn().expect("launch the web bundle");
     support::launched(child.id(), &socket);
     let otto = Otto { child, socket };
@@ -14322,13 +14324,16 @@ fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
         (p["ready"] == true && p["rows"]["groups"] == groups.len() && heads.len() == groups.len()).then_some(heads)
     });
     assert_eq!(page(&otto)["rows"]["open"], 0, "closed, as the native drawer's");
-    assert!(drawn_by_id(&otto, "chat-row:1:").is_empty(), "a closed group draws no rows");
+    // Only the calls outside a group are rows: a closed group draws none of its own.
+    let lone = drawn_by_id(&otto, "chat-row:1:");
+    assert_eq!(json!(lone.len()), page(&otto)["rows"]["calls"], "{lone:?}");
     // The user's click on the last head: the page asks, the group opens, its rows drawn.
     let (head, last) = (heads[heads.len() - 1].1, groups.len() - 1);
     otto.user_click(at(head, 0.3, 0.5));
     let rows = otto.wait_for("its rows", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
         let rows = drawn_by_id(o, "chat-row:1:");
+        let rows: Vec<_> = rows.into_iter().filter(|(id, _)| lone.iter().all(|(was, _)| was != id)).collect();
         (chat["transcript"]["groups"][last]["expanded"] == true && page(o)["rows"]["open"] == 1 && rows.len() >= 2)
             .then_some(rows)
     });

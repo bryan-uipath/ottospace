@@ -1044,6 +1044,8 @@ impl Workspace {
             let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
             let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(page).children(brief);
             let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+            // What ottospace added stays native, over the page: it is not the transcript's.
+            let context = chat.added.as_ref().map(|added| self.context_dot(subject, &key, added, cx));
             return div()
                 .flex_1()
                 .min_h_0()
@@ -1053,6 +1055,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .children(watching)
+                .children(context.map(|dot| div().px_3().pt_2().child(dot)))
                 .child(list)
                 .children(self.chat_summary(subject, chat, cx))
                 .children(self.chat_card(subject, chat, cx))
