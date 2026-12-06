@@ -2929,7 +2929,9 @@ fn check_comment(m: &Model) -> Result<(), String> {
 /// A made-up window of another app, at (0, 0), 800x600.
 fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow {
     let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
-    crate::model::comment::ScreenWindow { id, pid: 501, frame: Frame::new(0.0, 0.0, 800.0, 600.0), source, ignored }
+    let frame = Frame::new(0.0, 0.0, 800.0, 600.0);
+    let family = crate::ax_mode::Family::Electron;
+    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family }
 }
 
 /// Its tree: a list of two messages and a button.
@@ -2949,16 +2951,31 @@ fn screen_tree() -> crate::ax::Node {
     node("AXWindow", [0.0, 0.0, 800.0, 600.0], vec![list, node("AXButton", [680.0, 480.0, 80.0, 30.0], vec![])])
 }
 
-/// An app's accessibility mode has an entry only while a reason holds: the user's own sneak mode,
-/// on, on one of that app's panes, with the flag on; one entry a process.
+/// An app's accessibility mode has an entry only while a reason holds, with the flag on: the
+/// user's own sneak mode, on, on one of that app's panes, or comment mode, on, having gone over one
+/// of its windows; one entry a process.
 fn check_ax_mode(m: &Model) -> Result<(), String> {
-    ensure!(m.ax_mode.apps.len() <= 1, "more than one app has a reason: {:?}", m.ax_mode.apps);
+    let pids: std::collections::BTreeSet<i32> = m.ax_mode.apps.iter().map(|app| app.pid).collect();
+    ensure!(pids.len() == m.ax_mode.apps.len(), "two entries of one process: {:?}", m.ax_mode.apps);
     for app in &m.ax_mode.apps {
         ensure!(m.features.on(Feature::AxMode), "{app:?}: on with the flag off");
         let pane = m.ax_mode.sneak.filter(|_| m.sneak.is_some());
         let facts = pane.and_then(|pane| m.ax_mode.facts.get(&pane));
-        ensure!(facts.is_some_and(|facts| facts.pid == app.pid), "{app:?} with no sneak on its pane");
+        let sneak = facts.is_some_and(|facts| facts.pid == app.pid);
+        let comment = m.comment.as_ref().is_some_and(|comment| comment.apps.contains_key(&app.pid));
+        ensure!(sneak || comment, "{app:?} with no sneak on its pane and no comment over its window");
+        // A reason only where it holds (sneak on an AppKit pane gives none, so not the converse).
+        ensure!(sneak || !app.reasons.contains(&crate::ax_mode::Reason::Sneak), "{app:?}: sneak reason without one");
+        ensure!(
+            comment || !app.reasons.contains(&crate::ax_mode::Reason::Comment),
+            "{app:?}: comment reason without one"
+        );
         ensure!(!app.reasons.is_empty(), "{app:?} has no reason");
+    }
+    if let Some(comment) = m.comment.as_ref().filter(|comment| comment.building) {
+        let pid = comment.under.as_ref().map(|under| under.pid);
+        let settling = pid.and_then(|pid| m.ax_mode.app(pid)).is_some_and(|app| app.settling);
+        ensure!(settling, "building with no write of its window's app watched");
     }
     for pane in m.ax_mode.facts.keys().chain(&m.ax_mode.sneak) {
         ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::App { .. })), "facts of pane {pane}, no app pane");
@@ -7743,6 +7760,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("verb", "Verb"),
+        ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
         ("level", "Level"),
         ("what", "AppUse"),

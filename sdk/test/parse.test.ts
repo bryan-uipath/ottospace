@@ -65,7 +65,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see" } }, default: "act", menu: null },
       ax_mode: { apps: [{ pid: 501, app: "Slack", by: "ottospace", filled: true, reasons: ["sneak"] }] },
-      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false },
+      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false, building: false },
       slots: {},
       offers: [],
       offer_list: null,

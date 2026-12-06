@@ -592,10 +592,11 @@ export class Client {
   }
   /**
    * For tests (`OTTOSPACE_E2E`): the windows comment mode finds on screen, frontmost first, each
-   * with its tree. Rejects outside a test run: only ottospace reads the screen.
+   * with its tree (`filled`: its tree once its made-up accessibility mode fills, an Electron app's).
+   * Rejects outside a test run: only ottospace reads the screen.
    */
   commentFixture(args: {
-    windows: { id: number; frame: Frame; app: string; title?: string; tree: AxNode }[];
+    windows: { id: number; frame: Frame; app: string; title?: string; tree: AxNode; filled?: AxNode }[];
   }): Promise<Snapshot> {
     return this.snapshot({ cmd: "comment_fixture", ...args });
   }

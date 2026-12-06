@@ -6756,8 +6756,9 @@ impl Model {
         }
         self.settle_compose_to();
         self.settle_agent();
-        self.settle_ax_mode(origin, sneak_was, &mut effects);
+        // Comment mode first: its end (the flag off) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
+        self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
         self.settle_needs(ticked, &mut effects);

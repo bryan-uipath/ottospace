@@ -2461,7 +2461,11 @@ function comment(value: unknown, at: string): Comment {
     const l = fields(value, at);
     return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
   };
-  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
+  return {
+    outline: orNull(outline)(o.outline, `${at}.outline`),
+    reading: bool(o.reading, `${at}.reading`),
+    building: bool(o.building, `${at}.building`),
+  };
 }
 
 function axMode(value: unknown, at: string): AxMode {
@@ -2470,8 +2474,8 @@ function axMode(value: unknown, at: string): AxMode {
     const a = fields(value, at);
     const by = a.by;
     if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
-    const reason = (value: unknown, at: string): "sneak" => {
-      if (value === "sneak") return value;
+    const reason = (value: unknown, at: string): "sneak" | "comment" => {
+      if (value === "sneak" || value === "comment") return value;
       throw wrong(at, "a reason", value);
     };
     return {
