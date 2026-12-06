@@ -3670,6 +3670,20 @@ fn check(m: &Model) -> Result<(), String> {
         }
     }
     // Tabs in panes: a space has one layout, one top-row tab.
+    // An inspector's pane: one at most, the open inspector's, with tabs in panes alone.
+    let inspecting: Vec<PaneId> = m
+        .panes
+        .iter()
+        .filter_map(|p| match p.kind {
+            Kind::Inspector { of } => Some(of),
+            _ => None,
+        })
+        .collect();
+    let open = m.inspector.as_ref().map(|i| i.pane).filter(|_| m.features.on(crate::features::Feature::PaneTabs));
+    ensure!(
+        inspecting.iter().all(|of| Some(*of) == open) && inspecting.len() <= 1,
+        "inspector panes {inspecting:?}, open {open:?}"
+    );
     if m.features.on(crate::features::Feature::PaneTabs) {
         let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
         let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
@@ -11844,6 +11858,19 @@ fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
         Action::TalkStart.sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::User),
         set_features(&[]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The inspector opened on its own pane (`pane_tabs`): an inspector's pane reads no window, so
+/// nothing changes; the open one keeps its pane.
+#[test]
+fn seed_1835_the_inspector_is_not_opened_on_its_own_pane() {
+    replay(&[
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::NewEmptyTab.sent_by(Origin::Socket),
+        Action::InspectorOpen { pane: 2, app: "".into() }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 3, app: "".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

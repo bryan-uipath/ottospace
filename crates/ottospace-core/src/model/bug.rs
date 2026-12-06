@@ -42,6 +42,7 @@ impl Model {
                 Kind::Web { .. } => "web",
                 Kind::WebTools { .. } => "web_tools",
                 Kind::Conversation { .. } => "conversation",
+                Kind::Inspector { .. } => "inspector",
             };
             Some(word.to_string())
         };

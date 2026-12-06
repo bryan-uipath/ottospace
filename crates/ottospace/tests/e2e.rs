@@ -12323,6 +12323,33 @@ fn the_inspector_shows_a_trees_counts_and_roles_never_its_text() {
     assert!(otto.call(json!({"cmd": "close", "pane": 1}))["inspector"].is_null());
 }
 
+/// Tabs in panes (`pane_tabs`): the inspector is a pane beside the one it reads, its rows drawn
+/// in it, no drawer; ⌘W on it closes the inspector.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_inspector_is_a_pane_beside_its_own() {
+    let otto = Otto::launch_with("inspector-pane", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let root =
+        json!({"role": "AXWindow", "frame": {"x": 0, "y": 0, "w": 400, "h": 300}, "children": [{"role": "AXButton"}]});
+    let truncated = json!({"depth": false, "nodes": false, "timeout": false});
+    let tree = json!({"root": root, "count": 2, "truncated": truncated});
+    otto.call(json!({"cmd": "inspector_fixture", "app": "Fixture", "tree": tree}));
+    let r = otto.wait_for("the inspector's pane", |o| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        let pane = panes.iter().find(|p| p["kind"]["type"] == "inspector")?;
+        (pane["kind"]["of"] == 1).then(|| (r.clone(), pane["id"].to_string()))
+    });
+    let (r, pane) = r;
+    let (b, row) = (rect(&r["bounds"][&pane]), otto.control("inspector-row:0"));
+    assert!(row[0] >= b[0] - 1. && row[0] + row[2] <= b[0] + b[2] + 1., "drawn in its pane: {row:?} in {b:?}");
+    assert!(r["overlays"]["drawer"].is_null(), "no drawer: {}", r["overlays"]);
+    assert_eq!(r["state"]["focused"].to_string(), pane, "focused");
+    let closed = otto.user_key("cmd-w");
+    assert!(closed["inspector"].is_null(), "{}", closed["inspector"]);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_tab_strip_ends_where_the_panes_end_and_its_buttons_stay_in_view() {

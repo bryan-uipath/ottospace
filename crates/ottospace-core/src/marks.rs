@@ -947,7 +947,8 @@ impl Model {
             | Kind::Review { .. }
             | Kind::Web { .. }
             | Kind::WebTools { .. }
-            | Kind::Conversation { .. } => RecordKind::Empty,
+            | Kind::Conversation { .. }
+            | Kind::Inspector { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
