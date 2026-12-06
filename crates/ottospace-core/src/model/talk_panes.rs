@@ -1,0 +1,136 @@
+//! Tabs in panes (`pane_tabs`): a conversation is a pane's content, not the drawer's
+//! (`docs/ai/pane-tabs.md`, "The model"). The drawer's state stays the one shown conversation:
+//! "open" is "it has its pane".
+
+use super::{Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+use crate::features::Feature;
+use crate::talk::{Subject, Talk};
+
+impl Model {
+    /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
+    pub fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
+        if !self.features.on(Feature::PaneTabs) {
+            return None;
+        }
+        let holds = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject: s }) if s == subject);
+        self.with_stacked(self.leaves_of(self.active)).into_iter().find(holds)
+    }
+
+    /// After every step: the shown conversation, open, has a pane in the tab on show; with one
+    /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
+    /// pane on show (the focused first), else it is a new tab of the focused pane.
+    pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::PaneTabs) || matches!(self.space(), Owner::Home | Owner::Decisions) {
+            return;
+        }
+        // A task gone: its conversation's pane is an empty place.
+        for pane in &mut self.panes {
+            if matches!(&pane.kind, Kind::Conversation { subject: Subject::Task(id) } if self.tasks.get(*id).is_none())
+            {
+                pane.kind = Kind::Empty;
+            }
+        }
+        let Some(talk) = self.talk.clone() else { return };
+        if let Some(id) = self.talk_pane(&talk.task) {
+            // Collapsing it closes its pane (`talk_pane_collapse`): one on show is open.
+            // The drawer's state follows, as `follow_space` keeps it: else the next step opens it (seed 703).
+            if let Some(talk) = self.talk.as_mut() {
+                (talk.open, self.drawer_open) = (true, true);
+            }
+            if talk.keys && self.focused != Some(id) {
+                self.reveal(id, effects);
+                self.focus_talk_pane(id, effects);
+            }
+            return;
+        }
+        if !talk.open {
+            return;
+        }
+        let kind = Kind::Conversation { subject: talk.task };
+        let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let at = self.focused.filter(|id| shown.contains(id));
+        // An empty pane on show (a workbook's kept conversation comes back as one): the focused first.
+        // Not one a mark's pane waits to fill (seed 1497).
+        let empty = |id: &PaneId| {
+            self.pane(*id).is_some_and(|p| p.kind == Kind::Empty)
+                && !self.offer_waits(*id)
+                && !self.marks.unfilled().iter().any(|waiting| waiting.pane == *id)
+                && self.stack_of(*id).is_none()
+        };
+        let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
+        let id = match (at, empty) {
+            // Its empty state gives way, as ⌘D's terminal fills it.
+            (_, Some(at)) => {
+                if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
+                    pane.kind = kind;
+                }
+                at
+            }
+            (Some(at), None) => {
+                self.next_id += 1;
+                let id = self.next_id;
+                self.panes.push(Pane { id, kind, cwd: None, fit: None, owned: false });
+                self.stack_onto(at, id);
+                id
+            }
+            (None, None) => self.add(kind, None, Axis::Right),
+        };
+        self.focus_talk_pane(id, effects);
+        effects.push(Effect::Opened(id));
+    }
+
+    /// Its pane takes the focus: visual mode (a terminal's, behind or beside it) ends.
+    fn focus_talk_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        self.leave_visual(effects);
+        self.focused = Some(id);
+    }
+
+    /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,
+    /// ⌘J or a needs-you click opens it again.
+    pub(crate) fn talk_pane_closed(&mut self, kind: &Kind) {
+        let Kind::Conversation { subject } = kind else { return };
+        if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == *subject) {
+            (talk.open, talk.keys) = (false, false);
+        }
+    }
+
+    /// The user focused a conversation's pane: it is the one in front, the keyboard in it.
+    pub(crate) fn talk_pane_focused(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        let Some(Kind::Conversation { subject }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
+        if !self.by_user {
+            return;
+        }
+        // Its conversation is the space's: in front, or a session looked at over it.
+        match &subject {
+            Subject::Task(task) => self.set_front(*task),
+            Subject::Session { .. } if Owner::of(&subject) != *self.space() => {
+                self.glance = Some((self.space().clone(), subject.clone()));
+            }
+            Subject::Session { .. } => {}
+        }
+        match self.talk.as_mut().filter(|talk| talk.task == subject) {
+            Some(talk) => talk.open = true,
+            None => self.talk = Some(Talk { task: subject, open: true, keys: false }),
+        }
+        self.talk_keys(true, effects);
+    }
+
+    /// The user's collapse of a conversation in its pane closes the pane. False: it has none.
+    pub(crate) fn talk_pane_collapse(&mut self, effects: &mut Vec<Effect>) -> bool {
+        let shown = self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.talk_pane(&talk.task));
+        let Some(id) = shown else { return false };
+        self.close_pane(id, effects);
+        true
+    }
+
+    /// `pane_tabs` turned off: conversations leave their panes for the drawer, as they were.
+    pub(crate) fn talk_panes_off(&mut self, effects: &mut Vec<Effect>) {
+        let talk = self.talk.clone();
+        let held: Vec<PaneId> =
+            self.panes.iter().filter(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id).collect();
+        for id in held {
+            self.close_pane(id, effects);
+        }
+        self.talk = talk;
+    }
+}

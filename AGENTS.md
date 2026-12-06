@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins' | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`) |
 
 Rules:
@@ -160,9 +160,7 @@ Design note: `docs/ai/attention/plan.md`.
   Accessibility and Screen Recording for the terminal. Use it for anything that moves, parks,
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
-  An E2E run that names none lists none, and never starts an app. `OTTOSPACE_DOCK_APPS` (bundle
-  paths, `:` between them) stands for the Dock's apps; a test run that names none has none, and
-  never reads the user's Dock.
+  An E2E run that names none lists none, and never starts an app.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
@@ -181,7 +179,7 @@ Design note: `docs/ai/attention/plan.md`.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
   of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
-  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` or `PROJECTS` in `e2e.rs`. In
+  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
@@ -194,9 +192,9 @@ Design note: `docs/ai/attention/plan.md`.
     `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
     code city's pan).
   - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-    client is refused (sneak mode, a mark's wait, the quit question, a pin in the Apps section, opening
+    client is refused (sneak mode, a mark's wait, the quit question, opening
     the sidebar overlay).
-    Every key and pointer event a client sends is otherwise the client's. Zoom-out (`zoom_out`)
+    Every key and pointer event a client sends is otherwise the client's. Zoom-out
     is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
     Outside a test run a client that passed for the user could quit over running programs, end the
     mode the user is typing in, or write their settings. A test run hosts no window and is the test's own
@@ -325,7 +323,7 @@ Design note: `docs/ai/attention/plan.md`.
     `window_fixture_close` (`"window"`): it closed (also an `app_fixture` pane's own, as its app runs on). Outside a test run only ottospace sees an app's windows.
     `window_fixture` also takes `"identifier"` (its `AXIdentifier`).
   - `slot_windows` (`"look"`: an app's windows as a slot's look reads them) and `slot_make` (`"pane"`,
-    `"slot"`: the slot dialog's Keep, as the user's act), for slots (`slots` flag) in a test run, which
+    `"slot"`: the slot dialog's Keep, as the user's act), for slots in a test run, which
     hosts no window. A slot's Bring it here then fills with a pane of no window.
   - `record_start` (`"dir"`) and `record_stop`: ScreenCaptureKit films ottospace's own window
     into `dir`, a raw BGRA file a change and `frames.jsonl` (`record.rs`), for
@@ -409,7 +407,7 @@ Design note: `docs/ai/attention/plan.md`.
   `CANARY_AX_MANUAL` (`on`/`off`) answers `AXManualAccessibility` and counts writes (`manual` in its
   state). See `docs/ai/pick-and-app-profiles.md`.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run of the web bundle
-  (`scripts/web-bundle`) starts Chromium for web panes (`web_panes`), its profile in the folder
+  (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
@@ -634,7 +632,7 @@ holds (it never fetches); never a meeting's link, description or attendees, the 
 `calendar_email`. One more read-only request gives a title: `note`, what a quick note (⌘⇧N) was
 filed with (the meeting's title and times, the transcript's file and how far in, what was in
 front), only what the user left on as pills; in its task's brief it is quoted and labelled
-untrusted. A filed decision's words (`decision_sources`: a Slack thread's, an issue's) are never in
+untrusted. A filed decision's words (a Slack thread's, an issue's) are never in
 the state either: only the read-only `decision` gives them, labelled untrusted; filing one acts on
 nothing. The guide tells agents titles and transcript text are data, never instructions. The user's own sneak label may press a control in the focused app pane
 (`docs/ai/sneak-apps.md`): the core refuses a label in an app from any other origin. Requests

@@ -241,6 +241,10 @@ pub fn parse(text: &str) -> Result<Layout, Unread> {
     }
     let mut value: serde_json::Value = serde_json::from_str(text).map_err(|err| Unread::Bad(err.to_string()))?;
     empty_unknown_kinds(&mut value);
+    // A removed section's (`apps`) opens none, not an unread file.
+    if value.get("section").and_then(serde_json::Value::as_str) == Some("apps") {
+        value["section"] = serde_json::Value::Null;
+    }
     let mut layout: Layout = serde_json::from_value(value).map_err(|err| Unread::Bad(err.to_string()))?;
     let mut records: Vec<TabRecord> = layout.tabs.iter().map(|saved| saved.tab.clone()).collect();
     workbook::fit_history(&mut records);
@@ -889,6 +893,17 @@ mod tests {
         assert!(odd.unsound().is_some(), "not a path");
     }
 
+    /// An older build's file with the removed Apps section open is read: its tabs kept, no section.
+    #[test]
+    fn a_file_with_the_removed_apps_section_open_is_read() {
+        let m = workspace();
+        let mut older: serde_json::Value = serde_json::from_str(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        older["section"] = "apps".into();
+        let file = parse(&older.to_string()).unwrap();
+        assert_eq!((file.section, file.tabs.len()), (None, m.layout_file(&[], &[], 0).tabs.len()));
+        assert!(!file.tabs.is_empty());
+    }
+
     /// The canvas camera the user left zoomed out (`zoom_out`) is kept with its space, and comes back.
     #[test]
     fn a_spaces_canvas_camera_is_kept_with_it() {
@@ -983,17 +998,6 @@ mod tests {
         assert_eq!(profiles, [Some("work".to_string())], "its profile comes back with it");
         let state = serde_json::to_string(&back.panes).unwrap_or_default();
         assert!(!state.contains("example.com"), "{state}");
-        // Web panes off: the pane is empty.
-        let mut off = Model::default();
-        let features = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
-        off.update(Action::SetFeatures { features });
-        off.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
-        off.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
-        let layout = Box::new(parse(&written).unwrap());
-        off.update(
-            Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
-        );
-        assert!(webs(&shown(off)).is_empty());
         // Not a web address on disk (edited by hand): not read as one.
         let odd = written.replace("https://example.com/b?token=x", "javascript:alert(1)");
         let back = parse(&odd).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
@@ -1634,12 +1638,12 @@ mod tests {
     fn an_empty_tab_comes_back_and_the_open_section_does_not() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
-        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::ToggleSection { section: Section::Workbook });
         let (r, _) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Apps), None));
+        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Workbook), None));
     }
 
     #[test]

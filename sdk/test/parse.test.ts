@@ -156,8 +156,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
-    filed: null,
-    week_focus: null,
+    filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
+    week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
     home_drawn: { area: [0, 30, 1400, 846], panel: [80, 300, 520, 120], nodes: {}, heading: "Home", lattice_builds: 1, lattice_paints: 2 },
     city: {
@@ -174,8 +174,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       running: false,
       result: { keys: 250, missed: 0, key_write: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, write_echo: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, echo_taken: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, taken_painted: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, app: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, total: { n: 250, p50: 0.3, p95: 0.6, p99: 0.9, max: 1.2 }, full: false, busy: false, done: true, hz: 75 },
     },
-    closed_apps: [],
-    apps_bar: { not_running: [], more: 0, more_open: false, all_count: 0, all_open: false, all: [], filter: "", filtering: false, undo: null },
     apps: [],
     ax_overlay: overlay,
     sneak: null,
@@ -255,6 +253,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       ],
       width: 470,
       collapsed: false,
+      transcript_left: false,
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
@@ -376,24 +375,24 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
   assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
-test("the field of each owner parses: the Apps section's filter too", () => {
+test("the field of each owner parses", () => {
   const field = (of: string) => ({
     of, text: "sk", cursor: 2, selection: [2, 2], selected: "", marked: null, bounds: [0, 0, 100, 20], cursor_x: 12,
   });
   // `note`: a note being typed on a capture. Every reply has it while one is.
   // `talk`: a native conversation's composer.
-  for (const owner of ["compose", "picker", "palette", "inspector", "apps", "note", "talk", "btw"]) {
+  for (const owner of ["compose", "picker", "palette", "inspector", "note", "talk", "btw"]) {
     assert.equal(snapshot({ ...replyWith(null), field: field(owner) }).field?.of, owner);
   }
   assert.throws(() => snapshot({ ...replyWith(null), field: field("elsewhere") }), /field\.of should be/);
 });
 
-test("a web pane parses, and its flag: never a URL", () => {
+test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["web_panes", "routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["web_panes", "routines"]);
+  assert.deepEqual(parsed.state.features, ["routines"]);
 });
 
 test("task_names parses as a flag, and a task's name as its row's words", () => {

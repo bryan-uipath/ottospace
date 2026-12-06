@@ -68,6 +68,8 @@ pub struct RunnerSpec {
     /// How a task's agent is given ottospace's MCP server for its run, never through its config
     /// files (`agents::mcp_args`). None: not given; its guidance goes where `introduced` says.
     pub mcp: Option<McpAttach>,
+    /// Where a saved agent's instructions go for a run (`agents::run_args`).
+    pub instructions: Instructions,
     /// The skills folders it loads (`skills::Group`): what `$skill` offers for it.
     pub skills: &'static [crate::skills::Group],
 }
@@ -91,6 +93,15 @@ pub enum Introduced {
     /// Nowhere but the server's instructions: it has no per-run place that adds to the user's own.
     /// Without the server (a path that is not text) it is told nothing.
     ServerOnly,
+}
+
+/// Where a run takes a saved agent's instructions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instructions {
+    /// Appended to its system prompt: `<flag>=<text>`.
+    SystemPrompt { flag: &'static str },
+    /// A config override: `<flag> <key>="<text>"`, the text a TOML string.
+    Config { flag: &'static str, key: &'static str },
 }
 
 /// Its TUI in a terminal pane (stage 1). Read from the CLI's `--help`.
@@ -264,6 +275,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     introduced: Introduced::SystemPrompt { flag: "--append-system-prompt" },
     // Read from `claude --help` (2.1.331): `--mcp-config <configs...>` "JSON files or strings".
     mcp: Some(McpAttach::ConfigJson),
+    instructions: Instructions::SystemPrompt { flag: "--append-system-prompt" },
     // `.claude/skills` and its plugins' skills; not `.agents/skills`.
     skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
 };
@@ -319,6 +331,9 @@ const CODEX: RunnerSpec = RunnerSpec {
     // `-c` overrides any config key (`codex --help`); `codex -c 'mcp_servers.x.command=..' mcp
     // list` lists it (0.171.0, 2026-11-23). A run with it is not probed.
     mcp: Some(McpAttach::Overrides),
+    // `-c developer_instructions="…"`: added to the model's developer message (codex-cli 0.173.0's
+    // config key; `codex app-server` takes `-c` too).
+    instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.
     skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
 };
