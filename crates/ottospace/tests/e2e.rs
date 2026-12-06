@@ -14225,14 +14225,15 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
         ],
         "{ended}"
     );
-    // A background shell's task is its row's state: its failure, no note.
+    // A background shell's task is its row's state; its failure keeps its note, the why.
     let mut shells = entries.iter().filter(|e| e["tool"] == "Bash" && e["kind"] == "tool");
     assert_eq!(shells.next().map(|e| &e["state"]), Some(&json!("failed")), "{ended}");
     let bash = shells.next().unwrap();
     assert_eq!(bash["summary"], json!({"kind": "command", "lines": 2, "note": true}), "{bash}");
     assert_eq!(bash["expanded"], false);
     // The CLI's other words: a background task's start (no call of its own), the denial by
-    // settings and the model it fell back to. A subtask with a row says nothing; nor does the check.
+    // settings, the model it fell back to and the background shell's failure. A subtask with a row
+    // says nothing else; nor does the check.
     let notes: Vec<Value> = entries
         .iter()
         .filter(|e| e["kind"] == "note" || e["kind"] == "notice")
@@ -14245,6 +14246,7 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
             json!(["notice", "denied_by"]),
             json!(["note", "notification"]),
             json!(["notice", "model_fallback"]),
+            json!(["note", "ended"]),
         ],
         "{ended}"
     );

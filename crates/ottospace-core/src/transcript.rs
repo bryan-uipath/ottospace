@@ -276,13 +276,15 @@ pub enum Task {
 }
 
 impl Call {
-    /// The state its row shows: a call whose task still runs runs; one whose task failed failed.
+    /// The state its row shows: its task's end, once it has one, wins over its call's (a turn cut
+    /// before the call's result fails the call, not a task that completed).
     pub fn with(self, task: Option<Task>) -> Call {
         match (self, task) {
-            (Call::Failed, _) | (_, Some(Task::Ended(Status::Failed))) => Call::Failed,
+            (_, Some(Task::Ended(Status::Failed))) => Call::Failed,
+            (_, Some(Task::Ended(_))) => Call::Done,
+            (Call::Failed, _) => Call::Failed,
             (_, Some(Task::Runs)) => Call::Running,
-            (Call::Running, Some(Task::Ended(_))) => Call::Done,
-            (state, _) => state,
+            (state, None) => state,
         }
     }
 }
@@ -825,7 +827,7 @@ impl Transcript {
     pub fn sub_status(&self, id: &str) -> Option<String> {
         let face = self.face(id)?;
         let last = self.items.iter().rev().find_map(|item| match &item.entry {
-            Entry::Tool { parent: Some(of), label, state, .. } if of == id => Some((label, *state)),
+            Entry::Tool { parent: Some(of), label, state, task, .. } if of == id => Some((label, state.with(*task))),
             _ => None,
         });
         // As the chip's line: a label is the model's, cleaned and on one line.
@@ -1110,7 +1112,8 @@ impl Transcript {
             }
             Event::SubtaskEnded { id, status, summary } => {
                 self.open.retain(|open| Some(open) != id.as_ref());
-                if !self.task(id.as_deref(), Task::Ended(status)) {
+                // Only a completed one says nothing more: a failure or a stop keeps its why.
+                if !self.task(id.as_deref(), Task::Ended(status)) || status != Status::Completed {
                     self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
                 }
             }
@@ -1217,18 +1220,19 @@ impl Transcript {
 
     /// Sets the task of the call `id`'s row; false if no row has that id.
     fn task(&mut self, id: Option<&str>, to: Task) -> bool {
-        let row = self.items.iter_mut().find_map(|item| match &mut item.entry {
+        // The newest row with that id, as `ToolEnd` finds it.
+        let row = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
             Entry::Tool { id: of, task, .. } if Some(of.as_str()) == id => Some(task),
             _ => None,
         });
         row.map(|task| *task = Some(to)).is_some()
     }
 
-    /// Tasks still running when their process ends ended with it.
+    /// Tasks still running when their process ends never finished: failed, as `end_calls`'s calls.
     fn stop_tasks(&mut self) {
         for item in &mut self.items {
             if let Entry::Tool { task: task @ Some(Task::Runs), .. } = &mut item.entry {
-                *task = Some(Task::Ended(Status::Stopped));
+                *task = Some(Task::Ended(Status::Failed));
             }
         }
     }
@@ -1847,11 +1851,48 @@ mod tests {
         b.fold(Event::ToolEnd { id: "s".into(), failed: false, output: None }, 3);
         assert_eq!(texts(&b), ["tool:cargo build:Running"]);
         b.fold(Event::SubtaskEnded { id: Some("s".into()), status: Status::Failed, summary: text("exit 1") }, 4);
-        assert_eq!(texts(&b), ["tool:cargo build:Failed"]);
-        // One still running when its process ends stopped with it.
+        assert_eq!(texts(&b), ["tool:cargo build:Failed", "note:Ended { status: Failed }:exit 1"], "its why stays");
+        // One still running when its process ends never finished.
         b.fold(Event::Subtask { id: Some("s".into()), description: text("Build") }, 5);
         b.fold(Event::Exited { code: Some(0), signal: None, details: false }, 6);
-        assert_eq!(texts(&b)[0], "tool:cargo build:Done");
+        assert_eq!(texts(&b)[0], "tool:cargo build:Failed");
+        // A task that completed stays done though its turn is cut before the call's result.
+        let mut c = Transcript::default();
+        c.fold(Event::TurnStarted, 1);
+        c.fold(
+            Event::ToolStart {
+                id: "s".into(),
+                parent: None,
+                tool: "Bash".into(),
+                station: Station::Shell,
+                label: "cargo build".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: crate::gist::claude("Bash", &shell),
+            },
+            2,
+        );
+        c.fold(Event::Subtask { id: Some("s".into()), description: text("Build") }, 3);
+        c.fold(Event::SubtaskEnded { id: Some("s".into()), status: Status::Completed, summary: text("ok") }, 4);
+        c.fold(Event::TurnFinished { outcome: Outcome::Interrupted }, 5);
+        assert_eq!(texts(&c)[0], "tool:cargo build:Done", "{:?}", texts(&c));
+        // A call id seen twice: its task is the newest row's, as its end is.
+        let start = |id: &str| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: Station::Shell,
+            label: "make".into(),
+            detail: Text::default(),
+            diff: None,
+            gist: crate::gist::claude("Bash", &shell),
+        };
+        let mut d = Transcript::default();
+        d.fold(start("a"), 1);
+        d.fold(Event::ToolEnd { id: "a".into(), failed: false, output: None }, 2);
+        d.fold(start("a"), 3);
+        d.fold(Event::Subtask { id: Some("a".into()), description: text("Make") }, 4);
+        assert_eq!(texts(&d), ["tool:make:Done", "tool:make:Running"]);
         // A fallback while a reply streams: the reply goes on, whole, after it.
         let mut r = Transcript::default();
         r.fold(Event::TextDelta { text: text("Look") }, 1);
